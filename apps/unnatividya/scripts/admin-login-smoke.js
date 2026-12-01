@@ -72,14 +72,18 @@ async function main() {
        order by created_at desc limit 1`,
       [userId],
     );
-    assert(otpRow.rows.length === 1, "Login request should create a pending OTP row");
-    const otpRequestId = otpRow.rows[0].id;
+    // A code is kept only if its email was sent (facts plan Wave 3: stored first, removed again
+    // when sending fails, so no one is left waiting for a code that never arrives).
+    assert(otpRow.rows.length === (loginBody.ok ? 1 : 0), loginBody.ok ? "A sent code should be stored" : "A code whose email failed must not be kept");
 
-    // Overwrite the hash to a known value -- this stands in for "reading the email,"
-    // since ZeptoMail isn't configured with a real key in this environment. Everything
+    // Stand in for "reading the email": set a known code on the stored row, or, where no email
+    // service is configured (CI), insert the pending code the route would have kept. Everything
     // downstream still exercises the real /verify route, not a reimplementation of it.
     const knownOtp = "1234";
-    await client.query("update otp_request set otp_hash = $1 where id = $2", [hashOtp(knownOtp), otpRequestId]);
+    const otpRequestId = otpRow.rows.length
+      ? (await client.query("update otp_request set otp_hash = $1 where id = $2 returning id", [hashOtp(knownOtp), otpRow.rows[0].id])).rows[0].id
+      : (await client.query(`insert into otp_request (cms_user_id, channel, purpose, target, otp_hash, expires_at, provider, provider_status)
+          values ($1, 'EMAIL', 'ADMIN_2FA', $2, $3, now() + interval '10 minutes', 'smoke', 'TEST') returning id`, [userId, email, hashOtp(knownOtp)])).rows[0].id;
 
     // Wrong OTP must be rejected and must increment attempts.
     const badOtp = await fetch(`${BASE_URL}/api/admin/login/verify`, {

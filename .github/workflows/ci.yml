@@ -205,10 +205,11 @@ jobs:
             echo "::endgroup::"
           done
           # The TypeScript logic suites (recommender, total cost, eligibility rules, prepared facts,
-          # the one-person CMS), run with tsx. Facts plan Wave 3: CI used to skip these.
+          # the one-person CMS), run with tsx. Facts plan Wave 3: CI used to skip these. They run
+          # from the website folder so tsx uses its tsconfig ("@/" is the website's src, not the CRM's).
           for f in apps/unnatividya/scripts/*-smoke.mts apps/unnatividya/scripts/*-smoke.ts; do
             echo "::group::$f"
-            if ! npx tsx "$f"; then failed=$((failed+1)); echo "::error file=$f::smoke suite failed"; fi
+            if ! (cd apps/unnatividya && npx tsx "scripts/$(basename "$f")"); then failed=$((failed+1)); echo "::error file=$f::smoke suite failed"; fi
             echo "::endgroup::"
           done
           test "$failed" -eq 0
