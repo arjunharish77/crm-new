@@ -1,7 +1,7 @@
-// Scheduled article publishing (Wave 5 C2, decision V7). Local only, with disposable CMS identities.
-// Schedules a revision, runs scripts/publish-scheduled.js before and after it is due, checks a
-// refused (stale) schedule and unscheduling, then restores the article row exactly and deletes every
-// revision, audit row and identity the test created.
+// Scheduled article publishing (Wave 5 C2; one-person CMS, facts plan Wave 2). Local only, with
+// disposable CMS identities. Schedules the article's draft, runs scripts/publish-scheduled.js before
+// and after it is due, checks a refused (stale) schedule and unscheduling, then restores the article
+// row exactly and deletes every revision, audit row and identity the test created.
 const assert = require('node:assert/strict');
 const { randomUUID, createHmac } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
@@ -29,11 +29,13 @@ const html = async (route, role) => (await fetch(base + route, role ? { headers:
 const publish = () => execFileSync('node', [path.join(__dirname, 'publish-scheduled.js')], { env: { ...process.env, UNNATIVIDYA_DATABASE_URL: dbUrl } }).toString();
 // "YYYY-MM-DDTHH:MM:00+05:30", the form's India-time format, for a moment minutes from now.
 const istIn = minutes => { const t = new Date(Date.now() + minutes * 60000 + 5.5 * 3600000); return `${t.toISOString().slice(0, 16)}:00+05:30`; };
-async function submitEdit(change, reason) {
- check((await api('EDITOR', `/api/admin/articles/${original.id}/draft`, 'PUT', { content: { ...original.content, ...change }, reason })).status, 200);
- const submitted = await api('EDITOR', `/api/admin/articles/${original.id}/draft/submit`, 'POST'); check(submitted.status, 200);
- return submitted.data.revisionId;
+// Saves the article's draft (one per article) and returns its revision id.
+async function saveEdit(change) {
+ const saved = await api('ADMIN', `/api/admin/articles/${original.id}/draft`, 'PUT', { content: { ...original.content, ...change }, reason: '' });
+ check(saved.status, 200);
+ return saved.data.revisionId;
 }
+const schedule = (role, body) => api(role, `/api/admin/articles/${original.id}/draft/schedule`, 'POST', body);
 const revision = async id => (await db.query('select status, scheduled_for, scheduled_by, schedule_error, reviewed_by, review_note from article_revision where id=$1', [id])).rows[0];
 
 (async () => {
@@ -49,30 +51,29 @@ const revision = async id => (await db.query('select status, scheduled_for, sche
  before = { ...original };
  try {
   const title = `${original.content.title} (schedule test)`;
-  const first = await submitEdit({ title }, 'Smoke: scheduled title');
-  const url = `/api/admin/article-revisions/${first}`;
-  // Who may schedule, and what is accepted.
-  check((await api('EDITOR', url, 'PATCH', { action: 'SCHEDULE', note: 'Editors cannot schedule', publishAt: istIn(30) })).status, 403);
-  check((await api('ADMIN', url, 'PATCH', { action: 'SCHEDULE', note: 'x', publishAt: istIn(30) })).status, 400);
-  check((await api('ADMIN', url, 'PATCH', { action: 'SCHEDULE', note: 'No time given' })).status, 400);
-  check((await api('ADMIN', url, 'PATCH', { action: 'SCHEDULE', note: 'Not a time', publishAt: '2026-13-45T99:00:00+05:30' })).status, 400);
-  const past = await api('ADMIN', url, 'PATCH', { action: 'SCHEDULE', note: 'Too soon', publishAt: istIn(2) });
+  const first = await saveEdit({ title });
+  // Who may schedule, and what is accepted (a refused schedule leaves the draft as it was).
+  check((await schedule('EDITOR', { publishAt: istIn(30) })).status, 401);
+  check((await schedule('ADMIN', {})).status, 400);
+  check((await schedule('ADMIN', { publishAt: '2026-13-45T99:00:00+05:30' })).status, 400);
+  const past = await schedule('ADMIN', { publishAt: istIn(2) });
   check([past.status, past.data.error], [400, 'Choose a time at least 5 minutes from now.']);
-  check((await api('ADMIN', url, 'PATCH', { action: 'SCHEDULE', note: 'Too far', publishAt: istIn(60 * 24 * 400) })).status, 400);
+  check((await schedule('ADMIN', { publishAt: istIn(60 * 24 * 400) })).status, 400);
+  check((await revision(first)).status, 'DRAFT');
   // Schedule for 30 minutes from now.
   const when = istIn(30);
-  const scheduled = await api('ADMIN', url, 'PATCH', { action: 'SCHEDULE', note: 'Smoke: go live later', publishAt: when });
-  check([scheduled.status, scheduled.data.status], [200, 'SCHEDULED']);
+  const scheduled = await schedule('ADMIN', { note: 'Smoke: go live later', publishAt: when });
+  check([scheduled.status, scheduled.data.status, scheduled.data.revisionId], [200, 'SCHEDULED', first]);
   const stored = await revision(first);
   check([stored.status, new Date(stored.scheduled_for).toISOString(), stored.scheduled_by], ['NEEDS_REVIEW', new Date(when).toISOString(), users.ADMIN.id]);
   check((await db.query("select count(*)::int n from cms_audit_log where user_id=$1 and action='ARTICLE_REVISION_SCHEDULED' and entity_id=$2", [users.ADMIN.id, first])).rows[0].n, 1);
   check((await html(`/admin/articles/${original.id}`, 'ADMIN')).includes('Scheduled to go live on'), true);
-  check(/<strong>1<\/strong> scheduled/.test(await html('/admin/articles', 'ADMIN')), true);
+  check((await html('/admin/articles', 'ADMIN')).includes('Scheduled '), true);
   // Not due yet: the publisher changes nothing.
   check(publish(), '');
   check((await revision(first)).status, 'NEEDS_REVIEW');
   check((await db.query('select content->>\'title\' t from article where id=$1', [original.id])).rows[0].t, original.content.title);
-  // Due: it goes live exactly as a manual apply by the scheduling administrator.
+  // Due: it goes live as the scheduling administrator.
   await db.query("update article_revision set scheduled_for=now()-interval '1 minute' where id=$1", [first]);
   check(/published 1 scheduled revision/.test(publish()), true);
   const applied = await revision(first);
@@ -80,26 +81,27 @@ const revision = async id => (await db.query('select status, scheduled_for, sche
   check((await db.query('select content->>\'title\' t from article where id=$1', [original.id])).rows[0].t, title);
   check((await html(`/blog/${SLUG}`)).includes('(schedule test)'), true);
   check(publish(), '');
-  // A schedule whose article changed in the meantime is refused, recorded and not retried.
+  // A schedule whose article changed in the meantime is refused and comes back as the draft.
   const live = (await db.query('select content from article where id=$1', [original.id])).rows[0].content;
   original = { ...original, content: live };
-  const second = await submitEdit({ excerpt: 'Smoke: scheduled excerpt' }, 'Smoke: stale schedule');
-  check((await api('ADMIN', `/api/admin/article-revisions/${second}`, 'PATCH', { action: 'SCHEDULE', note: 'Smoke: will go stale', publishAt: istIn(20) })).status, 200);
+  const second = await saveEdit({ excerpt: 'Smoke: scheduled excerpt' });
+  check((await schedule('ADMIN', { note: 'Smoke: will go stale', publishAt: istIn(20) })).status, 200);
   await db.query("update article set content=jsonb_set(content,'{title}',to_jsonb($2::text)), updated_at=now() where id=$1", [original.id, `${title} (changed meanwhile)`]);
   await db.query("update article_revision set scheduled_for=now()-interval '1 minute' where id=$1", [second]);
   check(/published 0 scheduled revision\(s\); refused 1/.test(publish()), true);
   const refused = await revision(second);
-  check([refused.status, refused.scheduled_for, /changed after this draft was started/.test(refused.schedule_error)], ['NEEDS_REVIEW', null, true]);
-  check((await html(`/admin/articles/${original.id}`, 'ADMIN')).includes('Scheduled publication was refused'), true);
+  check([refused.status, refused.scheduled_for, /changed after this draft was started/.test(refused.schedule_error)], ['DRAFT', null, true]);
+  check((await html(`/admin/articles/${original.id}`, 'ADMIN')).includes('Scheduled publishing didn'), true);
   check(publish(), '');
-  // Scheduling a stale revision is refused up front; unscheduling clears a schedule.
-  check((await api('ADMIN', `/api/admin/article-revisions/${second}`, 'PATCH', { action: 'SCHEDULE', note: 'Smoke: retry', publishAt: istIn(20) })).status, 409);
-  check((await api('ADMIN', `/api/admin/article-revisions/${second}`, 'PATCH', { action: 'REJECT', note: 'Smoke: send back' })).status, 200);
+  // Scheduling a stale draft is refused up front; discard it.
+  check((await schedule('ADMIN', { publishAt: istIn(20) })).status, 409);
+  check((await api('ADMIN', `/api/admin/articles/${original.id}/draft`, 'DELETE')).status, 200);
+  // Unschedule puts the revision back as the draft.
   original = { ...original, content: (await db.query('select content from article where id=$1', [original.id])).rows[0].content };
-  const third = await submitEdit({ excerpt: 'Smoke: unscheduled excerpt' }, 'Smoke: unschedule');
-  check((await api('ADMIN', `/api/admin/article-revisions/${third}`, 'PATCH', { action: 'SCHEDULE', note: 'Smoke: then cancel', publishAt: istIn(20) })).status, 200);
+  const third = await saveEdit({ excerpt: 'Smoke: unscheduled excerpt' });
+  check((await schedule('ADMIN', { publishAt: istIn(20) })).status, 200);
   check((await api('ADMIN', `/api/admin/article-revisions/${third}`, 'PATCH', { action: 'UNSCHEDULE' })).status, 200);
-  check((await revision(third)).scheduled_for, null);
+  check([(await revision(third)).status, (await revision(third)).scheduled_for], ['DRAFT', null]);
   check((await api('ADMIN', `/api/admin/article-revisions/${third}`, 'PATCH', { action: 'UNSCHEDULE' })).status, 409);
   console.log(`PASS ${checks} scheduled-publishing checks; article restored, disposable rows removed.`);
  } finally {

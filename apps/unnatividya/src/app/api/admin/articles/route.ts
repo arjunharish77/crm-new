@@ -7,7 +7,7 @@ const schema = z.object({ slug: slugSchema, content: z.unknown(), reason: reason
 
 // A new article starts as an unpublished draft owned by its author.
 export async function POST(request: Request) {
-  return articleWrite(["ADMIN", "EDITOR"], async (db, session) => {
+  return articleWrite(async (db, session) => {
     const parsed = schema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: `${parsed.error.issues[0].path.join(".")}: ${parsed.error.issues[0].message}` }, { status: 400 });
     const { article, revision } = await createArticle(db, session.userId, parsed.data.slug, parseContent(parsed.data.content), parsed.data.reason);

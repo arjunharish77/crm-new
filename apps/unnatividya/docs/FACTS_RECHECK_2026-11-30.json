@@ -1,0 +1,1827 @@
+{
+ "checkedAt": "2026-11-30",
+ "scope": "All 30 programs: Indian, NRI, foreign/international and SAARC fees; application fee; eligibility for Indian and international applicants; compared with the live unnatividya.com published snapshot read the same day.",
+ "prospectuses": [
+  {
+   "university": "muj",
+   "url": "https://www.onlinemanipal.com/wp-content/uploads/2022/11/MUJ-Combined-Brochure.pdf",
+   "edition": "Prospectus 2026-27",
+   "sha256": "03910c7b00139e8214465abcf7963beef44cc5cd0ba430df260f07d474eedccf",
+   "note": "New file since 12 Oct (hash changed). Its fee table now matches the program pages, including the higher Indian fees and MA JMC USD 1,160 / 1,340."
+  },
+  {
+   "university": "smu",
+   "url": "https://www.onlinemanipal.com/wp-content/uploads/2024/06/SMU-Combined-Domestic-Brochure.pdf",
+   "edition": "Prospectus 2026-27",
+   "sha256": "cfa226acad3632a8e33f102ceaf0d18245115623c0e03107fd3da70ced2dde1b",
+   "note": "New file since 3 Oct (hash changed). Fee table matches the program pages; columns Indian Nationals / Other Nationals."
+  }
+ ],
+ "saarc": "Both Manipal prospectuses: \"Applicants from Nepal, Bhutan, Bangladesh, and Sri Lanka are required to pay their fees in Indian Rupees (INR)\" and the INR 500 application fee applies to them. Neither states the amount. Amity states nothing. Owner decision Q4: the admin enters the SAARC fee in the CMS; no confirm note.",
+ "smuNri": "SMU eligibility pages: \"Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee\" - NRIs pay the SMU international fee.",
+ "programs": [
+  {
+   "courseId": "ba-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/bachelor-of-arts-online",
+   "pageSha256": "1fd3d9ae7f3a5becd15f3caa470cb8e2cdbf9dfdbe90497bc138294c1c9a0322",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 115000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 115000,
+      "perSemester": 19200,
+      "semesters": 6,
+      "annual": 38334,
+      "semesterSumDifference": 200
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "10+2 pass candidates aspiring for careers in Economics, Sociology, English, or Political Science",
+     "Basic proficiency in English is required",
+     "Non English medium applicants must have completed at least 3 years of education in English medium",
+     "For Indian Students",
+     "Read More",
+     "Faith Karani",
+     "B.A. - English Literature, Jul'25"
+    ]
+   },
+   "live": {
+    "feeInr": 115000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "10+2 or equivalent from a recognised board.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "ba-smu",
+   "universityId": "smu",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ba-degree-smu",
+   "pageSha256": "eb9be0297cf27fc4f94e39c37d7c5c263c0f5020fdd3d1181d859b8066d25411",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 75000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 12500,
+      "semesters": 6,
+      "annual": 25000
+     },
+     {
+      "category": "International applicants",
+      "sourceLabel": "International students",
+      "currency": "USD",
+      "total": 1020,
+      "perSemester": 170,
+      "semesters": 6,
+      "annual": 340
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2 from a recognized national or state board institution or 10+3 diploma from a recognized national or state institute.",
+     "Educational qualification",
+     "Candidates must have completed 10+2 / intermediate / senior secondary from a recognized board or an equivalent qualification as recognized by the Association of Indian Universities in any discipline.",
+     "Candidates who have completed 10+2 education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 75000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 12500,
+      "semesters": 6
+     },
+     {
+      "category": "International applicants",
+      "currency": "USD",
+      "total": 1020,
+      "perSemester": 170,
+      "semesters": 6
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "10+2 or equivalent from a recognised board.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "bajmc-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/bachelor-of-arts-journalism-and-mass-communication-online",
+   "pageSha256": "2cb29482d9ed18d6d5e0784c938d04ba1bf1863b3477549a74e8ab926d0221e7",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 190000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 190000,
+      "perSemester": 31700,
+      "semesters": 6,
+      "annual": 63334,
+      "semesterSumDifference": 200
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "10+2 pass candidates aspiring for careers in Journalism & Mass Communication",
+     "Minimum 3 years of education in English medium required",
+     "Ideal for careers in media, journalism, PR, advertising, and corporate communication",
+     "For Indian Students",
+     "10th Class Certificate (Completing 10 years of Formal Schooling)",
+     "12th Class Certificate (Completing 12 years of Formal Schooling)",
+     "For Foreign Students",
+     "O Level Certificate (Completing 10 yrs of formal schooling. Diploma not accepted)",
+     "A Level Certificate (Completing 12 yrs of formal schooling. Diploma not accepted)",
+     "Certificate of equivalence from the Association of Indian Universities (AIU) (Refer to https://www.aiu.ac.in/)"
+    ]
+   },
+   "live": {
+    "feeInr": 190000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "10+2 or equivalent from a recognised board.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "bba-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/bachelor-of-business-administration-online",
+   "pageSha256": "7aee9b32538595074aef679903b03f381bb01fefa680f87f5d4aa12aa9c74ccc",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 199000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 199000,
+      "perSemester": 33200,
+      "semesters": 6,
+      "annual": 66333,
+      "semesterSumDifference": 200
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "Fresh 10+2 pass out students or aspirants seeking a career in business management.",
+     "Entrepreneurs looking to enhance their skills in business management.",
+     "Aspirants who want to understand topics of wide relevance including Human Resource, Banking, Law and Accounting from a Business Management perspective.",
+     "Applicant must possess sufficient knowledge and understanding of English Language.",
+     "10th Class Certificate (Completing 10 years of formal schooling)",
+     "12th Class Certificate (Completing 12 years of formal schooling)",
+     "For Foreign Students",
+     "O Level Certificate (Completing 10 years of formal schooling. Diploma not accepted)",
+     "A Level Certificate (Completing 12 years of formal schooling. Diploma not accepted)",
+     "Certificate of equivalence from the Association of Indian Universities required from students with foreign education to apply to any university in India. (refer to https://aiu.ac.in/)"
+    ]
+   },
+   "live": {
+    "feeInr": 199000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "10+2 or equivalent from a recognised board.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "bba-muj",
+   "universityId": "muj",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-muj",
+   "pageSha256": "d8cfb8f319bc5af763fd779cb89f6ac5424d596f373c27f714816d8aeb9d820b",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 144000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 144000,
+      "perSemester": 24000,
+      "semesters": 6,
+      "annual": 48000
+     },
+     {
+      "category": "NRI applicants",
+      "sourceLabel": "Non-Resident Indians",
+      "currency": "USD",
+      "total": 2274,
+      "perSemester": 379,
+      "semesters": 6,
+      "annual": 758
+     },
+     {
+      "category": "Foreign nationals",
+      "sourceLabel": "Foreign Nationals",
+      "currency": "USD",
+      "total": 2646,
+      "perSemester": 441,
+      "semesters": 6,
+      "annual": 882
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2 education from a recognized national or state board institution or 10+3 diploma from a recognized national or state institute.",
+     "Educational qualification",
+     "Candidates must have completed 10+2/ intermediate/ senior secondary education from a recognized board, or an equivalent qualification as recognized by the Association of Indian Universities, in any discipline.",
+     "Candidates who have completed 10+2 education or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 139500,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "10+2 or equivalent from a recognised board.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": [
+    "Indian fee: live ₹139,500 vs official ₹144,000",
+    "International fee rows not published",
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "bba-smu",
+   "universityId": "smu",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-smu",
+   "pageSha256": "71643d3cb51638f224ba7a3b14aac72fe65b8228f9429f034a6faa68465be6c4",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 90000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 90000,
+      "perSemester": 15000,
+      "semesters": 6,
+      "annual": 30000
+     },
+     {
+      "category": "International applicants",
+      "sourceLabel": "International students",
+      "currency": "USD",
+      "total": 1200,
+      "perSemester": 200,
+      "semesters": 6,
+      "annual": 400
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2 from a recognized national or state board institution or 10+3 diploma from a recognized national or state institute or an equivalent qualification as recognized by the Association of Indian Universities in any discipline.",
+     "Educational qualification",
+     "Candidates must have completed 10+2 from a recognized national or state board institution or 10+3 diploma from a recognized national or state institute or an equivalent qualification as recognized by the Association of Indian Universities in any discipline.",
+     "Candidates who have completed 10+2 education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 90000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 90000,
+      "perSemester": 15000,
+      "semesters": 6
+     },
+     {
+      "category": "International applicants",
+      "currency": "USD",
+      "total": 1200,
+      "perSemester": 200,
+      "semesters": 6
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "10+2 or equivalent from a recognised board.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "bca-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/bachelor-of-computer-applications-online",
+   "pageSha256": "492947a4c3d45261466e94f00288d44f093d92294748ecdf6d2a0915b2dfd6e4",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 175000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 175000,
+      "perSemester": 29200,
+      "semesters": 6,
+      "annual": 58333,
+      "semesterSumDifference": 200
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "10+2 pass students seeking a career in Computer Applications",
+     "Aspirants seeking careers in roles such as Programmer, Information Security Analyst, Network Engineer, Database Administrator, QA Engineer, and Technical Support.",
+     "For Indian Students",
+     "10th Class Certificate (10 years of formal schooling)",
+     "12th Class Certificate (12 years of formal schooling)",
+     "For Foreign Students",
+     "Secondary School Certificate (10 years of formal schooling; diploma not accepted)",
+     "Senior Secondary School Certificate (12 years of formal schooling; diploma not accepted)",
+     "Certificate of equivalence from the Association of Indian Universities (AIU) (Refer to https://www.aiu.ac.in/)."
+    ]
+   },
+   "live": {
+    "feeInr": 175000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "10+2 or equivalent from a recognised board, any stream. Mathematics/Computer Science/Informatics Practices are preferred but not mandatory.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "bca-muj",
+   "universityId": "muj",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bca-degree-muj",
+   "pageSha256": "d630a02543d400a213497529dde0474eb85f75e816c74c6ef7f7136fc00c3064",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 144000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 144000,
+      "perSemester": 24000,
+      "semesters": 6,
+      "annual": 48000
+     },
+     {
+      "category": "NRI applicants",
+      "sourceLabel": "Non-Resident Indians",
+      "currency": "USD",
+      "total": 2274,
+      "perSemester": 379,
+      "semesters": 6,
+      "annual": 758
+     },
+     {
+      "category": "Foreign nationals",
+      "sourceLabel": "Foreign Nationals",
+      "currency": "USD",
+      "total": 2646,
+      "perSemester": 441,
+      "semesters": 6,
+      "annual": 882
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2 from a recognized national or state board institution or 10+3 diploma from a recognized national or state institute.",
+     "Educational qualification",
+     "Candidates must have completed 10+2/ intermediate/ senior secondary from a recognized board, or an equivalent qualification as recognized by the Association of Indian Universities, in any discipline.",
+     "Candidates who have completed their 10+2 or graduate level outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India, and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process"
+    ]
+   },
+   "live": {
+    "feeInr": 139500,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "10+2 or equivalent from a recognised board, any stream. Mathematics is not a mandatory subject.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": [
+    "Indian fee: live ₹139,500 vs official ₹144,000",
+    "International fee rows not published",
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "bcom-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/bachelor-of-commerce-online",
+   "pageSha256": "c4634058563ec90d53c9599914c8bd96564a49d37dc7f40f2c59f0dc02b68920",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 115000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 115000,
+      "perSemester": 19200,
+      "semesters": 6,
+      "annual": 38334,
+      "semesterSumDifference": 200
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "10+2 pass candidates aspiring for careers in finance and accounting",
+     "Ideal for those looking to build skills in financial management, accounting, and business laws",
+     "Basic proficiency in English is required",
+     "For Indian Students",
+     "10th Class Certificate (Completing 10 years of Formal Schooling)",
+     "12th Class Certificate (Completing 12 years of Formal Schooling)",
+     "For Foreign Students",
+     "O Level Certificate (Completing 10 yrs of formal schooling. Diploma not accepted)",
+     "A Level Certificate (Completing 12 yrs of formal schooling. Diploma not accepted)",
+     "Certificate of equivalence from the Association of Indian Universities (AIU) (Refer to https://www.aiu.ac.in/)"
+    ]
+   },
+   "live": {
+    "feeInr": 115000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "Indian applicants: Class 10 and Class 12 completion certificates are required. Basic English proficiency is required.\n\nForeign applicants: School qualifications covering 10 and 12 years (O/A levels or the stated equivalent) and AIU equivalence are required; diplomas are not accepted in place of these school qualifications. Basic English proficiency is required.\n\nNRI applicants: Confirm with the university whether Indian or foreign-applicant requirements apply to your nationality, residence and qualifications.",
+    "eligibilityQuality": "generic",
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "bcom-honours-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/bachelor-of-commerce-honours",
+   "pageSha256": "1c212248154c3c03bfe8865359c269c07c6282f22d702470449e75e891cfae1f",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 175000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 175000,
+      "perSemester": 29200,
+      "semesters": 6,
+      "annual": 58334,
+      "semesterSumDifference": 200
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "Completion of 10+2 with a minimum of 55% marks.",
+     "For Indian Students",
+     "Completion of 10+2 with a minimum of 55% marks",
+     "For Foreign Students",
+     "O Level Certificate (Completing 10 yrs of formal schooling. Diploma not accepted)",
+     "A Level Certificate (Completing 12 yrs of formal schooling. Diploma not accepted)",
+     "Certificate of equivalence from the Association of Indian Universities (AIU) (Refer to https://www.aiu.ac.in/)"
+    ]
+   },
+   "live": {
+    "feeInr": 175000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "10+2 or equivalent from a recognised board with a minimum of 55% marks.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "bcom-muj",
+   "universityId": "muj",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-muj",
+   "pageSha256": "c4b6af50dc987298e9cf24b382a2f7c609e288270084c6a92545bd017fb3135d",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 105000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 105000,
+      "perSemester": 17500,
+      "semesters": 6,
+      "annual": 35000
+     },
+     {
+      "category": "NRI applicants",
+      "sourceLabel": "Non-Resident Indians",
+      "currency": "USD",
+      "total": 1458,
+      "perSemester": 243,
+      "semesters": 6,
+      "annual": 486
+     },
+     {
+      "category": "Foreign nationals",
+      "sourceLabel": "Foreign Nationals",
+      "currency": "USD",
+      "total": 1698,
+      "perSemester": 283,
+      "semesters": 6,
+      "annual": 566
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 1,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2 from a recognized national or state board institution or 10+3 diploma from a recognized national or state institute.",
+     "Educational qualification",
+     "Candidates must have completed 10+2 / intermediate / senior secondary from a recognized board or an equivalent qualification as recognized by the Association of Indian Universities in any discipline.",
+     "Candidates who have completed 10+2 education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirement",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 99000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "10+2 or equivalent from a recognised board.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": [
+    "Indian fee: live ₹99,000 vs official ₹105,000",
+    "International fee rows not published",
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "bcom-smu",
+   "universityId": "smu",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-smu",
+   "pageSha256": "44fcd0ec4e5384886b67bf2599d72a04ffa6a09c7c72fb8703f6719f393eb359",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 75000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 12500,
+      "semesters": 6,
+      "annual": 25000
+     },
+     {
+      "category": "International applicants",
+      "sourceLabel": "International students",
+      "currency": "USD",
+      "total": 1020,
+      "perSemester": 170,
+      "semesters": 6,
+      "annual": 340
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2 from a recognized national or state board institution or 10+3 diploma from a recognized national or state institute.",
+     "Educational qualification",
+     "Candidates must have completed 10+2 / intermediate / senior secondary from a recognized board or an equivalent qualification as recognized by the Association of Indian Universities in any discipline.",
+     "Candidates who have completed 10+2 education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 75000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 12500,
+      "semesters": 6
+     },
+     {
+      "category": "International applicants",
+      "currency": "USD",
+      "total": 1020,
+      "perSemester": 170,
+      "semesters": 6
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Indian applicants: A recognised 10+2 qualification or a recognised 10+3 diploma is accepted.\n\nNRI / foreign applicants: A recognised 10+2/senior-secondary qualification or AIU-accepted equivalent is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
+    "eligibilityQuality": "generic",
+    "checkerRules": true
+   },
+   "differences": []
+  },
+  {
+   "courseId": "ma-economics-muj",
+   "universityId": "muj",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-economics-degree",
+   "pageSha256": "df117678cac042a2b5c5ec19963933200e10d6341a389987031888729602fb32",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 80000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 80000,
+      "perSemester": 20000,
+      "semesters": 4,
+      "annual": 40000
+     },
+     {
+      "category": "NRI applicants",
+      "sourceLabel": "Non-Resident Indians",
+      "currency": "USD",
+      "total": 1160,
+      "perSemester": 290,
+      "semesters": 4,
+      "annual": 580
+     },
+     {
+      "category": "Foreign nationals",
+      "sourceLabel": "Foreign Nationals",
+      "currency": "USD",
+      "total": 1340,
+      "perSemester": 335,
+      "semesters": 4,
+      "annual": 670
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 1,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Candidates who have completed 10+2 education or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 80000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 80000,
+      "perSemester": 20000,
+      "semesters": 4
+     },
+     {
+      "category": "NRI applicants",
+      "currency": "USD",
+      "total": 1160,
+      "perSemester": 290,
+      "semesters": 4
+     },
+     {
+      "category": "Foreign nationals",
+      "currency": "USD",
+      "total": 1340,
+      "perSemester": 335,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Graduation from a recognised university.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "ma-english-smu",
+   "universityId": "smu",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-english-degree",
+   "pageSha256": "b11ce1489cb09b384368d1cf8dc77401bb0d8e49ac0038b425a3ce1d8f787479",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 75000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 18750,
+      "semesters": 4,
+      "annual": 37500
+     },
+     {
+      "category": "International applicants",
+      "sourceLabel": "International students",
+      "currency": "USD",
+      "total": 980,
+      "perSemester": 245,
+      "semesters": 4,
+      "annual": 490
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Candidates who have completed 10+2 education or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 75000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 18750,
+      "semesters": 4
+     },
+     {
+      "category": "International applicants",
+      "currency": "USD",
+      "total": 980,
+      "perSemester": 245,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Graduation from a recognised university.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "ma-political-science-smu",
+   "universityId": "smu",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-political-science-degree",
+   "pageSha256": "08891bc80cda8f5f851309136f56ea5dd2935ae453558950efd48167b07c22cb",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 75000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 18750,
+      "semesters": 4,
+      "annual": 37500
+     },
+     {
+      "category": "International applicants",
+      "sourceLabel": "International students",
+      "currency": "USD",
+      "total": 980,
+      "perSemester": 245,
+      "semesters": 4,
+      "annual": 490
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Candidates who have completed 10+2 education or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 75000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 18750,
+      "semesters": 4
+     },
+     {
+      "category": "International applicants",
+      "currency": "USD",
+      "total": 980,
+      "perSemester": 245,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Graduation from a recognised university.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "ma-public-policy-governance-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/ma-public-policy",
+   "pageSha256": "57799d8c72c79639c8d168f3e44ee82abbc8a1c1443e660b6cb24a60f9384096",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 150000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 150000,
+      "perSemester": 37500,
+      "semesters": 4,
+      "annual": 75000,
+      "semesterSumDifference": 0
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "Aspiring policy professionals looking to build a career in public policy and governance",
+     "Graduates seeking to work in government, NGOs, or international organizations",
+     "Professionals aiming to transition into policy making, consulting, or public affairs roles",
+     "For Indian Students",
+     "Graduation in any discipline. (Diploma not accepted)",
+     "Proficiency in English required",
+     "For Foreign Students",
+     "O Level Certificate (Completing 10 yrs of formal schooling. Diploma not accepted)",
+     "A Level Certificate (Completing 12 yrs of formal schooling. Diploma not accepted)",
+     "Graduation from a recognized university",
+     "Certificate of equivalence from the Association of Indian Universities (AIU) (Refer to https://www.aiu.ac.in/)"
+    ]
+   },
+   "live": {
+    "feeInr": 150000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "Graduation from a recognised university.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "ma-sociology-smu",
+   "universityId": "smu",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-sociology-degree",
+   "pageSha256": "720e955c5de0fea870f99b605a7094f3d690f63fee8eaddec2bb602150c3f73e",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 75000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 18750,
+      "semesters": 4,
+      "annual": 37500
+     },
+     {
+      "category": "International applicants",
+      "sourceLabel": "International students",
+      "currency": "USD",
+      "total": 980,
+      "perSemester": 245,
+      "semesters": 4,
+      "annual": 490
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Candidates who have completed their 10+2 or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 75000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 18750,
+      "semesters": 4
+     },
+     {
+      "category": "International applicants",
+      "currency": "USD",
+      "total": 980,
+      "perSemester": 245,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Graduation from a recognised university.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "majmc-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/master-of-arts-journalism-and-mass-communication-online",
+   "pageSha256": "4d335d33490c0497a09a09dc14167844f47b3a33ef7e89168a3060adf58e5168",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 190000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 190000,
+      "perSemester": 47500,
+      "semesters": 4,
+      "annual": 95000,
+      "semesterSumDifference": 0
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "Graduates or final year students aspiring for careers in Journalism & Mass Communication",
+     "Suitable for professionals looking to explore opportunities in media, PR, advertising, and related fields",
+     "For Indian Students",
+     "Graduation in any discipline with minimum 40% marks. (Below 40%: Admission test required)",
+     "Proficiency in English required",
+     "For Foreign Students",
+     "O Level Certificate (Completing 10 yrs of formal schooling. Diploma not accepted)",
+     "A Level Certificate (Completing 12 yrs of formal schooling. Diploma not accepted)",
+     "Graduation from a recognized university",
+     "Certificate of equivalence from the Association of Indian Universities (AIU) (Refer to https://www.aiu.ac.in/)"
+    ]
+   },
+   "live": {
+    "feeInr": 130000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "Graduation from a recognised university.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": [
+    "Indian fee: live ₹130,000 vs official ₹190,000",
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "majmc-muj",
+   "universityId": "muj",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-journalism-and-mass-communication",
+   "pageSha256": "086330614f89ee7976e97b7a1b18b22270ee0c6fe7f2450294c405a7988aa930",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 80000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 80000,
+      "perSemester": 20000,
+      "semesters": 4,
+      "annual": 40000
+     },
+     {
+      "category": "NRI applicants",
+      "sourceLabel": "Non-Resident Indians",
+      "currency": "USD",
+      "total": 1160,
+      "perSemester": 290,
+      "semesters": 4,
+      "annual": 580
+     },
+     {
+      "category": "Foreign nationals",
+      "sourceLabel": "Foreign Nationals",
+      "currency": "USD",
+      "total": 1340,
+      "perSemester": 335,
+      "semesters": 4,
+      "annual": 670
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 1,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Candidates who have completed 10+2 education or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 80000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 80000,
+      "perSemester": 20000,
+      "semesters": 4
+     },
+     {
+      "category": "NRI applicants",
+      "currency": "USD",
+      "total": 1200,
+      "perSemester": 300,
+      "semesters": 4
+     },
+     {
+      "category": "Foreign nationals",
+      "currency": "USD",
+      "total": 1400,
+      "perSemester": 350,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Graduation from a recognised university.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": [
+    "NRI applicants: live US$1,200/300 vs official US$1,160/290",
+    "Foreign nationals: live US$1,400/350 vs official US$1,340/335"
+   ]
+  },
+  {
+   "courseId": "mba-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/master-of-business-administration-online",
+   "pageSha256": "a381e77b49daaf1d79851b80bc19a87a1c95bff8c98bfb92a0570ee4195ed613",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 225000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 225000,
+      "perSemester": 56300,
+      "semesters": 4,
+      "annual": 112500,
+      "semesterSumDifference": 200
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "Fresh graduates & working professionals",
+     "Entrepreneurs managing or scaling businesses",
+     "Aspirants seeking careers in management: Finance, Marketing, Sales, Operations & more",
+     "For Indian Students",
+     "Graduation in any discipline with minimum 40% marks. (Below 40%: Admission test required)",
+     "Proficiency in English required",
+     "For Foreign Students",
+     "Graduation from a recognized university",
+     "Certificate of Equivalence from the Association of Indian Universities (AIU) required (Refer to http://aiu.ac.in/)"
+    ]
+   },
+   "live": {
+    "feeInr": 225000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "Bachelor's degree in any discipline with a minimum of 40% marks (an internal eligibility test is available for below 40%). No work experience or entrance test required.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "mba-muj",
+   "universityId": "muj",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mba-manipal-university-jaipur",
+   "pageSha256": "ea6a1f09d628b3601adc5bb49e9f0f6764b21a74156324a07ad70fc9e750c7c5",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 184000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 184000,
+      "perSemester": 46000,
+      "semesters": 4,
+      "annual": 92000
+     },
+     {
+      "category": "NRI applicants",
+      "sourceLabel": "Non-Resident Indians",
+      "currency": "USD",
+      "total": 2772,
+      "perSemester": 693,
+      "semesters": 4,
+      "annual": 1386
+     },
+     {
+      "category": "Foreign nationals",
+      "sourceLabel": "Foreign Nationals",
+      "currency": "USD",
+      "total": 3236,
+      "perSemester": 809,
+      "semesters": 4,
+      "annual": 1618
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have a 10 + 2 + 3-year bachelor’s degree from a recognized university/institution or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Grades",
+     "Candidates must have a minimum of 50% marks in aggregate in graduation (45% for reserved categories).",
+     "Educational qualification",
+     "Candidates must have a 10 + 2 + 3-year bachelor’s degree from a recognized university/institution or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Candidates who have completed 10+2 education or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Grades",
+     "Candidates must have a minimum of 50% marks in aggregate in graduation.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 184000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 184000,
+      "perSemester": 46000,
+      "semesters": 4
+     },
+     {
+      "category": "NRI applicants",
+      "currency": "USD",
+      "total": 2772,
+      "perSemester": 693,
+      "semesters": 4
+     },
+     {
+      "category": "Foreign nationals",
+      "currency": "USD",
+      "total": 3236,
+      "perSemester": 809,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-12",
+    "eligibility": "Indian applicants: A recognised 10+2+3 bachelor’s degree or accepted equivalent is required. Graduation marks must be at least 50%, or 45% for reserved categories.\n\nNRI / foreign applicants: A recognised 10+2+3 bachelor’s degree or accepted equivalent is required. Graduation marks must be at least 50%. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
+    "eligibilityQuality": "generic",
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "mba-smu",
+   "universityId": "smu",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mba-degree-dual-specialization-smu",
+   "pageSha256": "f01565ca90620dc3d2c97882182ff785e76c0c7c762ad50090b086bf2193f032",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 120000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 120000,
+      "perSemester": 30000,
+      "semesters": 4,
+      "annual": 60000
+     },
+     {
+      "category": "International applicants",
+      "sourceLabel": "International students",
+      "currency": "USD",
+      "total": 1500,
+      "perSemester": 375,
+      "semesters": 4,
+      "annual": 750
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year or 10+2+4-year or 10+3+3-year bachelor’s degree in any discipline from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities (AIU) or other competent bodies.",
+     "Grades",
+     "Candidates must have a minimum of 50% marks in aggregate in graduation (45% marks in case of candidates belonging to reserved category).",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year or 10+2+4-year or 10+3+3-year bachelor’s degree in any discipline from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities (AIU) or other competent bodies.",
+     "Candidates who have completed their 10+2 or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Grades",
+     "Candidates must have a minimum of 50% marks in aggregate in graduation (45% marks in case of candidates belonging to reserved category).",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 120000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 120000,
+      "perSemester": 30000,
+      "semesters": 4
+     },
+     {
+      "category": "International applicants",
+      "currency": "USD",
+      "total": 1500,
+      "perSemester": 375,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Bachelor's degree (10+2+3/4) in any discipline with a minimum of 50% marks (45% for reserved categories). Dual specialization: choose any 2 of 6 tracks.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "mca-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/master-of-computer-applications-online",
+   "pageSha256": "c9dbbcce496a90bb4ed29a420d0850a18fbca92bf76299f4a52e818c468b1092",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 199000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 199000,
+      "perSemester": 49800,
+      "semesters": 4,
+      "annual": 99500,
+      "semesterSumDifference": 200
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "Fresh graduates or final year students aiming for careers in computer & software industries",
+     "Working professionals looking to advance in computer technology",
+     "Aspirants exploring roles in IT, Financial Services, and related sectors",
+     "For Indian Students",
+     "Bachelor’s degree (BCA or equivalent preferred)",
+     "Bachelor’s degree in science / commerce / arts with Mathematics at 10+2 level",
+     "Students without Mathematics at 10+2 or graduation can apply after completing the bridge course",
+     "For Foreign Students",
+     "Bachelor’s degree (BCA or equivalent preferred)",
+     "Proficiency in written and spoken English",
+     "Certificate of equivalence from the Association of Indian Universities (AIU) (Refer to https://www.aiu.ac.in/)."
+    ]
+   },
+   "live": {
+    "feeInr": 199000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "BCA, or a bachelor's degree (Science/Commerce/Arts) with Mathematics, or a B.Tech/BE in a CS-related field. A qualifying bridge course applies if Mathematics wasn't studied at 10+2 or graduation.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "mca-muj",
+   "universityId": "muj",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mca-degree-muj",
+   "pageSha256": "96a6292f6219c11da14966a9aa8a024ec9e47eca47342723bf7af207dbed2425",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 164000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 164000,
+      "perSemester": 41000,
+      "semesters": 4,
+      "annual": 82000
+     },
+     {
+      "category": "NRI applicants",
+      "sourceLabel": "Non-Resident Indians",
+      "currency": "USD",
+      "total": 2432,
+      "perSemester": 608,
+      "semesters": 4,
+      "annual": 1216
+     },
+     {
+      "category": "Foreign nationals",
+      "sourceLabel": "Foreign Nationals",
+      "currency": "USD",
+      "total": 2836,
+      "perSemester": 709,
+      "semesters": 4,
+      "annual": 1418
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 1,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree in Computer Applications/Computer Science/Information Technology from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities (AIU) or other competent bodies",
+     "Candidates who have completed 10+2+3-year bachelor’s degree from other streams like Science, Business Administration, Business Management, Arts & Humanities, Commerce, etc. are also eligible for MCA admission but they have to attend and complete a compulsory bridge course in fundamentals of computer and IT along with their Semester 1 courses. Additionally, candidates who have not studied mathematics during their 10 + 2/ bachelor’s degree programs must attend and complete a compulsory bridge course in mathematics along with other semester 1 courses.",
+     "Grades",
+     "Candidates must have a minimum of 50% marks in aggregate in graduation (45% for reserved categories).",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree in Computer Applications/Computer Science/Information Technology from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities (AIU) or other competent bodies.",
+     "Candidates who have completed 10+2+3-year bachelor’s degree from other streams like Science, Business Administration, Business Management, Arts & Humanities, Commerce, etc. are also eligible for MCA admission but they have to attend and complete a compulsory bridge course in fundamentals of computer and IT along with their Semester 1 courses. Additionally, candidates who have not studied mathematics during their 10 + 2/ bachelor’s degree programs must attend and complete a compulsory bridge course in mathematics along with other semester 1 courses.",
+     "Candidates who have completed their 10+2 or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Grades",
+     "Candidates must have a minimum of 50% marks in aggregate in graduation.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 158000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "Bachelor's degree, any discipline (50% marks, 45% reserved). A compulsory mathematics/computing bridge course applies in Semester 1 if not studied at 10+2 or graduation.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": [
+    "Indian fee: live ₹158,000 vs official ₹164,000",
+    "International fee rows not published",
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "mca-smu",
+   "universityId": "smu",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mca-degree-smu",
+   "pageSha256": "174e72364bfed93a3c0844c4ca45c1409293427251465ad89d578550c6bff261",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 110000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 110000,
+      "perSemester": 27500,
+      "semesters": 4,
+      "annual": 55000
+     },
+     {
+      "category": "International applicants",
+      "sourceLabel": "International students",
+      "currency": "USD",
+      "total": 1360,
+      "perSemester": 340,
+      "semesters": 4,
+      "annual": 680
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree in Computer Applications/Computer Science/Information Technology from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities (AIU) or other competent bodies",
+     "Candidates who have completed 10+2+3-year bachelor’s degree from other streams like Science, Business Administration, Business Management, Arts & Humanities, Commerce, etc. are also eligible for MCA admission but they have to attend and complete a compulsory bridge course in fundamentals of computer and IT along with their Semester 1 courses. Additionally, candidates who have not studied mathematics during their 10 + 2/ bachelor’s degree programs must attend and complete a compulsory bridge course in mathematics along with other semester 1 courses.",
+     "Grades",
+     "Candidates must have a minimum of 50% marks in aggregate in graduation (45% for reserved categories).",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree in Computer Applications/Computer Science/Information Technology from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities (AIU) or other competent bodies.",
+     "Candidates who have completed 10+2+3-year bachelor’s degree from other streams like Science, Business Administration, Business Management, Arts & Humanities, Commerce, etc. are also eligible for MCA admission but they have to attend and complete a compulsory bridge course in fundamentals of computer and IT along with their Semester 1 courses. Additionally, candidates who have not studied mathematics during their 10 + 2/ bachelor’s degree programs must attend and complete a compulsory bridge course in mathematics along with other semester 1 courses.",
+     "Candidates who have completed their 10+2 or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Grades",
+     "Candidates must have a minimum of 50% marks in aggregate in graduation.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 110000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 110000,
+      "perSemester": 27500,
+      "semesters": 4
+     },
+     {
+      "category": "International applicants",
+      "currency": "USD",
+      "total": 1360,
+      "perSemester": 340,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Bachelor's degree in Computer Applications/CS/IT preferred; a compulsory bridge course in computing fundamentals applies if not studied at 10+2 or graduation.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "mcom-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/master-of-commerce-financial-management-online",
+   "pageSha256": "f16cc86641aeacbfb7b83a4acfdda95b9fd817be07dcc41e0061cef2964dd59b",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 150000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 150000,
+      "perSemester": 37500,
+      "semesters": 4,
+      "annual": 75000,
+      "semesterSumDifference": 0
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "Graduates or final year students aspiring for careers in finance",
+     "Suitable for professionals and entrepreneurs looking to enhance financial management skills",
+     "Ideal for roles in banking, financial services, insurance, and related sectors",
+     "For Indian Students",
+     "10th Class Certificate (Completing 10 years of Formal Schooling)",
+     "12th Class Certificate (Completing 12 years of Formal Schooling)",
+     "Graduation in any discipline. (Diploma not accepted)",
+     "For Foreign Students",
+     "O Level Certificate (Completing 10 yrs of formal schooling. Diploma not accepted)",
+     "A Level Certificate (Completing 12 yrs of formal schooling. Diploma not accepted)",
+     "Graduation from a recognized university with 36 months of of executive work experience",
+     "Certificate of equivalence from the Association of Indian Universities (AIU) (Refer to https://www.aiu.ac.in/)"
+    ]
+   },
+   "live": {
+    "feeInr": 150000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "Graduation in commerce or related discipline as per university criteria.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "mcom-muj",
+   "universityId": "muj",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mcom-degree-muj",
+   "pageSha256": "7da72df22fa19980a0a9f89d706b350a7f742337a11d0bdf3547d614ea2bef72",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 108000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 108000,
+      "perSemester": 27000,
+      "semesters": 4,
+      "annual": 54000
+     },
+     {
+      "category": "NRI applicants",
+      "sourceLabel": "Non-Resident Indians",
+      "currency": "USD",
+      "total": 1620,
+      "perSemester": 405,
+      "semesters": 4,
+      "annual": 810
+     },
+     {
+      "category": "Foreign nationals",
+      "sourceLabel": "Foreign Nationals",
+      "currency": "USD",
+      "total": 1892,
+      "perSemester": 473,
+      "semesters": 4,
+      "annual": 946
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 1,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Candidates who have completed 10+2 education or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 108000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 108000,
+      "perSemester": 27000,
+      "semesters": 4
+     },
+     {
+      "category": "NRI applicants",
+      "currency": "USD",
+      "total": 1620,
+      "perSemester": 405,
+      "semesters": 4
+     },
+     {
+      "category": "Foreign nationals",
+      "currency": "USD",
+      "total": 1892,
+      "perSemester": 473,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Graduation in commerce or related discipline as per university criteria.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "mcom-smu",
+   "universityId": "smu",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mcom-degree-smu",
+   "pageSha256": "7766d2991ce08029bb403672e2d80a12fc8a2b00482513cfc0ad32e60a19d86f",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 75000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 18750,
+      "semesters": 4,
+      "annual": 37500
+     },
+     {
+      "category": "International applicants",
+      "sourceLabel": "International students",
+      "currency": "USD",
+      "total": 980,
+      "perSemester": 245,
+      "semesters": 4,
+      "annual": 490
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 0,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Educational qualification",
+     "Candidates must have completed 10+2+3-year bachelor’s degree from a recognized university/institution, or an equivalent qualification as recognized by the Association of Indian Universities.",
+     "Candidates who have completed 10+2 education or graduate level education outside India must produce a certificate of equivalence issued by the Association of Indian Universities.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 75000,
+    "categoryFeeRows": [
+     {
+      "category": "Indian applicants",
+      "currency": "INR",
+      "total": 75000,
+      "perSemester": 18750,
+      "semesters": 4
+     },
+     {
+      "category": "International applicants",
+      "currency": "USD",
+      "total": 980,
+      "perSemester": 245,
+      "semesters": 4
+     }
+    ],
+    "categoryFeesCheckedAt": "2026-10-03",
+    "eligibility": "Graduation in commerce or related discipline as per university criteria.",
+    "eligibilityQuality": null,
+    "checkerRules": false
+   },
+   "differences": []
+  },
+  {
+   "courseId": "msc-data-science-amity",
+   "universityId": "amity",
+   "sourceUrl": "https://amityonline.com/msc-in-data-science",
+   "pageSha256": "34911ea1b3c96b5482189c2c79618eb655d9fe16e1e66f5b62a2302ae573c835",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026; eligibility read from the rendered Eligibility tab (headless Chromium); USD/NRI fees: none shown to a non-India fetch either",
+   "official": {
+    "feeInr": 275000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "INR fee panel (listed, before self-pay discount)",
+      "currency": "INR",
+      "total": 275000,
+      "perSemester": 68800,
+      "semesters": 4,
+      "annual": 137500,
+      "semesterSumDifference": 200
+     }
+    ],
+    "applicationFeeInr": null,
+    "internationalFees": "Not published by Amity (30 Nov 2026)",
+    "eligibilityText": [
+     "Suitable for professionals looking to build careers in data science, analytics, and AI",
+     "For Indian Students",
+     "Bachelor's degree in any Science discipline.",
+     "For Foreign Students",
+     "Graduation from a recognized university",
+     "Certificate of equivalence from the Association of Indian Universities (AIU) (Refer to https://www.aiu.ac.in/)"
+    ]
+   },
+   "live": {
+    "feeInr": 275000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "Bachelor's degree in any Science discipline — not restricted to computer science, mathematics, or statistics specifically.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": [
+    "No per-semester/category fee table published"
+   ]
+  },
+  {
+   "courseId": "msc-mathematics-muj",
+   "universityId": "muj",
+   "sourceUrl": "https://www.onlinemanipal.com/online-msc-mathematics-muj",
+   "pageSha256": "bd26eb718945ea61da89ba2da700228be961e558649282682fbda4fb963cc21f",
+   "retrieval": "Direct HTTPS GET from India, HTTP 200, 30 Nov 2026",
+   "official": {
+    "feeInr": 84000,
+    "rows": [
+     {
+      "category": "Indian applicants",
+      "sourceLabel": "Indian Nationals",
+      "currency": "INR",
+      "total": 84000,
+      "perSemester": 21000,
+      "semesters": 4,
+      "annual": 42000
+     },
+     {
+      "category": "NRI applicants",
+      "sourceLabel": "Non-Resident Indians",
+      "currency": "USD",
+      "total": 1160,
+      "perSemester": 290,
+      "semesters": 4,
+      "annual": 580
+     },
+     {
+      "category": "Foreign nationals",
+      "sourceLabel": "Foreign Nationals",
+      "currency": "USD",
+      "total": 1340,
+      "perSemester": 335,
+      "semesters": 4,
+      "annual": 670
+     }
+    ],
+    "applicationFeeInr": 500,
+    "hiddenPanelsIgnored": 1,
+    "eligibilityText": [
+     "Educational qualification",
+     "Candidates must have either a BSc degree or a 10+2+3/4 years equivalent Bachelor’s degree with Mathematics as a compulsory subject, from a University/Institution recognized by the Association of Indian Universities (AIU) or any other competent body.",
+     "Educational qualification",
+     "Candidates must have either a BSc degree or a 10+2+3/4 years equivalent Bachelor’s degree with Mathematics as a compulsory subject, from a University/Institution recognized by the Association of Indian Universities (AIU) or any other competent body.",
+     "Other requirements",
+     "Candidates who are not Indian citizens or residing outside India and holding NRE or PIO status will be billed an international fee for respective degrees & may need to submit documents mentioned but not limited to CV, address proof, valid visa, PR card & passport copy as part of the application process."
+    ]
+   },
+   "live": {
+    "feeInr": 80000,
+    "categoryFeeRows": [],
+    "categoryFeesCheckedAt": null,
+    "eligibility": "A BSc degree, or a 10+2+3/4-year bachelor's degree with Mathematics as a compulsory subject.",
+    "eligibilityQuality": "verified",
+    "checkerRules": false
+   },
+   "differences": [
+    "Indian fee: live ₹80,000 vs official ₹84,000",
+    "International fee rows not published",
+    "No per-semester/category fee table published"
+   ]
+  }
+ ]
+}

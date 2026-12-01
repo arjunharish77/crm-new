@@ -3,11 +3,10 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { GuideContentError, parseGuideContent, type GuideContent, type GuideKind } from "@/lib/guide-cms";
 
-// Wave 5 C3: the guide workflow, the same as articles. An editor keeps one open draft per guide,
-// submits it for review, and an administrator publishes or sends it back. Publishing is refused
-// if the guide changed after the draft was started.
+// The guide workflow for the one-person CMS (plan Q5), the same as articles: one shared draft per
+// guide, Save draft and Publish. Publishing is refused if the guide changed after the draft started.
 export type GuideRow = { id: string; kind: GuideKind; guide_key: string; content: GuideContent; created_at: string; updated_at: string };
-export type GuideRevisionRow = { id: string; guide_id: string; status: "DRAFT" | "NEEDS_REVIEW" | "APPLIED" | "REJECTED"; content: GuideContent; base_content: GuideContent | null; reason: string; restored_from: string | null; created_by: string | null; reviewed_by: string | null; review_note: string | null; created_at: string; updated_at: string; submitted_at: string | null; reviewed_at: string | null };
+export type GuideRevisionRow = { id: string; guide_id: string; status: "DRAFT" | "NEEDS_REVIEW" | "APPLIED" | "REJECTED" | "DISCARDED"; content: GuideContent; base_content: GuideContent | null; reason: string; restored_from: string | null; created_by: string | null; reviewed_by: string | null; review_note: string | null; created_at: string; updated_at: string; submitted_at: string | null; reviewed_at: string | null };
 
 export const guideReasonSchema = z.string().trim().max(500).default("");
 export class GuideError extends Error { constructor(message: string, public status = 400) { super(message); } }
@@ -31,22 +30,27 @@ async function guideById(db: PoolClient, guideId: string, lock = false) {
   return guide;
 }
 
+export const GUIDE_PUBLISH_REASON = "Published from the CMS.";
+
+export async function openGuideDraft(db: PoolClient, guideId: string) {
+  return (await db.query<GuideRevisionRow>("select * from guide_revision where guide_id=$1 and status='DRAFT' for update", [guideId])).rows[0] || null;
+}
+
 export async function saveGuideDraft(db: PoolClient, userId: string, guideId: string, content: unknown, reason: string) {
   const guide = await guideById(db, guideId, true);
   const parsed = validate(guide, content);
-  const draft = (await db.query<GuideRevisionRow>("select * from guide_revision where guide_id=$1 and created_by=$2 and status='DRAFT' for update", [guideId, userId])).rows[0];
-  if (draft) return (await db.query<GuideRevisionRow>("update guide_revision set content=$2, reason=$3, updated_at=now() where id=$1 returning *", [draft.id, parsed, reason])).rows[0];
+  const draft = await openGuideDraft(db, guideId);
+  if (draft) return (await db.query<GuideRevisionRow>("update guide_revision set content=$2, reason=$3, created_by=$4, updated_at=now() where id=$1 returning *", [draft.id, parsed, reason, userId])).rows[0];
   return (await db.query<GuideRevisionRow>("insert into guide_revision (guide_id, status, content, base_content, reason, created_by) values ($1,'DRAFT',$2,$3,$4,$5) returning *",
     [guideId, parsed, guide.content, reason, userId])).rows[0];
 }
 
-export async function submitGuideDraft(db: PoolClient, userId: string, guideId: string) {
-  const guide = await guideById(db, guideId);
-  const draft = (await db.query<GuideRevisionRow>("update guide_revision set status='NEEDS_REVIEW', submitted_at=now(), updated_at=now() where guide_id=$1 and created_by=$2 and status='DRAFT' returning *", [guideId, userId])).rows[0];
-  if (!draft) throw new GuideError("Save a draft before submitting it.", 409);
-  if (!draft.reason.trim()) throw new GuideError("Explain the change (what and why) before submitting.", 400);
-  validate(guide, draft.content);
-  await guideAudit(db, userId, "GUIDE_REVISION_SUBMITTED", draft.id, { guideId });
+// Discarding keeps the draft in the guide's history.
+export async function discardGuideDraft(db: PoolClient, userId: string, guideId: string, note = "Draft discarded.") {
+  const draft = await openGuideDraft(db, guideId);
+  if (!draft) return null;
+  await db.query("update guide_revision set status='DISCARDED', review_note=$2, reviewed_by=$3, reviewed_at=now(), updated_at=now() where id=$1", [draft.id, note, userId]);
+  await guideAudit(db, userId, "GUIDE_DRAFT_DISCARDED", draft.id, { guideId });
   return draft;
 }
 
@@ -67,21 +71,24 @@ export async function reviewGuideRevision(db: PoolClient, adminId: string, revis
   return status;
 }
 
-// An administrator's "Save and publish": submit their saved draft and apply it in the same
-// transaction, with the same validation, stale-guide check and history as a reviewed revision.
+// Publish: the guide's draft goes live.
 export async function publishGuideDraft(db: PoolClient, adminId: string, guideId: string) {
-  const draft = await submitGuideDraft(db, adminId, guideId);
-  await reviewGuideRevision(db, adminId, draft.id, "APPLY", "Published directly by an administrator.");
+  const guide = await guideById(db, guideId);
+  const draft = await openGuideDraft(db, guideId);
+  if (!draft) throw new GuideError("There is no draft to publish. Save your changes first.", 409);
+  validate(guide, draft.content);
+  await db.query("update guide_revision set status='NEEDS_REVIEW', reason=coalesce(nullif(trim(reason),''),$2), submitted_at=now(), updated_at=now() where id=$1", [draft.id, GUIDE_PUBLISH_REASON]);
+  await reviewGuideRevision(db, adminId, draft.id, "APPLY", GUIDE_PUBLISH_REASON);
   return draft;
 }
 
-// Restoring an earlier version makes it the editor's draft, based on what is live now; it goes
-// through review like any other change.
+// Restoring an earlier version makes it the guide's draft, based on what is live now. Any open
+// draft is kept in history first.
 export async function restoreGuideRevision(db: PoolClient, userId: string, revisionId: string) {
   const source = (await db.query<GuideRevisionRow>("select * from guide_revision where id=$1", [revisionId])).rows[0];
   if (!source) throw new GuideError("Revision not found.", 404);
   const guide = await guideById(db, source.guide_id, true);
-  await db.query("delete from guide_revision where guide_id=$1 and created_by=$2 and status='DRAFT'", [source.guide_id, userId]);
+  await discardGuideDraft(db, userId, source.guide_id, "Draft replaced by a restored version.");
   const draft = (await db.query<GuideRevisionRow>(`insert into guide_revision (guide_id, status, content, base_content, reason, restored_from, created_by)
     values ($1,'DRAFT',$2,$3,$4,$5,$6) returning *`, [source.guide_id, source.content, guide.content, `Restore the version from ${new Date(source.created_at).toISOString().slice(0, 10)}`, source.id, userId])).rows[0];
   await guideAudit(db, userId, "GUIDE_REVISION_RESTORED_AS_DRAFT", draft.id, { guideId: source.guide_id, restoredFrom: source.id });

@@ -9,16 +9,18 @@ import { universityMedia } from "@/data/media";
 
 // Server-checked compare access (form + email OTP). Re-checks after the lead flow unlocks, when
 // another tab changes storage, and when the window regains focus.
+// "unavailable" means the check itself failed (server or connection), so the page can say so
+// instead of silently showing the lock to someone who has already verified.
 export function useCompareAccess() {
-  const [unlocked, setUnlocked] = useState(false);
+  const [access, setAccess] = useState<{ unlocked: boolean; unavailable: boolean }>({ unlocked: false, unavailable: false });
   useEffect(() => {
     let active = true;
     async function checkUnlock() {
       try {
         const response = await fetch("/api/compare-access", { cache: "no-store" });
-        const result = response.ok ? await response.json() : { unlocked: false };
-        if (active) setUnlocked(result.unlocked === true);
-      } catch { if (active) setUnlocked(false); }
+        const result = await response.json().catch(() => ({}));
+        if (active) setAccess({ unlocked: response.ok && result.unlocked === true, unavailable: !response.ok });
+      } catch { if (active) setAccess({ unlocked: false, unavailable: true }); }
     }
     checkUnlock();
     window.addEventListener("uv-lead-unlocked", checkUnlock);
@@ -31,7 +33,7 @@ export function useCompareAccess() {
       window.removeEventListener("focus", checkUnlock);
     };
   }, []);
-  return unlocked;
+  return access;
 }
 
 type PreviewColumn = { id: string; universityId: string; name: string; universityName: string };
@@ -40,7 +42,7 @@ type PreviewColumn = { id: string; universityId: string; name: string; universit
 // state shows only a decorative skeleton (program names, feature labels and grey bars): no
 // program values are ever rendered before access is confirmed, so nothing can be read, selected
 // or focused behind the lock card.
-export function CompareGate({ children, selectedCount, unlocked, preview }: { children: ReactNode; selectedCount: number; unlocked: boolean; preview: { columns: PreviewColumn[]; labels: string[] } }) {
+export function CompareGate({ children, selectedCount, unlocked, unavailable = false, preview }: { children: ReactNode; selectedCount: number; unlocked: boolean; unavailable?: boolean; preview: { columns: PreviewColumn[]; labels: string[] } }) {
   if (selectedCount < 2) return <div className="uv-cmp-need-two"><p>Select at least two programs above to start comparing.</p></div>;
 
   if (unlocked) return <>{children}<p className="uv-cmp-access-note">Comparison access unlocked.</p></>;
@@ -61,6 +63,7 @@ export function CompareGate({ children, selectedCount, unlocked, preview }: { ch
     </div>
     <div className="uv-cmp-lock-card">
       <span className="uv-cmp-lock-icon" aria-hidden="true"><Lock size={26} /></span>
+      {unavailable ? <p className="uv-cmp-access-error" role="alert">We couldn&apos;t check your comparison access just now. If you&apos;ve already verified your email, reload the page in a moment.</p> : null}
       <h3>Unlock the full comparison</h3>
       <p>Submit your contact details and course preferences, then verify your email to unlock the comparison.</p>
       <ol className="uv-cmp-lock-steps" aria-label="How to unlock">

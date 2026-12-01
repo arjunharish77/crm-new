@@ -1,5 +1,6 @@
 // Wave 2 publishing checks (next-phase plan §3): prepared category fees, UGC-DEB recognition and
-// intakes. Local only. Part A loads prepared items in the editor with every write blocked. Part B
+// intakes. Local only. Part A loads prepared items on the course page (one-person CMS) with every
+// write blocked; Save draft is captured, not sent. Part B
 // writes the prepared values straight into two local course records, checks the public pages,
 // then restores the original records. Disposable CMS identities are deleted afterwards.
 const assert = require('node:assert/strict');
@@ -26,30 +27,39 @@ function iso(offsetDays) { const date = new Date(Date.now() + offsetDays * 86400
   await db.connect();
   browser = await chromium.launch({ headless: true, ...(process.env.UV_CHROMIUM_PATH ? { executablePath: process.env.UV_CHROMIUM_PATH } : {}) });
 
-  // Part A: editor panels load prepared items into the unsaved proposal only.
+  // Part A: the course page loads prepared items into unsaved changes only.
   const id = randomUUID(), email = `wave2-${id}@example.invalid`;
-  await db.query('insert into cms_user(id,email,name,password_hash,role) values($1,$2,$3,$4,$5)', [id, email, 'Disposable wave 2 editor', 'not-a-login-password', 'EDITOR']); users.push(id);
+  await db.query('insert into cms_user(id,email,name,password_hash,role) values($1,$2,$3,$4,$5)', [id, email, 'Disposable wave 2 admin', 'not-a-login-password', 'ADMIN']); users.push(id);
   const iat = Math.floor(Date.now() / 1000);
-  const payload = Buffer.from(JSON.stringify({ userId: id, email, role: 'EDITOR', iat, exp: iat + 600 })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ userId: id, email, role: 'ADMIN', iat, exp: iat + 600 })).toString('base64url');
   const token = payload + '.' + createHmac('sha256', process.env.UNNATIVIDYA_SESSION_SECRET || 'dev-secret-change-me').update(payload).digest('base64url');
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await context.addCookies([{ name: 'uv_admin_session', value: token, url: base }]);
-  let blocked = 0;
-  await context.route('**/*', route => ['GET', 'HEAD'].includes(route.request().method()) ? route.continue() : (blocked++, route.abort()));
+  const captured = [];
+  await context.route('**/*', route => {
+   const request = route.request();
+   if (['GET', 'HEAD'].includes(request.method())) return route.continue();
+   captured.push(JSON.parse(request.postData() || '{}'));
+   return route.abort();
+  });
   const editor = await context.newPage();
-  await editor.goto(base + '/admin/catalog-revisions?type=course&id=mba-muj', { waitUntil: 'load' });
-  // New-batch fees (12 October 2026): the fee correction is loaded first, then the category fees that match it.
-  await editor.getByRole('button', { name: 'Load coordinated fee correction' }).click();
-  await editor.getByRole('button', { name: 'Load student-category fees' }).click();
+  editor.on('dialog', dialog => dialog.accept());
+  await editor.goto(base + '/admin/courses/mba-muj#fees', { waitUntil: 'networkidle' });
+  // The fee correction is loaded first (if the live fee still needs it), then the fee table that matches it.
+  const correction = editor.getByRole('button', { name: 'Load fee correction' });
+  if (await correction.isEnabled()) await correction.click();
+  await editor.getByRole('button', { name: 'Load fee table' }).click();
+  await editor.getByRole('tab', { name: 'Overview' }).click();
   await editor.getByRole('button', { name: 'Load recognition result' }).click();
-  const proposal = JSON.parse(await editor.locator('#revision-content').inputValue());
+  await editor.getByRole('button', { name: 'Save draft', exact: true }).click();
+  for (let i = 0; i < 200 && !captured.length; i++) await editor.waitForTimeout(50);
+  const proposal = captured[0].content;
   check(proposal.data.categoryFees.rows.map(row => row.category), ['Indian applicants', 'NRI applicants', 'Foreign nationals']);
   check(proposal.data.recognition.status, 'listed');
   check(proposal.data.sourceUrls.includes(proposal.data.recognition.sourceUrl), true);
-  check(blocked, 0);
-  await editor.goto(base + '/admin/publishing-checklist', { waitUntil: 'load' });
-  check(await editor.getByRole('heading', { name: 'Publishing checklist' }).isVisible(), true);
-  check(await editor.locator('.checklist-table tbody tr').count() >= 30, true);
+  check((await db.query("select count(*)::int n from catalog_working_draft where entity_id='mba-muj' and created_by=$1", [id])).rows[0].n, 0);
+  await editor.goto(base + '/admin/facts', { waitUntil: 'networkidle' });
+  check(await editor.getByRole('heading', { name: /Updates prepared from the/ }).isVisible(), true);
   await context.close();
 
   // Part B: public pages once the values are published (restored in finally).

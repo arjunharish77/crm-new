@@ -187,16 +187,18 @@ export function RecommenderQuiz({ courses }: { courses: Course[] }) {
     if (!questionText || chatLoading || loading || !results.length) return;
     const controller = new AbortController(); chatPending.current = controller;
     setChatLoading(true); setChatError(""); setChatQuestion("");
+    let friendly = "";
     try {
       const result = await fetch("/api/recommender/follow-up", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
         body: JSON.stringify({ answers: selections, courseIds: results.map(({ course }) => course.id), question: questionText, previous: chatHistory.at(-1)?.context || undefined }),
       });
-      const data = await result.json() as Partial<ChatTurn> & { error?: string };
-      if (!result.ok || typeof data.answer !== "string" || !Array.isArray(data.sources)) throw new Error(data.error || "Could not answer right now.");
+      // Only our own plain messages are shown; a broken or non-JSON reply gets the generic one.
+      const data = await result.json().catch(() => ({})) as Partial<ChatTurn> & { error?: string };
+      if (!result.ok || typeof data.answer !== "string" || !Array.isArray(data.sources)) { friendly = typeof data.error === "string" ? data.error : ""; throw new Error("follow-up failed"); }
       if (!controller.signal.aborted) setChatHistory(current => [...current, { question: questionText, answer: data.answer!, sources: data.sources!, context: data.context || null, mode: data.mode === "ai" ? "ai" : "standard" }]);
-    } catch (error) {
-      if (!controller.signal.aborted) { setChatQuestion(questionText); setChatError(error instanceof Error ? error.message : "Could not answer right now."); }
+    } catch {
+      if (!controller.signal.aborted) { setChatQuestion(questionText); setChatError(friendly || "Could not answer right now. Please try again."); }
     } finally { if (!controller.signal.aborted) setChatLoading(false); }
   }
 

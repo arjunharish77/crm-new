@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CrmSyncConfigForm } from "@/components/crm-sync-config-form";
-import { getCrmSyncConfig } from "@/lib/crm-sync";
+import { CRM_AUTO_PUSH_LABEL, getCrmSyncConfig } from "@/lib/crm-sync";
 
 
 export const metadata: Metadata = {
@@ -32,7 +32,7 @@ export default async function CrmSyncPage() {
             <div className="admin-kv">
               <span>Sync</span><strong>{configModel.isEnabled ? "Enabled" : "Disabled"}</strong>
               <span>Manual push</span><strong>{configModel.manualPushEnabled ? "Enabled" : "Disabled"}</strong>
-              <span>Auto-push</span><strong>{configModel.autoPushEnabled ? "Enabled" : "Disabled"}</strong>
+              <span>Automatic sending</span><strong>{CRM_AUTO_PUSH_LABEL[configModel.autoPushTrigger]}</strong>
               <span>Endpoint</span><strong>{configModel.apiBaseUrl ? `${configModel.apiBaseUrl}${configModel.endpointPath}` : "Not configured"}</strong>
             </div>
           </article>

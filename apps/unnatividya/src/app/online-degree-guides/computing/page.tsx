@@ -29,7 +29,7 @@ const family: DegreeFamily = {
     { href: "/tools/specialization-finder", label: "Find a specialisation by career goal" },
     { href: "/tools/eligibility-checker", label: "Eligibility checker" },
     { href: "/blog/mca-vs-mba-it-careers", label: "MBA or MCA if you work in IT" },
-    { href: "/online-degree-guides/fees", label: "Online degree fees 2026-27" },
+    { href: "/online-degree-guides/fees", label: "Online degree fees {session}" },
   ],
 };
 

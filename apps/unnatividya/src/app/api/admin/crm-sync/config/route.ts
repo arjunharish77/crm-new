@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/admin-auth";
-import { getCrmSyncConfig } from "@/lib/crm-sync";
+import { CRM_AUTO_PUSH_TRIGGERS, getCrmSyncConfig } from "@/lib/crm-sync";
 import { query } from "@/lib/db";
 
 const configSchema = z.object({
   isEnabled: z.boolean(),
-  autoPushEnabled: z.boolean(),
+  autoPushTrigger: z.enum(CRM_AUTO_PUSH_TRIGGERS),
   manualPushEnabled: z.boolean(),
   apiBaseUrl: z.string().trim().optional().default(""),
   endpointPath: z.string().trim().optional().default(""),
@@ -48,7 +48,8 @@ export async function PATCH(request: Request) {
   await query(
     `update crm_sync_config
      set is_enabled = $1,
-         auto_push_enabled = $2,
+         auto_push_trigger = $2,
+         auto_push_enabled = ($2 <> 'OFF'),
          manual_push_enabled = $3,
          api_base_url = $4,
          endpoint_path = $5,
@@ -63,7 +64,7 @@ export async function PATCH(request: Request) {
      where id = $13`,
     [
       value.isEnabled,
-      value.autoPushEnabled,
+      value.autoPushTrigger,
       value.manualPushEnabled,
       value.apiBaseUrl || null,
       value.endpointPath || null,

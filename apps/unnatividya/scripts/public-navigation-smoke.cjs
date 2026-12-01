@@ -27,7 +27,8 @@ try{
  // Click outside the header and the (wide, sectioned) Tools panel: the bottom-left of the page.
  await page.mouse.click(8,(page.viewportSize()?.height||900)-8);check(await main.getByRole('button',{name:'Tools',exact:true}).getAttribute('aria-expanded'),'false');
  await resources.click();await main.getByRole('link',{name:/^Articles/}).click();await page.waitForURL('**/blog');
- check(await page.getByRole('heading',{level:1}).innerText(),'Online learning articles');check((await page.title()).includes('Online Learning Articles'),true);
+ // The title updates a moment after a client-side navigation (slower on a dev server): wait for it.
+ check(await page.getByRole('heading',{level:1}).innerText(),'Online learning articles');await page.waitForFunction(()=>document.title.includes('Online Learning Articles'),null,{timeout:10000});check((await page.title()).includes('Online Learning Articles'),true);
  check(await page.getByRole('link',{name:'Subscribe',exact:true}).count(),0);
  check(await main.getByRole('button',{name:'Guides',exact:true}).getAttribute('aria-expanded'),'false');
  for(const width of [320,390,768,1079]){ // the header switches to the menu below 1080px (UI redesign)

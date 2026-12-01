@@ -6,14 +6,16 @@ import { updateEditorialField } from "../src/lib/catalog-editor";
 import { buildCatalogSnapshot, catalogReader } from "../src/lib/catalog-snapshot";
 
 const drafts = JSON.parse(readFileSync(join(import.meta.dirname, "../src/data/prepared-eligibility-rules.json"), "utf8"));
-assert.deepEqual(drafts.map((draft: { courseId: string }) => draft.courseId), ["mba-muj", "mba-smu", "bba-muj", "bba-smu", "bcom-muj", "bcom-smu", "ba-smu"]);
-const muj = eligibilityRulesSchema.parse(drafts[0].rules);
-const smu = eligibilityRulesSchema.parse(drafts[1].rules);
-const bbaMuj = eligibilityRulesSchema.parse(drafts[2].rules);
-const bbaSmu = eligibilityRulesSchema.parse(drafts[3].rules);
-const bcomMuj = eligibilityRulesSchema.parse(drafts[4].rules);
-const bcomSmu = eligibilityRulesSchema.parse(drafts[5].rules);
-const baSmu = eligibilityRulesSchema.parse(drafts[6].rules);
+// All 30 programs have a rule since the 30 November 2026 recheck (facts plan wave 1).
+assert.equal(drafts.length, 30);
+const rule = (id: string) => eligibilityRulesSchema.parse(drafts.find((draft: { courseId: string }) => draft.courseId === id).rules);
+const muj = rule("mba-muj");
+const smu = rule("mba-smu");
+const bbaMuj = rule("bba-muj");
+const bbaSmu = rule("bba-smu");
+const bcomMuj = rule("bcom-muj");
+const bcomSmu = rule("bcom-smu");
+const baSmu = rule("ba-smu");
 const profile: EligibilityAnswers = {
   category: "indian", qualification: "bachelor10plus2plus3", recognisedInstitution: "yes",
   marks: 52, reservedCategory: "no", educationOutsideIndia: "no", aiuEquivalence: "unsure",
@@ -44,7 +46,8 @@ assert.equal(result(bbaMuj, { category: "nri", qualification: "class12", marks: 
 assert.equal(result(bbaMuj, { category: "foreign", qualification: "class12", marks: null, educationOutsideIndia: "yes", aiuEquivalence: "no" }).outcome, "confirm");
 assert.equal(result(bbaMuj, { category: "nri", qualification: "diploma10plus3", marks: null }).outcome, "confirm");
 assert.equal(result(bbaSmu, { qualification: "diploma10plus3", marks: null }).outcome, "matches");
-assert.equal(result(bbaSmu, { category: "foreign", qualification: "class12", marks: null }).outcome, "confirm");
+// SMU's international section accepts the same 10+2, diploma or AIU-equivalent routes (30 Nov 2026).
+assert.equal(result(bbaSmu, { category: "foreign", qualification: "class12", marks: null }).outcome, "matches");
 assert.equal(result(bbaSmu, { qualification: "class12", educationOutsideIndia: "yes", aiuEquivalence: "no" }).outcome, "confirm");
 for (const rule of [bcomMuj, bcomSmu]) {
   assert.equal(result(rule, { qualification: "class12", marks: null }).outcome, "matches");
@@ -55,8 +58,16 @@ for (const rule of [bcomMuj, bcomSmu]) {
 }
 assert.equal(result(baSmu, { qualification: "class12", marks: null }).outcome, "matches");
 assert.equal(result(baSmu, { qualification: "diploma10plus3", marks: null }).outcome, "confirm");
-assert.equal(result(baSmu, { category: "nri", qualification: "class12", marks: null }).outcome, "confirm");
-assert.equal(result(baSmu, { category: "foreign", qualification: "class12", marks: null }).outcome, "confirm");
+// NRI and foreign applicants: 10+2 or an AIU equivalent (SMU BA page, 30 Nov 2026).
+assert.equal(result(baSmu, { category: "nri", qualification: "class12", marks: null }).outcome, "matches");
+assert.equal(result(baSmu, { category: "foreign", qualification: "class12", marks: null }).outcome, "matches");
+// Amity states rules for Indian and foreign students only; conditions the checker can't ask about answer "confirm".
+assert.equal(result(rule("mba-amity"), { marks: 60 }).outcome, "confirm");
+assert.equal(result(rule("mcom-amity"), { category: "foreign" }).outcome, "confirm");
+assert.equal(result(rule("mcom-amity"), { marks: null }).outcome, "matches");
+assert.equal(result(rule("bcom-honours-amity"), { qualification: "class12", marks: 50 }).outcome, "does_not_meet");
+assert.equal(result(rule("bcom-honours-amity"), { qualification: "class12", marks: 60 }).outcome, "matches");
+assert.equal(result(rule("bba-amity"), { category: "nri", qualification: "class12", marks: null }).outcome, "confirm");
 assert.equal(eligibilityRulesSchema.safeParse({ ...bbaMuj, categories: { indian: { minimum: null, reservedMinimum: null, acceptedRoutes: [] } } }).success, false);
 const changed = updateEditorialField({ data: { eligibility: "Old text", eligibilityRules: muj } }, "eligibility", "New text", true);
 assert.equal((changed.data as Record<string, unknown>).eligibilityRules, undefined, "Changing the eligibility paragraph invalidates structured rules");
@@ -71,4 +82,4 @@ assert.deepEqual(published.issues, []);
 assert.equal(catalogReader(published.snapshot!).courseWithUniversity(catalogReader(published.snapshot!).courses.find(course => course.id === "mba-muj")!).eligibilityRules?.checkedAt, muj.checkedAt);
 const malformed = buildCatalogSnapshot(universities, withRule.map((row: Record<string, unknown>) => row.id === "mba-muj" ? { ...row, data: { ...(row.data as object), eligibilityRules: { ...muj, acceptedRoutes: [] } } } : row));
 assert.equal(malformed.snapshot, null, "A malformed published rule must fail catalog validation");
-console.log("PASS seven sourced MBA/BBA/BCom/BA eligibility pilot rules, category routes, held cases, marks and AIU checks");
+console.log("PASS 30 sourced eligibility rules (30 Nov 2026), category routes, held cases, marks and AIU checks");

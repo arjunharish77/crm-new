@@ -29,13 +29,15 @@ const expectedAdminPages = [
   "admin/courses/page.tsx",
   "admin/courses/[id]/page.tsx",
   "admin/courses/new/page.tsx",
-  "admin/content-quality/page.tsx",
+  "admin/facts/page.tsx",
+  "admin/search/page.tsx",
+  "admin/articles/page.tsx",
+  "admin/guides/page.tsx",
   "admin/programmatic-seo/page.tsx",
   "admin/redirects/page.tsx",
   "admin/universities/page.tsx",
   "admin/universities/[id]/page.tsx",
   "admin/universities/new/page.tsx",
-  "admin/source-imports/page.tsx",
   "admin/source-imports/[id]/page.tsx",
   "admin/crm-sync/page.tsx",
   "admin/crm-sync/mappings/page.tsx",
@@ -59,9 +61,16 @@ const expectedApiRoutes = [
   "api/admin/crm-sync/preview/route.ts",
   "api/admin/crm-sync/queue/route.ts",
   "api/admin/catalog/courses/route.ts",
-  "api/admin/catalog/courses/[id]/route.ts",
   "api/admin/catalog/universities/route.ts",
-  "api/admin/catalog/universities/[id]/route.ts",
+  // One-person CMS (facts plan Wave 2).
+  "api/admin/catalog-drafts/route.ts",
+  "api/admin/catalog-publish/route.ts",
+  "api/admin/catalog-revisions/[id]/restore/route.ts",
+  "api/admin/facts/route.ts",
+  "api/admin/facts-csv/route.ts",
+  "api/admin/bulk/route.ts",
+  "api/admin/preview/route.ts",
+  "api/preview-exit/route.ts",
   "api/admin/source-import-items/[id]/route.ts",
 ];
 
@@ -71,6 +80,10 @@ function assert(condition, message) {
 
 for (const route of [...expectedPublicPages, ...expectedAdminPages, ...expectedApiRoutes]) {
   assert(fs.existsSync(path.join(appDir, route)), `Missing route file: ${route}`);
+}
+// The review workflow is gone: no submit, review or direct-to-live routes (facts plan Wave 2, Q5/Q9).
+for (const route of ["api/admin/catalog-revisions/route.ts", "api/admin/catalog/courses/[id]/route.ts", "api/admin/catalog/universities/[id]/route.ts", "api/admin/articles/[id]/draft/submit/route.ts", "api/admin/guides/[id]/draft/submit/route.ts", "api/admin/guide-revisions/[id]/route.ts", "api/admin/publish-ready/route.ts"]) {
+  assert(!fs.existsSync(path.join(appDir, route)), `Removed route is back: ${route}`);
 }
 assert(fs.existsSync(path.join(appDir, "indexnow-key", "route.ts")), "IndexNow key verification route is missing");
 

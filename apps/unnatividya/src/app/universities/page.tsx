@@ -42,7 +42,7 @@ export default async function UniversitiesPage() {
     .sort((a, b) => a.course.fee - b.course.fee)[0];
   const wesUniversities = universities.filter((university) => university.approvals.some((approval) => approval.toUpperCase().includes("WES")));
   const faqs: Array<[string, string]> = [
-    ["Are all programs from these universities UGC-entitled?", "Recognition is checked per program, not per university. Each course page shows that program's 2026-27 UGC-DEB result, links to the official list and shows when we last checked it. Confirm the current admission cycle before you enrol."],
+    ["Are all programs from these universities UGC-entitled?", `Recognition is checked per program, not per university. Each course page shows that program's ${catalog.currentSession} UGC-DEB result, links to the official list and shows when we last checked it. Confirm the current admission cycle before you enrol.`],
     ...(cheapest ? [[
       "Which university has the lowest listed tuition?",
       `Among the programs we list, the lowest listed total tuition is ${formatFee(cheapest.course.fee)} for the ${cheapest.course.name} at ${cheapest.university.name}. Tuition differs by program and applicant category, so compare the specific programs you are considering.`,

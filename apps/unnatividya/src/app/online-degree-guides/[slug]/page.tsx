@@ -10,7 +10,7 @@ import { JsonLd } from "@/components/json-ld";
 import { FaqAccordion } from "@/components/faq-accordion";
 import { Byline, GUIDE_TOPICS, ReadingApplyCta, ReadingHero, ReadingToc, RelatedRows } from "@/components/reading-page";
 import { feeCheck, feeGuideFaqs, feeGuideIntro, feeGuideSources, formatFee, getFeeGuideBySlug, indianSemesterPayment, outsideIndiaFees, sourcedFeePlans } from "@/lib/fee-guides";
-import { programApplicationFee, RECOGNITION_STATUS_2026_27, recognitionSummary } from "@/lib/program-facts";
+import { programApplicationFee, recognitionStatusText, recognitionSummary } from "@/lib/program-facts";
 import { formatCheckedDate, publicSourceUrls, sourceCheckLine, sourceHost } from "@/lib/source-checks";
 import { formatCategoryFee } from "@/lib/prepared-category-fees";
 import { courseKey } from "@/lib/programmatic-seo";
@@ -37,7 +37,7 @@ function offeredBy(catalog: Awaited<ReturnType<typeof getPublishedCatalog>>, key
 // Page descriptions, shown as the hero deck and used for the meta description.
 const eligibilityDescription = (label: string, offered: string) => `${label} eligibility at ${offered}: minimum marks, work experience and entrance-test rules, from each university's own admission page.`;
 const careerDescription = (label: string, offered: string) => `${label} career scope at ${offered}: the roles and industries each university names, with unverified salary claims flagged rather than promised.`;
-const ugcDescription = (label: string, offered: string) => `${label} UGC-DEB online-list status for the 2026-27 session at ${offered}, with the exact entry, the official source and the date we checked it.`;
+const ugcDescription = (label: string, offered: string, session: string) => `${label} UGC-DEB online-list status for the ${session} session at ${offered}, with the exact entry, the official source and the date we checked it.`;
 
 export async function generateMetadata({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }): Promise<Metadata> {
   // A CMS preview link (Wave 5 C3) is never indexed.
@@ -81,8 +81,8 @@ export async function generateMetadata({ params, searchParams }: { params: Promi
     const guide = getUgcApprovalGuideBySlug(slug);
     if (!guide) return {};
     return withSocial({
-      title: fitTitle(`Is ${guide.label} UGC Approved? 2026-27 Status`, `Is ${guide.label} UGC Approved?`),
-      description: ugcDescription(guide.label, offeredBy(catalog, guide.key)),
+      title: fitTitle(`Is ${guide.label} UGC Approved? ${catalog.currentSession} Status`, `Is ${guide.label} UGC Approved?`),
+      description: ugcDescription(guide.label, offeredBy(catalog, guide.key), catalog.currentSession),
       alternates: { canonical: `/online-degree-guides/${slug}` },
     });
   }
@@ -237,7 +237,7 @@ async function FeeGuideContent({ slug }: { slug: string }) {
         ]}
         faqs={faqs}
         faqName="fee-guide-faq"
-        related={[{ href: "/online-degree-guides/fees", label: "Online degree fees 2026-27: all programs" }, ...crossLinks(guide.key, guide.label, "fees")]}
+        related={[{ href: "/online-degree-guides/fees", label: `Online degree fees ${catalog.currentSession}: all programs` }, ...crossLinks(guide.key, guide.label, "fees")]}
         cta={<ReadingApplyCta
           title="Get the exact fee breakup"
           copy={`A counsellor will confirm the current fee, EMI plan, and scholarship eligibility for ${guide.label}.`}
@@ -539,7 +539,7 @@ async function UgcApprovalGuideContent({ slug }: { slug: string }) {
         type="ugc-approval"
         crumb={`Is ${guide.label} UGC approved`}
         title={`Is ${guide.label} UGC approved? Validity explained`}
-        deck={ugcDescription(guide.label, offeredBy(catalog, guide.key))}
+        deck={ugcDescription(guide.label, offeredBy(catalog, guide.key), catalog.currentSession)}
         reviewed={checkedAt ? formatCheckedDate(checkedAt) : guide.lastReviewed}
         sources={<SourceList urls={sources} guideSlug={slug} />}
         toc={[{ href: "#guide-overview", label: "Status by university" }]}
@@ -560,7 +560,7 @@ async function UgcApprovalGuideContent({ slug }: { slug: string }) {
             </p>
           ) : (
             <p className="uv-read-banner">
-              Not every program below has a confirmed {results[0]?.academicYear || "2026-27"} listing yet. Read each university&apos;s status before relying on it.
+              Not every program below has a confirmed {results[0]?.academicYear || catalog.currentSession} listing yet. Read each university&apos;s status before relying on it.
             </p>
           )}
           <h2 id="guide-overview-title" className="uv-read-h2">Status by university</h2>
@@ -582,7 +582,7 @@ async function UgcApprovalGuideContent({ slug }: { slug: string }) {
                     {summary.recognition.note ? <p className="uv-read-card-warning">{summary.recognition.note}</p> : null}
                     <p className="source-check">Source: <a href={summary.recognition.sourceUrl} target="_blank" rel="noopener noreferrer">official UGC-DEB list</a> · checked {formatCheckedDate(summary.recognition.checkedAt)}</p>
                   </>
-                ) : <p>{RECOGNITION_STATUS_2026_27}</p>}
+                ) : <p>{recognitionStatusText(catalog.currentSession)}</p>}
                 {notes?.naac || notes?.aicte ? <dl className="uv-read-facts is-muted">
                   {notes?.naac ? <div><dt>NAAC (university level)</dt><dd>{notes.naac}</dd></div> : null}
                   {notes?.aicte ? <div><dt>AICTE (university level)</dt><dd>{notes.aicte}</dd></div> : null}

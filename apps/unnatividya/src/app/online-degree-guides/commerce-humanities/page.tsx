@@ -31,7 +31,7 @@ const family: DegreeFamily = {
     { href: "/blog/online-bcom-vs-bcom-honours-amity", label: "B.Com or B.Com Honours at Amity" },
     { href: "/tools/specialization-finder", label: "Find a specialisation by career goal" },
     { href: "/tools/eligibility-checker", label: "Eligibility checker" },
-    { href: "/online-degree-guides/fees", label: "Online degree fees 2026-27" },
+    { href: "/online-degree-guides/fees", label: "Online degree fees {session}" },
   ],
 };
 

@@ -4,6 +4,35 @@ Updated 12 October 2026 (UI redesign, increment 88). On 9 October the owner conf
 
 In the intended release, public course data comes from the website database, not `catalog.ts`. Existing VPS catalog records must pass the new validator before that release takes traffic. A structural pass is not official-source verification.
 
+## One-person CMS (December 2026): how publishing works now
+
+From the facts, CMS and tools plan ([FACTS_CMS_TOOLS_PLAN_2026-11.md](FACTS_CMS_TOOLS_PLAN_2026-11.md), Wave 2), only administrators work in the CMS and there is no review step. **Where an older section below mentions submitting for review, applying or rejecting a revision, Catalog revisions, Catalog preview, Content quality, Source imports or the Publishing checklist, this section replaces it.**
+
+- **Accounts:** only active Administrator accounts can sign in. Migration `0012_one_person_cms.sql` signs out and disables Editor and Viewer accounts; their history stays.
+- **Every course, university, article and guide:** **Save draft** (private), **Preview** (the real page with the draft, only for a signed-in administrator), **Publish**, **Discard draft** (kept in History) and, for live pages, **Unpublish**. There is one draft per record, shared by all administrators. Articles can also be scheduled ("Or publish later").
+- **Course and university pages:** tabs Overview, Fees, Eligibility, Curriculum, FAQs, Sources and History. All fields are form fields; the raw record is shown read-only under Sources → Technical data. A published page address (slug) stays locked.
+- **Facts:** the Fees, Eligibility and Curriculum tabs show **Verified**, **Needs check** (never verified, changed since, or verified over 90 days ago) or **Changed at source** (Check source now found a difference, or the weekly check saw the page change). **Check source now** fetches the official page and lists which of our amounts, minimum marks or subjects it finds. **Mark verified** records who verified which value against which page and updates the "checked on" date visitors see; when a draft changes that block, the draft is verified and its date goes live with it.
+- **Lists:** Courses, Universities, Articles and Guides have search, filters and paging (kept in the address), and checkboxes for **Publish**, **Mark verified**, **Check sources**, **Unpublish** and **Discard drafts**. Each bulk action first shows what will happen to each item; items that can't be done are skipped and reported, and each published item is checked against the whole catalog on its own.
+- **Fees & eligibility:** download every course's fees (all applicant groups, including Nepal, Bhutan, Bangladesh and Sri Lanka) and eligibility as a CSV, edit it in a spreadsheet and upload it; every difference is shown and the changed courses are saved as drafts. The same page checks every official source, loads the 30 November 2026 prepared updates into drafts, and lists the weekly source check results.
+- **Home:** **Needs attention** lists catalog problems, facts changed at source or needing a check, unpublished drafts and leads not reaching the CRM, each linking to a filtered list. The sidebar search finds courses, universities, articles, guides and leads.
+- **Old addresses** (`/admin/catalog-revisions`, `/admin/catalog-preview`, `/admin/content-quality`, `/admin/publishing-checklist`, `/admin/source-imports`) redirect to the new pages.
+
+### Deploying it
+
+1. Deploy the build as usual; the image build runs `export-catalog`, which now also compiles `fee-group` for the catalog validator.
+2. Run the migrations. `0012_one_person_cms.sql` turns waiting review items into drafts (the newest per record; others stay in History), makes drafts one per record, and adds the `catalog_fact_check` table. It deletes no content.
+3. Sign in, open **Needs attention**. Every live course starts as **Needs check** (nothing has been verified in the CMS yet).
+4. Publish the facts: **Fees & eligibility → Load 30 updates into drafts**, then **Courses → Status: Has a draft**, select all, **Publish** (check the list in the dialog). Open the 8 Amity courses whose fee tables are held and add their tables by hand if you want them.
+5. Verify: **Courses → select → Mark verified**, ticking that you checked the official pages. Use **Check sources** first to see any differences.
+
+## Leads to the CRM and the admission session (December 2026, Wave 3)
+
+- **Migration `0013_crm_auto_push_and_session.sql`** adds the "Send leads to the CRM" choice (`crm_sync_config.auto_push_trigger`, starting on *after the email code is verified*), a retry time for failed sends, and the `site.currentSession` setting (starting at `2026-27`).
+- **Leads to the CRM:** **CMS → CRM sync → Send leads to the CRM automatically** offers Off, *when the learner saves their contact details* or *after the learner verifies their email code*. At that moment the lead is queued once. The `unnatividya-crm-worker` service sends queued leads, retrying a failed send (up to `retry_config.maxAttempts`, with a growing delay) and failing at once when sending can never work (sync off, no endpoint). Failures show on **Needs attention**. **Leads only reach the CRM while that worker runs:** once the CRM endpoint is set and tested, set `UNNATIVIDYA_CRM_SYNC_WORKER_ENABLED=true` and start the `unnatividya-crm-sync` profile (see the note further down about not starting it earlier).
+- **"Manual push: only leads with a verified email"** now applies only to manual pushes; automatic sends follow the chosen moment.
+- **Admission session:** **CMS → Fees & eligibility → Admission session.** Every page that names the session (fee guide titles, UGC-DEB status lines, comparisons and FAQs) reads it. Change it only after the fees and UGC-DEB status have been rechecked for the new session.
+- **Email codes** (learner and admin sign-in) are now stored before they're emailed, and removed again if the email can't be sent, so an emailed code always works and a failed send can be retried straight away.
+
 ## Existing VPS upgrade: one sequence
 
 This release includes any unapplied website migrations through `0011_guides.sql`: `0004`–`0007` support the catalog/contact-first workflow, `0008` adds marketing consent/newsletter, `0009` adds articles, `0010` adds scheduled article publishing and `0011` adds guides in the CMS. The migration runner decides which are already applied. The release also moves the 26 existing posts into the CMS and changes Caddy for www → apex and the analytics CSP. These are **website** migrations, separate from CRM migrations.
@@ -252,18 +281,16 @@ With the local website running and CRM delivery disabled:
 
 ```bash
 node --import tsx apps/unnatividya/scripts/catalog-snapshot-smoke.ts
-node apps/unnatividya/scripts/catalog-permissions-smoke.cjs
-node apps/unnatividya/scripts/catalog-revisions-smoke.cjs
-node apps/unnatividya/scripts/catalog-public-smoke.cjs
-node apps/unnatividya/scripts/catalog-rollback-smoke.cjs
-node apps/unnatividya/scripts/bulk-publish-smoke.cjs
+node --import tsx apps/unnatividya/scripts/cms-core-smoke.mts
+node apps/unnatividya/scripts/cms-one-person-ui-smoke.cjs
+node apps/unnatividya/scripts/catalog-editor-smoke.cjs
 node apps/unnatividya/scripts/program-details-smoke.cjs
 node apps/unnatividya/scripts/contact-first-smoke.cjs
 node --import tsx apps/unnatividya/scripts/recommender-smoke.mts
 node --import tsx apps/unnatividya/scripts/total-cost-smoke.mts
 ```
 
-The database/HTTP smoke scripts reject non-local targets and clean up fixtures. For the optional navigation regression, enable `UV_BROWSER_SMOKE=1` for `catalog-public-smoke.cjs`; Playwright and a browser must already be installed. `UV_PLAYWRIGHT_MODULE` and `UV_CHROMIUM_PATH` can identify existing local installations. This does not install or download browsers automatically.
+The database/HTTP smoke scripts reject non-local targets and clean up fixtures. The browser suites (for example `cms-one-person-ui-smoke.cjs`) need Playwright and a browser already installed. `UV_PLAYWRIGHT_MODULE` and `UV_CHROMIUM_PATH` can identify existing local installations. This does not install or download browsers automatically.
 
 ## Restore earlier content
 

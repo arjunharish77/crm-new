@@ -2,7 +2,7 @@ import type { courseWithUniversity } from "@/data/catalog";
 
 import type { CatalogReader } from "@/lib/catalog-snapshot";
 import { formatFee } from "@/lib/catalog-format";
-import { RECOGNITION_STATUS_2026_27, recognitionSummary } from "@/lib/program-facts";
+import { recognitionStatusText, recognitionSummary, sessionOf } from "@/lib/program-facts";
 import { formatCheckedDate, publicSourceUrls } from "@/lib/source-checks";
 import { formatCategoryFee } from "@/lib/prepared-category-fees";
 import { type Course } from "@/data/catalog";
@@ -101,7 +101,7 @@ export function comparisonSummary(pair: ComparisonPair): Array<{ label: string; 
   const count = (course: EnrichedCourse) => course.specializations.length ? `${course.specializations.length} specialisation option${course.specializations.length === 1 ? "" : "s"}` : "a general program without listed specialisations";
   items.push({ label: "Specialisations", text: `${name(left)} lists ${count(left)}; ${name(right)} lists ${count(right)}.` });
   const [leftStatus, rightStatus] = [recognitionSummary(left).chip, recognitionSummary(right).chip];
-  items.push({ label: "2026-27 recognition", text: leftStatus === rightStatus ? `Both: ${leftStatus}.` : `${name(left)}: ${leftStatus}. ${name(right)}: ${rightStatus}.` });
+  items.push({ label: `${sessionOf(left)} recognition`, text: leftStatus === rightStatus ? `Both: ${leftStatus}.` : `${name(left)}: ${leftStatus}. ${name(right)}: ${rightStatus}.` });
   return items;
 }
 
@@ -166,12 +166,12 @@ function recognitionAnswer(pair: ComparisonPair) {
     return `Yes, for the ${left.recognition.academicYear} session. Both ${pair.label} programs are on the UGC-DEB online list (checked ${formatCheckedDate(left.recognition.checkedAt)}). Check deb.ugc.ac.in again before you enrol.${approvals}`;
   }
   if (!left.recognition && !right.recognition) {
-    return `${RECOGNITION_STATUS_2026_27.replace("this program", `both ${pair.label} programs`).replace("the program's entitlement", "each program's entitlement")}${approvals}`;
+    return `${recognitionStatusText(sessionOf(left)).replace("this program", `both ${pair.label} programs`).replace("the program's entitlement", "each program's entitlement")}${approvals}`;
   }
   const line = (course: EnrichedCourse) => course.recognition
     ? course.recognition.status === "listed"
       ? `${course.university.shortName}: on the UGC-DEB ${course.recognition.academicYear} online list (checked ${formatCheckedDate(course.recognition.checkedAt)}).`
       : `${course.university.shortName}: listed for ${course.recognition.academicYear} only under ${course.recognition.listedUnder}; confirm the awarding university.`
-    : `${course.university.shortName}: our 2026-27 check is still in progress.`;
+    : `${course.university.shortName}: our ${sessionOf(course)} check is still in progress.`;
   return `Not the same for both. ${line(left)} ${line(right)} Check deb.ugc.ac.in before you enrol.${approvals}`;
 }

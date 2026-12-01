@@ -31,6 +31,10 @@ export async function POST(request: Request) {
     }
     await db.query("commit");
     return NextResponse.json({ ok: true }, { status: 202, headers: { "Cache-Control": "no-store" } });
-  } catch (error) { await db.query("rollback"); throw error; }
+  } catch (error) {
+    await db.query("rollback").catch(() => {});
+    console.error(`[newsletter] Sign-up failed: ${error instanceof Error ? error.message : error}`);
+    return NextResponse.json({ error: "We couldn't sign you up just now. Please try again in a few minutes." }, { status: 503 });
+  }
   finally { db.release(); }
 }

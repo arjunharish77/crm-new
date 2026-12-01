@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/admin-auth";
 import { withCatalogWrite } from "@/lib/catalog-write";
-import { catalogWriteError } from "@/lib/catalog-permissions";
 
 const courseSchema = z.object({
   id: z.string().trim().min(2).regex(/^[a-z0-9-]+$/),
@@ -16,8 +15,9 @@ const courseSchema = z.object({
   stream: z.string().trim().min(2),
   feeInr: z.number().int().positive().nullable(),
   duration: z.string().trim().optional().default(""),
-  status: z.enum(["DRAFT", "NEEDS_REVIEW", "PUBLISHED", "ARCHIVED"]),
-  isPublished: z.boolean(),
+  // A new record always starts unpublished; it goes live with Publish (one-person CMS, plan Q5).
+  status: z.literal("DRAFT").default("DRAFT"),
+  isPublished: z.literal(false).default(false),
   data: z.record(z.string(), z.unknown()).default({}),
 });
 
@@ -38,11 +38,6 @@ export async function POST(request: Request) {
   }
 
   const value = parsed.data;
-  const permissionError = catalogWriteError(session.role, value);
-  if (permissionError) return NextResponse.json({ error: permissionError }, { status: 403 });
-  if (value.isPublished !== (value.status === "PUBLISHED")) {
-    return NextResponse.json({ error: "Published status and public visibility must agree." }, { status: 400 });
-  }
   return withCatalogWrite(async (query) => {
   await query(
     `insert into course (

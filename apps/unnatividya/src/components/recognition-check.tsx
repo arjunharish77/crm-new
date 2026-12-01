@@ -8,17 +8,17 @@ import { recognitionSummary } from "@/lib/program-facts";
 import { formatCheckedDate, sourceHost } from "@/lib/source-checks";
 
 // Wave 4 A2 (decision W2): shows only the recognition result published in the CMS for each program.
-// Until an administrator applies the reviewed 2026-27 proposals, a program reads "being re-checked".
+// Until a result for the current session is published, a program reads "being re-checked".
 // A result is per program and per session, never a blanket statement about the university.
 export function RecognitionCheck({ initialCourseId }: { initialCourseId: string }) {
-  const { courses, courseWithUniversity } = useCatalog();
+  const { courses, courseWithUniversity, currentSession } = useCatalog();
   const all = courses.map(courseWithUniversity).sort((a, b) => a.name.localeCompare(b.name) || a.university.shortName.localeCompare(b.university.shortName));
   const [courseId, setCourseId] = useState(all.some(course => course.id === initialCourseId) ? initialCourseId : "");
   const selected = all.find(course => course.id === courseId);
   const summary = selected ? recognitionSummary(selected) : null;
   const recognition = summary?.recognition || null;
   const tone = !recognition ? "is-neutral" : recognition.status === "listed" ? "is-success" : "is-warning";
-  const label = !recognition ? "Being re-checked for 2026-27" : recognition.status === "listed" ? `Listed for ${recognition.academicYear}` : "Confirm the awarding university";
+  const label = !recognition ? `Being re-checked for ${currentSession}` : recognition.status === "listed" ? `Listed for ${recognition.academicYear}` : "Confirm the awarding university";
 
   return <div className="uvt-recog">
     <section className="uvt-card uvt-recog-form" aria-labelledby="recognition-form-title">
@@ -48,7 +48,7 @@ export function RecognitionCheck({ initialCourseId }: { initialCourseId: string 
           <Link href={`/courses/${selected.slug}#sec-recognition`} className="btn secondary">View the program</Link>
           <Link href={`/lead?intent=recognition-check&course=${encodeURIComponent(selected.id)}`} rel="nofollow" data-open-lead className="btn primary">Apply now</Link>
         </div>
-      </> : <p className="uvt-help-text">Choose a program to see its published 2026-27 result, the source and the date we checked it.</p>}
+      </> : <p className="uvt-help-text">Choose a program to see its published {currentSession} result, the source and the date we checked it.</p>}
     </section>
   </div>;
 }

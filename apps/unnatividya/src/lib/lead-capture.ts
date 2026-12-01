@@ -21,18 +21,22 @@ export const preferencesSchema = z.object({
   feeCategoryKey: z.string().regex(/^(?:row-\d{1,2})?$/).optional(),
 }).strict();
 
+// A choice the learner can fix; its message is safe to show. Anything else (for example the
+// catalog being unavailable) is reported with a plain message instead of the internal one.
+export class PreferenceChoiceError extends Error {}
+
 export async function resolvePreferences(input: z.infer<typeof preferencesSchema>) {
   const catalog = await getPublishedCatalog();
   const option = leadCourseOptions(catalog).find(item => item.label === input.coursePreference);
-  if (!option) throw new Error("Choose an available course.");
+  if (!option) throw new PreferenceChoiceError("Choose an available course.");
   const university = input.university ? option.universities.find(item => item.id === input.university) : null;
-  if (input.university && !university) throw new Error("Choose a university offering this course, or No preference.");
+  if (input.university && !university) throw new PreferenceChoiceError("Choose a university offering this course, or No preference.");
   let feeCategory: ReturnType<typeof publishedFeeCategory> = null;
   if (input.feeCategoryKey) {
-    if (!university?.courseId) throw new Error("Choose a university for this fee category.");
+    if (!university?.courseId) throw new PreferenceChoiceError("Choose a university for this fee category.");
     const selectedCourse = catalog.courses.find(course => course.id === university.courseId);
     feeCategory = selectedCourse ? publishedFeeCategory(catalog.courseWithUniversity(selectedCourse), input.feeCategoryKey) : null;
-    if (!feeCategory) throw new Error("This fee category is not published for the selected course.");
+    if (!feeCategory) throw new PreferenceChoiceError("This fee category is not published for the selected course.");
   }
   return { coursePreference: option.label, courseId: university?.courseId || null, universityId: university?.id || null, feeCategory };
 }

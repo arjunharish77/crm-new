@@ -81,7 +81,8 @@ function tokenValues(row) {
 
 async function processAttempt(client, config, attempt) {
   if (!config.is_enabled) throw new Error("CRM sync is disabled");
-  if (config.push_only_after_email_otp && !attempt.email_otp_verified) throw new Error("Lead email OTP is not verified");
+  // Automatic sends happen at the moment the admin chose (facts plan Q11); this rule is for manual pushes.
+  if (attempt.trigger_type !== "AUTO" && config.push_only_after_email_otp && !attempt.email_otp_verified) throw new Error("Lead email OTP is not verified");
   if (config.push_only_after_consent && !attempt.consent_accepted) throw new Error("Lead consent is missing");
   if (!config.api_base_url || !config.endpoint_path) throw new Error("CRM endpoint is not configured");
 
@@ -119,7 +120,7 @@ async function processAttempt(client, config, attempt) {
     if (!ok) throw new Error(`CRM API returned ${response.status}: ${responseText.slice(0, 500)}`);
     await client.query(
       `update crm_sync_attempt
-       set status = 'SUCCESS', response_status = $1, redacted_response_body = $2, completed_at = now(), attempt_count = attempt_count + 1
+       set status = 'SUCCESS', response_status = $1, redacted_response_body = $2, completed_at = now(), next_attempt_at = null
        where id = $3`,
       [response.status, { body: responseText.slice(0, 1000) }, attempt.id],
     );
@@ -140,11 +141,11 @@ async function processBatch() {
   try {
     const config = await getConfig(client);
     const attempts = await client.query(
-      `select a.id, a.lead_capture_id, l.email_otp_verified, l.consent_accepted
+      `select a.id, a.lead_capture_id, a.trigger_type, a.attempt_count, l.email_otp_verified, l.consent_accepted
        from crm_sync_attempt a
        join lead_capture l on l.id = a.lead_capture_id
-       where a.status = 'QUEUED'
-       order by a.created_at
+       where a.status = 'QUEUED' and (a.next_attempt_at is null or a.next_attempt_at <= now())
+       order by coalesce(a.next_attempt_at, a.created_at)
        limit $1`,
       [batchSize],
     );
@@ -155,19 +156,29 @@ async function processBatch() {
         await processAttempt(client, config, attempt);
         console.log(`Processed ${attempt.id}`);
       } catch (error) {
+        // Delivery problems are retried with a growing delay (retry_config); a send that can never
+        // work (sync off, no endpoint, missing consent or verification) fails at once.
+        const message = error.message || "CRM sync failed";
+        const permanent = /disabled|not configured|not verified|consent is missing|Lead not found/i.test(message);
+        const retry = config.retry_config || {};
+        const maxAttempts = Math.min(Math.max(Number(retry.maxAttempts) || 3, 1), 10);
+        const backoffMs = Math.min(Math.max(Number(retry.backoffMs) || 30000, 5000), 3600000);
+        const tries = (attempt.attempt_count || 0) + 1;
+        const again = !permanent && tries < maxAttempts;
         await client.query(
           `update crm_sync_attempt
-           set status = 'FAILED', error_message = $1, completed_at = now()
-           where id = $2`,
-          [error.message || "CRM sync failed", attempt.id],
+           set status = $1, error_message = $2, completed_at = case when $1 = 'FAILED' then now() else null end,
+               next_attempt_at = case when $1 = 'QUEUED' then now() + ($3 || ' milliseconds')::interval else null end
+           where id = $4`,
+          [again ? "QUEUED" : "FAILED", message, String(backoffMs * tries), attempt.id],
         );
         await client.query(
           `update lead_capture
-           set crm_sync_status = 'FAILED', last_crm_sync_error = $1, last_crm_sync_attempt_at = now(), updated_at = now()
-           where id = $2`,
-          [error.message || "CRM sync failed", attempt.lead_capture_id],
+           set crm_sync_status = $1, last_crm_sync_error = $2, last_crm_sync_attempt_at = now(), updated_at = now()
+           where id = $3`,
+          [again ? "QUEUED" : "FAILED", message, attempt.lead_capture_id],
         );
-        console.error(`Failed ${attempt.id}: ${error.message || error}`);
+        console.error(`${again ? "Will retry" : "Failed"} ${attempt.id}: ${message}`);
       }
     }
     return attempts.rowCount || 0;
@@ -203,7 +214,11 @@ async function main() {
   console.log("Unnati Vidya CRM sync worker stopped.");
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+module.exports = { processBatch };

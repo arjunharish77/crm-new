@@ -145,7 +145,7 @@ async function AdmissionsHub() {
           { href: "/tools/eligibility-checker", label: "Eligibility checker" },
           { href: "/tools/document-checklist", label: "Admission document checklist" },
           { href: "/tools/recognition-check", label: "Recognition check" },
-          { href: "/online-degree-guides/fees", label: "Online degree fees 2026-27" },
+          { href: "/online-degree-guides/fees", label: `Online degree fees ${catalog.currentSession}` },
         ]} />
       </div>
     </article>

@@ -1,6 +1,7 @@
 import { getAdminSession } from "@/lib/admin-auth";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { CatalogCreateForm } from "@/components/catalog-create-form";
 
 export const metadata: Metadata = {
@@ -9,7 +10,7 @@ export const metadata: Metadata = {
 };
 
 export default async function NewUniversityPage() {
-  const session = await getAdminSession();
+  if (!await getAdminSession()) redirect("/admin/login");
   return (
     <section className="admin-shell">
       <div className="container">
@@ -17,12 +18,12 @@ export default async function NewUniversityPage() {
           <div>
             <span className="eyebrow">CMS</span>
             <h1>New university</h1>
-            <p>Create a draft university record. Keep public visibility off until approvals and source data are reviewed.</p>
+            <p>Start a new university. It stays unpublished until you publish it from its page.</p>
           </div>
           <Link className="btn ghost" href="/admin/universities">Back to universities</Link>
         </div>
         <section className="card admin-detail-card">
-          <CatalogCreateForm entityType="university" role={session?.role || "VIEWER"} />
+          <CatalogCreateForm entityType="university" />
         </section>
       </div>
     </section>

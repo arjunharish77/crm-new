@@ -17,14 +17,17 @@ import {
 } from "@/lib/sitemap";
 import { indexNowConfig, siteUrl } from "@/lib/seo-config";
 import { getPublishedArticles } from "@/lib/articles-server";
+import { isCompleteEligibilityRule } from "@/lib/eligibility-rules";
 
 const schema = z.object({
   urls: z.array(z.string().url()).max(10000).optional(),
 });
 
 async function defaultUrls(catalog: CatalogReader) {
+  // The same rule as the sitemaps: these two tools are listed once they have published data.
+  const courses = catalog.courses.map(course => catalog.courseWithUniversity(course));
   return [
-    ...staticSitemapUrls(),
+    ...staticSitemapUrls(courses.some(course => isCompleteEligibilityRule(course.eligibilityRules)), courses.some(course => Boolean(course.recognition))),
     ...courseSitemapUrls(catalog),
     ...universitySitemapUrls(catalog),
     ...blogSitemapUrls(await getPublishedArticles()),

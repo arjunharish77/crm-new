@@ -15,7 +15,7 @@ function check(actual, expected) { assert.deepEqual(actual, expected); checks++;
  try {
   await db.connect();
   browser = await chromium.launch({ headless: true, ...(process.env.UV_CHROMIUM_PATH ? { executablePath: process.env.UV_CHROMIUM_PATH } : {}) });
-  for (const role of ['VIEWER']) {
+  for (const role of ['ADMIN']) {
    const id = randomUUID(), email = `fee-review-${id}@example.invalid`;
    await db.query('insert into cms_user(id,email,name,password_hash,role) values($1,$2,$3,$4,$5)', [id,email,'Disposable fee reviewer','not-a-login-password',role]); users.push(id);
    const iat = Math.floor(Date.now()/1000);

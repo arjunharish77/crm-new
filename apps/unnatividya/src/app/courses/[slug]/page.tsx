@@ -14,7 +14,7 @@ import { FaqAccordion } from "@/components/faq-accordion";
 import { SectionTabs } from "@/components/section-tabs";
 import { CourseEnquiryCard } from "@/components/course-enquiry-card";
 import { careerRoleSalary, formatFee } from "@/lib/catalog-format";
-import { CONFIRM_WITH_UNIVERSITY, RECOGNITION_STATUS_2026_27, programApplicationFee, programCredits, programFeePlans, programOverview, recognitionSummary } from "@/lib/program-facts";
+import { CONFIRM_WITH_UNIVERSITY, recognitionStatusText, sessionOf, programApplicationFee, programCredits, programFeePlans, programOverview, recognitionSummary } from "@/lib/program-facts";
 import { CategoryFeeSelector } from "@/components/category-fee-selector";
 import { formatCheckedDate, sourceCheckLine, upcomingIntakes } from "@/lib/source-checks";
 import { certificateImagePath, universityMedia } from "@/data/media";
@@ -440,7 +440,7 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                 <p className="uvcd-note">Entitlement depends on the university continuing to meet UGC&apos;s conditions. Check the program at deb.ugc.ac.in before you enrol.</p>
               </>
             ) : (
-              <p className="uvcd-text">{RECOGNITION_STATUS_2026_27}</p>
+              <p className="uvcd-text">{recognitionStatusText(sessionOf(course))}</p>
             )}
             <div className="uvcd-links">
               <Link href={`/universities/${course.university.slug}#sec-rankings`} className="uvcd-link">{course.university.shortName} university-level approvals →</Link>

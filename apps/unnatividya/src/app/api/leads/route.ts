@@ -3,6 +3,7 @@ import { pool } from "@/lib/db";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
 import { contactSchema, CONTACT_CONSENT_TEXT, CONTACT_CONSENT_VERSION, editToken, ownsLead, tokenHash, validOrigin } from "@/lib/lead-capture";
 import { MARKETING_CONSENT_TEXT, MARKETING_CONSENT_VERSION, requestSubscription } from "@/lib/newsletter";
+import { queueAutoCrmPush } from "@/lib/crm-sync";
 
 export async function POST(request: Request) {
   const token = editToken(request);
@@ -48,8 +49,14 @@ export async function POST(request: Request) {
       // Pending until the learner verifies this email with the OTP step, which confirms it.
       await requestSubscription(db, { email: lead.email, source: "LEAD_FORM", sourcePath, leadId, consentVersion: MARKETING_CONSENT_VERSION });
     }
+    // Q11: "when contact details are saved" sends the lead to the CRM now.
+    const queued = await queueAutoCrmPush(db, leadId, "SAVED");
     await db.query("commit");
-    return NextResponse.json({ leadId, crmSyncStatus: syncStatus }, { status: 201, headers: { "Cache-Control": "no-store" } });
-  } catch (error) { await db.query("rollback"); throw error; }
+    return NextResponse.json({ leadId, crmSyncStatus: queued ? "QUEUED" : syncStatus }, { status: 201, headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    await db.query("rollback").catch(() => {});
+    console.error(`[leads] Saving contact details failed: ${error instanceof Error ? error.message : error}`);
+    return NextResponse.json({ error: "We couldn't save your details just now. Please try again in a moment." }, { status: 503 });
+  }
   finally { db.release(); }
 }

@@ -1,4 +1,5 @@
 import type { Recognition } from "@/data/catalog";
+import { DEFAULT_SESSION } from "@/lib/session-label";
 import { formatCheckedDate } from "@/lib/source-checks";
 
 // Per-program facts only (next-phase plan T2, owner decision 5). The old catalog sync filled
@@ -8,10 +9,17 @@ import { formatCheckedDate } from "@/lib/source-checks";
 
 export const CONFIRM_WITH_UNIVERSITY = "Confirm with the university";
 
-// Recognition for 2026-27 has not been re-checked for any program yet (plan §1). Answers that
-// used to say "Yes, UGC-entitled" use this dated status instead.
-export const RECOGNITION_STATUS_2026_27 =
-  "We are re-checking this program against the UGC-DEB entitlement list for the 2026-27 session. Until that check is published here, confirm the program's entitlement on the UGC-DEB portal (deb.ugc.ac.in) and with the university before you enrol.";
+// The admission session a course is shown for (Q12: the CMS setting, carried on catalog courses).
+export function sessionOf(course: object) {
+  const value = (course as { currentSession?: unknown }).currentSession;
+  return typeof value === "string" && value ? value : DEFAULT_SESSION;
+}
+
+// Until a program's UGC-DEB result for the current session is published, answers that used to say
+// "Yes, UGC-entitled" use this dated status instead.
+export function recognitionStatusText(session: string = DEFAULT_SESSION) {
+  return `We are re-checking this program against the UGC-DEB entitlement list for the ${session} session. Until that check is published here, confirm the program's entitlement on the UGC-DEB portal (deb.ugc.ac.in) and with the university before you enrol.`;
+}
 
 const TEMPLATE_CREDITS = new Set(["80-90 credits", "120 credits"]);
 const TEMPLATE_WEEKLY_HOURS = new Set(["15-20 hours/week"]);
@@ -66,9 +74,10 @@ const RECHECK = "Entitlement depends on the university continuing to meet UGC's 
 
 // One wording for the course chip, the Recognition section and the FAQ, driven by the published
 // UGC-DEB result (wave 2). Without a result the dated "being re-checked" status stays.
-export function recognitionSummary(course: { recognition?: Recognition }) {
+export function recognitionSummary(course: { recognition?: Recognition; currentSession?: string }) {
   const r = course.recognition;
-  if (!r) return { chip: "Program status being re-checked for 2026-27", answer: `${RECOGNITION_STATUS_2026_27} ${EQUIVALENCE}`, recognition: null };
+  const session = sessionOf(course);
+  if (!r) return { chip: `Program status being re-checked for ${session}`, answer: `${recognitionStatusText(session)} ${EQUIVALENCE}`, recognition: null };
   const checked = formatCheckedDate(r.checkedAt);
   if (r.status === "listed") return {
     chip: `UGC-DEB ${r.academicYear}: listed · checked ${checked}`,

@@ -208,7 +208,7 @@ export default async function HomePage() {
           <div className="uv-section-head">
             <div>
               <h2 id="unis-title" className="uv-h2">Universities we cover</h2>
-              <p className="uv-section-sub">Three universities. Each program&apos;s 2026-27 UGC-DEB status is shown on its course page.</p>
+              <p className="uv-section-sub">Three universities. Each program&apos;s {catalog.currentSession} UGC-DEB status is shown on its course page.</p>
             </div>
             <Link href="/universities" className="uv-section-link">All universities <span aria-hidden="true">→</span></Link>
           </div>

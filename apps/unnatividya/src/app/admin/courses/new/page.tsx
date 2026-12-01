@@ -1,6 +1,7 @@
 import { getAdminSession } from "@/lib/admin-auth";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { CatalogCreateForm } from "@/components/catalog-create-form";
 import { query } from "@/lib/db";
 
@@ -17,7 +18,7 @@ type UniversityOption = {
 };
 
 export default async function NewCoursePage() {
-  const session = await getAdminSession();
+  if (!await getAdminSession()) redirect("/admin/login");
   const universities = await query<UniversityOption>(
     `select id, name
      from university
@@ -31,12 +32,12 @@ export default async function NewCoursePage() {
           <div>
             <span className="eyebrow">CMS</span>
             <h1>New course</h1>
-            <p>Create a draft course record. Publish only after fee, UGC approval, and source data are reviewed.</p>
+            <p>Start a new course. It stays unpublished until you publish it from its page.</p>
           </div>
           <Link className="btn ghost" href="/admin/courses">Back to courses</Link>
         </div>
         <section className="card admin-detail-card">
-          <CatalogCreateForm entityType="course" role={session?.role || "VIEWER"} universities={universities.rows} />
+          <CatalogCreateForm entityType="course" universities={universities.rows} />
         </section>
       </div>
     </section>

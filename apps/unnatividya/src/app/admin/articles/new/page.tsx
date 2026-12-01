@@ -12,7 +12,7 @@ export default async function NewArticlePage() {
   const today = new Date().toISOString().slice(0, 10);
   return <section className="admin-shell"><div className="container">
     <div className="admin-page-head"><div><span className="eyebrow">Articles</span><h1>New article</h1><p>The byline is always Content Team, Unnati Vidya. Draft from official sources and add them under Sources.</p></div></div>
-    <ArticleEditor canEdit={session.role !== "VIEWER"} canPublish={session.role === "ADMIN"} hasDraft={false} initialReason="New article"
+    <ArticleEditor hasDraft={false} initialReason="New article"
       initial={{ title: "", category: "Validity", excerpt: "", cover: "/blog/ugc-approved-online-degree-guide.webp", publishedDate: today, body: [{ type: "p", text: "" }], faqs: [], sources: [] }} />
   </div></section>;
 }

@@ -11,11 +11,11 @@ import { withSocial } from "@/lib/page-metadata";
 import { siteUrl } from "@/lib/seo-config";
 
 // Wave 4 A2: the recognition check. Indexed (and listed in the sitemap) only once at least one
-// program has a published 2026-27 result; until then it is noindex like the eligibility checker.
+// program has a published result for the current session; until then it is noindex like the eligibility checker.
 export async function generateMetadata(): Promise<Metadata> {
   const catalog = await getPublishedCatalog();
   const hasResults = catalog.courses.some(course => Boolean(catalog.courseWithUniversity(course).recognition));
-  return withSocial({ title: "Online Degree Recognition Check (UGC-DEB 2026-27)", description: "Check whether an online program at MUJ, SMU or Amity is on the UGC-DEB 2026-27 list, with the source and the date we checked it, and learn how to check it yourself.", alternates: { canonical: "/tools/recognition-check" }, robots: hasResults ? undefined : { index: false, follow: true } });
+  return withSocial({ title: `Online Degree Recognition Check (UGC-DEB ${catalog.currentSession})`, description: `Check whether an online program at MUJ, SMU or Amity is on the UGC-DEB ${catalog.currentSession} list, with the source and the date we checked it, and learn how to check it yourself.`, alternates: { canonical: "/tools/recognition-check" }, robots: hasResults ? undefined : { index: false, follow: true } });
 }
 
 export default async function RecognitionCheckPage({ searchParams }: { searchParams: Promise<{ course?: string | string[] }> }) {
@@ -38,7 +38,7 @@ export default async function RecognitionCheckPage({ searchParams }: { searchPar
         </ol>
         <p className="uv-eyebrow">Free learner tool</p>
         <h1 id="recognition-title" className="uv-h1">Check a program&apos;s UGC-DEB recognition</h1>
-        <p className="uv-lede">Entitlement to offer an online degree is granted per program and per academic session. See what we found for each program on the 2026-27 list, with the source and the date we checked it.</p>
+        <p className="uv-lede">Entitlement to offer an online degree is granted per program and per academic session. See what we found for each program on the {catalog.currentSession} list, with the source and the date we checked it.</p>
       </div>
     </section>
     <div className="uv-shell uvt-page uvt-recog-page">
@@ -57,11 +57,11 @@ export default async function RecognitionCheckPage({ searchParams }: { searchPar
 
       <section className="uvt-recog-section" aria-labelledby="recognition-table-title">
         <h2 id="recognition-table-title" className="uv-h2 is-inner">All programs at a glance</h2>
-        <p className="uvt-help-text">Published results only. A program marked &ldquo;being re-checked&rdquo; has no published 2026-27 result yet.</p>
+        <p className="uvt-help-text">Published results only. A program marked &ldquo;being re-checked&rdquo; has no published {catalog.currentSession} result yet.</p>
         <div className="uv-table-region" role="region" aria-labelledby="recognition-table-title" tabIndex={0}>
           <table className="uv-table uvt-recog-table">
-            <caption className="sr-only">UGC-DEB 2026-27 status by program</caption>
-            <thead><tr><th scope="col">Program</th><th scope="col">University</th><th scope="col">2026-27 status</th></tr></thead>
+            <caption className="sr-only">UGC-DEB {catalog.currentSession} status by program</caption>
+            <thead><tr><th scope="col">Program</th><th scope="col">University</th><th scope="col">{catalog.currentSession} status</th></tr></thead>
             <tbody>{rows.map(course => {
               const summary = recognitionSummary(course);
               const status = !summary.recognition ? "Being re-checked" : summary.recognition.status === "listed" ? "Listed" : "Confirm the awarding university";

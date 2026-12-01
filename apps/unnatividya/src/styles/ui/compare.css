@@ -179,6 +179,7 @@
 .uv-cmp-need-two { margin-top: 20px; padding: 40px 20px; border: 1.5px dashed var(--uv-primary-200); border-radius: var(--uv-radius-lg); background: #fff; text-align: center; }
 .uv-cmp-need-two p { margin: 0; color: var(--uv-body); font-size: 15px; font-weight: 600; }
 .uv-cmp-access-note { margin: 12px 0 0; color: var(--uv-muted); font-size: 13px; }
+.uv-cmp-access-error { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--uv-warning-bg); color: var(--uv-warning-text); font-size: 13px; font-weight: 600; line-height: 1.5; }
 
 /* Locked: a decorative skeleton (no program values) under a centred lock card. */
 .uv-cmp-locked { display: grid; margin-top: 20px; border: 1px solid var(--uv-border); border-radius: var(--uv-radius-lg); background: #fff; overflow: hidden; }

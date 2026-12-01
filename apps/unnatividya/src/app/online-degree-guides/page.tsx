@@ -47,7 +47,7 @@ export default async function FeeGuidesIndexPage() {
         <div className="uv-g-hublinks">
         <Link href="/online-degree-guides/fees" className="uv-g-hublink">
           <span className="uv-g-hublink-icon" aria-hidden="true"><IndianRupee size={20} /></span>
-          <span><strong>Online degree fees 2026-27</strong><span>Listed tuition for all {catalog.courses.length} programs at MUJ, SMU and Amity, on one page.</span></span>
+          <span><strong>Online degree fees {catalog.currentSession}</strong><span>Listed tuition for all {catalog.courses.length} programs at MUJ, SMU and Amity, on one page.</span></span>
           <ArrowRight size={18} aria-hidden="true" className="uv-g-hublink-arrow" />
         </Link>
         <Link href="/online-degree-guides/admissions" className="uv-g-hublink">

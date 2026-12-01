@@ -12,6 +12,6 @@ export function EligibilityReviewNotice({ issue, hasPreparedCorrection = false }
     <ul>{issue.sources.map(source => <li key={source.url}>
       <a href={source.url} target="_blank" rel="noopener noreferrer">{source.label}</a>
     </li>)}</ul>
-    <p>{hasPreparedCorrection ? "A prepared free-text correction exists, but this evidence conflict must be resolved before submitting it. The limited structured checker rule is a separate proposal and leaves disputed routes at university confirmation." : "No prepared eligibility correction is available for this record. Manual proposals remain available for confirmed information; include the supporting source and admission session in your review reason."}</p>
+    <p>{hasPreparedCorrection ? "A prepared free-text correction exists, but this evidence conflict must be resolved before publishing it. The limited structured checker rule leaves disputed routes at university confirmation." : "No prepared eligibility correction is available for this record. Edit the eligibility by hand for confirmed information, and note the source and admission session in the draft note."}</p>
   </aside>;
 }

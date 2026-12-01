@@ -5,11 +5,10 @@ import type { CareerScopeContent, EligibilityContent, GuideContent, GuideKind } 
 
 const lines = (value: string) => value.split("\n").map(line => line.trim()).filter(Boolean);
 
-// Wave 5 C3: the CMS guide editor. Saving stores the signed-in editor's own draft; submitting sends
-// it to an administrator, who publishes it. An administrator can also publish their own changes in
-// one step. Universities are fixed by the guide; the server re-validates everything.
-export function GuideEditor({ guideId, kind, initial, initialReason, universityNames, canEdit, canPublish = false, hasDraft, previewHref }: {
-  guideId: string; kind: GuideKind; initial: GuideContent; initialReason: string; universityNames: Record<string, string>; canEdit: boolean; canPublish?: boolean; hasDraft: boolean; previewHref?: string;
+// The CMS guide editor for the one-person CMS (plan Q5): Save draft, Preview, Publish, Discard
+// draft. There is one draft per guide. The server re-validates everything.
+export function GuideEditor({ guideId, kind, initial, initialReason, universityNames, hasDraft, publicPath }: {
+  guideId: string; kind: GuideKind; initial: GuideContent; initialReason: string; universityNames: Record<string, string>; hasDraft: boolean; publicPath: string;
 }) {
   const router = useRouter();
   const [content, setContent] = useState<GuideContent>(initial);
@@ -34,25 +33,35 @@ export function GuideEditor({ guideId, kind, initial, initialReason, universityN
     finally { setBusy(false); }
   }
   const payload = () => ({ ...content, sourceUrls: lines(sources) });
-  const save = () => act(async () => { await call(`/api/admin/guides/${guideId}/draft`, "PUT", { content: payload(), reason }); return "Draft saved. Nothing is published until an administrator applies it."; });
-  const submit = () => act(async () => {
-    await call(`/api/admin/guides/${guideId}/draft`, "PUT", { content: payload(), reason });
-    await call(`/api/admin/guides/${guideId}/draft/submit`, "POST");
-    return "Submitted for review.";
-  });
+  const saveDraft = async () => (await call(`/api/admin/guides/${guideId}/draft`, "PUT", { content: payload(), reason })).revisionId as string;
+  const save = () => act(async () => { await saveDraft(); return "Draft saved. It's private until you publish."; });
+  const preview = async (form: HTMLFormElement | null) => {
+    if (form && !form.reportValidity()) return;
+    const tab = window.open("about:blank", "_blank");
+    setBusy(true); setMessage(null);
+    try {
+      const revisionId = await saveDraft();
+      if (tab) tab.location.href = `${publicPath}?preview=${revisionId}`;
+      setMessage({ kind: "ok", text: "Draft saved and opened in a new tab." });
+      router.refresh();
+    } catch (error) {
+      tab?.close();
+      setMessage({ kind: "error", text: error instanceof Error ? error.message : "The request failed." });
+    } finally { setBusy(false); }
+  };
   const publish = (form: HTMLFormElement | null) => {
     if (form && !form.reportValidity()) return;
-    if (!window.confirm("Publish these changes now? The live guide updates straight away.")) return;
+    if (!window.confirm("Publish now? The live guide updates straight away.")) return;
     void act(async () => {
-      await call(`/api/admin/guides/${guideId}/draft`, "PUT", { content: payload(), reason });
+      await saveDraft();
       await call(`/api/admin/guides/${guideId}/draft/publish`, "POST");
       return "Published. The live guide is updated.";
     });
   };
-  const discard = () => { if (window.confirm("Discard your draft? Your saved changes in this draft are removed.")) void act(async () => { await call(`/api/admin/guides/${guideId}/draft`, "DELETE"); return "Draft discarded."; }); };
+  const discard = () => { if (window.confirm("Discard this draft? It's kept in History if you need it back.")) void act(async () => { await call(`/api/admin/guides/${guideId}/draft`, "DELETE"); return "Draft discarded."; }); };
   const setFaq = (index: number, part: 0 | 1, value: string) => set({ faqs: content.faqs.map((faq, i) => i === index ? (part === 0 ? [value, faq[1]] : [faq[0], value]) : faq) as GuideContent["faqs"] });
   const moveFaq = (index: number, offset: number) => { const faqs = [...content.faqs]; [faqs[index], faqs[index + offset]] = [faqs[index + offset], faqs[index]]; set({ faqs }); };
-  const disabled = busy || !canEdit;
+  const disabled = busy;
 
   return <form className="article-editor guide-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
     <fieldset className="admin-catalog-fields" disabled={disabled}><legend>{eligibility ? "Eligibility by university" : "Roles and industries by university"}</legend>
@@ -89,16 +98,15 @@ export function GuideEditor({ guideId, kind, initial, initialReason, universityN
     </fieldset>
 
     <fieldset className="admin-catalog-fields" disabled={disabled}><legend>What changed</legend>
-      <div className="field"><label htmlFor="guide-reason">What changed and why</label><textarea id="guide-reason" rows={2} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} aria-describedby="guide-reason-hint" /><small id="guide-reason-hint">Required to submit. The reviewer sees this with your changes.</small></div>
+      <div className="field"><label htmlFor="guide-reason">What changed (optional)</label><textarea id="guide-reason" rows={2} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} aria-describedby="guide-reason-hint" /><small id="guide-reason-hint">Optional. Saved in History with the change.</small></div>
     </fieldset>
 
     {message ? <p role={message.kind === "error" ? "alert" : "status"} className={message.kind === "error" ? "admin-error" : "admin-notice"}>{message.text}</p> : null}
-    {canEdit ? <div className="article-editor-actions">
-      <button type="submit" className={canPublish ? "btn secondary" : "btn primary"} disabled={busy}>Save draft</button>
-      {canPublish ? <button type="button" className="btn primary" disabled={busy} onClick={event => publish(event.currentTarget.form)}>Save and publish</button> : null}
-      <button type="button" className="btn secondary" disabled={busy} onClick={() => void submit()}>Save and submit for review</button>
-      {hasDraft && previewHref ? <a className="btn ghost" href={previewHref} target="_blank" rel="noopener noreferrer">Preview saved draft</a> : null}
+    <div className="article-editor-actions">
+      <button type="submit" className="btn ghost" disabled={busy}>Save draft</button>
+      <button type="button" className="btn ghost" disabled={busy} onClick={event => void preview(event.currentTarget.form)}>Preview</button>
+      <button type="button" className="btn primary" disabled={busy} onClick={event => publish(event.currentTarget.form)}>Publish</button>
       {hasDraft ? <button type="button" className="btn ghost" disabled={busy} onClick={discard}>Discard draft</button> : null}
-    </div> : <p className="admin-notice">Viewers can read guides but not change them.</p>}
+    </div>
   </form>;
 }

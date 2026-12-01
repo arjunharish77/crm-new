@@ -11,9 +11,11 @@ import "@/styles/ui/guides.css";
 import "@/styles/ui/tools.css";
 import "@/styles/ui/company.css";
 import "@/styles/ui/admin.css";
+import "@/styles/ui/cms.css";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { HideOnAdmin } from "@/components/hide-on-admin";
+import { PreviewBanner } from "@/components/preview-banner";
 import { Analytics } from "@/components/analytics";
 import { JsonLd } from "@/components/json-ld";
 import { searchVerification, siteUrl } from "@/lib/seo-config";
@@ -101,6 +103,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <a href="#main-content" className="skip-content-link">Skip to main content</a>
         <Analytics />
         <JsonLd data={[organizationJsonLd, websiteJsonLd]} />
+        <HideOnAdmin><PreviewBanner /></HideOnAdmin>
         <SiteHeader />
         <main id="main-content" tabIndex={-1}>{children}</main>
         <HideOnAdmin>

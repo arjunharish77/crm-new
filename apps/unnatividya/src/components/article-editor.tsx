@@ -8,11 +8,10 @@ const CATEGORIES = ["Validity", "Fees & EMI", "Careers", "Admissions"] as const;
 const BLOCK_LABELS: Record<BlogBlock["type"], string> = { p: "Paragraph", h2: "Section heading", note: "Tip box", image: "Image", links: "Link box" };
 const blankBlock = (type: BlogBlock["type"]): BlogBlock => type === "image" ? { type, src: "", alt: "" } : type === "links" ? { type, heading: "", items: [{ href: "", label: "" }] } : { type, text: "" };
 
-// The CMS article editor (decision 8). Saving stores the signed-in editor's own draft; submitting
-// sends it to an administrator, who publishes it. An administrator can also publish their own
-// changes in one step. The server re-validates everything.
-export function ArticleEditor({ articleId, slug, initial, initialReason, canEdit, canPublish = false, hasDraft, previewHref }: {
-  articleId?: string; slug?: string; initial: ArticleContent; initialReason: string; canEdit: boolean; canPublish?: boolean; hasDraft: boolean; previewHref?: string;
+// The CMS article editor for the one-person CMS (plan Q5): Save draft, Preview, Publish now or
+// Publish later, Discard draft. There is one draft per article. The server re-validates everything.
+export function ArticleEditor({ articleId, slug, initial, initialReason, hasDraft }: {
+  articleId?: string; slug?: string; initial: ArticleContent; initialReason: string; hasDraft: boolean;
 }) {
   const router = useRouter();
   const [content, setContent] = useState<ArticleContent>(initial);
@@ -20,6 +19,8 @@ export function ArticleEditor({ articleId, slug, initial, initialReason, canEdit
   const [reason, setReason] = useState(initialReason);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("");
   const set = <K extends keyof ArticleContent>(key: K, value: ArticleContent[K]) => setContent(current => ({ ...current, [key]: value }));
   const setBlock = (index: number, block: BlogBlock) => set("body", content.body.map((item, i) => i === index ? block : item));
   const move = (index: number, offset: number) => { const body = [...content.body]; [body[index], body[index + offset]] = [body[index + offset], body[index]]; set("body", body); };
@@ -37,25 +38,35 @@ export function ArticleEditor({ articleId, slug, initial, initialReason, canEdit
     finally { setBusy(false); }
   }
   const payload = () => ({ ...content, updatedDate: content.updatedDate || undefined, sources: content.sources?.length ? content.sources : undefined });
+  const saveDraft = async () => (await call(`/api/admin/articles/${articleId}/draft`, "PUT", { content: payload(), reason })).revisionId as string;
   const save = () => act(async () => {
     if (!articleId) {
       const created = await call("/api/admin/articles", "POST", { slug: newSlug, content: payload(), reason });
       router.push(`/admin/articles/${created.articleId}`);
-      return "Article created as a draft.";
+      return "Article created as a draft. It isn't live until you publish it.";
     }
-    await call(`/api/admin/articles/${articleId}/draft`, "PUT", { content: payload(), reason });
-    return "Draft saved. Nothing is published until an administrator applies it.";
+    await saveDraft();
+    return "Draft saved. It's private until you publish.";
   });
-  const submit = () => act(async () => {
-    await call(`/api/admin/articles/${articleId}/draft`, "PUT", { content: payload(), reason });
-    await call(`/api/admin/articles/${articleId}/draft/submit`, "POST");
-    return "Submitted for review.";
-  });
+  const preview = async (form: HTMLFormElement | null) => {
+    if (form && !form.reportValidity()) return;
+    const tab = window.open("about:blank", "_blank");
+    setBusy(true); setMessage(null);
+    try {
+      const revisionId = await saveDraft();
+      if (tab) tab.location.href = `/admin/articles/${articleId}/preview?revision=${revisionId}`;
+      setMessage({ kind: "ok", text: "Draft saved and opened in a new tab." });
+      router.refresh();
+    } catch (error) {
+      tab?.close();
+      setMessage({ kind: "error", text: error instanceof Error ? error.message : "The request failed." });
+    } finally { setBusy(false); }
+  };
   const publish = (form: HTMLFormElement | null) => {
     if (form && !form.reportValidity()) return;
-    if (!window.confirm(articleId ? "Publish these changes now? The live article updates straight away." : "Create and publish this article now? It goes live straight away.")) return;
+    if (!window.confirm(articleId ? "Publish now? The live article updates straight away." : "Create and publish this article now? It goes live straight away.")) return;
     void act(async () => {
-      if (articleId) await call(`/api/admin/articles/${articleId}/draft`, "PUT", { content: payload(), reason });
+      if (articleId) await saveDraft();
       const id = articleId || (await call("/api/admin/articles", "POST", { slug: newSlug, content: payload(), reason })).articleId;
       try { await call(`/api/admin/articles/${id}/draft/publish`, "POST"); }
       catch (error) {
@@ -67,9 +78,17 @@ export function ArticleEditor({ articleId, slug, initial, initialReason, canEdit
       return "Published. The live article is updated.";
     });
   };
-  const discard = () => { if (window.confirm("Discard your draft? Your unsaved and saved changes in this draft are removed.")) void act(async () => { await call(`/api/admin/articles/${articleId}/draft`, "DELETE"); return "Draft discarded."; }); };
+  const schedule = (form: HTMLFormElement | null) => {
+    if (form && !form.reportValidity()) return;
+    void act(async () => {
+      await saveDraft();
+      await call(`/api/admin/articles/${articleId}/draft/schedule`, "POST", { publishAt: `${date}T${time}:00+05:30` });
+      return `Scheduled. It goes live on ${new Date(`${date}T${time}:00+05:30`).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} (India time).`;
+    });
+  };
+  const discard = () => { if (window.confirm("Discard this draft? It's kept in History if you need it back.")) void act(async () => { await call(`/api/admin/articles/${articleId}/draft`, "DELETE"); return "Draft discarded."; }); };
 
-  const disabled = busy || !canEdit;
+  const disabled = busy;
   return <form className="article-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
     <fieldset className="admin-form-grid admin-catalog-fields" disabled={disabled}><legend>Article</legend>
       {!articleId ? <div className="field"><label htmlFor="article-slug">URL</label><input id="article-slug" required value={newSlug} onChange={e => setNewSlug(e.target.value.toLowerCase())} aria-describedby="article-slug-hint" /><small id="article-slug-hint">/blog/{newSlug || "your-article"}: lower-case words joined by hyphens. It can&apos;t change after publishing.</small></div> : null}
@@ -124,17 +143,22 @@ export function ArticleEditor({ articleId, slug, initial, initialReason, canEdit
       <button type="button" className="btn ghost" onClick={() => set("sources", [...(content.sources || []), { label: "", url: "", checkedAt: new Date().toISOString().slice(0, 10) }])}>Add source</button>
     </fieldset>
 
-    <fieldset className="admin-catalog-fields" disabled={disabled}><legend>What changed</legend>
-      <div className="field"><label htmlFor="article-reason">What changed and why</label><textarea id="article-reason" rows={2} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} aria-describedby="article-reason-hint" /><small id="article-reason-hint">Required to submit. The reviewer sees this with your changes.</small></div>
+    <fieldset className="admin-catalog-fields" disabled={disabled}><legend>Note</legend>
+      <div className="field"><label htmlFor="article-reason">What changed (optional)</label><textarea id="article-reason" rows={2} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} aria-describedby="article-reason-hint" /><small id="article-reason-hint">Optional. Saved in History with the change.</small></div>
     </fieldset>
 
     {message ? <p role={message.kind === "error" ? "alert" : "status"} className={message.kind === "error" ? "admin-error" : "admin-notice"}>{message.text}</p> : null}
-    {canEdit ? <div className="article-editor-actions">
-      <button type="submit" className={canPublish ? "btn secondary" : "btn primary"} disabled={busy}>{articleId ? "Save draft" : "Create draft"}</button>
-      {canPublish ? <button type="button" className="btn primary" disabled={busy} onClick={event => publish(event.currentTarget.form)}>{articleId ? "Save and publish" : "Create and publish"}</button> : null}
-      {articleId ? <button type="button" className="btn secondary" disabled={busy} onClick={() => void submit()}>Save and submit for review</button> : null}
-      {articleId && hasDraft && previewHref ? <a className="btn ghost" href={previewHref} target="_blank" rel="noopener noreferrer">Preview saved draft</a> : null}
+    <div className="article-editor-actions">
+      <button type="submit" className="btn ghost" disabled={busy}>{articleId ? "Save draft" : "Create draft"}</button>
+      {articleId ? <button type="button" className="btn ghost" disabled={busy} onClick={event => void preview(event.currentTarget.form)}>Preview</button> : null}
+      <button type="button" className="btn primary" disabled={busy} onClick={event => publish(event.currentTarget.form)}>{articleId ? "Publish" : "Create and publish"}</button>
       {articleId && hasDraft ? <button type="button" className="btn ghost" disabled={busy} onClick={discard}>Discard draft</button> : null}
-    </div> : <p className="admin-notice">Viewers can read articles but not change them.</p>}
+    </div>
+    {articleId ? <fieldset className="article-schedule" disabled={busy}>
+      <legend>Or publish later (India time)</legend>
+      <div className="field"><label htmlFor="schedule-date">Date</label><input id="schedule-date" type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
+      <div className="field"><label htmlFor="schedule-time">Time</label><input id="schedule-time" type="time" value={time} onChange={e => setTime(e.target.value)} /></div>
+      <button type="button" className="btn ghost" disabled={busy || !date || !time} onClick={event => schedule(event.currentTarget.form)}>Schedule</button>
+    </fieldset> : null}
   </form>;
 }

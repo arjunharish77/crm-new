@@ -17,7 +17,7 @@ function check(actual, expected) { assert.deepEqual(actual, expected); checks++;
   await db.connect();
   await db.query("insert into seo_redirect(id,from_path,to_path,status_code,is_active,reason) values($1,$2,$3,301,false,$4)",[fixture,'/ui-test-'+fixture,'/courses/'+ 'x'.repeat(200),'Disposable UI test']);
   browser = await chromium.launch({ headless: true, ...(process.env.UV_CHROMIUM_PATH ? { executablePath: process.env.UV_CHROMIUM_PATH } : {}) });
-  for (const role of ['ADMIN', 'EDITOR', 'VIEWER']) {
+  for (const role of ['ADMIN']) {
    const id = randomUUID(), email = `fee-review-${id}@example.invalid`;
    await db.query('insert into cms_user(id,email,name,password_hash,role) values($1,$2,$3,$4,$5)', [id,email,'Disposable fee reviewer','not-a-login-password',role]); users.push(id);
    const iat = Math.floor(Date.now()/1000);
@@ -53,7 +53,7 @@ function check(actual, expected) { assert.deepEqual(actual, expected); checks++;
    await form.getByRole('button',{name:'Save redirect',exact:true}).click();
    await form.getByRole('status').waitFor();
    check(await form.getByRole('status').innerText(),'Redirect saved.');
-   if(role==='VIEWER' && process.env.UV_SCREENSHOT_PATH) {await page.setViewportSize({width:390,height:844});await card.scrollIntoViewIfNeeded();await page.screenshot({path:process.env.UV_SCREENSHOT_PATH});}
+   if(role==='ADMIN' && process.env.UV_SCREENSHOT_PATH) {await page.setViewportSize({width:390,height:844});await card.scrollIntoViewIfNeeded();await page.screenshot({path:process.env.UV_SCREENSHOT_PATH});}
    await context.close();
   }
   console.log(`PASS ${checks} redirect UI checks; all mutations blocked or mocked.`);

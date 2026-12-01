@@ -18,7 +18,7 @@ function check(actual, expected) { assert.deepEqual(actual, expected); checks++;
   await db.query("insert into lead_capture(id,name,email,phone,crm_sync_status,email_otp_verified) values($1,$2,$3,$4,'DISABLED',false)",[fixture,'Long learner name '+ 'x'.repeat(100),'dashboard-'+fixture+'@example.invalid','+19995550000']);
   for(let i=0;i<23;i++) await db.query("insert into crm_sync_attempt(lead_capture_id,trigger_type,status,crm_record_id,error_message,response_status) values($1,'MANUAL',$2,$3,$4,$5)",[fixture,i<21?'SUCCESS':i===21?'FAILED':'DUPLICATE',i===0?'fixture-100%_literal':null,i===21?'Failure '+ 'x'.repeat(600):null,i<21?200:null]);
   browser = await chromium.launch({ headless: true, ...(process.env.UV_CHROMIUM_PATH ? { executablePath: process.env.UV_CHROMIUM_PATH } : {}) });
-  for (const role of ['VIEWER']) {
+  for (const role of ['ADMIN']) {
    const id = randomUUID(), email = `fee-review-${id}@example.invalid`;
    await db.query('insert into cms_user(id,email,name,password_hash,role) values($1,$2,$3,$4,$5)', [id,email,'Disposable fee reviewer','not-a-login-password',role]); users.push(id);
    const iat = Math.floor(Date.now()/1000);

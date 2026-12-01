@@ -10,7 +10,7 @@ import { Byline, ReadingApplyCta, ReadingHero, ReadingToc, RelatedRows } from "@
 import { DOCUMENT_SOURCES, documentsFor } from "@/data/admission-documents";
 import { EXAM_SOURCES, EXAM_UNIVERSITIES } from "@/data/exam-requirements";
 import { feeGuides } from "@/lib/fee-guides";
-import { categoryRowFor, formatGroupAmount } from "@/lib/fee-group";
+import { categoryRowFor, formatGroupAmount, isSaarcRow } from "@/lib/fee-group";
 import { formatCheckedDate } from "@/lib/source-checks";
 import { UGC_REGULATIONS_2020 } from "@/lib/study-modes";
 import { listNames, withSocial } from "@/lib/page-metadata";
@@ -37,6 +37,9 @@ async function InternationalHub() {
   const courses = guides.flatMap(guide => guide.courses);
   const universities = [...new Map(courses.map(course => [course.universityId, course.university])).values()].sort((a, b) => a.name.localeCompare(b.name));
   const withInternational = courses.filter(course => categoryRowFor(course.categoryFees, "nri") || categoryRowFor(course.categoryFees, "foreign"));
+  // The SAARC column appears once the admin has entered a fee for Nepal, Bhutan, Bangladesh and Sri Lanka (facts plan Q4).
+  const saarcRow = (course: (typeof courses)[number]) => course.categoryFees?.rows.find(isSaarcRow) || null;
+  const showSaarc = courses.some(course => saarcRow(course));
   const fee = (course: (typeof courses)[number], group: "nri" | "foreign") => {
     const row = categoryRowFor(course.categoryFees, group);
     return row ? <>{formatGroupAmount(row.currency, row.total)}<small className="uv-read-cell-source">{row.category}</small></> : <span className="uv-fee-unpublished">{CONFIRM}</span>;
@@ -94,12 +97,13 @@ async function InternationalHub() {
             <div className="uv-read-table" role="region" aria-label={`${guide.label} fees outside India`} tabIndex={0}>
               <table className="is-compact">
                 <caption className="sr-only">{guide.label}: published total tuition for NRI and foreign applicants, by university</caption>
-                <thead><tr><th scope="col">University</th><th scope="col">NRI applicants</th><th scope="col">Foreign nationals</th></tr></thead>
+                <thead><tr><th scope="col">University</th><th scope="col">NRI applicants</th><th scope="col">Foreign nationals</th>{showSaarc ? <th scope="col">Nepal, Bhutan, Bangladesh, Sri Lanka</th> : null}</tr></thead>
                 <tbody>{guide.courses.map(course => <tr key={course.id}>
                   <th scope="row"><Link href={`/courses/${course.slug}#sec-fees`} className="uv-read-table-link">{course.university.shortName}<span className="sr-only">: {course.name}</span></Link>
                     {course.categoryFees && (categoryRowFor(course.categoryFees, "nri") || categoryRowFor(course.categoryFees, "foreign")) ? <span className="uv-read-cell-source">Checked {formatCheckedDate(course.categoryFees.checkedAt)}</span> : null}</th>
                   <td>{fee(course, "nri")}</td>
                   <td>{fee(course, "foreign")}</td>
+                  {showSaarc ? <td>{saarcRow(course) ? formatGroupAmount("INR", saarcRow(course)!.total) : <span aria-label="Not entered">—</span>}</td> : null}
                 </tr>)}</tbody>
               </table>
             </div>
@@ -144,7 +148,7 @@ async function InternationalHub() {
         <ReadingApplyCta title="Applying from outside India?" copy="A counsellor will confirm the fee, documents and exam arrangements for your category and country." href="/lead?intent=international-guide" note="Free service · no spam" />
 
         <RelatedRows id="intl-related" title="Tools and guides" items={[
-          { href: "/online-degree-guides/fees", label: "Online degree fees 2026-27: all programs" },
+          { href: "/online-degree-guides/fees", label: `Online degree fees ${catalog.currentSession}: all programs` },
           { href: "/tools/document-checklist?category=nri", label: "Admission document checklist" },
           { href: "/tools/exam-check", label: "Online exams and device check" },
           { href: "/blog/wes-evaluation-online-degrees", label: "WES evaluation of online degrees" },

@@ -36,7 +36,7 @@ export function ComparePicker({ allCourses, initialSelectedIds, presets }: { all
   const selectedKey = selectedIds.join(",");
   const list = useCompareList();
   const listKey = list.ids.join(",");
-  const unlocked = useCompareAccess();
+  const { unlocked, unavailable } = useCompareAccess();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("");
@@ -235,7 +235,7 @@ export function ComparePicker({ allCourses, initialSelectedIds, presets }: { all
           </ul>
           {!results.length && <p className="uv-cmp-no-results">No matching programs. Change your search or reset the filters.</p>}
         </div>}
-        <CompareGate selectedCount={selected.length} unlocked={unlocked} preview={{
+        <CompareGate selectedCount={selected.length} unlocked={unlocked} unavailable={unavailable} preview={{
           columns: selected.map(course => ({ id: course.id, universityId: course.universityId, name: course.name, universityName: course.university.name })),
           labels: buildComparisonRows(selected).map(row => row.label),
         }}>

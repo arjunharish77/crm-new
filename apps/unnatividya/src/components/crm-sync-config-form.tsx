@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { CRM_AUTO_PUSH_LABEL, CRM_AUTO_PUSH_TRIGGERS, type CrmAutoPushTrigger } from "@/lib/crm-sync-triggers";
 
 type Config = {
   isEnabled: boolean;
   autoPushEnabled: boolean;
+  autoPushTrigger: CrmAutoPushTrigger;
   manualPushEnabled: boolean;
   apiBaseUrl: string;
   endpointPath: string;
@@ -45,7 +47,7 @@ export function CrmSyncConfigForm({ initialConfig }: { initialConfig: Config }) 
     }
     const payload = {
       isEnabled: formData.get("isEnabled") === "on",
-      autoPushEnabled: formData.get("autoPushEnabled") === "on",
+      autoPushTrigger: String(formData.get("autoPushTrigger") || "OFF"),
       manualPushEnabled: formData.get("manualPushEnabled") === "on",
       apiBaseUrl: String(formData.get("apiBaseUrl") || ""),
       endpointPath: String(formData.get("endpointPath") || ""),
@@ -89,13 +91,16 @@ export function CrmSyncConfigForm({ initialConfig }: { initialConfig: Config }) 
         <input name="manualPushEnabled" type="checkbox" defaultChecked={initialConfig.manualPushEnabled} />
         Allow manual lead push
       </label>
-      <label className="admin-check">
-        <input name="autoPushEnabled" type="checkbox" defaultChecked={initialConfig.autoPushEnabled} />
-        Allow automatic lead push
-      </label>
+      <div className="field admin-span-2">
+        <label htmlFor="autoPushTrigger">Send leads to the CRM automatically</label>
+        <select id="autoPushTrigger" name="autoPushTrigger" defaultValue={initialConfig.autoPushTrigger} aria-describedby="autoPushTrigger-hint">
+          {CRM_AUTO_PUSH_TRIGGERS.map(trigger => <option key={trigger} value={trigger}>{CRM_AUTO_PUSH_LABEL[trigger]}</option>)}
+        </select>
+        <small id="autoPushTrigger-hint">Applies to new leads from now on. Failed sends are retried; anything still failing shows on Needs attention. The CRM worker on the server must be running for leads to be delivered.</small>
+      </div>
       <label className="admin-check">
         <input name="pushOnlyAfterEmailOtp" type="checkbox" defaultChecked={initialConfig.pushOnlyAfterEmailOtp} />
-        Push only after email OTP
+        Manual push: only leads with a verified email
       </label>
       <label className="admin-check">
         <input name="pushOnlyAfterConsent" type="checkbox" defaultChecked={initialConfig.pushOnlyAfterConsent} />

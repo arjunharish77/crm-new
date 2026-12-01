@@ -18,8 +18,8 @@ export const metadata: Metadata = withSocial({
 
 // General answers only (visible without the gate, so FAQPage data is appropriate). Corrected
 // from the design's copy: per-program recognition, no full-payment plan, no universal EMI promise.
-const compareFaqs: Array<[string, string]> = [
-  ["Are these online programs UGC-entitled?", "Recognition is checked per program, not per university. Each course page shows the program's UGC-DEB 2026-27 result and the date we checked it. Check deb.ugc.ac.in again before you enrol."],
+const compareFaqsFor = (session: string): Array<[string, string]> => [
+  ["Are these online programs UGC-entitled?", `Recognition is checked per program, not per university. Each course page shows the program's UGC-DEB ${session} result and the date we checked it. Check deb.ugc.ac.in again before you enrol.`],
   ["How do I choose the right program?", "Start with the total fee and the eligibility rules, then compare duration and specialisations. Placement, package and hiring-partner figures are university-wide, not specific to one program. A counsellor can help you weigh them."],
   ["What does the fee in the comparison include?", "It is the listed total tuition. Where a university publishes separate fees for applicants outside India, they are shown in that university's own currency. Fees can change between sessions, so confirm them on the course page before you apply."],
   ["Why do I need to verify my email to see the comparison?", "The interactive comparison opens after you share your contact details and verify your email with a one-time code. Your selection stays on the page while you do this. The published comparison pages are open to everyone."],
@@ -38,6 +38,7 @@ export default async function ComparePage({ searchParams }: { searchParams?: Pro
   const selectedIds = params?.add !== undefined ? [...new Set((Array.isArray(params.add) ? params.add : [params.add]).flatMap(value => value.split(",")))].filter(id => courses.some(course => course.id === id)).slice(0, 3) : ["mba-muj", "mba-amity"];
   const allCourses = courses.map(courseWithUniversity);
   const comparisonPairs = allComparisonPairs(catalog);
+  const compareFaqs = compareFaqsFor(catalog.currentSession);
   const presets: Array<[string, string]> = ([
     ["MBA: all three", "mba-muj,mba-smu,mba-amity"],
     ["MCA: all three", "mca-muj,mca-smu,mca-amity"],

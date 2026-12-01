@@ -1,4 +1,4 @@
-import { QueryResultRow } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
 import { query } from "@/lib/db";
 
 export const crmSyncTokens = [
@@ -57,10 +57,14 @@ type LeadContextRow = QueryResultRow & {
   university_short_name: string | null;
 };
 
+import { CRM_AUTO_PUSH_TRIGGERS, type CrmAutoPushTrigger } from "@/lib/crm-sync-triggers";
+export { CRM_AUTO_PUSH_LABEL, CRM_AUTO_PUSH_TRIGGERS, type CrmAutoPushTrigger } from "@/lib/crm-sync-triggers";
+
 export type CrmSyncConfig = {
   id: string;
   isEnabled: boolean;
   autoPushEnabled: boolean;
+  autoPushTrigger: CrmAutoPushTrigger;
   manualPushEnabled: boolean;
   apiBaseUrl: string;
   endpointPath: string;
@@ -77,7 +81,7 @@ export async function getCrmSyncConfig(): Promise<CrmSyncConfig> {
   const result = await query(
     `select id, is_enabled, auto_push_enabled, manual_push_enabled, api_base_url, endpoint_path,
             http_method, auth_type, headers_template, success_status_codes, timeout_ms,
-            push_only_after_email_otp, push_only_after_consent
+            push_only_after_email_otp, push_only_after_consent, auto_push_trigger
      from crm_sync_config
      order by created_at
      limit 1`,
@@ -87,6 +91,7 @@ export async function getCrmSyncConfig(): Promise<CrmSyncConfig> {
     id: row.id,
     isEnabled: row.is_enabled,
     autoPushEnabled: row.auto_push_enabled,
+    autoPushTrigger: (CRM_AUTO_PUSH_TRIGGERS as readonly string[]).includes(row.auto_push_trigger) ? row.auto_push_trigger : "OFF",
     manualPushEnabled: row.manual_push_enabled,
     apiBaseUrl: row.api_base_url || "",
     endpointPath: row.endpoint_path || "",
@@ -225,4 +230,31 @@ export async function queueManualCrmPush(leadId: string) {
     [leadId],
   );
   return { attemptId: created.rows[0].id, ...preview };
+}
+
+// Queues a lead for the CRM worker when the configured moment arrives (Q11). It runs inside the
+// caller's transaction, after a savepoint, so a problem here never stops a learner's form; the
+// lead then simply waits for a manual push. A lead is queued once: never if it already has a
+// queued, in-progress or successful attempt.
+export async function queueAutoCrmPush(db: PoolClient, leadId: string, event: "SAVED" | "EMAIL_VERIFIED") {
+  await db.query("savepoint crm_auto_push");
+  try {
+    const config = (await db.query<{ is_enabled: boolean; auto_push_trigger: CrmAutoPushTrigger; push_only_after_consent: boolean }>(
+      "select is_enabled, auto_push_trigger, push_only_after_consent from crm_sync_config order by created_at limit 1")).rows[0];
+    const due = config?.is_enabled && ((config.auto_push_trigger === "ON_SAVE" && event === "SAVED") || (config.auto_push_trigger === "AFTER_EMAIL_VERIFIED" && event === "EMAIL_VERIFIED"));
+    if (!due) { await db.query("release savepoint crm_auto_push"); return false; }
+    const lead = (await db.query<{ consent_accepted: boolean }>("select consent_accepted from lead_capture where id=$1", [leadId])).rows[0];
+    const open = (await db.query("select 1 from crm_sync_attempt where lead_capture_id=$1 and status in ('QUEUED','PROCESSING','SUCCESS') limit 1", [leadId])).rowCount;
+    if (!lead || open || (config.push_only_after_consent && !lead.consent_accepted)) { await db.query("release savepoint crm_auto_push"); return false; }
+    const mapping = (await db.query<{ version: number }>("select version from crm_sync_mapping where is_active = true order by version desc limit 1")).rows[0];
+    await db.query(`insert into crm_sync_attempt (lead_capture_id, trigger_type, status, mapping_version, redacted_request_payload)
+      values ($1, 'AUTO', 'QUEUED', $2, $3)`, [leadId, mapping?.version ?? null, { event }]);
+    await db.query("update lead_capture set crm_sync_status='QUEUED', last_crm_sync_attempt_at=now(), updated_at=now() where id=$1", [leadId]);
+    await db.query("release savepoint crm_auto_push");
+    return true;
+  } catch (error) {
+    await db.query("rollback to savepoint crm_auto_push");
+    console.error(`[crm] Could not queue lead ${leadId} automatically: ${error instanceof Error ? error.message : error}`);
+    return false;
+  }
 }

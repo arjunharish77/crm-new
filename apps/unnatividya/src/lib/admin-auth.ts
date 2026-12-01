@@ -5,10 +5,12 @@ import { query } from "@/lib/db";
 export const adminSessionCookieName = "uv_admin_session";
 const sessionTtlSeconds = 60 * 60 * 8;
 
+// One-person CMS (plan Q6): administrators are the only accounts that can sign in. The role
+// column stays in the table for history; any other role is refused here and at login.
 export type AdminSession = {
   userId: string;
   email: string;
-  role: "ADMIN" | "EDITOR" | "VIEWER";
+  role: "ADMIN";
   iat: number;
   exp: number;
 };
@@ -18,7 +20,7 @@ export type CmsUser = {
   email: string;
   name: string;
   password_hash: string;
-  role: "ADMIN" | "EDITOR" | "VIEWER";
+  role: "ADMIN";
   two_factor_enabled: boolean;
 };
 
@@ -86,12 +88,12 @@ export async function getAdminSession(): Promise<AdminSession | null> {
   const parsed = verifyAdminSessionToken(cookieStore.get(adminSessionCookieName)?.value);
   if (!parsed) return null;
 
-  const result = await query<{ role: CmsUser["role"]; is_active: boolean; session_valid_after: string }>(
+  const result = await query<{ role: string; is_active: boolean; session_valid_after: string }>(
     `select role, is_active, session_valid_after from cms_user where id = $1`,
     [parsed.userId],
   );
   const row = result.rows[0];
-  if (!row || !row.is_active) return null;
+  if (!row || !row.is_active || row.role !== "ADMIN") return null;
 
   // Compare at whole-second granularity on both sides. `iat` is already floored to a whole second
   // (see createAdminSessionToken), but session_valid_after is a full-precision timestamptz -- a
@@ -104,14 +106,14 @@ export async function getAdminSession(): Promise<AdminSession | null> {
   const validAfterSeconds = Math.floor(new Date(row.session_valid_after).getTime() / 1000);
   if (validAfterSeconds > parsed.iat) return null;
 
-  return { ...parsed, role: row.role };
+  return { ...parsed, role: "ADMIN" };
 }
 
 export async function findCmsUserByEmail(email: string) {
   const result = await query<CmsUser>(
     `select id, email, name, password_hash, role, two_factor_enabled
      from cms_user
-     where lower(email) = lower($1)
+     where lower(email) = lower($1) and is_active and role = 'ADMIN'
      limit 1`,
     [email],
   );

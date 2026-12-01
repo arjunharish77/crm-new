@@ -462,6 +462,7 @@
 .uv-shell.is-reading { max-width: calc(940px + 2 * var(--uv-gutter)); }
 .uv-section { padding-top: clamp(40px, 6vw, 72px); }
 .uv-section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
+.uv-section-head > * { min-width: 0; max-width: 100%; }
 .uv-h2 { margin: 0; color: var(--uv-navy); font-size: clamp(26px, 3.2vw, 32px); font-weight: 800; letter-spacing: -0.025em; line-height: 1.12; }
 .uv-h2.is-inner { font-size: clamp(22px, 3vw, 28px); }
 .uv-section-sub { margin: 8px 0 0; color: var(--uv-body); font-size: 16px; line-height: 1.6; }
@@ -535,9 +536,9 @@ body:has(.uv-tray) .uvf { padding-bottom: 88px; }
 .uv-save:has(> span) { gap: 8px; padding: 0 20px; font-size: 16px; font-weight: 600; }
 
 /* "Showing fees for" switch (Wave 5 E2), wherever fees are shown. */
-.uv-fee-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--uv-ink-2); font-size: 14px; }
+.uv-fee-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; max-width: 100%; color: var(--uv-ink-2); font-size: 14px; }
 .uv-fee-group label { font-weight: 700; color: var(--uv-navy); }
-.uv-fee-group select { min-height: 44px; padding: 0 36px 0 12px; border: 1px solid var(--uv-border); border-radius: 10px; background-color: #fff; color: var(--uv-navy); font: inherit; font-weight: 600; }
+.uv-fee-group select { min-height: 44px; max-width: 100%; min-width: 0; padding: 0 36px 0 12px; border: 1px solid var(--uv-border); border-radius: 10px; background-color: #fff; color: var(--uv-navy); font: inherit; font-weight: 600; text-overflow: ellipsis; }
 .uv-fee-group small { flex-basis: 100%; color: var(--uv-muted); font-size: 12px; }
 .uv-fee-unpublished { color: var(--uv-muted); font-size: 0.9em; font-weight: 600; }
 .uv-home-fee-group, .uvt-fee-group, .uv-sl-fee-group, .uvs-fee-group { margin: 0 0 14px; }

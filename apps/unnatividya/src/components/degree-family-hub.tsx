@@ -94,7 +94,7 @@ export async function DegreeFamilyHub({ catalog, family }: { catalog: CatalogRea
 
         <div className="uv-read-section"><FaqAccordion id="guide-faq" name={`${family.slug}-faq`} items={family.faqs} subtitle={null} /></div>
         <ReadingApplyCta title="Not sure which degree fits?" copy="A counsellor will go through your qualifications and goals with you, for free." href={`/lead?intent=${family.slug}-guide`} note="Free service · no spam" />
-        <RelatedRows id="family-related" title="Tools and guides" items={family.related} />
+        <RelatedRows id="family-related" title="Tools and guides" items={family.related.map(item => ({ ...item, label: item.label.replace("{session}", catalog.currentSession) }))} />
       </div>
     </article>
   </>;

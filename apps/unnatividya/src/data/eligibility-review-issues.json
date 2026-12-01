@@ -1,48 +1,57 @@
 [
-  {
-    "courseId": "ba-amity",
-    "checkedAt": "2026-10-03",
-    "title": "Foreign-applicant requirements need confirmation",
-    "summary": "The official BA page rendered successfully on 3 October and showed domestic requirements, but no foreign-applicant section was visible. Missing content does not resolve foreign or NRI eligibility.",
-    "requiredReview": "Confirm current foreign and NRI admission requirements before proposing a complete eligibility correction. Do not copy another Amity program’s criteria.",
-    "sources": [
-      {
-        "label": "Amity BA program page",
-        "url": "https://amityonline.com/bachelor-of-arts-online"
-      }
-    ]
-  },
-  {
-    "courseId": "ba-smu",
-    "checkedAt": "2026-10-09",
-    "title": "BA qualification routes differ across official sources",
-    "summary": "The current BA program page lists 10+2 or 10+3 diploma for Indian applicants. The 2026–27 BA prospectus expressly lists 10+2 or AIU-recognised equivalent but does not repeat the diploma route. An older 2025–26 international brochure appears to require a bachelor's degree for BA, conflicting with the current program page.",
-    "requiredReview": "Confirm current-session 10+3 diploma and NRI/foreign BA routes before approving a complete eligibility paragraph or structured rule. The prepared structured pilot matches Indian 10+2 only; other routes return confirmation.",
-    "sources": [
-      { "label": "SMU BA program page", "url": "https://www.onlinemanipal.com/online-ba-degree-smu" },
-      { "label": "SMU 2026–27 BA prospectus — PDF page 3", "url": "https://www.onlinemanipal.com/wp-content/uploads/2023/06/SMU-BA-Domestic-Brochure-1.pdf" },
-      { "label": "Older 2025–26 international BA brochure — PDF page 3", "url": "https://www.onlinemanipal.com/wp-content/uploads/2023/06/SMU-BA-International-Brochure.pdf" }
-    ]
-  },
-  {
-    "courseId": "msc-mathematics-muj",
-    "checkedAt": "2026-10-03",
-    "title": "Official eligibility sources differ",
-    "summary": "The program page and 2026–27 prospectus retain compulsory-mathematics wording. The programme project report adds 50% marks (45% for reserved categories) without repeating that condition. Rechecked on 3 October; the conflict remains unresolved.",
-    "requiredReview": "Obtain current admissions confirmation of mathematics prerequisites and marks for each route and applicant category. Omitted conditions must not be treated as waivers.",
-    "sources": [
-      {
-        "label": "MUJ MSc Mathematics program page",
-        "url": "https://www.onlinemanipal.com/online-msc-mathematics-muj"
-      },
-      {
-        "label": "MUJ programme project report — printed page 45",
-        "url": "https://muj.onlinemanipal.com/wp-content/uploads/sites/2/2026/08/M.Sc-Mathematics-PPR.pdf"
-      },
-      {
-        "label": "MUJ 2026–27 prospectus — PDF page 3",
-        "url": "https://www.onlinemanipal.com/wp-content/uploads/2025/05/MUJ-MSc-Mathematics.pdf"
-      }
-    ]
-  }
+ {
+  "courseId": "ba-amity",
+  "checkedAt": "2026-11-30",
+  "title": "Foreign-applicant requirements need confirmation",
+  "summary": "Rechecked 30 November 2026 (rendered page): the BA Eligibility tab lists general and Indian-student requirements, but its foreign-student section is empty. Missing content does not resolve foreign or NRI eligibility.",
+  "requiredReview": "Confirm current foreign and NRI admission requirements before proposing a complete eligibility correction. Do not copy another Amity program’s criteria.",
+  "sources": [
+   {
+    "label": "Amity BA program page",
+    "url": "https://amityonline.com/bachelor-of-arts-online"
+   }
+  ]
+ },
+ {
+  "courseId": "ba-smu",
+  "checkedAt": "2026-11-30",
+  "title": "BA qualification routes differ across official sources",
+  "summary": "Rechecked 30 November 2026. The BA program page still lists 10+2 or a 10+3 diploma for Indian applicants (10+2 or AIU equivalent for NRI and foreign applicants). The new 2026-27 prospectus file lists only 10+2 or an AIU-recognised equivalent, without the diploma route.",
+  "requiredReview": "Confirm whether the 10+3 diploma route applies for the current session. Until then the checker accepts 10+2 only and answers \"confirm\" for diploma holders.",
+  "sources": [
+   {
+    "label": "SMU BA program page",
+    "url": "https://www.onlinemanipal.com/online-ba-degree-smu"
+   },
+   {
+    "label": "SMU 2026–27 BA prospectus — PDF page 3",
+    "url": "https://www.onlinemanipal.com/wp-content/uploads/2023/06/SMU-BA-Domestic-Brochure-1.pdf"
+   },
+   {
+    "label": "Older 2025–26 international BA brochure — PDF page 3",
+    "url": "https://www.onlinemanipal.com/wp-content/uploads/2023/06/SMU-BA-International-Brochure.pdf"
+   }
+  ]
+ },
+ {
+  "courseId": "msc-mathematics-muj",
+  "checkedAt": "2026-11-30",
+  "title": "Official eligibility sources differ",
+  "summary": "Rechecked 30 November 2026: the program page and the new 2026-27 prospectus agree (a BSc or a 3/4-year bachelor’s with Mathematics compulsory; no marks minimum; AIU equivalence for study outside India). The programme project report that added 50% marks (45% reserved) was not rechecked.",
+  "requiredReview": "Obtain current admissions confirmation of mathematics prerequisites and marks for each route and applicant category. Omitted conditions must not be treated as waivers.",
+  "sources": [
+   {
+    "label": "MUJ MSc Mathematics program page",
+    "url": "https://www.onlinemanipal.com/online-msc-mathematics-muj"
+   },
+   {
+    "label": "MUJ programme project report — printed page 45",
+    "url": "https://muj.onlinemanipal.com/wp-content/uploads/sites/2/2026/08/M.Sc-Mathematics-PPR.pdf"
+   },
+   {
+    "label": "MUJ 2026–27 prospectus — PDF page 3",
+    "url": "https://www.onlinemanipal.com/wp-content/uploads/2025/05/MUJ-MSc-Mathematics.pdf"
+   }
+  ]
+ }
 ]

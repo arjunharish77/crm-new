@@ -5,6 +5,7 @@ import { JsonLd } from "@/components/json-ld";
 import { ModeHelper } from "@/components/mode-helper";
 import { withSocial } from "@/lib/page-metadata";
 import { siteUrl } from "@/lib/seo-config";
+import { getCurrentSession } from "@/lib/site-session";
 
 export const metadata: Metadata = withSocial({
   title: "Online, Distance or Regular Degree? Mode Helper",
@@ -12,15 +13,16 @@ export const metadata: Metadata = withSocial({
   alternates: { canonical: "/tools/mode-helper" },
 });
 
-const faqs: Array<[string, string]> = [
+const modeFaqs = (session: string): Array<[string, string]> => [
   ["Is an online degree equal to a regular degree?", "Yes, if the institution is recognised for that program in online mode. Regulation 22 of UGC's 2020 regulations treats degrees awarded in ODL or online mode by recognised institutions as equivalent to the same degrees in regular mode."],
-  ["Which mode are the programs on Unnati Vidya?", "All the programs we list at Manipal University Jaipur, Sikkim Manipal University and Amity Online are offered in online mode. Use the recognition check to see each program's published 2026-27 status."],
+  ["Which mode are the programs on Unnati Vidya?", `All the programs we list at Manipal University Jaipur, Sikkim Manipal University and Amity Online are offered in online mode. Use the recognition check to see each program's published ${session} status.`],
   ["Does this helper recommend a program?", "No. It only sorts the three modes by your answers, using the regulations. Your answers stay on this page and are not saved or sent."],
 ];
 
 // Wave 5 B2: the online vs distance vs regular helper.
-export default function ModeHelperPage() {
+export default async function ModeHelperPage() {
   const host = siteUrl();
+  const faqs = modeFaqs(await getCurrentSession());
   return <>
     <JsonLd data={[
       { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [

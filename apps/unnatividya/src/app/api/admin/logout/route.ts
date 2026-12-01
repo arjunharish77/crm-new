@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { draftMode } from "next/headers";
+import { PREVIEW_COOKIE } from "@/lib/catalog-preview";
 import { adminSessionCookieName, getAdminSession } from "@/lib/admin-auth";
 import { query } from "@/lib/db";
 
@@ -12,7 +14,10 @@ export async function POST() {
     );
   }
 
+  // Signing out also ends any CMS preview in this browser.
+  (await draftMode()).disable();
   const response = NextResponse.json({ ok: true });
+  response.cookies.delete(PREVIEW_COOKIE);
   response.cookies.set(adminSessionCookieName, "", {
     httpOnly: true,
     sameSite: "lax",

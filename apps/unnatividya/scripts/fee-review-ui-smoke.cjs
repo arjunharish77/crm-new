@@ -15,7 +15,7 @@ function check(actual, expected) { assert.deepEqual(actual, expected); checks++;
  try {
   await db.connect();
   browser = await chromium.launch({ headless: true, ...(process.env.UV_CHROMIUM_PATH ? { executablePath: process.env.UV_CHROMIUM_PATH } : {}) });
-  for (const role of ['ADMIN', 'EDITOR', 'VIEWER']) {
+  for (const role of ['ADMIN']) {
    const id = randomUUID(), email = `fee-review-${id}@example.invalid`;
    await db.query('insert into cms_user(id,email,name,password_hash,role) values($1,$2,$3,$4,$5)', [id,email,'Disposable fee reviewer','not-a-login-password',role]); users.push(id);
    const iat = Math.floor(Date.now()/1000);
@@ -25,12 +25,14 @@ function check(actual, expected) { assert.deepEqual(actual, expected); checks++;
    await context.addCookies([{name:'uv_admin_session',value:token,url:base}]);
    await context.route('**/*', r => ['GET','HEAD'].includes(r.request().method()) ? r.continue() : r.abort());
    const page=await context.newPage();
-   for (const url of ['/admin/courses/ba-amity','/admin/catalog-revisions?type=course&id=ba-amity']) {
+   const openPoints=async()=>page.locator('.cms-notices > summary').click();
+   for (const url of ['/admin/courses/ba-amity']) {
     await page.goto(base+url,{waitUntil:'networkidle'});
-    const notice=page.getByRole('complementary',{name:'Fee terms need confirmation'});
+    await openPoints();
+    const notice=page.getByRole('complementary',{name:'Open fee points'});
     check(await notice.count(),1);
-    check((await notice.innerText()).includes('INR 115,200'),true);
-    check((await notice.innerText()).includes('does not automatically block publication'),true);
+    check((await notice.innerText()).includes('₹1,15,200'),true);
+    check((await notice.innerText()).includes("They don't block publishing"),true);
     check(await notice.getByRole('link').getAttribute('href'),'https://amityonline.com/bachelor-of-arts-online');
     for (const width of [320,390,768,1280]) {
      await page.setViewportSize({width,height:900});
@@ -39,11 +41,11 @@ function check(actual, expected) { assert.deepEqual(actual, expected); checks++;
     }
    }
    await page.goto(base+'/admin/courses/mba-smu',{waitUntil:'networkidle'});
-   check((await page.locator('.fee-review-notice').innerText()).includes('Separate NRI applicability is unconfirmed'),true);
+   await openPoints();
+   check((await page.locator('.fee-review-notice').innerText()).includes('SMU bills NRIs'),true);
    await page.goto(base+'/admin/courses/mba-muj',{waitUntil:'networkidle'});
+   await openPoints();
    check((await page.locator('.fee-review-notice').innerText()).includes('Nepal, Bhutan'),true);
-   await page.goto(base+'/admin/content-quality',{waitUntil:'networkidle'});
-   check(await page.getByText('Fee terms have unresolved source findings; review the course notice',{exact:true}).count(),30);
    await context.close();
   }
   console.log(`PASS ${checks} fee-review UI checks; catalog read-only.`);

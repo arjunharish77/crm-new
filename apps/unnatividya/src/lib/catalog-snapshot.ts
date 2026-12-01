@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Course, CourseEnrichment, University, UniversityEnrichment } from "@/data/catalog";
 import { eligibilityRulesSchema } from "@/lib/eligibility-rules";
+import { indianRow, isSaarcRow } from "@/lib/fee-group";
 
 const text = z.string().trim().min(1);
 const slug = text.regex(/^[a-z0-9-]+$/);
@@ -62,6 +63,8 @@ export type CatalogSnapshot = {
   modifiedAt:Record<string,string>;
   universityEnrichmentById:Partial<Record<University["id"],UniversityEnrichment>>;
   courseEnrichmentById:Record<string,CourseEnrichment>;
+  // Q12: the admission session set in the CMS ("2026-27"), added by the server loader.
+  currentSession?:string;
 };
 
 // Pure conversion shared by readiness checks, previews and the future public reader.
@@ -114,7 +117,8 @@ export function buildCatalogSnapshot(universityRows:CatalogRow[], courseRows:Cat
       for(const [index,plan] of (enrichment.feePlans||[]).entries()) {
         if(["Semester-wise","No-cost EMI"].includes(plan[0]) && rupees(plan[1])!==null && rupees(plan[1])!==course.fee) report("course",id,`data.feePlans.${index}`,"Fee plan total differs from the course fee. Review and update or remove stale payment plans.");
       }
-      const domestic=enrichment.categoryFees?.rows.find(row=>row.currency==="INR");
+      const domestic=indianRow(enrichment.categoryFees);
+      for(const [index,row] of (enrichment.categoryFees?.rows||[]).entries()) if(isSaarcRow(row) && row.currency!=="INR") report("course",id,`data.categoryFees.rows.${index}`,"Applicants from Nepal, Bhutan, Bangladesh and Sri Lanka pay in INR; enter their fee in INR.");
       if(domestic && domestic.total!==course.fee) report("course",id,"data.categoryFees","The INR category fee differs from the course fee. Review both before publishing.");
       for(const [index,highlight] of (enrichment.highlights||[]).entries()) {
         if(highlight[0]==="Total fee" && rupees(highlight[1])!==null && rupees(highlight[1])!==course.fee) report("course",id,`data.highlights.${index}`,"Total-fee highlight differs from the course fee.");

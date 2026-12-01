@@ -5,7 +5,7 @@ import type { CategoryFees } from "@/data/catalog";
 import { formatCategoryFee } from "@/lib/prepared-category-fees";
 import { formatCheckedDate } from "@/lib/source-checks";
 import { setFeeGroup, useFeeGroup } from "@/components/fee-group";
-import { categoryRowFor, type FeeGroup } from "@/lib/fee-group";
+import { categoryRowFor, isSaarcRow, type FeeGroup } from "@/lib/fee-group";
 
 // Base tuition per applicant category in the university's own currency (next-phase plan §3).
 // Native radios (styled as the design's pills) so the choice works with a keyboard and screen
@@ -13,6 +13,7 @@ import { categoryRowFor, type FeeGroup } from "@/lib/fee-group";
 // Wave 5 E2: it starts on the visitor's fee group, and choosing a category updates that group for
 // the rest of the site (an "international" row keeps NRI or foreign as it was).
 function groupForRow(row: CategoryFees["rows"][number], current: FeeGroup): FeeGroup {
+  if (isSaarcRow(row)) return "saarc";
   if (row.currency === "INR" && /indian/i.test(row.category)) return "indian";
   if (/\bNRI\b|non-resident/i.test(row.category)) return "nri";
   if (/foreign/i.test(row.category)) return "foreign";

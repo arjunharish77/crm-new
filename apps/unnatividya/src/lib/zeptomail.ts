@@ -29,7 +29,11 @@ export async function sendEmail(input: { toEmail: string; toName?: string; subje
   }
   const { subject, htmlbody } = input;
 
-  const response = await fetch(apiUrl, {
+  // A slow or unreachable provider is reported like any other failed send, never thrown, so a
+  // form shows its own "couldn't send" message instead of an error page.
+  let response: Response;
+  try {
+    response = await fetch(apiUrl, {
     method: "POST",
     signal: AbortSignal.timeout(15000),
     headers: {
@@ -54,12 +58,16 @@ export async function sendEmail(input: { toEmail: string; toName?: string; subje
       htmlbody,
     }),
   });
+  } catch (error) {
+    return { ok: false, status: 0, body: { message: error instanceof Error && error.name === "TimeoutError" ? "The email service timed out" : "The email service couldn't be reached" } };
+  }
 
   let body: unknown = {};
   try {
     body = await response.json();
   } catch {
-    body = { message: await response.text() };
+    // The body was not JSON (and can only be read once).
+    body = { message: `Unreadable response (HTTP ${response.status})` };
   }
 
   return { ok: response.ok, status: response.status, body };

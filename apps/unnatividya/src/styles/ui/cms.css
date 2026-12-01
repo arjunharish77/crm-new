@@ -1,0 +1,251 @@
+/* One-person CMS (facts plan Wave 2, November 2026): record pages with tabs, lists with bulk
+   actions, Needs attention, search and the Fees & eligibility tools. Builds on admin.css tokens and
+   components; everything is scoped under .admin-shell or .cms-layout, except the public preview
+   banner at the end. */
+
+/* ── Sidebar: search and groups ───────────────────────────────────────────────────────────── */
+.cms-layout .cms-search { position: relative; margin: 0 0 10px; }
+.cms-layout .cms-search input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px 0 36px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--uv-radius-control);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+}
+.cms-layout .cms-search input::placeholder { color: var(--uv-on-navy-2); opacity: 1; }
+.cms-layout .cms-search input:focus-visible { outline: 3px solid var(--uv-primary-light); outline-offset: 1px; background: rgba(255, 255, 255, 0.1); }
+.cms-layout .cms-search-icon { position: absolute; top: 12px; left: 12px; color: var(--uv-on-navy-2); pointer-events: none; }
+.cms-layout .cms-nav-group { display: flex; flex-direction: column; gap: 2px; }
+.cms-layout .cms-nav-group + .cms-nav-group { margin-top: 10px; }
+.cms-layout .cms-nav-heading {
+  margin: 6px 12px 4px;
+  color: var(--uv-on-navy-2);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.cms-layout .cms-nav-count.is-alert { background: #f97066; color: #fff; }
+
+/* ── Shared pieces ───────────────────────────────────────────────────────────────────────── */
+.admin-state[data-tone="neutral"] { background: #f3f2f9; color: var(--uv-body); }
+.admin-shell .cms-pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.admin-shell .btn.danger { background: var(--uv-error); border-color: var(--uv-error); color: #fff; }
+.admin-shell .btn.danger:hover:not(:disabled) { background: #912018; }
+.admin-shell .cms-danger-link { color: var(--uv-error); }
+.admin-shell .cms-message { display: block; margin: 12px 0; }
+.admin-shell .cms-message-details { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; font-size: 13px; font-weight: 500; }
+
+/* ── Record page: title bar with actions, tabs ───────────────────────────────────────────── */
+.admin-shell .cms-record-bar {
+  position: sticky;
+  top: 60px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin: 0 0 12px;
+  padding: 14px 0 12px;
+  border-bottom: 1px solid var(--uv-hairline);
+  background: var(--uv-page);
+}
+.admin-shell .cms-record-title { min-width: 0; flex: 1 1 320px; }
+.admin-shell .cms-record-title h1 { margin: 0 0 6px; font-size: clamp(22px, 2.6vw, 28px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; overflow-wrap: anywhere; }
+.admin-shell .cms-record-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; color: var(--uv-muted); font-size: 13px; }
+.admin-shell .cms-record-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin-shell .cms-record-actions .btn { min-height: 44px; }
+
+.admin-shell .cms-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0 0 0 2px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--uv-hairline);
+  scrollbar-width: thin;
+}
+.admin-shell .cms-tab {
+  position: relative;
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--uv-muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.admin-shell .cms-tab:hover { color: var(--uv-navy); }
+.admin-shell .cms-tab[aria-selected="true"] { border-bottom-color: var(--uv-primary); color: var(--uv-navy); }
+.admin-shell .cms-tab:focus-visible { outline: 3px solid var(--uv-primary); outline-offset: -3px; border-radius: 6px; }
+.admin-shell .cms-tab-dot { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: #f79009; vertical-align: middle; }
+.admin-shell .cms-tab-panel { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.admin-shell .cms-tab-panel[hidden] { display: none; }
+.admin-shell .cms-record-footer { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 40px; }
+.admin-shell .cms-technical pre { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.admin-shell .cms-faq-list { display: grid; gap: 14px; margin: 0; }
+.admin-shell .cms-faq-list dt { color: var(--uv-navy); font-weight: 700; }
+.admin-shell .cms-faq-list dd { margin: 4px 0 0; line-height: 1.6; }
+
+/* Editor rows: fields wrap; actions stay together. */
+.admin-shell .editor-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.admin-shell .editor-row > .field { flex: 1 1 180px; min-width: 0; }
+.admin-shell .editor-row > .editor-row-wide { flex-basis: 100%; }
+.admin-shell .editor-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.admin-shell .editor-row-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ── Fact panels (Fees, Eligibility, Curriculum tabs) ────────────────────────────────────── */
+.admin-shell .cms-fact { margin: 0 0 24px; padding: 16px 18px; border: 1px solid var(--uv-hairline); border-radius: var(--uv-radius-card); background: var(--uv-surface-alt); }
+.admin-shell .cms-fact h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 17px; }
+.admin-shell .cms-fact-head p { margin: 0 0 12px; }
+.admin-shell .cms-fact-source { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.admin-shell .cms-fact-source .field { flex: 1 1 320px; min-width: 0; margin: 0; }
+.admin-shell .cms-fact-source > p { flex-basis: 100%; margin: 0; }
+.admin-shell .cms-fact-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin-shell .cms-fact-check { margin-top: 12px; }
+.admin-shell .cms-fact-check table { margin: 10px 0; }
+.admin-shell .cms-missing { color: var(--uv-error); }
+.admin-shell .cms-excerpt { margin: 10px 0; padding: 10px 14px; border-left: 3px solid var(--uv-primary-200); background: #fff; color: var(--uv-body); font-size: 13px; line-height: 1.6; }
+
+/* ── Dialog ──────────────────────────────────────────────────────────────────────────────── */
+.cms-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(80vh, 760px);
+  padding: 22px 24px;
+  border: 0;
+  border-radius: var(--uv-radius-panel);
+  box-shadow: var(--uv-shadow-lg);
+  color: var(--uv-body);
+}
+.cms-dialog::backdrop { background: rgba(17, 12, 46, 0.45); }
+.cms-dialog h2 { margin: 0 0 12px; color: var(--uv-navy); font-size: 20px; font-weight: 800; }
+.cms-dialog-body { line-height: 1.55; }
+.cms-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.cms-dialog .btn { min-height: 44px; }
+.cms-dialog .btn.danger { background: var(--uv-error); border-color: var(--uv-error); color: #fff; }
+.cms-change-list, .cms-plan-list { display: grid; gap: 8px; margin: 10px 0; padding: 0; list-style: none; }
+.cms-change-list li, .cms-plan-list li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--uv-surface-alt); overflow-wrap: anywhere; }
+.cms-change-list strong, .cms-plan-list strong { color: var(--uv-navy); }
+.cms-change-list span, .cms-plan-list span { font-size: 13px; }
+.cms-plan-list li[data-ok="false"] { background: #f7f7fa; color: var(--uv-muted); }
+.cms-plan-list li[data-ok="false"] strong { color: var(--uv-muted); }
+
+/* ── Lists: filters, bulk bar, table ────────────────────────────────────────────────────── */
+.admin-shell .cms-list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 14px 16px;
+}
+.admin-shell .cms-list-filters .field { flex: 1 1 160px; min-width: 0; margin: 0; }
+.admin-shell .cms-list-filters .cms-list-search { flex: 2 1 240px; }
+.admin-shell .cms-list-filters .btn { min-height: 44px; }
+.admin-shell .cms-bulk-bar {
+  position: sticky;
+  top: 60px;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-height: 56px;
+  margin: 0 0 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--uv-hairline);
+  border-radius: var(--uv-radius-card);
+  background: #fff;
+  font-size: 14px;
+}
+.admin-shell .cms-bulk-bar[data-active="true"] { border-color: var(--uv-primary-200); background: var(--uv-primary-50); }
+.admin-shell .cms-bulk-bar > span[role="status"] { color: var(--uv-navy); font-weight: 700; }
+.admin-shell .cms-bulk-bar .btn { min-height: 40px; }
+.admin-shell .cms-table .cms-check-cell { width: 44px; padding-right: 0; }
+.admin-shell .cms-table input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--uv-primary); }
+.admin-shell .cms-table tr[data-selected="true"] > * { background: var(--uv-primary-50); }
+.admin-shell .cms-fact-pills { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--uv-muted); }
+.admin-shell .cms-fact-pills li { display: inline-flex; align-items: center; gap: 4px; }
+
+/* ── Needs attention (home) ──────────────────────────────────────────────────────────────── */
+.admin-shell .cms-attention { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; margin: 0 0 20px; padding: 0; list-style: none; }
+.admin-shell .cms-attention > li { padding: 0; overflow: hidden; border-left: 4px solid var(--uv-primary-200); }
+.admin-shell .cms-attention > li[data-tone="error"] { border-left-color: #f04438; }
+.admin-shell .cms-attention > li[data-tone="warning"] { border-left-color: #f79009; }
+.admin-shell .cms-attention-link { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; align-items: center; height: 100%; padding: 16px 18px; color: inherit; text-decoration: none; }
+.admin-shell .cms-attention-link:hover { background: #fbfaff; text-decoration: none; }
+.admin-shell .cms-attention-link:focus-visible { outline: 3px solid var(--uv-primary); outline-offset: -3px; }
+.admin-shell .cms-attention-count { grid-row: span 2; color: var(--uv-navy); font-size: 32px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
+.admin-shell .cms-attention-text { display: grid; gap: 2px; min-width: 0; }
+.admin-shell .cms-attention-text strong { color: var(--uv-navy); font-size: 15px; }
+.admin-shell .cms-attention-text span { color: var(--uv-muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.admin-shell .cms-attention-go { grid-column: 2; color: var(--uv-primary); font-size: 13px; font-weight: 700; }
+.admin-shell .cms-home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+.admin-shell .cms-stats { display: flex; flex-wrap: wrap; gap: 16px 32px; margin: 0 0 12px; }
+.admin-shell .cms-stats dt { color: var(--uv-muted); font-size: 13px; font-weight: 600; }
+.admin-shell .cms-stats dd { margin: 2px 0 0; color: var(--uv-navy); font-size: 26px; font-weight: 800; }
+.admin-shell .cms-stats dd.admin-muted { font-size: 12px; font-weight: 500; color: var(--uv-muted); }
+.admin-shell .cms-all-clear { border-left: 4px solid #12b76a; }
+
+/* ── Search, history, tools ─────────────────────────────────────────────────────────────── */
+.admin-shell .cms-search-group ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.admin-shell .cms-search-group li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.admin-shell .cms-history-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.admin-shell .cms-history-item { padding: 12px 14px; border: 1px solid var(--uv-hairline); border-radius: var(--uv-radius-card); }
+.admin-shell .cms-history-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.admin-shell .cms-history-item > p { margin: 6px 0; overflow-wrap: anywhere; }
+.admin-shell .cms-history-change h4 { margin: 12px 0 6px; }
+.admin-shell .cms-restore { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
+.admin-shell .cms-csv-import { margin-top: 12px; }
+.admin-shell .cms-csv-table td, .admin-shell .cms-csv-table th { vertical-align: top; overflow-wrap: anywhere; }
+.admin-shell .cms-check-all { display: grid; gap: 10px; justify-items: start; }
+
+@media (max-width: 850px) {
+  .admin-shell .cms-record-bar, .admin-shell .cms-bulk-bar { top: 0; }
+}
+@media (max-width: 560px) {
+  .admin-shell .cms-record-actions { width: 100%; }
+  .admin-shell .cms-record-actions .btn { flex: 1 1 auto; }
+  .admin-shell .cms-fact-actions .btn { flex: 1 1 auto; }
+}
+
+/* ── Public pages: CMS preview banner ───────────────────────────────────────────────────── */
+.uv-preview-banner {
+  position: sticky;
+  top: 0;
+  z-index: calc(var(--uv-z-header, 50) + 1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 14px;
+  padding: 8px 16px;
+  background: #fef0c7;
+  color: #7a2e0e;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.uv-preview-banner a, .uv-preview-banner button { color: #7a2e0e; font: inherit; font-weight: 700; text-decoration: underline; }
+.uv-preview-banner button { min-height: 32px; padding: 0 4px; border: 0; background: none; cursor: pointer; }
+
+/* Status pills never break inside a word in narrow table columns. */
+.admin-shell .cms-pills .admin-state { white-space: nowrap; }
+.admin-shell .cms-table td:has(.cms-pills) { min-width: 96px; }
+.admin-shell .cms-notices { margin: 0 0 12px; padding: 10px 14px; border: 1px solid #f5ddb7; border-radius: var(--uv-radius-card); background: #fffaf2; }
+.admin-shell .cms-notices > summary { color: var(--uv-warning-text); }
+.admin-shell .cms-notices[open] > summary { margin-bottom: 8px; }
+.admin-shell .cms-recent-leads { display: grid; gap: 10px; margin: 0 0 12px; padding: 0; list-style: none; }
+.admin-shell .cms-recent-leads li { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.admin-shell .cms-recent-leads a { font-weight: 700; }
+.admin-shell .cms-session-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.admin-shell .cms-session-form .field { flex: 0 1 260px; margin: 0; }
+.admin-shell .cms-session-form > p { flex-basis: 100%; margin: 0; }

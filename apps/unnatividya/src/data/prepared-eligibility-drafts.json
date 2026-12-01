@@ -1,322 +1,332 @@
 [
-  {
-    "courseId": "mba-muj",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-mba-manipal-university-jaipur",
-    "domestic": "A recognised 10+2+3 bachelor’s degree or accepted equivalent is required. Graduation marks must be at least 50%, or 45% for reserved categories.",
-    "international": "A recognised 10+2+3 bachelor’s degree or accepted equivalent is required. Graduation marks must be at least 50%. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner.",
-      "Do not add an unconditional no-entrance-test or no-work-experience claim without separate evidence."
-    ]
-  },
-  {
-    "courseId": "mba-smu",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-mba-degree-dual-specialization-smu",
-    "domestic": "Accepted bachelor’s routes include 10+2+3, 10+2+4 and 10+3+3 from a recognised institution, or an accepted equivalent. Graduation marks must be at least 50%, or 45% for reserved categories.",
-    "international": "Accepted bachelor’s routes include 10+2+3, 10+2+4 and 10+3+3 from a recognised institution, or an accepted equivalent. The page states at least 50%, or 45% for reserved categories; confirm category applicability. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner.",
-      "Do not add an unconditional no-entrance-test or no-work-experience claim without separate evidence."
-    ]
-  },
-  {
-    "courseId": "bba-muj",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-muj",
-    "domestic": "A recognised 10+2 qualification or a recognised 10+3 diploma is accepted.",
-    "international": "A recognised 10+2/senior-secondary qualification or AIU-accepted equivalent is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner.",
-      "The international section does not automatically inherit every domestic qualification route; confirm diploma equivalence separately."
-    ]
-  },
-  {
-    "courseId": "bca-muj",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-bca-degree-muj",
-    "domestic": "A recognised 10+2 qualification or a recognised 10+3 diploma is accepted.",
-    "international": "A recognised 10+2/senior-secondary qualification or AIU-accepted equivalent is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner.",
-      "The international section does not automatically inherit every domestic qualification route; confirm diploma equivalence separately."
-    ]
-  },
-  {
-    "courseId": "mca-muj",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-mca-degree-muj",
-    "domestic": "A recognised three-year bachelor’s degree or accepted equivalent is required. Graduation marks: 50% overall, or 45% for reserved categories. Graduates outside computer applications, computer science or IT must complete the computing/IT bridge course. Applicants without mathematics at 10+2 or degree level must also complete a mathematics bridge course in semester 1.",
-    "international": "A recognised three-year bachelor’s degree or accepted equivalent is required. Graduation marks: at least 50%. Graduates outside computer applications, computer science or IT must complete the computing/IT bridge course. Applicants without mathematics at 10+2 or degree level must also complete a mathematics bridge course in semester 1. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner."
-    ]
-  },
-  {
-    "courseId": "bcom-muj",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-muj",
-    "domestic": "A recognised 10+2 qualification or a recognised 10+3 diploma is accepted.",
-    "international": "A recognised 10+2/senior-secondary qualification or AIU-accepted equivalent is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner.",
-      "The international section does not automatically inherit every domestic qualification route; confirm diploma equivalence separately."
-    ]
-  },
-  {
-    "courseId": "bcom-smu",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-smu",
-    "domestic": "A recognised 10+2 qualification or a recognised 10+3 diploma is accepted.",
-    "international": "A recognised 10+2/senior-secondary qualification or AIU-accepted equivalent is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner.",
-      "The international section does not automatically inherit every domestic qualification route; confirm diploma equivalence separately."
-    ]
-  },
-  {
-    "courseId": "mcom-muj",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-mcom-degree-muj",
-    "domestic": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required.",
-    "international": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner.",
-      "The retrieved eligibility section does not restrict admission to commerce graduates; confirm against the current admissions policy."
-    ]
-  },
-  {
-    "courseId": "ba-smu",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-ba-degree-smu",
-    "domestic": "A recognised 10+2 qualification or a recognised 10+3 diploma is accepted.",
-    "international": "A recognised 10+2/senior-secondary qualification or AIU-accepted equivalent is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner.",
-      "The international section does not automatically inherit every domestic qualification route; confirm diploma equivalence separately.",
-      "9 October follow-up: the 2026–27 BA prospectus does not expressly repeat the domestic 10+3 diploma route shown on the page; an older international BA brochure states a conflicting bachelor's-degree requirement. Resolve current-session routes before submitting this free-text proposal."
-    ]
-  },
-  {
-    "courseId": "bba-smu",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-smu",
-    "domestic": "A recognised 10+2 qualification or a recognised 10+3 diploma is accepted.",
-    "international": "A recognised 10+2 qualification or a recognised 10+3 diploma is accepted. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner."
-    ]
-  },
-  {
-    "courseId": "mca-smu",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-mca-degree-smu",
-    "domestic": "A recognised three-year bachelor’s degree or accepted equivalent is required. Graduation marks: 50% overall, or 45% for reserved categories. Graduates outside computer applications, computer science or IT must complete the computing/IT bridge course. Applicants without mathematics at 10+2 or degree level must also complete a mathematics bridge course in semester 1.",
-    "international": "A recognised three-year bachelor’s degree or accepted equivalent is required. Graduation marks: at least 50%. Graduates outside computer applications, computer science or IT must complete the computing/IT bridge course. Applicants without mathematics at 10+2 or degree level must also complete a mathematics bridge course in semester 1. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner."
-    ]
-  },
-  {
-    "courseId": "mcom-smu",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-mcom-degree-smu",
-    "domestic": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required.",
-    "international": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner.",
-      "The retrieved eligibility section does not restrict admission to commerce graduates; confirm against the current admissions policy."
-    ]
-  },
-  {
-    "courseId": "ma-english-smu",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-ma-english-degree",
-    "domestic": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required.",
-    "international": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner."
-    ]
-  },
-  {
-    "courseId": "ma-political-science-smu",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-ma-political-science-degree",
-    "domestic": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required.",
-    "international": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner."
-    ]
-  },
-  {
-    "courseId": "ma-sociology-smu",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-ma-sociology-degree",
-    "domestic": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required.",
-    "international": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner."
-    ]
-  },
-  {
-    "courseId": "ma-economics-muj",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-ma-economics-degree",
-    "domestic": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required.",
-    "international": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner."
-    ]
-  },
-  {
-    "courseId": "majmc-muj",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://www.onlinemanipal.com/online-ma-journalism-and-mass-communication",
-    "domestic": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required.",
-    "international": "A recognised bachelor’s degree following 10+2+3, or an accepted equivalent qualification, is required. Qualifications completed outside India require AIU equivalence. Confirm the applicable identity, residence and admission documents with the university.",
-    "notes": [
-      "Confirm the current admission session and category-specific documents before approval. This proposal does not establish admission eligibility for an individual learner."
-    ]
-  },
-  {
-    "courseId": "mba-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/master-of-business-administration-online",
-    "domestic": "A bachelor’s degree in any discipline with at least 40%; applicants below 40% must take an admission test. English proficiency is required.",
-    "international": "A recognised university degree and AIU equivalence are required. Confirm applicable marks and test requirements with admissions; the foreign-applicant section does not specify them.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "bba-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/bachelor-of-business-administration-online",
-    "domestic": "Class 10 and Class 12 completion certificates are required. Sufficient understanding of English is required.",
-    "international": "School qualifications covering 10 and 12 years (O/A levels or the stated equivalent) and AIU equivalence are required; diplomas are not accepted in place of these school qualifications. Sufficient understanding of English is required.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "bca-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/bachelor-of-computer-applications-online",
-    "domestic": "Class 10 and Class 12 completion certificates are required.",
-    "international": "School qualifications covering 10 and 12 years (O/A levels or the stated equivalent) and AIU equivalence are required; diplomas are not accepted in place of these school qualifications.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category.",
-      "Do not add a compulsory mathematics/computer-science subject requirement from generic guidance."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "mca-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/master-of-computer-applications-online",
-    "domestic": "A bachelor’s degree is required; BCA or equivalent is preferred. The page also lists science, commerce or arts degrees with school-level mathematics. Applicants without mathematics at school or graduation must complete a bridge course.",
-    "international": "A bachelor’s degree (BCA or equivalent preferred), written and spoken English proficiency, and AIU equivalence are required. Confirm how the mathematics bridge route applies to foreign qualifications.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category.",
-      "The foreign section does not repeat the domestic mathematics bridge conditions; do not assume an exemption."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "bcom-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/bachelor-of-commerce-online",
-    "domestic": "Class 10 and Class 12 completion certificates are required. Basic English proficiency is required.",
-    "international": "School qualifications covering 10 and 12 years (O/A levels or the stated equivalent) and AIU equivalence are required; diplomas are not accepted in place of these school qualifications. Basic English proficiency is required.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "majmc-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/master-of-arts-journalism-and-mass-communication-online",
-    "domestic": "A bachelor’s degree in any discipline with at least 40%; below 40%, an admission test is required. English proficiency is required.",
-    "international": "O/A-level school certificates (10 and 12 years; diplomas are not substitutes), a recognised university degree and AIU equivalence are required. Confirm marks, test and language requirements for your category.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category.",
-      "The rendered program page includes a domestic 40%/admission-test condition missing from the earlier metadata-only observation."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "bcom-honours-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/bachelor-of-commerce-honours",
-    "domestic": "Class 12 completion with at least 55% is required.",
-    "international": "School qualifications covering 10 and 12 years (O/A levels or the stated equivalent) and AIU equivalence are required; diplomas are not accepted in place of these school qualifications. The page states a general 55% requirement; confirm its equivalence for your qualification.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category.",
-      "Retain the 55% requirement: it is visible on the program page and supported by Amity’s application guidance."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "mcom-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/master-of-commerce-financial-management-online",
-    "domestic": "Class 10 and Class 12 completion certificates are required. A bachelor’s degree in any discipline is required; a diploma is not accepted in place of graduation.",
-    "international": "O/A-level school certificates (10 and 12 years; diplomas are not substitutes), a recognised university degree and AIU equivalence are required. The foreign-applicant section additionally lists 36 months of executive work experience.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category.",
-      "This evidence concerns M.Com in Financial Management, not every M.Com specialisation.",
-      "The 36-month foreign-applicant experience condition needs explicit current-intake confirmation; do not silently remove it."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "bajmc-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/bachelor-of-arts-journalism-and-mass-communication-online",
-    "domestic": "Class 10 and Class 12 completion certificates are required. At least three years of English-medium education are required.",
-    "international": "School qualifications covering 10 and 12 years (O/A levels or the stated equivalent) and AIU equivalence are required; diplomas are not accepted in place of these school qualifications. At least three years of English-medium education are required.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "msc-data-science-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/msc-in-data-science",
-    "domestic": "A bachelor’s degree in a science discipline is required.",
-    "international": "A recognised university degree and AIU equivalence are required. Confirm which degree subjects qualify; the foreign section does not repeat the domestic science condition.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category.",
-      "Do not interpret the shorter foreign-applicant wording as proof that any undergraduate subject is accepted."
-    ],
-    "foreignApplicantsOnly": true
-  },
-  {
-    "courseId": "ma-public-policy-governance-amity",
-    "checkedAt": "2026-09-30",
-    "sourceUrl": "https://amityonline.com/ma-public-policy",
-    "domestic": "A bachelor’s degree in any discipline and English proficiency are required; a diploma is not accepted in place of graduation.",
-    "international": "O/A-level school certificates (10 and 12 years; diplomas are not substitutes), a recognised university degree and AIU equivalence are required. Confirm the English-language evidence required.",
-    "notes": [
-      "Read-only browser check of the rendered official eligibility section, not metadata alone. Confirm the current admission session before approval.",
-      "Amity labels the second section “Foreign Students”. The draft keeps that category separate and asks NRI applicants to confirm their admission category.",
-      "Political science is not stated as a required undergraduate major."
-    ],
-    "foreignApplicantsOnly": true
-  }
+ {
+  "courseId": "bba-muj",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-muj",
+  "domestic": "10+2 from a recognised national or state board, or a 10+3 diploma from a recognised national or state institute.",
+  "international": "10+2 / senior secondary from a recognised board, or an AIU-recognised equivalent, in any discipline. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "bca-muj",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-bca-degree-muj",
+  "domestic": "10+2 from a recognised national or state board, or a 10+3 diploma from a recognised national or state institute.",
+  "international": "10+2 / senior secondary from a recognised board, or an AIU-recognised equivalent, in any discipline. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "bcom-muj",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-muj",
+  "domestic": "10+2 from a recognised national or state board, or a 10+3 diploma from a recognised national or state institute.",
+  "international": "10+2 / senior secondary from a recognised board, or an AIU-recognised equivalent, in any discipline. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "ma-economics-muj",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-ma-economics-degree",
+  "domestic": "A recognised 10+2+3 bachelor’s degree, or an equivalent recognised by AIU, in any discipline. No minimum marks are stated.",
+  "international": "A recognised 10+2+3 bachelor’s degree, or an AIU-recognised equivalent. No minimum marks are stated. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "majmc-muj",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-ma-journalism-and-mass-communication",
+  "domestic": "A recognised 10+2+3 bachelor’s degree, or an equivalent recognised by AIU, in any discipline. No minimum marks are stated.",
+  "international": "A recognised 10+2+3 bachelor’s degree, or an AIU-recognised equivalent. No minimum marks are stated. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "mba-muj",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-mba-manipal-university-jaipur",
+  "domestic": "A recognised 10+2+3 bachelor’s degree or an equivalent recognised by AIU, with at least 50% aggregate marks in graduation (45% for reserved categories).",
+  "international": "A recognised 10+2+3 bachelor’s degree or an AIU-recognised equivalent, with at least 50% aggregate marks in graduation. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "mca-muj",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-mca-degree-muj",
+  "domestic": "A recognised 10+2+3 bachelor’s degree, with at least 50% aggregate marks in graduation (45% for reserved categories). A degree in Computer Applications, Computer Science or IT is the direct route; graduates of other streams are eligible but must complete a compulsory bridge course in computer and IT fundamentals in Semester 1, plus a mathematics bridge course if they did not study mathematics in 10+2 or graduation.",
+  "international": "A recognised 10+2+3 bachelor’s degree or an AIU-recognised equivalent, with at least 50% aggregate marks in graduation. The same bridge courses apply to graduates of other streams and to those without mathematics. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "mcom-muj",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-mcom-degree-muj",
+  "domestic": "A recognised 10+2+3 bachelor’s degree, or an equivalent recognised by AIU, in any discipline. No minimum marks are stated.",
+  "international": "A recognised 10+2+3 bachelor’s degree, or an AIU-recognised equivalent. No minimum marks are stated. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "msc-mathematics-muj",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-msc-mathematics-muj",
+  "domestic": "A BSc, or a 10+2+3 or 10+2+4-year bachelor’s degree with Mathematics as a compulsory subject, from a university or institution recognised by AIU or another competent body.",
+  "international": "The same degree requirement as Indian applicants (a BSc, or a 3- or 4-year bachelor’s with Mathematics as a compulsory subject). Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU), per the 2026-27 prospectus.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "ba-smu",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-ba-degree-smu",
+  "domestic": "10+2 from a recognised board. The program page also accepts a 10+3 diploma from a recognised national or state institute, but the 2026-27 prospectus lists only 10+2 or an AIU-recognised equivalent, so diploma holders should check with SMU.",
+  "international": "10+2 / intermediate / senior secondary from a recognised board, or an AIU-recognised equivalent, in any discipline. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "bba-smu",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-smu",
+  "domestic": "10+2 from a recognised national or state board, a 10+3 diploma from a recognised national or state institute, or an AIU-recognised equivalent, in any discipline.",
+  "international": "The same qualification as Indian applicants (10+2, a 10+3 diploma, or an AIU-recognised equivalent). Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "bcom-smu",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-smu",
+  "domestic": "10+2 from a recognised national or state board, or a 10+3 diploma from a recognised national or state institute.",
+  "international": "10+2 / intermediate / senior secondary from a recognised board, or an AIU-recognised equivalent, in any discipline. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "ma-english-smu",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-ma-english-degree",
+  "domestic": "A recognised 10+2+3 bachelor’s degree, or an equivalent recognised by AIU. No minimum marks are stated.",
+  "international": "A recognised 10+2+3 bachelor’s degree, or an AIU-recognised equivalent. No minimum marks are stated. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "ma-political-science-smu",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-ma-political-science-degree",
+  "domestic": "A recognised 10+2+3 bachelor’s degree, or an equivalent recognised by AIU. No minimum marks are stated.",
+  "international": "A recognised 10+2+3 bachelor’s degree, or an AIU-recognised equivalent. No minimum marks are stated. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "ma-sociology-smu",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-ma-sociology-degree",
+  "domestic": "A recognised 10+2+3 bachelor’s degree, or an equivalent recognised by AIU. No minimum marks are stated.",
+  "international": "A recognised 10+2+3 bachelor’s degree, or an AIU-recognised equivalent. No minimum marks are stated. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "mba-smu",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-mba-degree-dual-specialization-smu",
+  "domestic": "A 10+2+3, 10+2+4 or 10+3+3-year bachelor’s degree in any discipline from a recognised university, or an equivalent recognised by AIU or another competent body, with at least 50% aggregate marks in graduation (45% for reserved categories).",
+  "international": "The same degree and marks requirement as Indian applicants (50%, or 45% for reserved categories). Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "mca-smu",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-mca-degree-smu",
+  "domestic": "A recognised 10+2+3 bachelor’s degree, with at least 50% aggregate marks in graduation (45% for reserved categories). A degree in Computer Applications, Computer Science or IT is the direct route; graduates of other streams are eligible but must complete a compulsory bridge course in computer and IT fundamentals in Semester 1, plus a mathematics bridge course if they did not study mathematics in 10+2 or graduation.",
+  "international": "A recognised 10+2+3 bachelor’s degree or an AIU-recognised equivalent, with at least 50% aggregate marks in graduation. The same bridge courses apply to graduates of other streams and to those without mathematics. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "mcom-smu",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://www.onlinemanipal.com/online-mcom-degree-smu",
+  "domestic": "A recognised 10+2+3 bachelor’s degree, or an equivalent recognised by AIU. No minimum marks are stated.",
+  "international": "A recognised 10+2+3 bachelor’s degree, or an AIU-recognised equivalent. No minimum marks are stated. Qualifications completed outside India need a certificate of equivalence from the Association of Indian Universities (AIU).",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission.",
+   "Applicants who are not Indian citizens, or who live outside India with NRE or PIO status, are billed the international fee and may need to submit documents such as a CV, address proof, visa, PR card and passport copy."
+  ]
+ },
+ {
+  "courseId": "ba-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/bachelor-of-arts-online",
+  "domestic": "10+2 pass. Basic proficiency in English is required; applicants from a non-English-medium background need at least 3 years of education in English medium.",
+  "international": "Amity’s BA page does not currently show the foreign-student requirements. Ask Amity before applying.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "bajmc-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/bachelor-of-arts-journalism-and-mass-communication-online",
+  "domestic": "10+2 (Class 10 and Class 12 certificates) from a recognised board, with at least 3 years of education in English medium.",
+  "international": "O Level and A Level certificates (10 and 12 years of formal schooling; diplomas are not accepted) and a certificate of equivalence from AIU. At least 3 years of education in English medium.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "bba-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/bachelor-of-business-administration-online",
+  "domestic": "10+2 (Class 10 and Class 12 certificates) from a recognised board. Sufficient knowledge of English is required.",
+  "international": "O Level and A Level certificates (10 and 12 years of formal schooling; diplomas are not accepted) and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "bca-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/bachelor-of-computer-applications-online",
+  "domestic": "10+2 (Class 10 and Class 12 certificates) from a recognised board.",
+  "international": "O Level and A Level certificates (10 and 12 years of formal schooling; diplomas are not accepted) and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "bcom-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/bachelor-of-commerce-online",
+  "domestic": "10+2 (Class 10 and Class 12 certificates) from a recognised board. Basic proficiency in English is required.",
+  "international": "O Level and A Level certificates (10 and 12 years of formal schooling; diplomas are not accepted) and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "bcom-honours-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/bachelor-of-commerce-honours",
+  "domestic": "10+2 from a recognised board with at least 55% marks.",
+  "international": "O Level and A Level certificates (10 and 12 years of formal schooling; diplomas are not accepted) and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "ma-public-policy-governance-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/ma-public-policy",
+  "domestic": "Graduation in any discipline (a diploma is not accepted). Proficiency in English is required.",
+  "international": "Graduation from a recognised university and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "majmc-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/master-of-arts-journalism-and-mass-communication-online",
+  "domestic": "Graduation in any discipline with at least 40% marks; below 40%, Amity’s admission test is required. Proficiency in English is required.",
+  "international": "Graduation from a recognised university and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "mba-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/master-of-business-administration-online",
+  "domestic": "Graduation in any discipline with at least 40% marks; below 40%, Amity’s admission test is required. Proficiency in English is required.",
+  "international": "Graduation from a recognised university and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "mca-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/master-of-computer-applications-online",
+  "domestic": "A bachelor’s degree (BCA or equivalent preferred), or a bachelor’s in science, commerce or arts with Mathematics at 10+2. Without Mathematics at 10+2 or graduation, you can apply after completing the bridge course.",
+  "international": "A bachelor’s degree (BCA or equivalent preferred), proficiency in written and spoken English, and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "mcom-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/master-of-commerce-financial-management-online",
+  "domestic": "Graduation in any discipline (a diploma is not accepted).",
+  "international": "Graduation from a recognised university with 36 months of executive work experience, and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ },
+ {
+  "courseId": "msc-data-science-amity",
+  "checkedAt": "2026-11-30",
+  "sourceUrl": "https://amityonline.com/msc-in-data-science",
+  "domestic": "A bachelor’s degree in any Science discipline.",
+  "international": "Graduation from a recognised university and a certificate of equivalence from AIU.",
+  "notes": [
+   "Read from the official program page on 30 November 2026. Confirm the current admission session before publishing; this text does not decide an individual learner’s admission."
+  ],
+  "foreignApplicantsOnly": true
+ }
 ]

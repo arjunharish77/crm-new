@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { pool } from "@/lib/db";
 import { verifyOtpHash } from "@/lib/otp";
+import { queueAutoCrmPush } from "@/lib/crm-sync";
 import { editToken, ownsLead, validOrigin } from "@/lib/lead-capture";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
 
@@ -33,6 +34,8 @@ export async function POST(request: Request) {
       // A verified email confirms the newsletter sign-up the learner ticked on step 1 (double opt-in).
       if (lead.marketing_consent) await db.query(`update newsletter_subscriber set status='CONFIRMED', confirmed_at=now(), confirm_token_hash=null, confirm_expires_at=null, updated_at=now()
         where lead_capture_id=$1 and lower(email)=lower($2) and status='PENDING'`, [lead.id, lead.email]);
+      // Q11: "after the email code is verified" sends the lead to the CRM now.
+      await queueAutoCrmPush(db, lead.id, "EMAIL_VERIFIED");
     }
     await db.query("commit");
     const response = NextResponse.json({ ok: true });

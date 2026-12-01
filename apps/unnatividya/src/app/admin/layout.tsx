@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { AdminSidebar } from "@/components/admin-sidebar";
 import { getAdminSession } from "@/lib/admin-auth";
 import { query } from "@/lib/db";
+import { loadAttention } from "@/lib/cms-attention";
 
 export const dynamic = "force-dynamic";
 
@@ -32,13 +33,14 @@ export default async function AdminRootLayout({ children }: { children: ReactNod
     redirect("/admin/login");
   }
 
-  const [leads, courses, universities] = await Promise.all([
+  const [leads, courses, universities, attention] = await Promise.all([
     countRows("lead_capture"),
     countRows("course"),
     countRows("university"),
+    loadAttention().then(result => result.total).catch(() => 0),
   ]);
 
-  const counts: Record<string, number> = { Leads: leads, Courses: courses, Universities: universities };
+  const counts: Record<string, number> = { leads, courses, universities, attention };
 
   return (
     <AdminSidebar session={session} counts={counts}>

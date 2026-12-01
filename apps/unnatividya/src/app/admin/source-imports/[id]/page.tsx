@@ -64,7 +64,7 @@ export default async function SourceImportDetailPage({ params }: { params: Promi
             <h1>{importRow.source_name}</h1>
             <p>{importRow.source_url}</p>
           </div>
-          <Link className="btn ghost" href="/admin/source-imports">Back to imports</Link>
+          <Link className="btn ghost" href="/admin/facts#weekly">Back to Fees &amp; eligibility</Link>
         </div>
 
         <div className="admin-detail-grid">
@@ -102,8 +102,7 @@ export default async function SourceImportDetailPage({ params }: { params: Promi
               <h4>{parsed.title || "No page title parsed"}</h4>
               {facts.length ? <dl className="source-review-facts">{facts.map(([key, value]) => <div key={key}><dt>{key.replace(/[_-]/g, " ")}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></div>)}</dl> : <p className="admin-muted">No structured facts were extracted. Inspect the captured data and source before marking this item reviewed.</p>}
               <details className="source-review-disclosure"><summary>Captured data and source hash</summary><p>Source hash: {item.source_hash || "Not available"}</p><pre className="admin-json">{JSON.stringify(item.raw_data, null, 2)}</pre></details>
-              <SourceImportItemActions itemId={item.id} canReview={session.role === "ADMIN" || session.role === "EDITOR"} canApply={session.role === "ADMIN" && eligible} referenceOnly={referenceOnly} evidenceOnly={weeklyEvidence} />
-              {["course", "university"].includes(item.entity_type) && !referenceOnly && <Link className="text-link source-review-record" href={`/admin/catalog-revisions?type=${item.entity_type}&id=${encodeURIComponent(item.entity_key)}`}>Review {item.entity_type} content</Link>}
+              <SourceImportItemActions itemId={item.id} recordHref={["course", "university"].includes(item.entity_type) && !referenceOnly ? `/admin/${item.entity_type === "course" ? "courses" : "universities"}/${encodeURIComponent(item.entity_key)}#${item.entity_type === "course" ? "fees" : "overview"}` : undefined} />
             </article>;
           })}
           {!itemsResult.rows.length && <p className="card admin-detail-card">No items were captured for this source.</p>}

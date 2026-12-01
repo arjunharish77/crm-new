@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { pool } from "@/lib/db";
-import { contactSchema, CONTACT_CONSENT_TEXT, CONTACT_CONSENT_VERSION, editToken, ownsLead, preferencesSchema, resolvePreferences, validOrigin } from "@/lib/lead-capture";
+import { contactSchema, CONTACT_CONSENT_TEXT, CONTACT_CONSENT_VERSION, editToken, ownsLead, preferencesSchema, resolvePreferences, validOrigin, PreferenceChoiceError } from "@/lib/lead-capture";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
 import { MARKETING_CONSENT_TEXT, MARKETING_CONSENT_VERSION, requestSubscription } from "@/lib/newsletter";
 
@@ -17,7 +17,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!input.success && !contact.success) return NextResponse.json({ error: "Choose a course and optionally a university." }, { status: 400 });
   let selection: Awaited<ReturnType<typeof resolvePreferences>> | undefined;
   try { if (input.success) selection = await resolvePreferences(input.data); }
-  catch (error) { return NextResponse.json({ error: (error as Error).message }, { status: 400 }); }
+  catch (error) {
+    if (error instanceof PreferenceChoiceError) return NextResponse.json({ error: error.message }, { status: 400 });
+    console.error(`[leads] Preferences could not be checked: ${error instanceof Error ? error.message : error}`);
+    return NextResponse.json({ error: "We couldn't save your preferences just now. Your details are kept; please try again in a moment." }, { status: 503 });
+  }
   const db = await pool.connect();
   try {
     await db.query("begin");
@@ -59,6 +63,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
     await db.query("commit");
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) { await db.query("rollback"); throw error; }
+  } catch (error) {
+    await db.query("rollback").catch(() => {});
+    console.error(`[leads] Saving failed: ${error instanceof Error ? error.message : error}`);
+    return NextResponse.json({ error: "We couldn't save this step just now. Your details are kept; please try again in a moment." }, { status: 503 });
+  }
   finally { db.release(); }
 }

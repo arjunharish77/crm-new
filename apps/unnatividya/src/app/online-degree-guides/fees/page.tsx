@@ -13,14 +13,18 @@ import { formatCategoryFee } from "@/lib/prepared-category-fees";
 import { formatCheckedDate } from "@/lib/source-checks";
 import { listNames, withSocial } from "@/lib/page-metadata";
 import { FeeGroupSwitch, GroupFeeText } from "@/components/fee-group";
+import { getCurrentSession } from "@/lib/site-session";
 
 const SITE_URL = process.env.NEXT_PUBLIC_UNNATIVIDYA_SITE_URL || "https://unnatividya.com";
 
-export const metadata: Metadata = withSocial({
-  title: "Online Degree Fees 2026-27: MUJ, SMU and Amity",
+export async function generateMetadata(): Promise<Metadata> {
+  const session = await getCurrentSession();
+  return withSocial({
+  title: `Online Degree Fees ${session}: MUJ, SMU and Amity`,
   description: "Listed tuition for every online degree we list at Manipal University Jaipur, Sikkim Manipal University and Amity Online, with semester payments where reviewed and what the fee leaves out.",
   alternates: { canonical: "/online-degree-guides/fees" },
-});
+  });
+}
 
 // Wave 4 hub C2 (decision W7): every program's listed fee, read from the published catalog so it
 // always matches the course pages. Grouped by degree, in catalog order within each group; nothing
@@ -54,7 +58,7 @@ async function FeesHub() {
     { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
       { "@type": "ListItem", position: 1, name: "Home", item: SITE_URL },
       { "@type": "ListItem", position: 2, name: "Online Degree Guides", item: `${SITE_URL}/online-degree-guides` },
-      { "@type": "ListItem", position: 3, name: "Online degree fees 2026-27", item: `${SITE_URL}/online-degree-guides/fees` },
+      { "@type": "ListItem", position: 3, name: `Online degree fees ${catalog.currentSession}`, item: `${SITE_URL}/online-degree-guides/fees` },
     ] },
     { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faqs.map(([question, answer]) => ({ "@type": "Question", name: question, acceptedAnswer: { "@type": "Answer", text: answer } })) },
   ];
@@ -63,9 +67,9 @@ async function FeesHub() {
     <JsonLd data={schema} />
     <article className="uv-read uv-read-guide uv-fees-hub">
       <ReadingHero
-        crumbs={[{ label: "Home", href: "/" }, { label: "Online degree guides", href: "/online-degree-guides" }, { label: "Fees 2026-27" }]}
+        crumbs={[{ label: "Home", href: "/" }, { label: "Online degree guides", href: "/online-degree-guides" }, { label: `Fees ${catalog.currentSession}` }]}
         tag="Fees"
-        title="Online degree fees 2026-27 at MUJ, SMU and Amity"
+        title={`Online degree fees ${catalog.currentSession} at MUJ, SMU and Amity`}
         deck={`Listed tuition for all ${courses.length} programs we list at ${listNames(universities.map(university => university.shortName))}, from our published catalog. Confirm current fees and other charges with the university.`}
         meta={<Byline />}
       />

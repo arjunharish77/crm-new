@@ -1,159 +1,1008 @@
 [
-  {
-    "courseId": "mba-muj",
-    "rules": {
-      "checkedAt": "2026-10-09",
-      "sourceUrl": "https://www.onlinemanipal.com/online-mba-manipal-university-jaipur",
-      "sessionLabel": "Official online MBA page checked 9 October 2026; confirm the current admission intake",
-      "acceptedRoutes": ["bachelor10plus2plus3"],
-      "requiresBachelorDegree": true,
-      "academicCriteriaComplete": true,
-      "categories": {
-        "indian": { "minimum": 50, "reservedMinimum": 45 },
-        "nri": { "minimum": 50, "reservedMinimum": null },
-        "foreign": { "minimum": 50, "reservedMinimum": null }
-      },
-      "requiresAiuForEducationOutsideIndia": true,
-      "unresolvedAcademicConditions": [],
-      "notes": [
-        "Other degrees may be considered equivalent by the university or AIU; the checker returns Needs confirmation for unlisted routes.",
-        "The NRI and foreign section states a 50% graduation minimum and does not publish a separate reserved-category threshold.",
-        "Recognition, documents and current-intake admission are decided by the university."
-      ]
+ {
+  "courseId": "bba-muj",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-muj",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12",
+    "diploma10plus3"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
     }
-  },
-  {
-    "courseId": "mba-smu",
-    "rules": {
-      "checkedAt": "2026-10-09",
-      "sourceUrl": "https://www.onlinemanipal.com/online-mba-degree-dual-specialization-smu",
-      "sessionLabel": "Official online MBA page checked 9 October 2026; confirm the current admission intake",
-      "acceptedRoutes": ["bachelor10plus2plus3", "bachelor10plus2plus4", "bachelor10plus3plus3"],
-      "requiresBachelorDegree": true,
-      "academicCriteriaComplete": true,
-      "categories": {
-        "indian": { "minimum": 50, "reservedMinimum": 45 },
-        "nri": { "minimum": 50, "reservedMinimum": 45 },
-        "foreign": { "minimum": 50, "reservedMinimum": 45 }
-      },
-      "requiresAiuForEducationOutsideIndia": true,
-      "unresolvedAcademicConditions": [],
-      "notes": [
-        "The official page repeats the 50% and 45% reserved-category thresholds for NRI and foreign applicants; the university must confirm category evidence.",
-        "Equivalent qualifications are considered by AIU or other competent bodies; the checker does not approve an unlisted route.",
-        "Recognition, documents and current-intake admission are decided by the university."
-      ]
-    }
-  },
-  {
-    "courseId": "bba-muj",
-    "rules": {
-      "checkedAt": "2026-10-09",
-      "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-muj",
-      "sessionLabel": "Official MUJ online BBA page checked 9 October 2026; confirm the current admission intake",
-      "acceptedRoutes": ["class12", "diploma10plus3"],
-      "requiresBachelorDegree": false,
-      "academicCriteriaComplete": true,
-      "categories": {
-        "indian": { "minimum": null, "reservedMinimum": null },
-        "nri": { "minimum": null, "reservedMinimum": null, "acceptedRoutes": ["class12"] },
-        "foreign": { "minimum": null, "reservedMinimum": null, "acceptedRoutes": ["class12"] }
-      },
-      "requiresAiuForEducationOutsideIndia": true,
-      "unresolvedAcademicConditions": [],
-      "notes": [
-        "The Indian section expressly accepts recognised 10+2 or a recognised 10+3 diploma; no minimum aggregate is stated.",
-        "The NRI/foreign section expressly lists 10+2 or AIU-recognised equivalent; a 10+3 diploma is not treated as an automatic match for those categories.",
-        "AIU equivalence is required for qualifying education completed outside India. University document review and current-intake decisions remain separate."
-      ]
-    }
-  },
-  {
-    "courseId": "bba-smu",
-    "rules": {
-      "checkedAt": "2026-10-09",
-      "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-smu",
-      "sessionLabel": "Official SMU online BBA page checked 9 October 2026; confirm the current admission intake",
-      "acceptedRoutes": ["class12", "diploma10plus3"],
-      "requiresBachelorDegree": false,
-      "academicCriteriaComplete": true,
-      "categories": {
-        "indian": { "minimum": null, "reservedMinimum": null }
-      },
-      "requiresAiuForEducationOutsideIndia": true,
-      "unresolvedAcademicConditions": [],
-      "notes": [
-        "The Indian section expressly accepts recognised 10+2, recognised 10+3 diploma or an AIU-recognised equivalent; no minimum aggregate is stated.",
-        "NRI/foreign requirements are held: the main eligibility block lists a 10+3 diploma but the program FAQ mentions only 10+2/equivalent. Those categories always return Needs university confirmation until reviewed.",
-        "Unlisted equivalent qualifications, recognition and current-intake admission remain university decisions."
-      ]
-    }
-  },
-  {
-    "courseId": "bcom-muj",
-    "rules": {
-      "checkedAt": "2026-10-09",
-      "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-muj",
-      "sessionLabel": "Official MUJ online BCom page checked 9 October 2026; confirm the current admission intake",
-      "acceptedRoutes": ["class12", "diploma10plus3"],
-      "requiresBachelorDegree": false,
-      "academicCriteriaComplete": true,
-      "categories": {
-        "indian": { "minimum": null, "reservedMinimum": null },
-        "nri": { "minimum": null, "reservedMinimum": null, "acceptedRoutes": ["class12"] },
-        "foreign": { "minimum": null, "reservedMinimum": null, "acceptedRoutes": ["class12"] }
-      },
-      "requiresAiuForEducationOutsideIndia": true,
-      "unresolvedAcademicConditions": [],
-      "notes": [
-        "The Indian section expressly accepts recognised 10+2 or a recognised 10+3 diploma; no minimum percentage is stated.",
-        "The NRI/foreign section lists recognised 10+2 or AIU-recognised equivalent, so a 10+3 diploma is not an automatic match for those categories.",
-        "AIU equivalence is required for qualifying education completed outside India; documents and current-intake admission remain university decisions."
-      ]
-    }
-  },
-  {
-    "courseId": "bcom-smu",
-    "rules": {
-      "checkedAt": "2026-10-09",
-      "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-smu",
-      "sessionLabel": "Official SMU online BCom page checked 9 October 2026; confirm the current admission intake",
-      "acceptedRoutes": ["class12", "diploma10plus3"],
-      "requiresBachelorDegree": false,
-      "academicCriteriaComplete": true,
-      "categories": {
-        "indian": { "minimum": null, "reservedMinimum": null },
-        "nri": { "minimum": null, "reservedMinimum": null, "acceptedRoutes": ["class12"] },
-        "foreign": { "minimum": null, "reservedMinimum": null, "acceptedRoutes": ["class12"] }
-      },
-      "requiresAiuForEducationOutsideIndia": true,
-      "unresolvedAcademicConditions": [],
-      "notes": [
-        "The Indian section expressly accepts recognised 10+2 or a recognised 10+3 diploma; no minimum percentage is stated.",
-        "The NRI/foreign section lists recognised 10+2 or AIU-recognised equivalent, so a 10+3 diploma needs university confirmation for those categories.",
-        "AIU equivalence is required for qualifying education completed outside India; documents and current-intake admission remain university decisions."
-      ]
-    }
-  },
-  {
-    "courseId": "ba-smu",
-    "rules": {
-      "checkedAt": "2026-10-09",
-      "sourceUrl": "https://www.onlinemanipal.com/online-ba-degree-smu",
-      "sessionLabel": "Official SMU online BA page and 2026–27 prospectus checked 9 October 2026; confirm the current admission intake",
-      "acceptedRoutes": ["class12"],
-      "requiresBachelorDegree": false,
-      "academicCriteriaComplete": true,
-      "categories": {
-        "indian": { "minimum": null, "reservedMinimum": null }
-      },
-      "requiresAiuForEducationOutsideIndia": true,
-      "unresolvedAcademicConditions": [],
-      "notes": [
-        "The current program page and 2026–27 prospectus both support recognised 10+2 or AIU-recognised equivalent; no minimum percentage is stated.",
-        "The program page also lists a domestic 10+3 diploma, but the 2026–27 prospectus does not expressly repeat it, so diploma applicants return Needs university confirmation.",
-        "NRI/foreign routes are held: an older 2025–26 international brochure states a conflicting bachelor's-degree requirement. Confirm the applicable current-session policy before adding those categories."
-      ]
-    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
   }
+ },
+ {
+  "courseId": "bca-muj",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bca-degree-muj",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12",
+    "diploma10plus3"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "bcom-muj",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-muj",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12",
+    "diploma10plus3"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "ma-economics-muj",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-economics-degree",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "majmc-muj",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-journalism-and-mass-communication",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "mba-muj",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mba-manipal-university-jaipur",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": 50,
+     "reservedMinimum": 45
+    },
+    "nri": {
+     "minimum": 50,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": 50,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "The NRI and foreign section states a 50% graduation minimum and no separate reserved-category threshold.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "mca-muj",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mca-degree-muj",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": 50,
+     "reservedMinimum": 45
+    },
+    "nri": {
+     "minimum": 50,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": 50,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Bridge courses are taken alongside Semester 1; they do not change who may apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "mcom-muj",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mcom-degree-muj",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "msc-mathematics-muj",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-msc-mathematics-muj",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3",
+    "bachelor10plus2plus4"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [
+    "Mathematics must be a compulsory subject in the bachelor’s degree (or a BSc)."
+   ],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "ba-smu",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ba-degree-smu",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "The program page also lists a 10+3 diploma for Indian applicants; the 2026-27 prospectus lists only 10+2 or an AIU equivalent, so the checker answers \"confirm\" for the diploma route.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "bba-smu",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-smu",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12",
+    "diploma10plus3"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "bcom-smu",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-smu",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12",
+    "diploma10plus3"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "ma-english-smu",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-english-degree",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "ma-political-science-smu",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-political-science-degree",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "ma-sociology-smu",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-ma-sociology-degree",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "mba-smu",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mba-degree-dual-specialization-smu",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3",
+    "bachelor10plus2plus4",
+    "bachelor10plus3plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": 50,
+     "reservedMinimum": 45
+    },
+    "nri": {
+     "minimum": 50,
+     "reservedMinimum": 45
+    },
+    "foreign": {
+     "minimum": 50,
+     "reservedMinimum": 45
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "The SMU page states the same 50% / 45% thresholds for NRI and foreign applicants.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "mca-smu",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mca-degree-smu",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": 50,
+     "reservedMinimum": 45
+    },
+    "nri": {
+     "minimum": 50,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": 50,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Bridge courses are taken alongside Semester 1; they do not change who may apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "mcom-smu",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://www.onlinemanipal.com/online-mcom-degree-smu",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "nri": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "ba-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/bachelor-of-arts-online",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "The foreign-students section of the official page was empty on 30 November 2026.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "bajmc-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/bachelor-of-arts-journalism-and-mass-communication-online",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "bba-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/bachelor-of-business-administration-online",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "bca-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/bachelor-of-computer-applications-online",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "bcom-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/bachelor-of-commerce-online",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "bcom-honours-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/bachelor-of-commerce-honours",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "class12"
+   ],
+   "requiresBachelorDegree": false,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": 55,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null,
+     "acceptedRoutes": [
+      "class12"
+     ]
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "The 55% minimum is stated for Indian students; the foreign-student section states no minimum.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "ma-public-policy-governance-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/ma-public-policy",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3",
+    "bachelor10plus2plus4",
+    "bachelor10plus3plus3",
+    "otherBachelor"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "majmc-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/master-of-arts-journalism-and-mass-communication-online",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3",
+    "bachelor10plus2plus4",
+    "bachelor10plus3plus3",
+    "otherBachelor"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [
+    "Indian applicants with under 40% graduation marks must pass Amity’s admission test."
+   ],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "mba-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/master-of-business-administration-online",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3",
+    "bachelor10plus2plus4",
+    "bachelor10plus3plus3",
+    "otherBachelor"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [
+    "Indian applicants with under 40% graduation marks must pass Amity’s admission test."
+   ],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "mca-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/master-of-computer-applications-online",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3",
+    "bachelor10plus2plus4",
+    "bachelor10plus3plus3",
+    "otherBachelor"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [
+    "Indian applicants need Mathematics at 10+2 or must first complete Amity’s bridge course."
+   ],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "mcom-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/master-of-commerce-financial-management-online",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3",
+    "bachelor10plus2plus4",
+    "bachelor10plus3plus3",
+    "otherBachelor"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "Foreign applicants also need 36 months of executive work experience, which the checker does not ask about; it answers \"confirm\" for them.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ },
+ {
+  "courseId": "msc-data-science-amity",
+  "rules": {
+   "checkedAt": "2026-11-30",
+   "sourceUrl": "https://amityonline.com/msc-in-data-science",
+   "sessionLabel": "Official program page checked 30 November 2026; confirm the current admission intake",
+   "acceptedRoutes": [
+    "bachelor10plus2plus3",
+    "bachelor10plus2plus4",
+    "bachelor10plus3plus3",
+    "otherBachelor"
+   ],
+   "requiresBachelorDegree": true,
+   "academicCriteriaComplete": true,
+   "categories": {
+    "indian": {
+     "minimum": null,
+     "reservedMinimum": null
+    },
+    "foreign": {
+     "minimum": null,
+     "reservedMinimum": null
+    }
+   },
+   "requiresAiuForEducationOutsideIndia": true,
+   "unresolvedAcademicConditions": [
+    "Indian applicants need a bachelor’s degree in a Science discipline."
+   ],
+   "notes": [
+    "Amity’s page has separate rules for Indian and foreign students only; NRI applicants should ask Amity which rules apply.",
+    "The page says this program is offered by Amity University Rajasthan.",
+    "Recognition, documents and current-intake admission are decided by the university."
+   ]
+  }
+ }
 ]

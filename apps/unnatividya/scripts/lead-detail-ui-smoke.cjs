@@ -17,7 +17,7 @@ function check(actual, expected) { assert.deepEqual(actual, expected); checks++;
   await db.connect();
   await db.query("insert into lead_capture(id,name,email,phone,crm_sync_status,email_otp_verified) values($1,$2,$3,$4,'DISABLED',false)",[fixture,'Long learner name '+ 'x'.repeat(100),'dashboard-'+fixture+'@example.invalid','+19995550000']);
   browser = await chromium.launch({ headless: true, ...(process.env.UV_CHROMIUM_PATH ? { executablePath: process.env.UV_CHROMIUM_PATH } : {}) });
-  for (const role of ['ADMIN', 'EDITOR', 'VIEWER']) {
+  for (const role of ['ADMIN']) {
    const id = randomUUID(), email = `fee-review-${id}@example.invalid`;
    await db.query('insert into cms_user(id,email,name,password_hash,role) values($1,$2,$3,$4,$5)', [id,email,'Disposable fee reviewer','not-a-login-password',role]); users.push(id);
    const iat = Math.floor(Date.now()/1000);
@@ -54,7 +54,7 @@ function check(actual, expected) { assert.deepEqual(actual, expected); checks++;
    await page.getByRole('button',{name:'Queue manual push',exact:true}).click();
    await page.locator('.manual-push-box').getByRole('status').waitFor();
    check((await page.locator('.manual-push-box').getByRole('status').innerText()).includes('does not confirm delivery'),true);
-   if(role==='VIEWER' && process.env.UV_SCREENSHOT_PATH) {
+   if(role==='ADMIN' && process.env.UV_SCREENSHOT_PATH) {
     await page.setViewportSize({width:390,height:844});await page.getByRole('heading',{name:'CRM handoff',exact:true}).scrollIntoViewIfNeeded();
     await page.screenshot({path:process.env.UV_SCREENSHOT_PATH});
    }

@@ -5,12 +5,12 @@
   "fee": 190000,
   "semesterFee": 47500,
   "sourceUrl": "https://amityonline.com/master-of-arts-journalism-and-mass-communication-online",
-  "checkedAt": "2026-10-03",
+  "checkedAt": "2026-11-30",
   "notes": [
-   "Rechecked the official rendered INR fee panel on 3 October 2026: base tuition ₹1,90,000 and four semester payments of ₹47,500. Confirm applicant category, current intake and additional charges before applying.",
+   "Rechecked the official INR fee panel on 30 November 2026 (also 3 and 12 October): listed tuition ₹1,90,000 and four semester payments of ₹47,500 (Indian applicants). The live site still shows ₹1,30,000.",
    "Replaces existing payment plans and the total-fee highlight. Removes the unsupported 2% discount, numeric EMI quote, EMI highlight and legacy scholarship rows; financing terms remain to be confirmed.",
-   "Promotional discounts are excluded. A separate USD response displays $3,500 total and $880 per semester, which do not reconcile over four semesters. Currency alone does not identify an NRI category; do not publish these as confirmed international/NRI terms.",
-   "Review any fee figures in custom descriptions or FAQs before submission. Loading edits an unsaved proposal only."
+   "Self-pay discounts are excluded. Amity publishes no NRI, foreign or international fee on its program pages (checked from India and from outside India on 30 November 2026).",
+   "Review any fee figures in custom descriptions or FAQs before publishing."
   ]
  },
  {
@@ -67,7 +67,7 @@
   "fee": 144000,
   "semesterFee": 24000,
   "sourceUrl": "https://www.onlinemanipal.com/online-bba-degree-muj",
-  "checkedAt": "2026-10-12",
+  "checkedAt": "2026-11-30",
   "emi": "₹4,000/mo",
   "feePlans": [
    [
@@ -103,10 +103,10 @@
   ],
   "keepScholarships": true,
   "notes": [
-   "New-batch fee on the official program page, read 12 October 2026: base tuition ₹1,44,000, 6 semester payments of ₹24,000 (Indian nationals). Previously ₹1,39,500.",
-   "The 2026-27 combined prospectus PDF (unchanged since 3 October) still prints the earlier amount; the program page is the newer source. Confirm the batch the new fee applies to.",
+   "Fee on the official program page, read 30 November 2026 (unchanged since 12 October): base tuition ₹1,44,000 in 6 semester payments of ₹24,000 (Indian nationals). Previously ₹1,39,500; the live site still shows the old fee.",
+   "The 2026-27 combined prospectus (new file, checked 30 November 2026) prints the same amount.",
    "Promotional discounts are excluded. EMI from is the listed fee spread over the program's months, as on other course pages. NRI and foreign-national USD fees are unchanged.",
-   "Load the matching applicant-category fee draft after this correction is applied."
+   "Publish the matching applicant-category fee table after this correction."
   ]
  },
  {
@@ -115,7 +115,7 @@
   "fee": 144000,
   "semesterFee": 24000,
   "sourceUrl": "https://www.onlinemanipal.com/online-bca-degree-muj",
-  "checkedAt": "2026-10-12",
+  "checkedAt": "2026-11-30",
   "emi": "₹4,000/mo",
   "feePlans": [
    [
@@ -151,10 +151,10 @@
   ],
   "keepScholarships": true,
   "notes": [
-   "New-batch fee on the official program page, read 12 October 2026: base tuition ₹1,44,000, 6 semester payments of ₹24,000 (Indian nationals). Previously ₹1,39,500.",
-   "The 2026-27 combined prospectus PDF (unchanged since 3 October) still prints the earlier amount; the program page is the newer source. Confirm the batch the new fee applies to.",
+   "Fee on the official program page, read 30 November 2026 (unchanged since 12 October): base tuition ₹1,44,000 in 6 semester payments of ₹24,000 (Indian nationals). Previously ₹1,39,500; the live site still shows the old fee.",
+   "The 2026-27 combined prospectus (new file, checked 30 November 2026) prints the same amount.",
    "Promotional discounts are excluded. EMI from is the listed fee spread over the program's months, as on other course pages. NRI and foreign-national USD fees are unchanged.",
-   "Load the matching applicant-category fee draft after this correction is applied."
+   "Publish the matching applicant-category fee table after this correction."
   ]
  },
  {
@@ -163,7 +163,7 @@
   "fee": 164000,
   "semesterFee": 41000,
   "sourceUrl": "https://www.onlinemanipal.com/online-mca-degree-muj",
-  "checkedAt": "2026-10-12",
+  "checkedAt": "2026-11-30",
   "emi": "₹6,833/mo",
   "feePlans": [
    [
@@ -199,10 +199,10 @@
   ],
   "keepScholarships": true,
   "notes": [
-   "New-batch fee on the official program page, read 12 October 2026: base tuition ₹1,64,000, 4 semester payments of ₹41,000 (Indian nationals). Previously ₹1,58,000.",
-   "The 2026-27 combined prospectus PDF (unchanged since 3 October) still prints the earlier amount; the program page is the newer source. Confirm the batch the new fee applies to.",
+   "Fee on the official program page, read 30 November 2026 (unchanged since 12 October): base tuition ₹1,64,000 in 4 semester payments of ₹41,000 (Indian nationals). Previously ₹1,58,000; the live site still shows the old fee.",
+   "The 2026-27 combined prospectus (new file, checked 30 November 2026) prints the same amount.",
    "Promotional discounts are excluded. EMI from is the listed fee spread over the program's months, as on other course pages. NRI and foreign-national USD fees are unchanged.",
-   "Load the matching applicant-category fee draft after this correction is applied."
+   "Publish the matching applicant-category fee table after this correction."
   ]
  },
  {
@@ -211,7 +211,7 @@
   "fee": 105000,
   "semesterFee": 17500,
   "sourceUrl": "https://www.onlinemanipal.com/online-bcom-degree-muj",
-  "checkedAt": "2026-10-12",
+  "checkedAt": "2026-11-30",
   "emi": "₹2,917/mo",
   "feePlans": [
    [
@@ -247,10 +247,10 @@
   ],
   "keepScholarships": true,
   "notes": [
-   "New-batch fee on the official program page, read 12 October 2026: base tuition ₹1,05,000, 6 semester payments of ₹17,500 (Indian nationals). Previously ₹99,000.",
-   "The 2026-27 combined prospectus PDF (unchanged since 3 October) still prints the earlier amount; the program page is the newer source. Confirm the batch the new fee applies to.",
+   "Fee on the official program page, read 30 November 2026 (unchanged since 12 October): base tuition ₹1,05,000 in 6 semester payments of ₹17,500 (Indian nationals). Previously ₹99,000; the live site still shows the old fee.",
+   "The 2026-27 combined prospectus (new file, checked 30 November 2026) prints the same amount.",
    "Promotional discounts are excluded. EMI from is the listed fee spread over the program's months, as on other course pages. NRI and foreign-national USD fees are unchanged.",
-   "Load the matching applicant-category fee draft after this correction is applied."
+   "Publish the matching applicant-category fee table after this correction."
   ]
  },
  {
@@ -259,7 +259,7 @@
   "fee": 84000,
   "semesterFee": 21000,
   "sourceUrl": "https://www.onlinemanipal.com/online-msc-mathematics-muj",
-  "checkedAt": "2026-10-12",
+  "checkedAt": "2026-11-30",
   "emi": "₹3,500/mo",
   "feePlans": [
    [
@@ -295,10 +295,10 @@
   ],
   "keepScholarships": true,
   "notes": [
-   "New-batch fee on the official program page, read 12 October 2026: base tuition ₹84,000, 4 semester payments of ₹21,000 (Indian nationals). Previously ₹80,000.",
-   "The 2026-27 combined prospectus PDF (unchanged since 3 October) still prints the earlier amount; the program page is the newer source. Confirm the batch the new fee applies to.",
+   "Fee on the official program page, read 30 November 2026 (unchanged since 12 October): base tuition ₹84,000 in 4 semester payments of ₹21,000 (Indian nationals). Previously ₹80,000; the live site still shows the old fee.",
+   "The 2026-27 combined prospectus (new file, checked 30 November 2026) prints the same amount.",
    "Promotional discounts are excluded. EMI from is the listed fee spread over the program's months, as on other course pages. NRI and foreign-national USD fees are unchanged.",
-   "Load the matching applicant-category fee draft after this correction is applied."
+   "Publish the matching applicant-category fee table after this correction."
   ]
  }
 ]

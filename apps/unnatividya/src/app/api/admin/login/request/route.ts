@@ -58,21 +58,25 @@ export async function POST(request: Request) {
     return response;
   }
 
+  // Stored first, then emailed, so an emailed code always works; removed again if sending fails.
   const otp = createOtp();
+  const stored = await query<{ id: string }>(
+    `insert into otp_request (
+       cms_user_id, channel, purpose, target, otp_hash, expires_at, provider, provider_status
+     )
+     values ($1, 'EMAIL', 'ADMIN_2FA', $2, $3, now() + interval '10 minutes', 'zeptomail', 'SENDING')
+     returning id`,
+    [user.id, user.email, hashOtp(otp)],
+  );
   const result = await sendOtpEmail({
     toEmail: user.email,
     toName: user.name,
     otp,
     purpose: "admin",
-  });
+  }).catch(() => ({ ok: false, status: 0 }));
+  if (result.ok) await query("update otp_request set provider_status=$2 where id=$1", [stored.rows[0].id, String(result.status)]);
+  else await query("delete from otp_request where id=$1", [stored.rows[0].id]);
 
-  await query(
-    `insert into otp_request (
-       cms_user_id, channel, purpose, target, otp_hash, expires_at, provider, provider_status
-     )
-     values ($1, 'EMAIL', 'ADMIN_2FA', $2, $3, now() + interval '10 minutes', 'zeptomail', $4)`,
-    [user.id, user.email, hashOtp(otp), String(result.status)],
-  );
   await query(
     `insert into cms_audit_log (user_id, action, entity_type, entity_id, metadata)
      values ($1, 'CMS_ADMIN_OTP_SENT', 'cms_user', $2, $3)`,

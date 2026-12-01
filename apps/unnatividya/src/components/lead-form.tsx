@@ -17,6 +17,9 @@ const STEP_TITLES = ["Your contact details", "Choose your preferences", "Verify 
 // Contact-first Apply now flow (increment 80), styled to the Apply design (UI redesign D §5): step 1
 // saves contact details with one required, initially unchecked consent; step 2 records the course
 // and optional university; step 3 verifies the email, which also unlocks comparison.
+
+class FormMessage extends Error {}
+
 export function LeadForm({ context = {} }: { context?: LeadFormContext }) {
   const catalog = useCatalog();
   const { courses } = catalog;
@@ -70,13 +73,15 @@ export function LeadForm({ context = {} }: { context?: LeadFormContext }) {
   async function api(url: string, method: string, body: unknown) {
     const response = await fetch(url, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${getSession().token}` }, body: JSON.stringify(body) });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok || result.ok === false) throw new Error(result.error || "We could not complete this step. Please try again.");
+    if (!response.ok || result.ok === false) throw new FormMessage(typeof result.error === "string" ? result.error : "We could not complete this step. Please try again.");
     return result;
   }
   async function run(work: () => Promise<void>) {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError(""); setNotice("");
-    try { await work(); } catch (e) { setError(e instanceof Error ? e.message : "Connection failed. Please try again."); }
+    // Only messages written for learners (from our own API) are shown; anything else, like a
+    // dropped connection, gets a plain message.
+    try { await work(); } catch (e) { setError(e instanceof FormMessage ? e.message : "We couldn't reach Unnati Vidya. Check your connection and try again."); }
     finally { busyRef.current = false; setBusy(false); }
   }
   async function saveContact() {
