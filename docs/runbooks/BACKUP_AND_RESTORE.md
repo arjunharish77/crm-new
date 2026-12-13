@@ -230,6 +230,7 @@ The last 2 encrypted sets also stay on the server in `deploy/vps/backups/staging
 - **Common failures:**
   - exit 6 with a lock older than 12 hours: the script takes it over by itself. A fresh lock means another run is active; check with `ps aux | grep backup-offsite`.
   - exit 7: free disk is under twice the previous set (or 5 GB on the first run). Clean up `deploy/vps/backups/` (old manual dumps), not `staging/`.
+  - restore test exit 6 "N of M sampled FileObject files are missing": the sample skips exports whose request is EXPIRED (the expiry job deletes those files on purpose after 7 days). Any other missing file is real: find which with a read-only join of `FileObject` to `ExportRequest` (status, `expiresAt`) and the volume listing before changing anything.
   - exit 5 with `AccessDenied`: the backup user's key or policy. Exit 5 with `BACKUP_OBJECT_EXISTS`: a set with that stamp already exists (two runs in the same second); rerun.
 
 ---

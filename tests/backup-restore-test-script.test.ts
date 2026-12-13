@@ -180,6 +180,15 @@ describe("backup-restore-test.sh (OPS-1)", () => {
     expect(vps.run("backup-restore-test.sh", []).status).toBe(6);
   });
 
+  it("samples only files that should exist: expired exports are left out, nothing else is", () => {
+    const vps = setup({});
+    expect(vps.run("backup-restore-test.sh", []).status).toBe(0);
+    const sample = vps.calls().find((call) => call.includes('from "FileObject"'));
+    expect(sample).toBeDefined();
+    expect(sample).toContain(`"storageDriver" = 'local'`);
+    expect(sample).toContain(`not exists (select 1 from "ExportRequest" er where fo."entityType" = 'EXPORT_REQUEST' and er.id = fo."entityId" and er.status = 'EXPIRED')`);
+  });
+
   it("exits 3 when the download fails and 4 when decryption fails, leaving no plaintext", () => {
     const failedDownload = setup({ getExit: 1 });
     expect(failedDownload.run("backup-restore-test.sh", []).status).toBe(3);

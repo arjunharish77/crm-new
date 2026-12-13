@@ -11,7 +11,7 @@
 #   - Tenant, User and applied SchemaMigration counts are above 0, and the latest applied migration
 #     equals the manifest's;
 #   - the files archive lists exactly manifest.fileCount entries and holds 20 random local FileObject
-#     keys created before the dump;
+#     keys created before the dump (expired exports excluded: their files are deleted on purpose);
 #   - the env copy does NOT carry the master key (spec §19: the secret key stays out of backups), and
 #     the LIVE master key from this server's deploy/vps/.env opens the sealed values in the restored
 #     database (checked in the CRM image with no network; the key travels on stdin only).
@@ -233,7 +233,9 @@ if [ "$FILE_DRIVER" = "local" ]; then
   tar -tzf "$WORK/files.tar.gz" > "$WORK/files.list" || fail 6 "the files archive can't be listed"
   FILE_ENTRIES="$(wc -l < "$WORK/files.list" | tr -d ' ')"
   [ "$FILE_ENTRIES" = "$FILE_COUNT" ] || fail 6 "the files archive has $FILE_ENTRIES entries but the manifest says $FILE_COUNT"
-  KEYS="$(q "select \"storageKey\" from \"FileObject\" where \"storageDriver\" = 'local' and \"createdAt\" < '$CREATED_AT'::timestamptz order by random() limit $SAMPLE_FILES")" \
+  # An expired export's file is deleted on purpose by the exports.processExpiry job (the export is
+  # marked EXPIRED; its FileObject row stays as history), so those rows are not expected in the archive.
+  KEYS="$(q "select fo.\"storageKey\" from \"FileObject\" fo where fo.\"storageDriver\" = 'local' and fo.\"createdAt\" < '$CREATED_AT'::timestamptz and not exists (select 1 from \"ExportRequest\" er where fo.\"entityType\" = 'EXPORT_REQUEST' and er.id = fo.\"entityId\" and er.status = 'EXPIRED') order by random() limit $SAMPLE_FILES")" \
     || fail 6 "sampling FileObject keys failed"
   MISSING=0
   while IFS= read -r key; do
