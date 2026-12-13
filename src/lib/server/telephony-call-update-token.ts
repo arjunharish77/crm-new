@@ -10,6 +10,11 @@ export function callUpdateUrl(settingId: string, token: string): string {
   return `${appBaseUrlString()}/api/integrations/telephony/webhook/u/${settingId}/${token}`;
 }
 
+// The inbound routing lookup uses the same secret token, so "Get a new URL" changes both.
+export function routingLookupUrl(settingId: string, token: string): string {
+  return `${appBaseUrlString()}/api/integrations/telephony/routing/u/${settingId}/${token}`;
+}
+
 const newToken = () => randomBytes(32).toString("hex");
 
 export async function ensureCallUpdateToken(settingId: string, tenantId: string): Promise<string> {
@@ -23,7 +28,7 @@ export async function ensureCallUpdateToken(settingId: string, tenantId: string)
   return row.webhookToken;
 }
 
-export async function rotateCallUpdateTokenForTenant(user: TenantUser): Promise<{ callUpdateUrl: string }> {
+export async function rotateCallUpdateTokenForTenant(user: TenantUser): Promise<{ callUpdateUrl: string; routingLookupUrl: string }> {
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   await assertTenantModule(user, "TELEPHONY");
   const row = await queryOne<{ id: string; webhookToken: string }>(
@@ -34,5 +39,5 @@ export async function rotateCallUpdateTokenForTenant(user: TenantUser): Promise<
   );
   if (!row) throw new Error("TELEPHONY_NOT_CONFIGURED");
   await createAuditLog(user, "UPDATE", "TELEPHONY_CALL_UPDATE_TOKEN", row.id, null, null, { action: "rotate" });
-  return { callUpdateUrl: callUpdateUrl(row.id, row.webhookToken) };
+  return { callUpdateUrl: callUpdateUrl(row.id, row.webhookToken), routingLookupUrl: routingLookupUrl(row.id, row.webhookToken) };
 }

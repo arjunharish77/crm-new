@@ -65,9 +65,10 @@ export type TelephonyDraft = {
   previousWebhookSecret: string | null;
   previousWebhookSecretExpiresAt: string | null;
   callUpdateUrl: string | null;
+  routingLookupUrl: string | null;
 };
 
-export type TelephonyServerResponse = { config?: Record<string, unknown>; isActive?: boolean; callUpdateUrl?: string | null };
+export type TelephonyServerResponse = { config?: Record<string, unknown>; isActive?: boolean; callUpdateUrl?: string | null; routingLookupUrl?: string | null };
 
 export const DEFAULT_CLICK_TO_CALL_TEMPLATE = '{"agent":"{{agent.phone.national}}","customer":"{{lead.phone.national}}","callId":"{{call.id}}"}';
 // Same as the server's built-in outcome body, so a pre-filled field sends what an empty one would.
@@ -138,6 +139,7 @@ export function draftFromServer(response: TelephonyServerResponse): TelephonyDra
     previousWebhookSecret: config.previousWebhookSecret ? String(config.previousWebhookSecret) : null,
     previousWebhookSecretExpiresAt: config.previousWebhookSecretExpiresAt ? String(config.previousWebhookSecretExpiresAt) : null,
     callUpdateUrl: response?.callUpdateUrl ?? null,
+    routingLookupUrl: response?.routingLookupUrl ?? null,
   };
 }
 
@@ -145,7 +147,7 @@ const isBlankMapping = (row: UserAgentMapping) => !row.userId.trim() && !row.pho
 
 // Fields the server owns or only shows, plus the screen-only panel switch: sending them back would
 // be ignored at best.
-const NEVER_SENT = ["webhookSecret", "previousWebhookSecret", "previousWebhookSecretExpiresAt", "hasPlivoAuthToken", "hasConnectorApiKey", "callUpdateUrl", "providerKind", "customProviderName", "agentPanelEnabled"] as const;
+const NEVER_SENT = ["webhookSecret", "previousWebhookSecret", "previousWebhookSecretExpiresAt", "hasPlivoAuthToken", "hasConnectorApiKey", "callUpdateUrl", "routingLookupUrl", "providerKind", "customProviderName", "agentPanelEnabled"] as const;
 
 export function draftToPayload(draft: TelephonyDraft): Record<string, unknown> {
   const rest: Record<string, unknown> = { ...draft };

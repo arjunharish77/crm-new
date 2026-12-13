@@ -166,8 +166,22 @@ export async function setTenantModuleStatus(
   reason?: string | null,
   options: { trialEndsAt?: string | null } = {},
 ) {
-  return withPlatformModuleTransaction(platformAdminUser, tenantId, tx =>
-    applyTenantModuleStatus(tx, platformAdminUser.id, tenantId, moduleKey, status, reason, options));
+  return withPlatformModuleTransaction(platformAdminUser, tenantId, async tx => {
+    const before = (await tx.query<{ status: string; trialEndsAt: string | null }>(
+      'select status, "trialEndsAt" from "TenantModuleEntitlement" where "tenantId" = $1 and "moduleKey" = $2', [tenantId, moduleKey],
+    )).rows[0] ?? null;
+    const result = await applyTenantModuleStatus(tx, platformAdminUser.id, tenantId, moduleKey, status, reason, options);
+    // B21: the platform audit row joins the module transaction (TenantModuleAuditLog stays).
+    const { writePlatformAuditRow } = await import("@/lib/server/platform-audit");
+    await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: platformAdminUser.id }, action: "TENANT_MODULE_CHANGED",
+      target: { type: "TENANT_MODULE", id: moduleKey, tenantId },
+      before: before ? { moduleKey, status: before.status, trialEndsAt: before.trialEndsAt } : { moduleKey },
+      after: { moduleKey, status: result.status, trialEndsAt: result.trialEndsAt, paused: result.paused, restored: result.restored },
+      reason: reason ?? null, channel: "HTTP",
+    });
+    return result;
+  });
 }
 
 /** Internal same-client primitive, like writeEntitlement; caller holds the checked module transaction. */

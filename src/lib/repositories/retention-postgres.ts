@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { executeAsSystem, queryAsSystem, queryOneAsSystem } from "@/lib/db/query";
+import { executeAsSystem, queryAsSystem, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 
 const POLICY_COLUMNS =
   'id, "tenantId", "leadRetentionDays", "opportunityRetentionDays", "activityRetentionDays", "auditLogRetentionDays", "deletedRecordsRetentionDays", "marketplaceAppLogRetentionDays", "lastEnforcedAt", "createdAt", "updatedAt"';
@@ -15,13 +15,14 @@ const POLICY_COLUMNS =
 // this file's own top comment already documents it as platform-admin-scoped, not per-tenant
 // settings), so every query.ts call below runs on the system pool. See
 // 25_AUDIT_REMEDIATION_PLAN.md "## WP07 pre-auth/system path inventory".
-export async function getOrCreateDataRetentionPolicyForTenantId(tenantId: string) {
-  const existing = await queryOneAsSystem(`select ${POLICY_COLUMNS} from "DataRetentionPolicy" where "tenantId" = $1 limit 1`, [tenantId]);
+export async function getOrCreateDataRetentionPolicyForTenantId(tenantId: string, client?: Queryable) {
+  const on = client ? [client] as const : [];
+  const existing = await queryOneAsSystem(`select ${POLICY_COLUMNS} from "DataRetentionPolicy" where "tenantId" = $1 limit 1`, [tenantId], ...on);
   if (existing) return existing;
   const now = new Date().toISOString();
   const created = await queryOneAsSystem(
     `insert into "DataRetentionPolicy" (id, "tenantId", "createdAt", "updatedAt") values ($1, $2, $3, $3) returning ${POLICY_COLUMNS}`,
-    [randomUUID(), tenantId, now],
+    [randomUUID(), tenantId, now], ...on,
   );
   if (!created) throw new Error("RETENTION_POLICY_CREATE_FAILED");
   return created;
@@ -38,8 +39,8 @@ const PATCHABLE_FIELDS = [
 
 // A period of null, "" or 0 switches that clean-up off (decision 2026-10-01); otherwise a whole
 // number of days >= 1.
-export async function updateDataRetentionPolicyForTenantId(tenantId: string, input: Partial<Record<(typeof PATCHABLE_FIELDS)[number], number | string | null>>) {
-  await getOrCreateDataRetentionPolicyForTenantId(tenantId); // ensure a row exists to update
+export async function updateDataRetentionPolicyForTenantId(tenantId: string, input: Partial<Record<(typeof PATCHABLE_FIELDS)[number], number | string | null>>, client?: Queryable) {
+  await getOrCreateDataRetentionPolicyForTenantId(tenantId, client); // ensure a row exists to update
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   for (const field of PATCHABLE_FIELDS) {
     const raw = input[field];
@@ -58,6 +59,7 @@ export async function updateDataRetentionPolicyForTenantId(tenantId: string, inp
   const row = await queryOneAsSystem(
     `update "DataRetentionPolicy" set ${assignments} where "tenantId" = $${columns.length + 1} returning ${POLICY_COLUMNS}`,
     [...values, tenantId],
+    ...(client ? [client] as const : []),
   );
   if (!row) throw new Error("RETENTION_POLICY_NOT_FOUND");
   return row;

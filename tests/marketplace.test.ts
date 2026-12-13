@@ -19,6 +19,16 @@ const moduleMocks = vi.hoisted(() => ({ assertModuleEnabled: vi.fn().mockResolve
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/crm", () => crmMocks);
+// B21: platform marketplace decisions write a standalone platform audit row and a verified,
+// linked copy in the publishing workspace's audit log.
+const platformAuditMocks = vi.hoisted(() => ({ recordPlatformAuditBestEffort: vi.fn().mockResolvedValue("platform-audit-1") }));
+const auditWriteMocks = vi.hoisted(() => ({ writeAuditRow: vi.fn().mockResolvedValue("audit-1") }));
+vi.mock("@/lib/server/platform-audit", () => platformAuditMocks);
+vi.mock("@/lib/server/audit-write", () => auditWriteMocks);
+const platformCopy = (tenantId: string, row: Record<string, unknown>) => [
+  { id: "admin-1", tenantId, isPlatformAdmin: true },
+  { before: null, after: null, diff: null, ...row, extraMetadata: { platformAuditId: "platform-audit-1" } },
+];
 vi.mock("@/lib/server/module-entitlements", () => moduleMocks);
 
 import {
@@ -740,15 +750,13 @@ describe("platform-admin cross-tenant controls", () => {
       expect(String(appDeactivate[0])).toContain('"isActive" = false');
       const installSuspend = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('"TenantAppInstall"'));
       expect(installSuspend?.[1]).toContain("reported malicious");
-      expect(crmMocks.createAuditLog).toHaveBeenCalledWith(
-        { id: "admin-1", tenantId: "tenant-a" },
-        "PLATFORM_ADMIN_SUSPEND",
-        "MARKETPLACE_APP",
-        "app-1",
-        null,
-        null,
-        expect.objectContaining({ reason: "reported malicious" }),
-      );
+      expect(auditWriteMocks.writeAuditRow).toHaveBeenCalledWith(...platformCopy("tenant-a", {
+        action: "PLATFORM_ADMIN_SUSPEND", entityType: "MARKETPLACE_APP", entityId: "app-1", diff: expect.objectContaining({ reason: "reported malicious" }),
+      }));
+      expect(platformAuditMocks.recordPlatformAuditBestEffort).toHaveBeenCalledWith(expect.objectContaining({
+        actor: { kind: "PLATFORM_ADMIN", userId: "admin-1" }, action: "MARKETPLACE_APP_SUSPENDED", reason: "reported malicious",
+        target: { type: "MARKETPLACE_APP", id: "app-1", tenantId: "tenant-a" },
+      }));
     });
   });
 
@@ -774,15 +782,10 @@ describe("platform-admin cross-tenant controls", () => {
       expect(result.secret).not.toBe("old-secret");
       const secretLookup = dbMocks.queryOne.mock.calls[1];
       expect(secretLookup[1]).toEqual(["tenant-installer", "app-1"]);
-      expect(crmMocks.createAuditLog).toHaveBeenCalledWith(
-        { id: "admin-1", tenantId: "tenant-installer" },
-        "PLATFORM_ADMIN_ROTATE_SECRET",
-        "TENANT_APP_SECRET",
-        "secret-1",
-        null,
-        null,
-        { appId: "app-1" },
-      );
+      expect(auditWriteMocks.writeAuditRow).toHaveBeenCalledWith(...platformCopy("tenant-installer", {
+        action: "PLATFORM_ADMIN_ROTATE_SECRET", entityType: "TENANT_APP_SECRET", entityId: "secret-1", diff: { appId: "app-1" },
+      }));
+      expect(JSON.stringify(platformAuditMocks.recordPlatformAuditBestEffort.mock.calls)).not.toContain(result.secret);
     });
   });
 });
@@ -923,15 +926,9 @@ describe("approveAppVersion", () => {
     const result = await approveAppVersion({ id: "admin-1" }, "version-1");
 
     expect(result.app.publishStatus).toBe("PUBLISHED");
-    expect(crmMocks.createAuditLog).toHaveBeenCalledWith(
-      { id: "admin-1", tenantId: "tenant-a" },
-      "APPROVE_VERSION",
-      "MARKETPLACE_APP_VERSION",
-      "version-1",
-      null,
-      expect.objectContaining({ id: "version-1" }),
-      { publishedApp: true },
-    );
+    expect(auditWriteMocks.writeAuditRow).toHaveBeenCalledWith(...platformCopy("tenant-a", {
+      action: "APPROVE_VERSION", entityType: "MARKETPLACE_APP_VERSION", entityId: "version-1", after: expect.objectContaining({ id: "version-1" }), diff: { publishedApp: true },
+    }));
   });
 
   it("approves a subsequent edit's version without re-publishing an already-published app", async () => {
@@ -1150,15 +1147,10 @@ describe("setAppTrustLevel", () => {
     dbMocks.queryOne.mockResolvedValueOnce({ id: "app-1", tenantId: "tenant-owner", trustLevel: "VERIFIED" });
     const result = await setAppTrustLevel({ id: "admin-1" }, "app-1", "VERIFIED");
     expect(result.trustLevel).toBe("VERIFIED");
-    expect(crmMocks.createAuditLog).toHaveBeenCalledWith(
-      { id: "admin-1", tenantId: "tenant-owner" },
-      "SET_TRUST_LEVEL",
-      "MARKETPLACE_APP",
-      "app-1",
-      null,
-      null,
-      { trustLevel: "VERIFIED" },
-    );
+    expect(auditWriteMocks.writeAuditRow).toHaveBeenCalledWith(...platformCopy("tenant-owner", {
+      action: "SET_TRUST_LEVEL", entityType: "MARKETPLACE_APP", entityId: "app-1", diff: { trustLevel: "VERIFIED" },
+    }));
+    expect(platformAuditMocks.recordPlatformAuditBestEffort).toHaveBeenCalledWith(expect.objectContaining({ action: "MARKETPLACE_APP_TRUST_LEVEL_SET", after: { trustLevel: "VERIFIED" } }));
   });
 });
 

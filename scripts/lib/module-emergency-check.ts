@@ -103,7 +103,15 @@ export async function checkModuleEmergencies({ target, runtimeRole, a, b }: { ta
       assert.equal(restored.results.find(row => row.tenantId === a.tenantId)?.modules[0].outcome, "CHANGED_SINCE");
       assert.equal(restored.results.find(row => row.tenantId === b.tenantId)?.modules[0].outcome, "RESTORED");
       assert.equal(new Date((await one('select "trialEndsAt" from "TenantModuleEntitlement" where "tenantId"=$1', [b.tenantId])).trialEndsAt).toISOString(), end);
-      assert.ok(restored.closed); await clear();
+      assert.ok(restored.closed);
+      // B21: global start/lift, one row per tenant transaction and the command summaries.
+      const b21 = (await target.query(`select action, count(*)::int n from "PlatformAuditLog" where "actorUserId"=$1 and channel='CLI'
+        and (metadata->>'emergencyId'=$2 or "targetId"=$2) group by action order by action`, [actor.id, result.emergency!.id])).rows;
+      assert.deepEqual(b21, [
+        { action: "MODULE_EMERGENCY_COMMAND_COMPLETED", n: 3 }, { action: "MODULE_EMERGENCY_LIFTED", n: 1 }, { action: "MODULE_EMERGENCY_STARTED", n: 1 },
+        { action: "MODULE_EMERGENCY_TENANT_RESTORED", n: 2 }, { action: "MODULE_EMERGENCY_TENANT_SUSPENDED", n: 2 },
+      ], `${mode}: B21 emergency audit rows`);
+      await clear();
       // One failed tenant does not hide another committed lift; retry resolves only pending rows.
       await suspend(tenants);
       await target.query(`create function comm_p0_emergency_fault() returns trigger language plpgsql as $$ begin if new."tenantId"='${a.tenantId}' then raise exception 'injected emergency fault'; end if; return new; end $$; create trigger comm_p0_emergency_fault before update on "ModuleEmergencyTenant" for each row execute function comm_p0_emergency_fault()`);

@@ -9,7 +9,10 @@
  *     unknown number it pops up for the default queue team, and with no queue team for the admins;
  *   - a call to a team's own number pops up for that team;
  *   - a wrong token is a 404 and records nothing;
- *   - the inbound call's activity names the phone system, not a person.
+ *   - the inbound call's activity names the phone system, not a person;
+ *   - the inbound routing lookup answers the lead's owner (Agents-table phone, else profile phone,
+ *     never the default agent phone), found: false for an unknown caller, several owners, a
+ *     deleted owner or an owner with no phone, a uniform 404 for a wrong token, and records nothing.
  * The dialler is a stand-in installed through the telephony transport seam (the SSRF guard
  * refuses local servers). Temporary tenant, removed afterwards.
  * Run: tsx scripts/telephony-custom-connector-smoke.ts
@@ -22,6 +25,7 @@ import { saveTelephonySettingsForTenant } from "../src/lib/server/telephony-sett
 import { buildClickToCallPayloadForTenant } from "../src/lib/server/telephony-click-to-call";
 import { setTelephonyTransportForTests } from "../src/lib/server/telephony-transport";
 import { GET as callUpdateGet, POST as callUpdatePost } from "../src/app/api/integrations/telephony/webhook/u/[settingId]/[token]/route";
+import { GET as routingGet } from "../src/app/api/integrations/telephony/routing/u/[settingId]/[token]/route";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -190,6 +194,28 @@ async function main() {
     // ---- The inbound call's activity names the phone system, not a person ----
     const activity = (await q(`select "createdSource" from "Activity" where "tenantId" = $1 and "leadId" = $2 order by "createdAt" desc limit 1`, [tenantId, ashaLeadId])).rows[0];
     check(activity?.createdSource?.kind === "TELEPHONY" && /Smoke dialler/.test(activity.createdSource.label), "the inbound call activity carries the telephony source");
+
+    // ---- Inbound routing lookup: the lead's owner only (owner decision 2026-12-13) ----
+    const route = async (qs: string, useToken = token) => {
+      const res = await routingGet(new Request(`http://localhost/api/integrations/telephony/routing/u/${settingId}/${useToken}?${qs}`), { params: Promise.resolve({ settingId, token: useToken }) });
+      return { status: res.status, body: res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text() };
+    };
+    const logsBeforeRouting = await count();
+    const routed = await route("caller=9123456780&landing=8045000000&callId=R-1");
+    equal(routed, { status: 200, body: { found: true, routedBy: "lead-owner", agentPhone: "9000000001", agentPhoneE164: "+919000000001", agentPhoneDigits: "919000000001", agentId: "201", agentName: "Smoke rep", leadId: raviLeadId } },
+      "a known caller is routed to the lead's owner with their Agents-table phone and agent id");
+    equal(await route("caller=%2B91-9123456780&format=text"), { status: 200, body: "9000000001" }, "format=text answers only the owner's 10-digit number");
+    equal((await route("caller=9876543210")).body, { found: false, reason: "OWNER_HAS_NO_PHONE" }, "an owner with no phone anywhere is not routed (never the default agent phone)");
+    await q(`update "User" set phone = '+919811122233' where id = $1`, [ownerUserId]);
+    equal((await route("caller=9876543210")).body.agentPhone, "9811122233", "an owner without an Agents row is routed to their profile phone");
+    equal((await route("caller=9999955555")).body, { found: false, reason: "LEAD_NOT_FOUND" }, "an unknown caller answers found: false");
+    const secondRavi = await lead("Ravi again", "9123456780", ownerUserId);
+    equal((await route("caller=9123456780")).body, { found: false, reason: "MULTIPLE_OWNERS" }, "two leads with different owners are not guessed between");
+    await q(`update "Lead" set "deletedAt" = now() where id = $1`, [secondRavi]);
+    await q(`update "User" set "deletedAt" = now() where id = $1`, [ownerUserId]);
+    equal((await route("caller=9876543210")).body, { found: false, reason: "OWNER_INACTIVE" }, "a deleted owner is not routed");
+    equal((await route("caller=9123456780", "0".repeat(64))).status, 404, "a wrong token is the uniform 404");
+    equal(await count(), logsBeforeRouting, "routing lookups record nothing");
 
     console.log(`telephony-custom-connector-smoke: ${checks} checks passed`);
   } finally {

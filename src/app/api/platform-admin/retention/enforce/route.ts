@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requirePlatformAdmin } from "@/lib/server/auth";
-import { previewAllDataRetention, processDueDataRetentionEnforcement } from "@/lib/server/retention";
+import { enforceDataRetentionAsPlatformAdmin, previewAllDataRetention } from "@/lib/server/retention";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
 
 const COUNT_KEYS = ["leadsAnonymized", "opportunitiesAnonymized", "activitiesAnonymized", "auditLogsDeleted", "fieldDefinitionsPurged", "marketplaceAppLogsPurged"] as const;
@@ -23,8 +23,8 @@ export async function GET(request: Request) {
 // Enforce every policy now (the worker otherwise enforces each policy once a day).
 export async function POST(request: Request) {
   try {
-    await requirePlatformAdmin(request);
-    const result = await processDueDataRetentionEnforcement(undefined, { all: true });
+    const admin = await requirePlatformAdmin(request);
+    const result = await enforceDataRetentionAsPlatformAdmin(admin);
     return NextResponse.json({ ...total(result.processed), tenantsProcessed: result.processed.length, tenantsFailed: result.processed.filter((row) => row.failed).length });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

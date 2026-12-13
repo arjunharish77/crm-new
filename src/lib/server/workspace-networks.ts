@@ -1,6 +1,6 @@
 import { BlockList, isIP } from "node:net";
 import { randomUUID } from "crypto";
-import { execute, executeAsSystem, jsonbParam, queryOne, queryOneAsSystem } from "@/lib/db/query";
+import { execute, executeAsSystem, jsonbParam, queryOne, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
 import { NetworkNotAllowedError, type NetworkRefusalReason } from "@/lib/server/network-not-allowed-error";
 
@@ -236,7 +236,7 @@ export function validateNetworkPolicyInput(raw: unknown, opts: { savingIp: strin
 
 export type StoredNetworkPolicy = NetworkPolicyInput & { id: string | null };
 
-export async function readWorkspaceNetworkPolicy(tenantId: string): Promise<StoredNetworkPolicy> {
+export async function readWorkspaceNetworkPolicy(tenantId: string, client?: Queryable): Promise<StoredNetworkPolicy> {
   const row = await queryOne<{
     id: string;
     enforceIpRestrictions: boolean;
@@ -246,6 +246,7 @@ export async function readWorkspaceNetworkPolicy(tenantId: string): Promise<Stor
   }>(
     `select id, "enforceIpRestrictions", "allowedIpRanges", "blockedIpRanges", "ipRestrictionsApplyToPartners" from "SecurityPolicy" where "tenantId" = $1 limit 1`,
     [tenantId],
+    client,
   );
   return {
     id: row?.id ?? null,
@@ -268,16 +269,18 @@ const COPIED_ON_CREATE = [
   "reassignmentApprovalRequired", "reassignmentLimitCount", "reassignmentLimitWindowDays",
 ] as const;
 
-export async function saveWorkspaceNetworkPolicy(tenantId: string, input: NetworkPolicyInput) {
-  const before = await readWorkspaceNetworkPolicy(tenantId);
+// `client`: run inside the caller's transaction (the platform admin route, B21).
+export async function saveWorkspaceNetworkPolicy(tenantId: string, input: NetworkPolicyInput, client?: Queryable) {
+  const before = await readWorkspaceNetworkPolicy(tenantId, client);
   if (!before.id) {
-    const effective = await getEffectiveSecurityPolicy(tenantId);
+    const effective = await getEffectiveSecurityPolicy(tenantId, client);
     const columns = COPIED_ON_CREATE.map((key) => `"${key}"`).join(", ");
     const placeholders = COPIED_ON_CREATE.map((_, index) => `$${index + 3}`).join(", ");
     await execute(
       `insert into "SecurityPolicy" (id, "tenantId", ${columns}, "createdAt", "updatedAt")
        values ($1, $2, ${placeholders}, now(), now()) on conflict ("tenantId") do nothing`,
       [randomUUID(), tenantId, ...COPIED_ON_CREATE.map((key) => effective[key])],
+      client,
     );
   }
   // jsonb arrays go through jsonbParam (node-postgres misserializes a raw array); an empty list is
@@ -293,6 +296,7 @@ export async function saveWorkspaceNetworkPolicy(tenantId: string, input: Networ
       input.ipRestrictionsApplyToPartners,
       tenantId,
     ],
+    client,
   );
   if (!row) throw new Error("SECURITY_POLICY_UPDATE_FAILED");
   forgetWorkspaceNetworkPolicy(tenantId);

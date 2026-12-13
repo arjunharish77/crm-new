@@ -8,6 +8,7 @@ import { queryAsSystem, queryOneAsSystem, type Queryable } from "@/lib/db/query"
 import { revokeAllSessionsForUser } from "@/lib/server/sessions";
 import { pauseCampaignsForSuspension, releaseWorkspaceAfterSuspension, type SuspensionRelease } from "@/lib/server/tenant-suspension";
 import { withUserManagementContext, type UserManagementActor } from "@/lib/server/user-management-context";
+import { withPlatformAdminTransaction, writePlatformAuditRow, writePlatformTenantCopy } from "@/lib/server/platform-audit";
 
 // Loose actor shape -- createAuditLog only ever reads id/tenantId off it.
 type AuditActor = { id: string; tenantId: string | null };
@@ -282,43 +283,94 @@ export async function setTenantStatusForPlatformAdmin(
     );
     if (current?.status === "SUSPENDED") released = await releaseWorkspaceAfterSuspension(tenantId, { suspendedAt: current.suspendedAt ?? null });
   }
-  await pgAdmin.changeTenantStatus(tenantId, status);
-  // Suspending stops the workspace's campaigns too (the sweeps already skip it).
-  const pausedCampaignIds = status === "SUSPENDED" ? await pauseCampaignsForSuspension(tenantId) : [];
-  const auditActor = { id: actor.id, tenantId };
-  // Each campaign kept paused says why in its own history.
-  for (const campaignId of released?.keptPausedCampaignIds ?? []) {
-    const days = released?.suspendedDays;
-    await createAuditLog(auditActor, "UPDATE", "MARKETING_CAMPAIGN", campaignId, null, null, {
-      reason: `Kept paused: the workspace was suspended for ${days === null || days === undefined ? "an unknown time" : `${days} days`} (more than 7). An admin resumes it.`,
-      suspendedDays: days ?? null,
-    });
-  }
-  // Attributed to the workspace (not the platform admin's own, usually-null tenant) so it shows
-  // in that workspace's audit log, as impersonation does.
-  await createAuditLog(
-    auditActor,
-    status === "SUSPENDED" ? "TENANT_SUSPENDED" : "TENANT_REACTIVATED",
-    "TENANT",
-    tenantId,
-    null,
-    { status },
-    {
-      platformAdminUserId: actor.id,
+  // B21: the status change, the campaign pause and both audit rows (platform + the workspace's own
+  // copy, attributed to the platform admin) commit together on one owner connection; a failed
+  // audit leaves the workspace as it was. Before, the audit was refused after the change had
+  // committed and the route answered 500 with the workspace already suspended.
+  await withPlatformAdminTransaction(actor, { tenantId }, async (tx) => {
+    const before = await queryOneAsSystem<{ status: string }>('select status from "Tenant" where id = $1 for update', [tenantId], tx);
+    if (!before) throw new Error("TENANT_NOT_FOUND");
+    await pgAdmin.changeTenantStatus(tenantId, status, tx);
+    // Suspending stops the workspace's campaigns too (the sweeps already skip it).
+    const pausedCampaignIds = status === "SUSPENDED" ? await pauseCampaignsForSuspension(tenantId, tx) : [];
+    const action = status === "SUSPENDED" ? "TENANT_SUSPENDED" : "TENANT_REACTIVATED";
+    const platformAuditId = await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: actor.id },
+      action,
+      target: { type: "TENANT", id: tenantId, tenantId },
+      before: { status: before.status },
+      after: { status },
       reason: reason || null,
-      ...(input.requestId ? { requestId: input.requestId, approvedBy: input.approvedBy ?? null } : {}),
-      ...(pausedCampaignIds.length ? { pausedCampaignIds } : {}),
-      ...(released ?? {}),
-    },
-  );
+      // Counts only: ID lists can be long; the workspace copy below keeps them.
+      metadata: {
+        ...(input.requestId ? { privilegedActionRequestId: input.requestId, approvedBy: input.approvedBy ?? null } : {}),
+        pausedCampaignCount: pausedCampaignIds.length,
+        ...(released ? {
+          suspendedDays: released.suspendedDays, longSuspension: released.longSuspension,
+          cancelledMessageCount: released.cancelledMessageCount, resumedCampaignCount: released.resumedCampaignIds.length,
+          keptPausedCampaignCount: released.keptPausedCampaignIds.length, cancelledAutomationStepCount: released.cancelledAutomationStepCount,
+          cancelledWebhookCount: released.cancelledWebhookCount, cancelledBacklogEventCount: released.cancelledBacklogEventCount,
+        } : {}),
+      },
+      channel: "HTTP",
+    });
+    // Each campaign kept paused says why in its own history.
+    for (const campaignId of released?.keptPausedCampaignIds ?? []) {
+      const days = released?.suspendedDays;
+      await writePlatformTenantCopy(tx, actor.id, tenantId, {
+        action: "UPDATE", entityType: "MARKETING_CAMPAIGN", entityId: campaignId,
+        diff: {
+          reason: `Kept paused: the workspace was suspended for ${days === null || days === undefined ? "an unknown time" : `${days} days`} (more than 7). An admin resumes it.`,
+          suspendedDays: days ?? null,
+        },
+        extraMetadata: { platformAuditId },
+      });
+    }
+    // Attributed to the workspace (not the platform admin's own, usually-null tenant) so it shows
+    // in that workspace's audit log, as impersonation does.
+    await writePlatformTenantCopy(tx, actor.id, tenantId, {
+      action, entityType: "TENANT", entityId: tenantId, after: { status },
+      diff: {
+        platformAdminUserId: actor.id,
+        reason: reason || null,
+        ...(input.requestId ? { requestId: input.requestId, approvedBy: input.approvedBy ?? null } : {}),
+        ...(pausedCampaignIds.length ? { pausedCampaignIds } : {}),
+        ...(released ?? {}),
+      },
+      extraMetadata: { platformAuditId },
+    });
+  });
 }
 
-export async function changeTenantEnvironment(tenantId: string, environment: "PRODUCTION" | "SANDBOX" | "TEST") {
-  return pgAdmin.changeTenantEnvironment(tenantId, environment);
+export async function changeTenantEnvironment(tenantId: string, environment: "PRODUCTION" | "SANDBOX" | "TEST", actor?: { id: string }) {
+  if (!actor) return pgAdmin.changeTenantEnvironment(tenantId, environment);
+  // B21: a platform admin's change and its platform audit row commit together.
+  return withPlatformAdminTransaction(actor, { tenantId }, async (tx) => {
+    const before = await queryOneAsSystem<{ environment: string | null }>('select environment from "Tenant" where id = $1 for update', [tenantId], tx);
+    if (!before) throw new Error("TENANT_NOT_FOUND");
+    const row = await pgAdmin.changeTenantEnvironment(tenantId, environment, tx);
+    await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: actor.id }, action: "TENANT_ENVIRONMENT_CHANGED",
+      target: { type: "TENANT", id: tenantId, tenantId }, before, after: { environment }, channel: "HTTP",
+    });
+    return row;
+  });
 }
 
-export async function upsertTenantMaintenanceBanner(tenantId: string, input: { active: boolean; message?: string | null }) {
-  return pgAdmin.upsertTenantMaintenanceBanner(tenantId, input);
+export async function upsertTenantMaintenanceBanner(tenantId: string, input: { active: boolean; message?: string | null }, actor?: { id: string }) {
+  if (!actor) return pgAdmin.upsertTenantMaintenanceBanner(tenantId, input);
+  return withPlatformAdminTransaction(actor, { tenantId }, async (tx) => {
+    if (!(await queryOneAsSystem('select id from "Tenant" where id = $1', [tenantId], tx))) throw new Error("TENANT_NOT_FOUND");
+    const before = await queryOneAsSystem<{ maintenanceActive: boolean; maintenanceMessage: string | null }>(
+      'select "maintenanceActive", "maintenanceMessage" from "TenantConfig" where "tenantId" = $1 limit 1 for update', [tenantId], tx,
+    );
+    const row = await pgAdmin.upsertTenantMaintenanceBanner(tenantId, input, tx);
+    await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: actor.id }, action: "TENANT_MAINTENANCE_BANNER_CHANGED",
+      target: { type: "TENANT", id: tenantId, tenantId }, before: before ?? null, after: row, channel: "HTTP",
+    });
+    return row;
+  });
 }
 
 export async function getTenantFeatureFlags(tenantId: string, client?: Queryable): Promise<TenantFeatureFlags> {
@@ -350,12 +402,32 @@ export async function impersonateTenantUser(platformAdminUserId: string, tenantI
   // isImpersonation branch -- a genuinely shorter absolute expiry (4h) than a normal login's
   // 7d, closing a specific, previously-confirmed gap ("the impersonation token gets the exact
   // same 7-day expiry as a normal login, no shorter time limit specific to impersonation").
-  const session = await createUserSession({
-    userId: user.id,
-    tenantId: user.tenantId,
-    isImpersonation: true,
-    impersonatedBy: platformAdminUserId,
-    reason: trimmedReason,
+  // B21: the session, the platform audit row and the workspace's own copy commit together; the
+  // copy used to be dropped silently because the platform admin is not a user of the workspace.
+  const session = await withPlatformAdminTransaction({ id: platformAdminUserId }, { tenantId: user.tenantId }, async (tx) => {
+    const created = await createUserSession({
+      userId: user.id,
+      tenantId: user.tenantId,
+      isImpersonation: true,
+      impersonatedBy: platformAdminUserId,
+      reason: trimmedReason,
+    }, tx);
+    const platformAuditId = await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: platformAdminUserId },
+      action: "IMPERSONATION_STARTED",
+      target: { type: "USER", id: user.id, tenantId: user.tenantId },
+      after: { userId: user.id, sessionId: created.id, expiresAt: created.expiresAt },
+      reason: trimmedReason,
+      channel: "HTTP",
+    });
+    // Attributed to the impersonated tenant (not the platform admin's own, usually-null
+    // tenant) so it surfaces in that tenant's own audit dashboard where it's actionable.
+    await writePlatformTenantCopy(tx, platformAdminUserId, user.tenantId, {
+      action: "IMPERSONATE", entityType: "USER", entityId: user.id,
+      diff: { platformAdminUserId, reason: trimmedReason, sessionId: created.id },
+      extraMetadata: { platformAuditId },
+    });
+    return created;
   });
 
   const accessToken = await signAuthToken(
@@ -373,18 +445,6 @@ export async function impersonateTenantUser(platformAdminUserId: string, tenantI
     },
     { expiresIn: session.expiresInSeconds },
   );
-
-  // Attributed to the impersonated tenant (not the platform admin's own, usually-null
-  // tenant) so it surfaces in that tenant's own audit dashboard where it's actionable.
-  await createAuditLog(
-    { id: platformAdminUserId, tenantId: user.tenantId },
-    "IMPERSONATE",
-    "USER",
-    user.id,
-    null,
-    null,
-    { platformAdminUserId, reason: trimmedReason, sessionId: session.id },
-  ).catch(() => undefined);
 
   return { token: accessToken, user, expiresInSeconds: session.expiresInSeconds };
 }

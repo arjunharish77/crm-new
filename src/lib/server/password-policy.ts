@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { getEffectiveSecurityPolicy, getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { createAuditLog } from "@/lib/server/crm";
+import { recordPlatformAuditBestEffort, writePlatformAuditRow } from "@/lib/server/platform-audit";
 import { createUserNotificationForActor } from "@/lib/server/notifications";
 import { revokeAllOtherSessions, revokeAllSessionsForUser } from "@/lib/server/sessions";
 import { withTransaction } from "@/lib/db/transaction";
@@ -156,10 +157,46 @@ async function applyNewPassword(user: LockedPasswordUser, newPassword: string, p
   await execute(`update "PasswordResetToken" set "usedAt"=clock_timestamp() where "userId"=$1 and "tenantId" is not distinct from $2::text and "usedAt" is null`, [user.id, user.tenantId], client);
 }
 
+const PLATFORM_PASSWORD_ACTIONS: Record<string, string> = {
+  PASSWORD_CHANGED: "PLATFORM_PASSWORD_CHANGED",
+  PASSWORD_CHANGED_AFTER_EXPIRY: "PLATFORM_PASSWORD_EXPIRED_CHANGED",
+  PASSWORD_RESET_COMPLETED: "PLATFORM_PASSWORD_RESET",
+};
+
 async function auditPasswordChange(user: TenantUser, action: string, client: Queryable) {
-  // AuditLog requires a tenant. Preserve platform-account compatibility without inventing a
-  // tenant or weakening that schema; a platform-wide auth audit domain remains a separate gap.
-  if (user.tenantId) await createAuditLog(user as any, action, "USER", user.id, null, null, null, client);
+  if (user.tenantId) {
+    await createAuditLog(user as any, action, "USER", user.id, null, null, null, client);
+    return;
+  }
+  // B21: a platform (no-workspace) account's change goes to the platform audit on the same
+  // private owner client, so a failed audit rolls the password change back too.
+  await writePlatformAuditRow(client, {
+    actor: { kind: "USER", userId: user.id }, action: PLATFORM_PASSWORD_ACTIONS[action] ?? "PLATFORM_PASSWORD_CHANGED",
+    target: { type: "USER", id: user.id }, channel: "HTTP",
+  });
+}
+
+// Security events about an account: the workspace's audit log, or the platform audit for a
+// platform account with no workspace (B21; standalone and best effort, as before: a failure is
+// logged and never blocks the sign-in).
+export async function recordAccountSecurityEvent(
+  user: { id: string; tenantId: string | null },
+  tenantAction: string,
+  details: { metadata?: Record<string, unknown> | null; sourceIp?: string | null; anonymous?: boolean; outcome?: "SUCCEEDED" | "DENIED" } = {},
+) {
+  if (user.tenantId) {
+    await createAuditLog(user as any, tenantAction, "USER", user.id, null, null, details.metadata ?? null).catch(() => undefined);
+    return;
+  }
+  await recordPlatformAuditBestEffort({
+    actor: details.anonymous ? { kind: "ANONYMOUS" } : { kind: "USER", userId: user.id },
+    action: `PLATFORM_${tenantAction}`,
+    target: { type: "USER", id: user.id },
+    outcome: details.outcome ?? "SUCCEEDED",
+    metadata: details.metadata ?? null,
+    sourceIp: details.sourceIp ?? null,
+    channel: "HTTP",
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -256,7 +293,7 @@ export async function requestPasswordResetByEmail(emailInput: string) {
     text: `${greeting}\n\nSomeone asked to reset the password for your account. To choose a new password, open this link within the next hour:\n\n${link}\n\nThe link works once. If you didn't ask for this, you can ignore this email; your password hasn't changed.\n`,
     html: `${emailLogoHtml()}<p>${escapeHtml(greeting)}</p><p>Someone asked to reset the password for your account. To choose a new password, open this link within the next hour:</p><p><a href="${escapeHtml(link)}">Reset your password</a></p><p>The link works once. If you didn't ask for this, you can ignore this email; your password hasn't changed.</p>`,
   });
-  await createAuditLog({ id: user.id, tenantId: user.tenantId } as any, "PASSWORD_RESET_REQUESTED", "USER", user.id, null, null, null).catch(() => undefined);
+  await recordAccountSecurityEvent({ id: user.id, tenantId: user.tenantId }, "PASSWORD_RESET_REQUESTED", { anonymous: true });
 }
 
 function escapeHtml(value: string) {
@@ -319,5 +356,6 @@ export async function checkSuspiciousLogin(user: TenantUser, ip: string | null) 
     data: { type: "auth.suspiciousLogin", ip },
     category: "SECURITY",
   }).catch(() => undefined);
-  await createAuditLog(user as any, "SUSPICIOUS_LOGIN_NEW_IP", "USER", user.id, null, null, { ip }).catch(() => undefined);
+  if (user.tenantId) await createAuditLog(user as any, "SUSPICIOUS_LOGIN_NEW_IP", "USER", user.id, null, null, { ip }).catch(() => undefined);
+  else await recordAccountSecurityEvent(user, "SUSPICIOUS_SIGN_IN", { sourceIp: ip });
 }

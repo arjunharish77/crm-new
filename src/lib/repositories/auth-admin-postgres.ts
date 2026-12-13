@@ -7,6 +7,7 @@ import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSys
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { assertSeatAvailable, evaluateSeatUsageThresholds, lockTenantSeats, UsageLimitError } from "@/lib/server/usage-limits";
 import { withUserManagementContext, type UserManagementActor } from "@/lib/server/user-management-context";
+import { writePlatformAuditRow } from "@/lib/server/platform-audit";
 import { seedDefaultLeadStatuses } from "@/lib/repositories/lead-statuses-postgres";
 import { tenantPhoneColumns } from "@/lib/server/phone";
 import { platformUnavailableModules } from "@/lib/server/platform-modules";
@@ -260,6 +261,9 @@ export async function bootstrapPlatformAdmin(input: { name: string; email: strin
         createdAt: now,
         updatedAt: now,
       }, "id", tx);
+      // B21: the membership trigger attributes this insert to the first-admin setup (only for the
+      // admin being created, inside this transaction); everything else is recorded as DATABASE.
+      await tx.query("select set_config('app.audit_actor_type', 'BOOTSTRAP', true), set_config('app.user_id', $1, true)", [userId]);
       await insertReturning("PlatformAdmin", {
         id: platformAdminId,
         userId,
@@ -269,6 +273,10 @@ export async function bootstrapPlatformAdmin(input: { name: string; email: strin
         createdAt: now,
         updatedAt: now,
       }, "id", tx);
+      await writePlatformAuditRow(tx, {
+        actor: { kind: "BOOTSTRAP", userId }, action: "PLATFORM_BOOTSTRAP_COMPLETED",
+        target: { type: "USER", id: userId }, after: { roleId, platformAdminId }, channel: "SETUP",
+      });
       assertCommitted(await tx.query("commit"));
     } catch (error) {
       await tx.query("rollback");
@@ -808,6 +816,21 @@ export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { 
     }
     const objectIds = await createCoreObjectDefinitions(tenantId, tx);
     await seedDefaultOpportunityType(tenantId, objectIds.opportunityObjectId, tx);
+    // B21: the platform audit row joins the provisioning transaction (never the password or the
+    // admin's email). Restricted execution: the INSERT policy allows only this new workspace.
+    // Actorless owner scripts (demo/CI) are recorded as the named provisioning script.
+    await writePlatformAuditRow(tx, {
+      actor: actor ? { kind: "PLATFORM_ADMIN", userId: actor.id } : { kind: "SYSTEM", job: "tenant-provisioning-script" },
+      action: "TENANT_CREATED",
+      target: { type: "TENANT", id: tenantId, tenantId },
+      after: {
+        name: input.name, plan, adminUserId: userId,
+        modules: Object.fromEntries(selection.modules.map((entitlement: { moduleKey: string; status: string }) => [entitlement.moduleKey, entitlement.status])),
+        features: selection.features,
+        limits: limits ? { maxActiveUsers: limits.maxActiveUsers ?? null, maxPartnerLogins: limits.maxPartnerLogins ?? null, maxStorageMb: limits.maxStorageMb ?? null, maxMonthlyMessages: limits.maxMonthlyMessages ?? null } : null,
+      },
+      channel: actor ? "HTTP" : "CLI",
+    });
     // A revocation committed while a seed write waited must roll back the new tenant too.
     await recheck();
   }));
@@ -818,7 +841,7 @@ export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { 
 // WP07 (F04): CROSS_TENANT_ADMIN, disposition B -- only reachable from platform-admin
 // suspend/unsuspend routes and the privileged-action-request approval flow, both of which act
 // on a tenantId OTHER than the calling admin's own ambient (typically null) one.
-export async function changeTenantStatus(tenantId: string, status: "ACTIVE" | "SUSPENDED") {
+export async function changeTenantStatus(tenantId: string, status: "ACTIVE" | "SUSPENDED", client?: Queryable) {
   // "suspendedAt" is when the current suspension started: suspending an already suspended
   // workspace keeps the original start; reactivating clears it.
   const updated = await executeAsSystem(
@@ -827,6 +850,7 @@ export async function changeTenantStatus(tenantId: string, status: "ACTIVE" | "S
          "suspendedAt" = case when $1::text = 'SUSPENDED' then coalesce("suspendedAt", now()) else null end
      where id = $2`,
     [status, tenantId],
+    ...(client ? [client] as const : []),
   );
   if (!updated) throw new Error("TENANT_NOT_FOUND");
 }
@@ -879,8 +903,8 @@ export async function getTenantConfigForPlatformAdmin(tenantId: string) {
 
 // WP07 (F04): CROSS_TENANT_ADMIN, disposition B -- only reachable from
 // PATCH /api/platform-admin/tenants/[id]/environment.
-export async function changeTenantEnvironment(tenantId: string, environment: "PRODUCTION" | "SANDBOX" | "TEST") {
-  const row = await queryOneAsSystem<any>('update "Tenant" set environment = $1 where id = $2 returning id, environment', [environment, tenantId]);
+export async function changeTenantEnvironment(tenantId: string, environment: "PRODUCTION" | "SANDBOX" | "TEST", client?: Queryable) {
+  const row = await queryOneAsSystem<any>('update "Tenant" set environment = $1 where id = $2 returning id, environment', [environment, tenantId], ...(client ? [client] as const : []));
   if (!row) throw new Error("TENANT_NOT_FOUND");
   return row;
 }
@@ -890,17 +914,18 @@ export async function changeTenantEnvironment(tenantId: string, environment: "PR
 // this session's own established pattern for "settings row that may not exist yet".
 // WP07 (F04): CROSS_TENANT_ADMIN, disposition B -- only reachable from
 // PUT /api/platform-admin/tenants/[id]/maintenance, acting on a tenant other than the admin's own.
-export async function upsertTenantMaintenanceBanner(tenantId: string, input: { active: boolean; message?: string | null }) {
-  const existing = await queryOneAsSystem<{ id: string }>('select id from "TenantConfig" where "tenantId" = $1 limit 1', [tenantId]);
+export async function upsertTenantMaintenanceBanner(tenantId: string, input: { active: boolean; message?: string | null }, client?: Queryable) {
+  const on = client ? [client] as const : [];
+  const existing = await queryOneAsSystem<{ id: string }>('select id from "TenantConfig" where "tenantId" = $1 limit 1', [tenantId], ...on);
   if (existing) {
     return queryOneAsSystem<any>(
       'update "TenantConfig" set "maintenanceActive" = $1, "maintenanceMessage" = $2 where id = $3 returning "maintenanceActive", "maintenanceMessage"',
-      [input.active, input.message ?? null, existing.id],
+      [input.active, input.message ?? null, existing.id], ...on,
     );
   }
   return queryOneAsSystem<any>(
     'insert into "TenantConfig" (id, "tenantId", "featureFlags", "maintenanceActive", "maintenanceMessage") values ($1, $2, $3, $4, $5) returning "maintenanceActive", "maintenanceMessage"',
-    [randomUUID(), tenantId, {}, input.active, input.message ?? null],
+    [randomUUID(), tenantId, {}, input.active, input.message ?? null], ...on,
   );
 }
 

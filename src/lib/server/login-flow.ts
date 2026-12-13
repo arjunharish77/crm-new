@@ -1,6 +1,7 @@
 import { signAuthToken } from "@/lib/server/auth";
 import { createUserSession } from "@/lib/server/sessions";
 import { checkSuspiciousLogin } from "@/lib/server/password-policy";
+import { recordPlatformAuditBestEffort } from "@/lib/server/platform-audit";
 
 // Shared by both the normal login success path (auth/login/route.ts) and the post-MFA-
 // verification success path (auth/mfa/verify/route.ts) -- both need to end in the exact same
@@ -24,6 +25,16 @@ export async function issueSessionForUser(
     userAgent: opts.userAgent,
     ipAddress: opts.ipAddress,
   });
+
+  // B21: a platform account's sign-in goes to the platform audit (standalone, best effort: an
+  // audit failure is logged and never locks a platform admin out, design 6.3).
+  if (!user.tenantId) {
+    await recordPlatformAuditBestEffort({
+      actor: { kind: "USER", userId: user.id }, action: "PLATFORM_SIGN_IN",
+      target: { type: "USER", id: user.id }, metadata: { sessionId: session.id, platformAdmin: opts.isPlatformAdmin },
+      sourceIp: opts.ipAddress, channel: "HTTP",
+    });
+  }
 
   const accessToken = await signAuthToken(
     {

@@ -4,6 +4,7 @@ import { dependencyViolations } from "@/lib/module-dependencies";
 import { NOT_BUILT_MODULE_KEYS, isModuleShownToTenant } from "@/lib/module-availability";
 import { applyTenantModuleStatus, getTenantModuleEntitlements, withPlatformModuleTransaction, type ModuleStatus } from "@/lib/server/module-entitlements";
 import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
+import { withPlatformAdminTransaction, writePlatformAuditRow } from "@/lib/server/platform-audit";
 import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 
 // Tenant-facing module visibility + access requests, and platform-wide module bundles (Module 21,
@@ -126,6 +127,14 @@ export async function resolveModuleAccessRequest(
     );
     if (!resolved) throw new Error("MODULE_REQUEST_ALREADY_RESOLVED");
     const catalogEntry = await queryOne<{ name: string }>(`select name from "PlatformModule" where key = $1`, [request.moduleKey], tx);
+    // B21: the decision's platform audit row commits with the decision (TenantModuleAuditLog stays).
+    await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: platformAdmin.id }, action: "MODULE_ACCESS_DECIDED",
+      target: { type: "MODULE_ACCESS_REQUEST", id: requestId, tenantId: request.tenantId },
+      before: { status: "PENDING" },
+      after: { requestId, moduleKey: request.moduleKey, decision: input.decision, ...(input.decision === "APPROVED" ? { status: input.status ?? "ENABLED", trialEndsAt: input.trialEndsAt ?? null } : {}) },
+      reason: note, channel: "HTTP",
+    });
     return { request, catalogEntry };
   });
   const outcome = input.decision === "APPROVED"
@@ -163,11 +172,21 @@ export async function saveModuleBundle(platformAdmin: User, key: string, input: 
   const names = Object.fromEntries(catalog.map((entry) => [entry.key, entry.name]));
   const violations = dependencyViolations(Object.fromEntries(catalog.map((entry) => [entry.key, modules.includes(entry.key)])), (moduleKey) => names[moduleKey] ?? moduleKey);
   if (violations.length) throw new Error(`BUNDLE_INVALID: ${violations.map((violation) => violation.message).join(" ")}`);
-  await execute(
-    `insert into "ModuleBundle" (key, name, description, modules, "sortOrder", "updatedBy", "updatedAt") values ($1, $2, $3, $4, $5, $6, now())
-     on conflict (key) do update set name = excluded.name, description = excluded.description, modules = excluded.modules,
-       "sortOrder" = excluded."sortOrder", "updatedBy" = excluded."updatedBy", "updatedAt" = now()`,
-    [key, name, input.description?.trim() || null, modules, input.sortOrder ?? 0, platformAdmin.id],
-  );
+  // B21: the global bundle and its platform audit row (before/after) commit together.
+  await withPlatformAdminTransaction(platformAdmin, {}, async (tx) => {
+    const before = await queryOneAsSystem<Record<string, unknown>>(`select key, name, description, modules, "sortOrder" from "ModuleBundle" where key = $1 for update`, [key], tx);
+    const after = { key, name, description: input.description?.trim() || null, modules, sortOrder: input.sortOrder ?? 0 };
+    await execute(
+      `insert into "ModuleBundle" (key, name, description, modules, "sortOrder", "updatedBy", "updatedAt") values ($1, $2, $3, $4, $5, $6, now())
+       on conflict (key) do update set name = excluded.name, description = excluded.description, modules = excluded.modules,
+         "sortOrder" = excluded."sortOrder", "updatedBy" = excluded."updatedBy", "updatedAt" = now()`,
+      [key, name, after.description, modules, after.sortOrder, platformAdmin.id],
+      tx,
+    );
+    await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: platformAdmin.id }, action: "MODULE_BUNDLE_SAVED",
+      target: { type: "MODULE_BUNDLE", id: key }, before, after, channel: "HTTP",
+    });
+  });
   return (await listModuleBundles()).find((bundle) => bundle.key === key);
 }

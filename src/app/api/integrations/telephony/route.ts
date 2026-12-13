@@ -4,7 +4,7 @@ import { getTelephonySettingsForTenant, saveTelephonySettingsForTenant } from "@
 import { forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
 import { plivoCallbackUrl } from "@/lib/server/plivo";
 import { telephonyConfigForAdmin } from "@/lib/server/telephony-secrets";
-import { callUpdateUrl } from "@/lib/server/telephony-call-update-token";
+import { callUpdateUrl, routingLookupUrl } from "@/lib/server/telephony-call-update-token";
 
 // Gated to admins: the config this returns includes the live webhook signing secret, which
 // was previously readable/writable by any authenticated user (a real gap flagged in this
@@ -35,7 +35,7 @@ function publicTelephonySettings(settings: any, tenantId: string | null) {
     }
   }
   const { webhookToken, ...rest } = settings ?? {};
-  return { ...rest, callUpdateUrl: webhookToken && settings?.id ? callUpdateUrl(settings.id, webhookToken) : null, config: { ...telephonyConfigForAdmin(config), hasPlivoAuthToken: !!plivoAuthTokenEncrypted }, plivoCallbackUrls, plivoCallbackError };
+  return { ...rest, callUpdateUrl: webhookToken && settings?.id ? callUpdateUrl(settings.id, webhookToken) : null, routingLookupUrl: webhookToken && settings?.id ? routingLookupUrl(settings.id, webhookToken) : null, config: { ...telephonyConfigForAdmin(config), hasPlivoAuthToken: !!plivoAuthTokenEncrypted }, plivoCallbackUrls, plivoCallbackError };
 }
 
 const TELEPHONY_SETTING_ERRORS: Record<string, string> = {

@@ -42,6 +42,7 @@ describe("proxy (CSRF defense-in-depth)", () => {
     "/api/public/forms/abc/submit",
     "/api/v1/leads",
     "/api/integrations/telephony/webhook",
+    "/api/integrations/telephony/routing/u/setting/token",
   ])("exempts %s from the cross-site block (genuinely cross-site by design)", async (path) => {
     const res = proxy(request(path, { method: "POST", fetchSite: "cross-site" }));
     expect(res.status).toBe(200);
@@ -49,6 +50,11 @@ describe("proxy (CSRF defense-in-depth)", () => {
 
   it("does NOT exempt telephony webhook-secret management (distinct from the webhook receiver)", async () => {
     const res = proxy(request("/api/integrations/telephony/webhook-secret", { method: "POST", fetchSite: "cross-site" }));
+    expect(res.status).toBe(403);
+  });
+
+  it("does NOT exempt other telephony routes that merely start with routing", async () => {
+    const res = proxy(request("/api/integrations/telephony/routing", { method: "POST", fetchSite: "cross-site" }));
     expect(res.status).toBe(403);
   });
 });

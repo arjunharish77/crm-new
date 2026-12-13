@@ -1,0 +1,133 @@
+# Rebuild the CRM on a new server (from zero)
+
+**When:** the VPS is lost, compromised or unrecoverable. **Target: 4 hours** from a blank server to a working CRM (RTO). **Data loss:** up to the last nightly set (RPO 24 h). Backups and keys: [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md).
+
+**You need before you start** (all from the owner's offline copies, never from chat):
+- AWS console access (to read the backup bucket) or the backup IAM user's key from the password manager (`.env.backup` entry);
+- the `age` private key (`crm-backup.agekey`, password manager or sealed printout);
+- **the master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` and `FILE_DOWNLOAD_SIGNING_SECRET`** (their own password-manager entry or sealed printout). **They are not in any backup** (spec §19). Without the master key, the CRM starts but every stored integration secret is unreadable;
+- `.env.db-admin` (after B2-5) from the password manager;
+- GHCR read access (a token for `docker login ghcr.io`);
+- DNS access for the app domains.
+
+Write down the start time. Record each step's duration in the ledger afterwards (B1-5 rehearsal).
+
+---
+
+## 1. New server
+
+- Ubuntu LTS VPS in India (Mumbai), at least the current size (4 CPU, 15 GiB).
+- Follow [../VPS_DEPLOYMENT.md](../VPS_DEPLOYMENT.md) Part 3: updates, `ufw` (22/80/443), SSH hardening, fail2ban, Docker and the compose plugin.
+- `sudo apt-get install -y age chrony`.
+- A 4 GB swap file with `vm.swappiness=10` (B2-2).
+
+## 2. The code at the backed-up version
+
+1. Find the newest set. Use the AWS console (bucket `unnatify-crm-backups-<account-id>`, folder `daily/`), or the AWS CLI with the backup user's key:
+
+   ```bash
+   aws s3 ls s3://unnatify-crm-backups-<account-id>/daily/ --region ap-south-1 | tail -3
+   ```
+
+   Pick the newest folder that has a `manifest.json`. Read its `crmVersion`, `latestMigration` and `envRemovedKeys`.
+2. Check out the repository as in VPS_DEPLOYMENT.md Part 4 (`/opt/unnatify-crm`), then `git checkout` the commit matching `crmVersion` (`sha-<short>`), so the scripts and compose file match the image.
+
+## 3. Secrets
+
+1. Put the `age` key in place: `sudo install -d -m 700 /etc/unnatify && sudo install -m 400 -o root -g root crm-backup.agekey /etc/unnatify/backup.agekey`, then delete the copied file.
+2. Recreate `deploy/vps/.env.backup` from the password manager (mode 0600, root). It holds the backup user's key.
+3. Download the set with the AWS CLI. The `backup` service needs the image, so do this before step 4 only if you have the CLI; otherwise do step 4 first and use `backup-s3.ts get-set` as in BACKUP_AND_RESTORE §4:
+
+   ```bash
+   cd /opt/unnatify-crm && umask 077
+   W=deploy/vps/backups/restore && sudo mkdir -p "$W"
+   sudo aws s3 cp --recursive s3://unnatify-crm-backups-<account-id>/daily/<stamp>/ "$W/" --region ap-south-1
+   cd "$W" && sha256sum *.age && cat manifest.json   # each sha256 must equal the manifest's
+   for f in *.age; do sudo age -d -i /etc/unnatify/backup.agekey -o "${f%.age}" "$f"; done
+   cd /opt/unnatify-crm
+   ```
+
+4. Restore `.env` from the backup, then add back the removed keys **from the offline copy**:
+
+   ```bash
+   sudo install -m 600 -o root -g root "$W/env" deploy/vps/.env
+   sudoedit deploy/vps/.env
+   ```
+
+   - Replace each `# <KEY>=<removed: restore from the offline copy>` line (the names are in `manifest.json` `envRemovedKeys`) with `KEY=<value from the password manager>`. Always `MARKETPLACE_SECRET_ENCRYPTION_KEY` and `FILE_DOWNLOAD_SIGNING_SECRET`; also `JWT_SECRET` if it was listed (it shared the master key's value).
+   - **Never generate a new master key here:** stored integration secrets would become unreadable.
+   - If the server's IP or domains changed, update `APP_DOMAIN`, `API_DOMAIN`, `UNNATIVIDYA_DOMAIN` now.
+5. Restore `.env.db-admin` from the password manager, if B2-5 is live.
+
+## 4. Images
+
+```bash
+echo "<GHCR token>" | sudo docker login ghcr.io -u <user> --password-stdin
+DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
+sudo $DC pull web worker postgres redis caddy
+```
+
+**Voice-bot and ml-service are still built on the server** (OPS-2; phase F publishes them). Build ml-service (`sudo $DC build ml-service`). Leave the voice bot stopped: it is off at launch.
+
+## 5. Database
+
+1. Start PostgreSQL alone: `sudo $DC up -d postgres`, then wait for healthy (`sudo $DC ps postgres`).
+2. Roles. The container already created `POSTGRES_USER`, so expect one harmless "role already exists" error for it; the `ALTER ROLE` lines still restore its settings and password hash:
+
+   ```bash
+   sudo $DC exec -T postgres psql -U "$(grep '^POSTGRES_USER=' deploy/vps/.env | cut -d= -f2-)" -d postgres -f /backups/restore/globals.sql
+   ```
+
+3. Databases, with their recorded owners and grants. The container auto-created an empty `POSTGRES_DB`, so drop that first (it's new and empty):
+
+   ```bash
+   U="$(grep '^POSTGRES_USER=' deploy/vps/.env | cut -d= -f2-)"
+   sudo $DC exec -T postgres dropdb -U "$U" crm
+   sudo $DC exec -T postgres pg_restore -U "$U" --create --exit-on-error -d postgres /backups/restore/crm.dump
+   # the website database, if the set has it:
+   sudo $DC exec -T postgres pg_restore -U "$U" --create --exit-on-error -d postgres /backups/restore/unnatividya.dump
+   ```
+
+4. Check: `sudo $DC exec -T postgres psql -U "$U" -d crm -Atc "select id from \"SchemaMigration\" where status = 'APPLIED' and id ~ '^[0-9]' order by id desc limit 1"` must print the manifest's `latestMigration`.
+
+## 6. Files (local mode)
+
+Create the containers (this also creates the `app-storage` volume) without starting them, then unpack:
+
+```bash
+sudo $DC create web worker ml-service
+VOL=$(sudo docker volume ls -q --filter label=com.docker.compose.volume=app-storage)
+sudo docker run --rm -v "$VOL":/data -v "$PWD/$W":/in:ro alpine:3.20.3 sh -c 'cd /data && tar -xzf /in/files.tar.gz'
+```
+
+This also restores the ml-service scoring models. If the set has `files-in-s3.txt` instead, files are in the app bucket: nothing to do.
+
+## 7. Start the app
+
+```bash
+sudo SKIP_MIGRATE=1 deploy/vps/scripts/deploy.sh <crmVersion from the manifest>
+sudo $DC up -d ml-service unnatividya-web caddy
+```
+
+`deploy.sh` starts web and worker and waits for `/api/health`. Caddy waits for web and the website to be healthy.
+
+## 8. DNS
+
+Point the app, API and website domains to the new IP. Caddy issues certificates by itself once DNS resolves. **Let's Encrypt rate limits** (5 duplicate certificates per week per domain set): don't repeatedly recreate `caddy-data`. Skip this step in a rehearsal.
+
+## 9. Checks
+
+- `curl -fsS https://<APP_DOMAIN>/api/health`: `database` ok, `redis` ok, `worker` reporting.
+- Sign in as a platform admin and as a workspace user.
+- Open or download an uploaded file (an invoice or an application document).
+- Open an integration settings page and confirm stored secrets show as set, not empty. This proves the master key from the offline copy is right.
+- Platform › Failed jobs: worker queues report within a few minutes.
+- The website loads, and its admin sign-in works.
+
+## 10. Re-enable the jobs, clean up
+
+1. Install `/etc/cron.d/unnatify-crm` and `/etc/logrotate.d/unnatify-crm` (BACKUP_AND_RESTORE §2).
+2. Run `sudo deploy/vps/scripts/backup-offsite.sh` once by hand, and confirm exit 0 and the heartbeat.
+3. **Wipe the decrypted copies:** `sudo rm -rf /opt/unnatify-crm/deploy/vps/backups/restore`.
+4. If the old server may be compromised: rotate the backup IAM key, the `age` key and the passwords in `.env` (BACKUP_AND_RESTORE §6). Treat tenant provider credentials as exposed if the database may have been copied (G5).
+5. Record the start and end times, the set prefix and any runbook fixes in the ledger.

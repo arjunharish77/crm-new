@@ -63,6 +63,7 @@ export async function setTenantUsageLimits(actor: { id: string; tenantId?: strin
   };
   const resolved = actor.tenantId !== undefined ? actor as UserManagementActor : undefined;
   return withUserManagementContext(tenantId, resolved, context => withTransaction(context, async client => {
+    const before = actor.isPlatformAdmin ? await getTenantUsageLimits(tenantId, client) : null;
     await query(
       `insert into "TenantUsageLimit" ("tenantId", "maxActiveUsers", "maxPartnerLogins", "maxStorageMb", "maxMonthlyMessages", "updatedBy", "updatedAt")
        values ($1, $2, $3, $4, $5, $6, now())
@@ -70,6 +71,15 @@ export async function setTenantUsageLimits(actor: { id: string; tenantId?: strin
          "maxStorageMb" = excluded."maxStorageMb", "maxMonthlyMessages" = excluded."maxMonthlyMessages", "updatedBy" = excluded."updatedBy", "updatedAt" = now()`,
       [tenantId, next.maxActiveUsers, next.maxPartnerLogins, next.maxStorageMb, next.maxMonthlyMessages, actor.id], client,
     );
+    // B21: a platform admin's change carries its platform audit row in this same transaction
+    // (restricted execution: the INSERT policy allows only this workspace's platform-admin rows).
+    if (actor.isPlatformAdmin) {
+      const { writePlatformAuditRow } = await import("@/lib/server/platform-audit");
+      await writePlatformAuditRow(client, {
+        actor: { kind: "PLATFORM_ADMIN", userId: actor.id }, action: "TENANT_USAGE_LIMITS_CHANGED",
+        target: { type: "TENANT", id: tenantId, tenantId }, before, after: next, channel: "HTTP",
+      });
+    }
     // A lowered/raised limit may cross a threshold; re-arm warnings for seats/storage accordingly.
     const usage = await getTenantUsage(tenantId, client);
     for (const metric of ["ACTIVE_USERS", "PARTNER_LOGINS", "STORAGE"] as const) {

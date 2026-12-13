@@ -22,6 +22,8 @@ const EXEMPT_PREFIXES = ["/api/communications/webhooks", "/api/scim/", "/api/pub
 
 function isExempt(pathname: string) {
   if (pathname === "/api/integrations/telephony/webhook" || pathname.startsWith("/api/integrations/telephony/webhook/")) return true;
+  // The dialler's inbound routing lookup (secret URL, server to server).
+  if (pathname.startsWith("/api/integrations/telephony/routing/u/")) return true;
   return EXEMPT_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix));
 }
 

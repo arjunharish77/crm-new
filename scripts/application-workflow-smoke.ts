@@ -10,7 +10,11 @@ async function main(){
  for(const url of [d.directDatabaseUrl(),d.appDatabaseUrl()])assert.ok(['localhost','127.0.0.1'].includes(new URL(url).hostname),'Local database required');
  const pool=getPool();const q=(sql:string,args:unknown[]=[])=>pool.query(sql,args);
  const user=(await q('select id,"tenantId" from "User" where email=$1',['admintest@test.com'])).rows[0];assert.ok(user);const actor={...user,isTenantAdmin:true};
- const lead=(await q('select id from "Lead" where "tenantId"=$1 limit 1',[user.tenantId])).rows[0];assert.ok(lead,'A local applicant fixture is required');
+ // The applicant lead belongs to the test admin, so "own records only" checks can see it: in seeded
+ // data the first lead may belong to someone else. A temporary lead is made when the admin owns none.
+ let tempLead:string|null=null;
+ let lead=(await q('select id from "Lead" where "tenantId"=$1 and "ownerId"=$2 and "deletedAt" is null order by "createdAt" limit 1',[user.tenantId,user.id])).rows[0];
+ if(!lead){const template=(await q('select "objectId" from "Lead" where "tenantId"=$1 limit 1',[user.tenantId])).rows[0];assert.ok(template,'A local applicant fixture is required');tempLead=randomUUID();await q(`insert into "Lead" (id,"tenantId","objectId",name,source,"ownerId","createdBy","updatedAt",tags) values ($1,$2,$3,'Smoke applicant','Website',$4,$4,now(),'{}')`,[tempLead,user.tenantId,template.objectId,user.id]);lead={id:tempLead};}
  const catalog=randomUUID(),university=randomUUID(),program=randomUUID(),stage=randomUUID();let checks=0;
  const check=(v:unknown)=>{assert.ok(v);checks++;};
  try{
@@ -86,6 +90,7 @@ async function main(){
  await q('delete from "ApplicationNumberRule" where "universityId"=$1',[university]);
  await q('delete from "ApplicationStage" where "programId"=$1',[program]);
  await q('delete from "Program" where id=$1',[program]);await q('delete from "University" where id=$1',[university]);await q('delete from "ProductCatalog" where id=$1',[catalog]);
+ if(tempLead)await q('delete from "Lead" where id=$1',[tempLead]).catch((e:any)=>console.warn('temporary smoke lead left behind:',e.message));
  await pool.end();
  }
 }

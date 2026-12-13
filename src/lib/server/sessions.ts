@@ -59,7 +59,7 @@ export async function createUserSession(input: {
   isImpersonation?: boolean;
   impersonatedBy?: string | null;
   reason?: string | null;
-}) {
+}, client?: Queryable) {
   const id = randomUUID();
   const now = new Date();
   const hours = input.isImpersonation ? IMPERSONATION_SESSION_HOURS : ABSOLUTE_SESSION_DAYS * 24;
@@ -72,6 +72,7 @@ export async function createUserSession(input: {
     `insert into "UserSession" (id, "tenantId", "userId", "userAgent", "ipAddress", "isImpersonation", "impersonatedBy", reason, "createdAt", "lastActiveAt", "expiresAt")
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)`,
     [id, input.tenantId, input.userId, input.userAgent ?? null, input.ipAddress ?? null, !!input.isImpersonation, input.impersonatedBy ?? null, input.reason ?? null, now.toISOString(), expiresAt],
+    ...(client ? [client] as const : []),
   );
 
   if (policy) {
@@ -144,12 +145,13 @@ export async function listSessionsForUser(userId: string) {
   );
 }
 
-export async function revokeSession(userId: string, sessionId: string, revokedBy: string, reason = "USER_REVOKED") {
+export async function revokeSession(userId: string, sessionId: string, revokedBy: string, reason = "USER_REVOKED", client?: Queryable) {
   const updated = await queryOne<{ id: string }>(
     `update "UserSession" set "revokedAt" = $1, "revokedBy" = $2, "revokedReason" = $3
      where id = $4 and "userId" = $5 and "revokedAt" is null
      returning id`,
     [new Date().toISOString(), revokedBy, reason, sessionId, userId],
+    client,
   );
   if (!updated) throw new Error("SESSION_NOT_FOUND");
 }
@@ -239,13 +241,27 @@ export async function listImpersonationSessions(opts: { reviewed?: boolean; limi
 // WP07 (F04): CROSS_TENANT_ADMIN, disposition B -- reachable only from the platform-admin
 // impersonation-session review route, acting on a session possibly belonging to any tenant.
 export async function markImpersonationSessionReviewed(sessionId: string, reviewedBy: string, reviewNote: string | null) {
-  const updated = await queryOneAsSystem<{ id: string }>(
-    `update "UserSession" set "reviewedAt" = $1, "reviewedBy" = $2, "reviewNote" = $3
-     where id = $4 and "isImpersonation" = true
-     returning id`,
-    [new Date().toISOString(), reviewedBy, reviewNote, sessionId],
-  );
-  if (!updated) throw new Error("SESSION_NOT_FOUND");
+  // B21: the review and its platform audit row commit together; a revoked admin changes nothing.
+  const { withPlatformAdminTransaction, writePlatformAuditRow } = await import("@/lib/server/platform-audit");
+  await withPlatformAdminTransaction({ id: reviewedBy }, {}, async tx => {
+    const reviewedAt = new Date().toISOString();
+    const updated = await queryOneAsSystem<{ id: string; tenantId: string | null; userId: string }>(
+      `update "UserSession" set "reviewedAt" = $1, "reviewedBy" = $2, "reviewNote" = $3
+       where id = $4 and "isImpersonation" = true
+       returning id, "tenantId", "userId"`,
+      [reviewedAt, reviewedBy, reviewNote, sessionId],
+      tx,
+    );
+    if (!updated) throw new Error("SESSION_NOT_FOUND");
+    await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: reviewedBy },
+      action: "IMPERSONATION_REVIEWED",
+      target: { type: "USER_SESSION", id: sessionId, tenantId: updated.tenantId },
+      after: { sessionId, reviewedAt, reviewNote },
+      metadata: { impersonatedUserId: updated.userId },
+      channel: "HTTP",
+    });
+  });
 }
 
 // How many actions (AuditLog rows) were actually taken during a given impersonation session --

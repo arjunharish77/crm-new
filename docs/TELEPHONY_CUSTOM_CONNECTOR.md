@@ -217,6 +217,35 @@ A new call with direction inbound is matched to a lead by the caller's number: o
 
 The popup's own settings are in the **Agent panel & popup** tab (section 8).
 
+### Inbound routing lookup (sticky agent)
+
+Your dialler can ask the CRM which agent should take an incoming call, before it rings anyone. The address is in the **Call updates** tab under **Inbound routing lookup URL**:
+
+```
+https://<your CRM host>/api/integrations/telephony/routing/u/<setting id>/<long secret token>?caller=9876543210
+```
+
+It uses the same secret token as the call-update URL, so **Get a new URL** changes both. It accepts GET or POST, with the fields in the query string, a JSON body or a form. The caller's number may be sent as `caller`, `callerNumber`, `phoneNumber`, `phone`, `from`, or under the name you gave **From number** in Field names, in any format (`9876543210`, `+91-9876543210`, `919876543210`).
+
+**The rule.** If the caller's number belongs to a lead, the answer is that lead's owner. Nothing else is considered: not whether the owner is online, on a break or already on a call (the dialler handles a busy or unanswered agent itself). If no lead has the number, the answer is "not found" and the dialler routes the call as it normally would. Several leads with the number are routed only when they share one owner.
+
+The owner's phone is their **Agent phone** in the Agents table, else their profile phone. The workspace's **Default agent phone** is never used here, because it would send the caller to someone else.
+
+| Answer (`200`) | When |
+|---|---|
+| `{"found":true,"routedBy":"lead-owner","agentPhone":"9876543210","agentPhoneE164":"+919876543210","agentPhoneDigits":"919876543210","agentId":"201","agentName":"Ravi","leadId":"..."}` | The lead's owner. `agentId` is their Agents-table agent id (empty if none); `agentPhone` is empty if they have only an agent id. |
+| `{"found":false,"reason":"LEAD_NOT_FOUND"}` | No lead has this number |
+| `{"found":false,"reason":"NO_OWNER"}` | The lead has no owner |
+| `{"found":false,"reason":"MULTIPLE_OWNERS"}` | Leads with this number have different owners |
+| `{"found":false,"reason":"OWNER_INACTIVE"}` | The owner is deactivated or deleted |
+| `{"found":false,"reason":"OWNER_HAS_NO_PHONE"}` | The owner has no agent phone, profile phone or agent id |
+
+Add `&format=text` for a plain-text answer that is only the owner's 10-digit number (an empty body when not found). A missing or unreadable caller number answers `400`; refusals are the same `404` as the call-update URL; the limit is 600 lookups a minute and a 16 KB body. **A lookup records nothing.** The call still appears in the CRM only through call updates, so the dialler should send the inbound `ringing` event with the agent id it rang.
+
+```bash
+curl -sS 'https://crm.example.com/api/integrations/telephony/routing/u/SETTING_ID/YOUR_TOKEN?caller=9876543210'
+```
+
 ### The signed JSON alternative
 
 If your system can compute a signature (for example your own server relaying events), use the signed endpoint instead of the secret URL: `POST /api/integrations/telephony/webhook`. In the **Call updates** tab, open **Signed JSON endpoint (advanced)**. It holds the **Webhook signing secret** (hidden until you press the eye button) and a ready-made signed sample. The body is JSON in the CRM's own field names, so your Field names do not apply:
@@ -560,6 +589,7 @@ Here `refurl` hands MCube the workspace's secret call-update address with each c
 | The call is logged twice | The dialler's update could not be matched to the first row. Echo `{{call.id}}` back (and enter its name for **CRM call id (echoed back)** in Field names) or fill in **Provider call id path** so the CRM can store the dialler's call id. |
 | The call status stays "dialing" | The dialler's status word isn't in Status words. **Recent Call Logs** shows "Unmapped status: <word>" under the call. Add that word in **Status words**, or paste the payload into **Try a call update** on the Test tab and press **Add a mapping for <word>**, then save. Also check that the dialler is calling the secret URL at all. |
 | 404 on the call-update URL | The token was rotated (paste the new URL), the connector is switched off, Plivo is selected instead, or the Telephony module is disabled for the workspace. All refusals look the same on purpose. |
+| Routing lookup says `found:false` for a known caller | Check the `reason`: the lead has no owner, its owner is inactive or has no phone (add one in the Agents table), or leads with that number have different owners. A 404 has the same causes as on the call-update URL. |
 | 400 on the call-update URL | The body is not JSON, a form or a query string. Check the dialler's content type. |
 | 413 or 429 | A body over 64 KB, or more than 600 updates a minute. |
 | Click-to-call says it failed but the dialler rang | The reply did not contain the **Success word**. Compare the dialler's real reply (shown by **Place a test call**) with the word. |

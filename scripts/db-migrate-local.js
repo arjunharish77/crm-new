@@ -66,6 +66,11 @@ async function grantAppRolePrivileges(client, upgradeOnly = false) {
   await client.query(`grant usage, select, update on all sequences in schema public to ${quotedRole}`);
   await client.query(`alter default privileges in schema public grant select, insert, update, delete on tables to ${quotedRole}`);
   await client.query(`alter default privileges in schema public grant usage, select, update on sequences to ${quotedRole}`);
+  // B21: the platform audit table is append-only. The blanket grant above (and the default
+  // privileges) would hand the app role UPDATE/DELETE again on every run, so take them back here.
+  // Its triggers refuse UPDATE/DELETE/TRUNCATE anyway; this keeps the privilege list honest too.
+  const audit = await client.query(`select to_regclass('public."PlatformAuditLog"') is not null as present`);
+  if (audit.rows[0]?.present) await client.query(`revoke update, delete, truncate on public."PlatformAuditLog" from ${quotedRole}`);
 }
 
 async function applyMigration(client, filePath) {

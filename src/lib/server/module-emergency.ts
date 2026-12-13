@@ -9,6 +9,7 @@ import type { PoolClient } from "pg";
 import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
+import { writePlatformAuditRow } from "@/lib/server/platform-audit";
 
 // Emergency module suspension (Module 21 VPS runbook). A platform operator suspends one module for
 // one tenant or every tenant, from the command line (scripts/module-emergency.ts), when a module
@@ -88,6 +89,36 @@ async function targetTransaction<T>(owner: PoolClient, context: { id: string; te
     await owner.query("rollback");
     throw error;
   }
+}
+
+// A short transaction on the held operation connection (it owns the session advisory lock, so it
+// cannot be swapped for another connection). Settings are cleared: these are global records.
+async function ownerStep<T>(owner: PoolClient, work: () => Promise<T>): Promise<T> {
+  await owner.query("begin");
+  try {
+    await owner.query("select set_config('app.tenant_id', '', true), set_config('app.user_id', '', true), set_config('app.role_id', '', true)");
+    const result = await work();
+    assertCommitted(await owner.query("commit"));
+    return result;
+  } catch (error) {
+    await owner.query("rollback");
+    throw error;
+  }
+}
+
+// B21 design 6.3: per-tenant work runs in separate transactions, so the command's outcome counts
+// are recorded afterwards. Not written for a dry run (nothing changed).
+async function writeEmergencySummary(owner: PoolClient, actor: EmergencyActor, command: "suspend" | "lift", moduleKey: string, emergencyId: string, outcomes: string[]) {
+  const counts: Record<string, number> = {};
+  for (const outcome of outcomes) counts[outcome] = (counts[outcome] ?? 0) + 1;
+  // Every per-tenant change already carries its own row; a failed summary is logged, not fatal.
+  await ownerStep(owner, () => writePlatformAuditRow(owner, {
+    actor: { kind: "PLATFORM_ADMIN", userId: actor.id }, action: "MODULE_EMERGENCY_COMMAND_COMPLETED",
+    target: { type: "MODULE_EMERGENCY", id: emergencyId }, metadata: { command, moduleKey, tenants: outcomes.length, outcomes: counts },
+    channel: "CLI",
+  }, { authorityClient: owner })).catch((error: unknown) => {
+    console.error(JSON.stringify({ level: "error", msg: "PLATFORM_AUDIT_WRITE_FAILED", action: "MODULE_EMERGENCY_COMMAND_COMPLETED", error: error instanceof Error ? error.message.slice(0, 200) : "unknown" }));
+  });
 }
 
 /** Exact target scope; reuse the held owner connection for authority, never restricted tenant DML. */
@@ -179,12 +210,22 @@ export async function suspendModuleEmergency(
     let emergency = await queryOneAsSystem<EmergencyRow>(openEmergencySql, [input.moduleKey], owner);
     const reused = !!emergency;
     if (!emergency && !input.dryRun) {
-      await queryAsSystem(
-        `insert into "ModuleEmergency" (id, "moduleKey", reason, "tenantNotice", "startedBy") values ($1, $2, $3, $4, $5) on conflict do nothing`,
-        [randomUUID(), input.moduleKey, reason, input.tenantNotice?.trim() || null, actor.id], owner,
-      );
-      emergency = await queryOneAsSystem<EmergencyRow>(openEmergencySql, [input.moduleKey], owner);
-      if (!emergency) throw new Error("EMERGENCY_NOT_OPEN");
+      // B21: the global record and its platform audit row commit together on the held connection.
+      emergency = await ownerStep(owner, async () => {
+        await queryAsSystem(
+          `insert into "ModuleEmergency" (id, "moduleKey", reason, "tenantNotice", "startedBy") values ($1, $2, $3, $4, $5) on conflict do nothing`,
+          [randomUUID(), input.moduleKey, reason, input.tenantNotice?.trim() || null, actor.id], owner,
+        );
+        const opened = await queryOneAsSystem<EmergencyRow>(openEmergencySql, [input.moduleKey], owner);
+        if (!opened) throw new Error("EMERGENCY_NOT_OPEN");
+        await writePlatformAuditRow(owner, {
+          actor: { kind: "PLATFORM_ADMIN", userId: actor.id }, action: "MODULE_EMERGENCY_STARTED",
+          target: { type: "MODULE_EMERGENCY", id: opened.id }, after: { moduleKey: input.moduleKey, tenantNotice: opened.tenantNotice },
+          reason, metadata: { includeDependents: input.includeDependents, tenantSelection: input.tenantIds === "ALL" ? "ALL" : input.tenantIds.length },
+          channel: "CLI",
+        }, { authorityClient: owner });
+        return opened;
+      });
     }
     const emergencyId = emergency?.id ?? "dry-run";
 
@@ -221,6 +262,12 @@ export async function suspendModuleEmergency(
             await writeEntitlement(tx, tenant.id, moduleKey, "SUSPENDED", why, actor.id, "EMERGENCY_SUSPENDED", null);
             pausedItems += (await applyLifecycle(tx, tenant.id, moduleKey, states[moduleKey], false)).paused;
           }
+          await writePlatformAuditRow(tx, {
+            actor: { kind: "PLATFORM_ADMIN", userId: actor.id }, action: "MODULE_EMERGENCY_TENANT_SUSPENDED",
+            target: { type: "TENANT_MODULE", id: input.moduleKey, tenantId: tenant.id },
+            after: { moduleKey: input.moduleKey, modules: [input.moduleKey, ...dependents], pausedItems },
+            reason, metadata: { emergencyId }, channel: "CLI",
+          }, { authorityClient: owner });
           return { ...base, outcome: "SUSPENDED" as const, modules: [input.moduleKey, ...dependents], pausedItems };
         }));
       } catch (error) {
@@ -240,6 +287,7 @@ export async function suspendModuleEmergency(
         await inTenantTransaction(owner, actor, row.tenantId, false, async tx => notify(row.tenantId, await tenantAdminIds(row.tenantId, tx), `${moduleRow.name} temporarily suspended`, notice, { event: "MODULE_EMERGENCY_SUSPENDED", moduleKey: input.moduleKey, modules: row.modules }, tx)).catch(() => undefined);
       }
       const suspended = results.filter((row) => row.outcome === "SUSPENDED").length;
+      await writeEmergencySummary(owner, actor, "suspend", input.moduleKey, emergencyId, results.map((row) => row.outcome));
       if (suspended) {
         await notify(null, await platformAdminIds(owner), `Emergency: ${moduleRow.name} suspended for ${suspended} tenant${suspended === 1 ? "" : "s"}`, `${actor.email}: ${reason}`, { event: "MODULE_EMERGENCY_SUSPENDED", moduleKey: input.moduleKey, emergencyId }, owner);
       }
@@ -307,6 +355,14 @@ export async function liftModuleEmergency(actor: EmergencyActor, input: { module
             restoredItems += (await applyLifecycle(tx, tenant.tenantId, row.moduleKey, states[row.moduleKey], flagOn(row.moduleKey))).restored;
             await resolve(row.moduleKey, "RESTORED");
           }
+          if (modules.length) {
+            await writePlatformAuditRow(tx, {
+              actor: { kind: "PLATFORM_ADMIN", userId: actor.id }, action: "MODULE_EMERGENCY_TENANT_RESTORED",
+              target: { type: "TENANT_MODULE", id: input.moduleKey, tenantId: tenant.tenantId },
+              after: { moduleKey: input.moduleKey, modules: modules.map((item) => `${item.moduleKey}:${item.outcome}`), restoredItems },
+              reason, metadata: { emergencyId: emergency.id }, channel: "CLI",
+            }, { authorityClient: owner });
+          }
           return { tenantId: tenant.tenantId, tenantName: tenant.tenantName, modules, restoredItems };
         }));
       } catch (error) {
@@ -317,13 +373,24 @@ export async function liftModuleEmergency(actor: EmergencyActor, input: { module
     let closed = false;
     if (!input.dryRun) {
       await requireSavedPlatformAdmin(actor, owner);
-      const closedRow = await queryOneAsSystem<{ id: string }>(
-        `update "ModuleEmergency" e set "liftedAt" = now(), "liftedBy" = $2, "liftReason" = $3
-         where e.id = $1 and e."liftedAt" is null and not exists (select 1 from "ModuleEmergencyTenant" t where t."emergencyId" = e.id and t."restoredAt" is null)
-         returning id`,
-        [emergency.id, actor.id, reason], owner,
-      );
-      closed = !!closedRow;
+      // B21: closing the global record and its platform audit row commit together; the summary
+      // (outcome counts) follows standalone on the same held connection.
+      closed = await ownerStep(owner, async () => {
+        const closedRow = await queryOneAsSystem<{ id: string }>(
+          `update "ModuleEmergency" e set "liftedAt" = now(), "liftedBy" = $2, "liftReason" = $3
+           where e.id = $1 and e."liftedAt" is null and not exists (select 1 from "ModuleEmergencyTenant" t where t."emergencyId" = e.id and t."restoredAt" is null)
+           returning id`,
+          [emergency.id, actor.id, reason], owner,
+        );
+        if (closedRow) {
+          await writePlatformAuditRow(owner, {
+            actor: { kind: "PLATFORM_ADMIN", userId: actor.id }, action: "MODULE_EMERGENCY_LIFTED",
+            target: { type: "MODULE_EMERGENCY", id: emergency.id }, after: { moduleKey: input.moduleKey, closed: true }, reason, channel: "CLI",
+          }, { authorityClient: owner });
+        }
+        return !!closedRow;
+      });
+      await writeEmergencySummary(owner, actor, "lift", input.moduleKey, emergency.id, results.map((row) => row.failed ? "FAILED" : row.modules.map((item) => item.outcome).join("+") || "NOTHING"));
       for (const row of results.filter((result) => result.modules.some((item) => item.outcome === "RESTORED"))) {
         await inTenantTransaction(owner, actor, row.tenantId, false, async tx => notify(row.tenantId, await tenantAdminIds(row.tenantId, tx), `${moduleRow.name} is available again`, `The temporary suspension of ${moduleRow.name} has been lifted. Scheduled work that was paused has resumed.`, { event: "MODULE_EMERGENCY_LIFTED", moduleKey: input.moduleKey }, tx)).catch(() => undefined);
       }

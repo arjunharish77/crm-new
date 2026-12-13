@@ -32,6 +32,7 @@ export async function checkTenantProvisioning({ target, runtimeRole, a, b }: { t
   const noSeeds = async (id: string) => {
     for (const table of SEEDED) assert.equal((await target.query(`select 1 from "${table}" where "tenantId"=$1`, [id])).rowCount, 0, `${table} must roll back`);
     assert.equal((await target.query('select id from "Tenant" where id=$1', [id])).rowCount, 0);
+    assert.equal((await target.query('select id from "PlatformAuditLog" where "targetTenantId"=$1', [id])).rowCount, 0, "B21 platform audit must roll back with the tenant");
   };
   const clear = async () => {
     for (const table of SEEDED) await target.query(`delete from "${table}" where "tenantId"=any($1::text[])`, [[...ids]]);
@@ -53,6 +54,11 @@ export async function checkTenantProvisioning({ target, runtimeRole, a, b }: { t
     assert.equal(audit.length, catalog.length); assert.ok(audit.every(row => row.performedBy === creator && row.reason === "Initial tenant provisioning"));
     const limits = await one('select "maxActiveUsers","maxPartnerLogins","maxStorageMb","maxMonthlyMessages","updatedBy" from "TenantUsageLimit" where "tenantId"=$1', [id]);
     assert.deepEqual(limits, { maxActiveUsers: 1, maxPartnerLogins: 0, maxStorageMb: 64, maxMonthlyMessages: 0, updatedBy: creator });
+    // B21: exactly one platform audit row, in the same transaction, with no password or email.
+    const created = (await target.query('select * from "PlatformAuditLog" where action=\'TENANT_CREATED\' and "targetTenantId"=$1', [id])).rows;
+    assert.equal(created.length, 1); assert.equal(created[0].actorType, creator ? "PLATFORM_ADMIN" : "SYSTEM"); assert.equal(created[0].actorUserId, creator);
+    assert.equal(created[0].after.adminUserId, userId); assert.equal(created[0].after.plan, "ENTERPRISE");
+    assert.ok(!JSON.stringify(created[0]).includes(password) && !JSON.stringify(created[0]).includes(user.email) && !JSON.stringify(created[0]).includes(user.password));
     const features = await one('select "opportunityEnabled","payoutsEnabled","salesGroupsEnabled","apiAccessEnabled" from "TenantFeature" where "tenantId"=$1', [id]);
     assert.deepEqual(features, { opportunityEnabled: false, payoutsEnabled: false, salesGroupsEnabled: false, apiAccessEnabled: true });
     assert.deepEqual((await target.query('select key from "LeadStatusDefinition" where "tenantId"=$1 order by "order"', [id])).rows.map(row => row.key), ["NEW", "CONTACTED", "QUALIFIED", "CONVERTED", "LOST"]);

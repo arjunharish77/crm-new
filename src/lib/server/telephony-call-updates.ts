@@ -276,7 +276,7 @@ export async function ingestSignedCallUpdate(tenantId: string, body: Record<stri
 // ---- The secret call-update URL ----------------------------------------------------------------
 export type ReceiveCallUpdateResult =
   | { ok: true; callLogId: string; matchedBy: CallUpdateResult["matchedBy"] }
-  | { ok: false; reason: "NOT_FOUND" | "INVALID_TOKEN" | "INACTIVE" | "WRONG_PROVIDER" | "MODULE_OFF" | "BAD_BODY" | "RATE_LIMITED" };
+  | { ok: false; reason: SecretUrlRefusal | "BAD_BODY" };
 
 function tokensMatch(expected: string, supplied: string) {
   const a = Buffer.from(expected, "utf8");
@@ -284,21 +284,34 @@ function tokensMatch(expected: string, supplied: string) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function receiveCallUpdateForSetting(input: { settingId: string; token: string; method: string; contentType: string; rawBody: string; query: URLSearchParams }): Promise<ReceiveCallUpdateResult> {
+export type SecretUrlSetting = { id: string; tenantId: string; isActive: boolean; webhookToken: string | null; config: Record<string, unknown> };
+export type SecretUrlRefusal = "NOT_FOUND" | "INVALID_TOKEN" | "INACTIVE" | "WRONG_PROVIDER" | "MODULE_OFF" | "RATE_LIMITED";
+
+// The checks every secret telephony URL shares (call updates, inbound routing lookup): the setting
+// id names the workspace, the token in the path is the credential, and the custom connector must be
+// on with the Telephony module enabled. Each URL kind has its own rate-limit bucket.
+export async function authorizeSecretTelephonyUrl(settingId: string, token: string, rateKey: string): Promise<{ ok: true; setting: SecretUrlSetting } | { ok: false; reason: SecretUrlRefusal }> {
   // Pre-tenant lookup: the setting id is what tells us the workspace. TR-M8: a malformed id is the
   // same uniform "not found" as an unknown one (it used to reach the uuid column and return 500).
-  if (!asUuidOrNull(input.settingId)) return { ok: false, reason: "NOT_FOUND" };
-  const setting = await queryOneAsSystem<{ id: string; tenantId: string; isActive: boolean; webhookToken: string | null; config: Record<string, unknown> }>(
+  if (!asUuidOrNull(settingId)) return { ok: false, reason: "NOT_FOUND" };
+  const setting = await queryOneAsSystem<SecretUrlSetting>(
     `select id, "tenantId", "isActive", "webhookToken", config from "IntegrationSetting" where id = $1 and type = 'TELEPHONY' limit 1`,
-    [String(input.settingId ?? "").slice(0, 64)],
+    [String(settingId ?? "").slice(0, 64)],
   );
   if (!setting) return { ok: false, reason: "NOT_FOUND" };
-  if (!setting.webhookToken || !tokensMatch(setting.webhookToken, String(input.token ?? ""))) return { ok: false, reason: "INVALID_TOKEN" };
+  if (!setting.webhookToken || !tokensMatch(setting.webhookToken, String(token ?? ""))) return { ok: false, reason: "INVALID_TOKEN" };
   if (!setting.isActive) return { ok: false, reason: "INACTIVE" };
   if (telephonyProviderKind(setting.config?.provider) !== "custom") return { ok: false, reason: "WRONG_PROVIDER" };
   if (!(await isModuleEnabledForTenant(setting.tenantId, "TELEPHONY"))) return { ok: false, reason: "MODULE_OFF" };
-  const limit = await checkRateLimit({ key: `telephony-call-update:${setting.id}`, limit: 600, windowSeconds: 60 });
+  const limit = await checkRateLimit({ key: `${rateKey}:${setting.id}`, limit: 600, windowSeconds: 60 });
   if (!limit.allowed) return { ok: false, reason: "RATE_LIMITED" };
+  return { ok: true, setting };
+}
+
+export async function receiveCallUpdateForSetting(input: { settingId: string; token: string; method: string; contentType: string; rawBody: string; query: URLSearchParams }): Promise<ReceiveCallUpdateResult> {
+  const authorized = await authorizeSecretTelephonyUrl(input.settingId, input.token, "telephony-call-update");
+  if (!authorized.ok) return authorized;
+  const { setting } = authorized;
   const payload = parseCallUpdateRequest(input);
   if (!payload) return { ok: false, reason: "BAD_BODY" };
   return runWithTenantContext({ tenantId: setting.tenantId, userId: null, roleId: null }, async () => {

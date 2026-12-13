@@ -10,6 +10,16 @@ const policyMocks = vi.hoisted(() => ({ getEffectiveSecurityPolicyForAuthUser: v
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/security-policy", () => policyMocks);
+// B21: the review and its platform audit row commit in one platform-admin transaction.
+const platformAuditMocks = vi.hoisted(() => {
+  const tx = { query: vi.fn() };
+  return {
+    tx,
+    withPlatformAdminTransaction: vi.fn(async (_actor: unknown, _scope: unknown, work: (client: unknown) => unknown) => work(tx)),
+    writePlatformAuditRow: vi.fn().mockResolvedValue("platform-audit-1"),
+  };
+});
+vi.mock("@/lib/server/platform-audit", () => platformAuditMocks);
 
 import {
   createUserSession,
@@ -195,10 +205,15 @@ describe("markImpersonationSessionReviewed", () => {
   });
 
   it("succeeds and records the reviewing admin and note", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "session-1" });
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "session-1", tenantId: "tenant-a", userId: "user-1" });
     await expect(markImpersonationSessionReviewed("session-1", "admin-1", "Looks fine")).resolves.toBeUndefined();
     const call = dbMocks.queryOne.mock.calls[0];
     expect(call[1]).toEqual(expect.arrayContaining(["admin-1", "Looks fine", "session-1"]));
+    expect(call[2]).toBe(platformAuditMocks.tx);
+    expect(platformAuditMocks.withPlatformAdminTransaction).toHaveBeenCalledWith({ id: "admin-1" }, {}, expect.any(Function));
+    expect(platformAuditMocks.writePlatformAuditRow).toHaveBeenCalledWith(platformAuditMocks.tx, expect.objectContaining({
+      action: "IMPERSONATION_REVIEWED", target: { type: "USER_SESSION", id: "session-1", tenantId: "tenant-a" },
+    }));
   });
 });
 

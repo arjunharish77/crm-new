@@ -4,6 +4,7 @@ import { getActivePlatformAdminByUserId, getLoginUserByEmail, isTenantSuspended 
 import { signMfaPendingToken, signPasswordChangeToken } from "@/lib/server/auth";
 import { issueSessionForUser } from "@/lib/server/login-flow";
 import { createAuditLog } from "@/lib/server/crm";
+import { recordPlatformAuditBestEffort } from "@/lib/server/platform-audit";
 import { badRequest, serverError, tooManyRequests, unauthorized, userMessage } from "@/lib/server/http";
 import { isNetworkAllowedForWorkspace } from "@/lib/server/workspace-networks";
 import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
@@ -24,7 +25,15 @@ function shouldExposeAuthDebug() {
 // (no user, no tenant to attribute it to) is deliberately not logged here; it stays
 // console-only, same as before this change.
 async function logLoginFailure(user: { id: string; tenantId: string | null }, stage: string, ip: string) {
-  if (!user.tenantId) return;
+  // B21: a platform account (no workspace) is recorded in the platform audit instead, as an
+  // unauthenticated (ANONYMOUS) denied attempt. Best effort, as before.
+  if (!user.tenantId) {
+    await recordPlatformAuditBestEffort({
+      actor: { kind: "ANONYMOUS" }, action: "PLATFORM_SIGN_IN_FAILED", outcome: "DENIED",
+      target: { type: "USER", id: user.id }, metadata: { stage }, sourceIp: ip || null, channel: "HTTP",
+    });
+    return;
+  }
   await createAuditLog(
     { id: user.id, tenantId: user.tenantId },
     "LOGIN_FAILED",

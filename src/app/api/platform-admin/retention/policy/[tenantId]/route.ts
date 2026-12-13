@@ -5,10 +5,10 @@ import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/h
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ tenantId: string }> }) {
   try {
-    await requirePlatformAdmin(request);
+    const admin = await requirePlatformAdmin(request);
     const { tenantId } = await params;
     const body = await request.json().catch(() => ({}));
-    const policy = await updateDataRetentionPolicyForTenantId(tenantId, body);
+    const policy = await updateDataRetentionPolicyForTenantId(tenantId, body, admin);
     return NextResponse.json(policy);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

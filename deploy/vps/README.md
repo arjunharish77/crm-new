@@ -34,8 +34,12 @@ The database host inside Docker Compose is `postgres`.
 
 ## Start
 
+Run the image GitHub Actions published (it pulls, migrates, starts web and worker, checks
+`/api/health`, and reverts if anything fails), then start the remaining services:
+
 ```bash
-docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env up -d --build
+deploy/vps/scripts/deploy.sh sha-xxxxxxx      # or: latest
+docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env up -d
 docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env ps
 deploy/vps/scripts/healthcheck.sh
 ```
@@ -45,8 +49,11 @@ deploy/vps/scripts/healthcheck.sh
 For an initial restore, place a `pg_dump -Fc` backup on the VPS and run:
 
 ```bash
-deploy/vps/scripts/restore-postgres.sh /absolute/path/to/supabase-or-local.dump
+deploy/vps/scripts/restore-postgres.sh /absolute/path/to/supabase-or-local.dump crm
 ```
+
+The target database is required. Restoring into the configured production database
+(`POSTGRES_DB`) also needs `RESTORE_ALLOW_PRODUCTION_TARGET=yes`; rehearse into a scratch name first.
 
 For SQL dumps, use `psql` manually against the `postgres` service, then run the app migration scripts if needed.
 
@@ -99,27 +106,40 @@ enabled by default for every admin this script creates.
 
 ## Backup
 
+Nightly encrypted off-server backups and a weekly automatic restore test (phase B B1):
+
 ```bash
-deploy/vps/scripts/backup-postgres.sh
+deploy/vps/scripts/backup-offsite.sh            # root cron, 03:00 IST: an age-encrypted set to the S3 backup bucket
+deploy/vps/scripts/backup-restore-test.sh       # root cron, weekly: restore the newest set into a throwaway PostgreSQL
 ```
 
-Backups are written to `deploy/vps/backups` on the host and mounted at `/backups` in the Postgres container.
-When `UNNATIVIDYA_POSTGRES_DB` is configured, this creates both CRM and Unnati Vidya website dumps.
+Setup (bucket, keys, `deploy/vps/.env.backup` from `backup.env.example`), cron lines, alerts and
+restores: [docs/runbooks/BACKUP_AND_RESTORE.md](../../docs/runbooks/BACKUP_AND_RESTORE.md).
+Rebuilding on a new server: [docs/runbooks/REBUILD_ON_NEW_HOST.md](../../docs/runbooks/REBUILD_ON_NEW_HOST.md).
+
+`deploy/vps/scripts/backup-postgres.sh` still makes a manual on-host dump (CRM and, when
+`UNNATIVIDYA_POSTGRES_DB` is set, the website) in `deploy/vps/backups`, mounted at `/backups` in
+the Postgres container. Don't schedule it; the nightly path is `backup-offsite.sh`.
 
 ## Restore Rehearsal
 
-Always test restore on a staging VPS or temporary database before production cutover:
+The weekly `backup-restore-test.sh` is the automatic rehearsal. To check one local dump by hand,
+in a disposable database that is dropped afterwards:
 
 ```bash
-deploy/vps/scripts/restore-postgres.sh /opt/unnatify-crm/deploy/vps/backups/example.dump
+deploy/vps/scripts/verify-backup-restore.sh /opt/unnatify-crm/deploy/vps/backups/crm-example.dump
+```
+
+`restore-postgres.sh` takes the dump **and** the target database:
+
+```bash
+deploy/vps/scripts/restore-postgres.sh /opt/unnatify-crm/deploy/vps/backups/crm-example.dump crm_scratch
+deploy/vps/scripts/restore-postgres.sh /opt/unnatify-crm/deploy/vps/backups/unnatividya-example.dump unnatividya_scratch
 deploy/vps/scripts/healthcheck.sh
 ```
 
-To restore the website database specifically:
-
-```bash
-deploy/vps/scripts/restore-postgres.sh /opt/unnatify-crm/deploy/vps/backups/unnatividya-example.dump unnatividya
-```
+A real disaster restore into production follows the runbook (web and worker stopped,
+`RESTORE_ALLOW_PRODUCTION_TARGET=yes`).
 
 ## Local Development
 

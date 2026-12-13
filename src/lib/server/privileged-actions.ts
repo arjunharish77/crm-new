@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, execute, queryOneAsSystem, executeAsSystem } from "@/lib/db/query";
+import { query, queryOne, execute, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
+import { withPlatformAdminTransaction, writePlatformAuditRow } from "@/lib/server/platform-audit";
 import { createAuditLog } from "@/lib/server/crm";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
 import { impersonateTenantUser, setTenantStatusForPlatformAdmin, updatePermissionTemplateForTenant } from "@/lib/server/admin";
@@ -60,13 +61,28 @@ export async function getPlatformSecuritySettings() {
 }
 
 export async function updatePlatformSecuritySettings(adminUser: TenantUser, privilegedActionApprovalRequired: boolean) {
-  const now = new Date().toISOString();
-  await executeAsSystem(
-    `insert into "PlatformSecuritySettings" (id, "privilegedActionApprovalRequired", "updatedBy", "updatedAt")
-     values ('singleton', $1, $2, $3)
-     on conflict (id) do update set "privilegedActionApprovalRequired" = $1, "updatedBy" = $2, "updatedAt" = $3`,
-    [privilegedActionApprovalRequired, adminUser.id, now],
-  );
+  // B21: the global switch and its platform audit row (before/after) commit together.
+  await withPlatformAdminTransaction(adminUser, {}, async (tx) => {
+    const before = await queryOneAsSystem<{ privilegedActionApprovalRequired: boolean }>(
+      `select "privilegedActionApprovalRequired" from "PlatformSecuritySettings" where id = 'singleton' for update`, [], tx,
+    );
+    const now = new Date().toISOString();
+    await executeAsSystem(
+      `insert into "PlatformSecuritySettings" (id, "privilegedActionApprovalRequired", "updatedBy", "updatedAt")
+       values ('singleton', $1, $2, $3)
+       on conflict (id) do update set "privilegedActionApprovalRequired" = $1, "updatedBy" = $2, "updatedAt" = $3`,
+      [privilegedActionApprovalRequired, adminUser.id, now],
+      tx,
+    );
+    await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: adminUser.id },
+      action: "PLATFORM_SECURITY_SETTINGS_CHANGED",
+      target: { type: "PLATFORM_SETTINGS", id: "singleton" },
+      before: { privilegedActionApprovalRequired: before?.privilegedActionApprovalRequired ?? false },
+      after: { privilegedActionApprovalRequired },
+      channel: "HTTP",
+    });
+  });
 }
 
 export async function createPrivilegedActionRequest(requestedBy: TenantUser, input: {
@@ -78,11 +94,27 @@ export async function createPrivilegedActionRequest(requestedBy: TenantUser, inp
   reason?: string | null;
 }) {
   const id = randomUUID();
-  await execute(
+  const insertRequest = (client?: Queryable) => execute(
     `insert into "PrivilegedActionRequest" (id, "tenantId", "actionType", "targetType", "targetId", payload, reason, status, "requestedBy", "createdAt")
      values ($1, $2, $3, $4, $5, $6, $7, 'PENDING', $8, $9)`,
     [id, input.tenantId, input.actionType, input.targetType, input.targetId, input.payload, input.reason ?? null, requestedBy.id, new Date().toISOString()],
+    client,
   );
+  // B21: a platform-scoped request (no workspace) used to lose its audit (null tenant). It is now
+  // recorded in the platform audit, in the same transaction as the request.
+  if (!input.tenantId && PLATFORM_ACTIONS.has(input.actionType)) {
+    await withPlatformAdminTransaction(requestedBy, {}, async (tx) => {
+      await insertRequest(tx);
+      await writePlatformAuditRow(tx, {
+        actor: { kind: "PLATFORM_ADMIN", userId: requestedBy.id }, action: "PRIVILEGED_ACTION_REQUESTED",
+        target: { type: "PRIVILEGED_ACTION_REQUEST", id, tenantId: input.targetType === "TENANT" ? input.targetId : null },
+        after: { actionType: input.actionType, targetType: input.targetType, targetId: input.targetId, status: "PENDING" },
+        reason: input.reason ?? null, channel: "HTTP",
+      });
+    });
+    return { id };
+  }
+  await insertRequest();
   await createAuditLog(requestedBy as any, "PRIVILEGED_ACTION_REQUESTED", input.targetType, input.targetId ?? id, null, null, {
     actionType: input.actionType,
     requestId: id,
@@ -188,6 +220,27 @@ export async function approvePrivilegedActionRequest(approver: TenantUser, reque
     return decideApiKeyRotationRequest(approver,{id:requestId,targetId:row.targetId},"APPROVED");
   }
   const now = new Date().toISOString();
+  if (!row.tenantId) {
+    // B21: platform-scoped decision. The approved action runs first (it has its own audited
+    // transaction); the status change and the decision's platform audit row then commit together.
+    if (row.actionType !== "IMPERSONATION_START") await executeApprovedAction(row, approver);
+    const status = row.actionType === "IMPERSONATION_START" ? "APPROVED" : "EXECUTED";
+    await withPlatformAdminTransaction(approver, {}, async (tx) => {
+      const decided = await executeAsSystem(
+        `update "PrivilegedActionRequest" set status = $1, "decidedBy" = $2, "decidedAt" = $3, "executedAt" = case when $1 = 'EXECUTED' then $3::timestamptz else "executedAt" end
+         where id = $4 and status = 'PENDING'`,
+        [status, approver.id, now, requestId], tx,
+      );
+      if (!decided) throw new Error("REQUEST_NOT_PENDING");
+      await writePlatformAuditRow(tx, {
+        actor: { kind: "PLATFORM_ADMIN", userId: approver.id }, action: "PRIVILEGED_ACTION_APPROVED",
+        target: { type: "PRIVILEGED_ACTION_REQUEST", id: requestId, tenantId: row.targetType === "TENANT" ? row.targetId : null },
+        before: { status: "PENDING" }, after: { actionType: row.actionType, targetType: row.targetType, targetId: row.targetId, status },
+        metadata: { requestedBy: row.requestedBy }, channel: "HTTP",
+      });
+    });
+    return { status };
+  }
   if (row.actionType === "IMPERSONATION_START") {
     await executeAsSystem(`update "PrivilegedActionRequest" set status = 'APPROVED', "decidedBy" = $1, "decidedAt" = $2 where id = $3`, [approver.id, now, requestId]);
   } else {
@@ -219,6 +272,23 @@ export async function rejectPrivilegedActionRequest(approver: TenantUser, reques
 
   if (row.actionType === "CONNECTOR_SECRET_UPDATE" && row.targetType === "API_KEY" && row.targetId) {
     await decideApiKeyRotationRequest(approver,{id:requestId,targetId:row.targetId},"REJECTED",decisionNote);
+    return;
+  }
+  if (!row.tenantId) {
+    // B21: the platform-scoped rejection and its platform audit row commit together.
+    await withPlatformAdminTransaction(approver, {}, async (tx) => {
+      const decided = await executeAsSystem(
+        `update "PrivilegedActionRequest" set status = 'REJECTED', "decidedBy" = $1, "decidedAt" = $2, "decisionNote" = $3 where id = $4 and status = 'PENDING'`,
+        [approver.id, new Date().toISOString(), decisionNote ?? null, requestId], tx,
+      );
+      if (!decided) throw new Error("REQUEST_NOT_PENDING");
+      await writePlatformAuditRow(tx, {
+        actor: { kind: "PLATFORM_ADMIN", userId: approver.id }, action: "PRIVILEGED_ACTION_REJECTED",
+        target: { type: "PRIVILEGED_ACTION_REQUEST", id: requestId, tenantId: row.targetType === "TENANT" ? row.targetId : null },
+        before: { status: "PENDING" }, after: { actionType: row.actionType, targetType: row.targetType, targetId: row.targetId, status: "REJECTED" },
+        reason: decisionNote ?? null, metadata: { requestedBy: row.requestedBy }, channel: "HTTP",
+      });
+    });
     return;
   }
   await executeAsSystem(

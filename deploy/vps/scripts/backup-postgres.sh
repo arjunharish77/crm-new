@@ -1,6 +1,11 @@
 #!/usr/bin/env sh
 set -eu
 
+# Phase B B1-2: the supported NIGHTLY path is now deploy/vps/scripts/backup-offsite.sh (age-encrypted
+# sets copied to the off-server S3 backup bucket, with a weekly restore test in
+# backup-restore-test.sh; runbook docs/runbooks/BACKUP_AND_RESTORE.md). This script is kept for manual
+# on-host dumps only (for example a quick checkpoint before a risky manual change). Don't schedule it.
+#
 # F20 fix (WP11): adds three things the audit's own text calls out as missing from the previous
 # version of this script -- encryption at rest, an integrity checksum recorded alongside each
 # dump, and retention (old backups are not kept forever, unbounded, on the same disk they were

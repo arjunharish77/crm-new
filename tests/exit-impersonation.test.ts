@@ -16,6 +16,17 @@ vi.mock("@/lib/server/login-flow", () => ({ issueSessionForUser: loginFlowMocks.
 const sessionMocks = vi.hoisted(() => ({ revokeSession: vi.fn() }));
 vi.mock("@/lib/server/sessions", () => ({ revokeSession: sessionMocks.revokeSession }));
 
+// B21: ending the impersonation session and its platform audit row commit together.
+const platformAuditMocks = vi.hoisted(() => {
+  const tx = { query: vi.fn() };
+  return {
+    tx,
+    withPlatformAdminTransaction: vi.fn(async (_actor: unknown, _scope: unknown, work: (client: unknown) => unknown) => work(tx)),
+    writePlatformAuditRow: vi.fn().mockResolvedValue("platform-audit-1"),
+  };
+});
+vi.mock("@/lib/server/platform-audit", () => platformAuditMocks);
+
 beforeEach(() => {
   vi.clearAllMocks();
   loginFlowMocks.issueSessionForUser.mockResolvedValue({ accessToken: "new-admin-token", expiresInSeconds: 604800 });
@@ -78,6 +89,34 @@ describe("POST /api/platform-admin/exit-impersonation", () => {
     const response = await POST(request());
 
     expect(response.status).toBe(403);
+    expect(loginFlowMocks.issueSessionForUser).not.toHaveBeenCalled();
+  });
+
+  it("ends the impersonation session with a platform audit row before issuing the admin's session (B21)", async () => {
+    authMocks.requireCurrentUser.mockResolvedValue({
+      id: "target-user", tenantId: "tenant-a", isImpersonating: true, impersonatedBy: "admin-1", sessionId: "impersonation-session-1",
+    });
+    repoMocks.getCurrentUserById.mockResolvedValue({
+      id: "admin-1", email: "admin@example.invalid", name: "Admin", tenantId: null, roleId: null, isPlatformAdmin: true, platformAdminId: "platform-admin-1",
+    });
+    const { POST } = await import("@/app/api/platform-admin/exit-impersonation/route");
+    expect((await POST(request())).status).toBe(200);
+    expect(platformAuditMocks.withPlatformAdminTransaction).toHaveBeenCalledWith(expect.objectContaining({ id: "admin-1" }), { tenantId: "tenant-a" }, expect.any(Function));
+    expect(sessionMocks.revokeSession).toHaveBeenCalledWith("target-user", "impersonation-session-1", "admin-1", "IMPERSONATION_EXIT", platformAuditMocks.tx);
+    expect(platformAuditMocks.writePlatformAuditRow).toHaveBeenCalledWith(platformAuditMocks.tx, expect.objectContaining({
+      action: "IMPERSONATION_ENDED", target: { type: "USER", id: "target-user", tenantId: "tenant-a" },
+    }));
+    expect(platformAuditMocks.writePlatformAuditRow.mock.invocationCallOrder[0]).toBeLessThan(loginFlowMocks.issueSessionForUser.mock.invocationCallOrder[0]);
+  });
+
+  it("answers 500 and issues no admin session when the audit cannot be written", async () => {
+    authMocks.requireCurrentUser.mockResolvedValue({
+      id: "target-user", tenantId: "tenant-a", isImpersonating: true, impersonatedBy: "admin-1", sessionId: "impersonation-session-1",
+    });
+    repoMocks.getCurrentUserById.mockResolvedValue({ id: "admin-1", tenantId: null, isPlatformAdmin: true, platformAdminId: "platform-admin-1" });
+    platformAuditMocks.writePlatformAuditRow.mockRejectedValueOnce(new Error("injected audit failure"));
+    const { POST } = await import("@/app/api/platform-admin/exit-impersonation/route");
+    expect((await POST(request())).status).toBe(500);
     expect(loginFlowMocks.issueSessionForUser).not.toHaveBeenCalled();
   });
 });

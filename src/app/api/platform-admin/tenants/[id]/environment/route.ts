@@ -7,11 +7,11 @@ const VALID_ENVIRONMENTS = new Set(["PRODUCTION", "SANDBOX", "TEST"]);
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requirePlatformAdmin(request);
+    const admin = await requirePlatformAdmin(request);
     const { id } = await params;
     const body = await request.json().catch(() => ({}));
     if (!VALID_ENVIRONMENTS.has(body?.environment)) return badRequest("environment must be PRODUCTION, SANDBOX, or TEST");
-    const result = await changeTenantEnvironment(id, body.environment);
+    const result = await changeTenantEnvironment(id, body.environment, admin);
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

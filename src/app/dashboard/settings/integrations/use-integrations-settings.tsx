@@ -541,11 +541,12 @@ export function useIntegrationsSettings() {
     };
 
     const handleRotateCallUpdateUrl = async () => {
-        if (!(await confirm({ title: "Get a new call-update URL?", description: "The old URL stops working at once. Update your dialler with the new one.", confirmLabel: "Get new URL" }))) return;
+        if (!(await confirm({ title: "Get a new call-update URL?", description: "The old call-update URL and routing lookup URL stop working at once. Update your dialler with the new ones.", confirmLabel: "Get new URL" }))) return;
         try {
-            const result = await apiFetch<{ callUpdateUrl: string }>('/integrations/telephony/call-update-token/rotate', { method: 'POST' });
-            setTelephony((current) => ({ ...current, callUpdateUrl: result.callUpdateUrl }));
-            setSavedTelephony((current) => ({ ...current, callUpdateUrl: result.callUpdateUrl }));
+            const result = await apiFetch<{ callUpdateUrl: string; routingLookupUrl?: string }>('/integrations/telephony/call-update-token/rotate', { method: 'POST' });
+            const urls = { callUpdateUrl: result.callUpdateUrl, routingLookupUrl: result.routingLookupUrl ?? null };
+            setTelephony((current) => ({ ...current, ...urls }));
+            setSavedTelephony((current) => ({ ...current, ...urls }));
             toast.success('New call-update URL ready');
         } catch (error: any) {
             toast.error(error?.message || 'Failed to get a new call-update URL');

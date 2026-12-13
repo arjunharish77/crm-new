@@ -66,6 +66,17 @@ export function CallUpdatesTab({ draft, onChange, hasUnsavedChanges, settings }:
         )}
       </Block>
 
+      <Block title="Inbound routing lookup URL" help="Your dialler can call this when a call lands on your number, passing the caller's number as caller. If the caller is a lead, it answers with that lead's owner and their phone; otherwise it answers found: false and the dialler routes the call as usual.">
+        {draft.routingLookupUrl ? (
+          <>
+            <ApiBox value={draft.routingLookupUrl} onCopy={copyToClipboard} />
+            <p className="text-xs text-muted-foreground">Example: add ?caller=9876543210 to the address. Add &amp;format=text for a reply that is only the owner&apos;s 10-digit number. It uses the same private token as the call-update URL, so Get a new URL changes both.</p>
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground">Save the phone system once and your private routing lookup URL appears here.</p>
+        )}
+      </Block>
+
       <Block title="Field names" help="Tell the CRM what your dialler calls each field. Use a dotted name such as data.call_id for a value inside JSON.">
         <FieldMappingEditor map={draft.callUpdateFieldMap} onChange={(callUpdateFieldMap) => onChange({ callUpdateFieldMap })} />
       </Block>

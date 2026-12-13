@@ -105,17 +105,19 @@ export async function listSecurityPolicies() {
 
 // tenantId = "global" (a real string, not the literal null) is what the pre-existing frontend
 // page already sends for the default policy's row -- see savePolicy's `tenantId || "global"`.
-export async function getOrCreateSecurityPolicy(tenantIdOrGlobal: string) {
+export async function getOrCreateSecurityPolicy(tenantIdOrGlobal: string, client?: Queryable) {
   const tenantId = tenantIdOrGlobal === "global" ? null : tenantIdOrGlobal;
   const existing = await queryOne<SecurityPolicy>(
     `select ${COLUMNS} from "SecurityPolicy" where ${tenantId ? '"tenantId" = $1' : '"tenantId" is null'} limit 1`,
     tenantId ? [tenantId] : [],
+    client,
   );
   if (existing) return existing;
   const now = new Date().toISOString();
   const created = await queryOne<SecurityPolicy>(
     `insert into "SecurityPolicy" (id, "tenantId", "createdAt", "updatedAt") values ($1, $2, $3, $3) returning ${COLUMNS}`,
     [randomUUID(), tenantId, now],
+    client,
   );
   if (!created) throw new Error("SECURITY_POLICY_CREATE_FAILED");
   return created;
@@ -137,8 +139,31 @@ const EDITABLE_FIELDS = [
 
 const REQUIRED_MFA_MODES = new Set(["REQUIRED_NEW_USERS", "REQUIRED_ALL"]);
 
-export async function updateSecurityPolicy(tenantIdOrGlobal: string, patch: Record<string, unknown>) {
-  const current = await getOrCreateSecurityPolicy(tenantIdOrGlobal);
+// A platform admin's change (`actor`) runs in one platform transaction with its B21 audit row
+// (before/after of the editable settings). Without an actor (setup scripts) it writes as before.
+export async function updateSecurityPolicy(tenantIdOrGlobal: string, patch: Record<string, unknown>, actor?: { id: string }) {
+  if (!actor) return applySecurityPolicyPatch(tenantIdOrGlobal, patch);
+  const { withPlatformAdminTransaction, writePlatformAuditRow } = await import("@/lib/server/platform-audit");
+  const tenantId = tenantIdOrGlobal === "global" ? null : tenantIdOrGlobal;
+  return withPlatformAdminTransaction(actor, { tenantId }, async (tx) => {
+    const before = await getOrCreateSecurityPolicy(tenantIdOrGlobal, tx);
+    const updated = await applySecurityPolicyPatch(tenantIdOrGlobal, patch, tx);
+    if (EDITABLE_FIELDS.some((key) => key in patch)) {
+      await writePlatformAuditRow(tx, {
+        actor: { kind: "PLATFORM_ADMIN", userId: actor.id },
+        action: "SECURITY_POLICY_CHANGED",
+        target: { type: tenantId ? "TENANT_SECURITY_POLICY" : "GLOBAL_SECURITY_POLICY", id: updated.id, tenantId },
+        before: before as unknown as Record<string, unknown>,
+        after: updated as unknown as Record<string, unknown>,
+        channel: "HTTP",
+      });
+    }
+    return updated;
+  });
+}
+
+async function applySecurityPolicyPatch(tenantIdOrGlobal: string, patch: Record<string, unknown>, client?: Queryable) {
+  const current = await getOrCreateSecurityPolicy(tenantIdOrGlobal, client);
   const tenantId = tenantIdOrGlobal === "global" ? null : tenantIdOrGlobal;
   const columns: string[] = EDITABLE_FIELDS.filter((key) => key in patch);
   if (columns.length === 0) return current;
@@ -160,11 +185,14 @@ export async function updateSecurityPolicy(tenantIdOrGlobal: string, patch: Reco
   const assignments = columns.map((key, index) => `"${key}" = $${index + 1}`);
   values.push(new Date().toISOString());
   assignments.push(`"updatedAt" = $${values.length}`);
-  values.push(tenantId);
+  // B21 finding: the global row ("tenantId" is null) used to get an extra unused parameter, so
+  // PostgreSQL refused every global-default change ("bind message supplies N+1 parameters").
+  if (tenantId) values.push(tenantId);
 
   const updated = await queryOne<SecurityPolicy>(
     `update "SecurityPolicy" set ${assignments.join(", ")} where ${tenantId ? `"tenantId" = $${values.length}` : `"tenantId" is null`} returning ${COLUMNS}`,
     values,
+    client,
   );
   if (!updated) throw new Error("SECURITY_POLICY_UPDATE_FAILED");
   return updated;

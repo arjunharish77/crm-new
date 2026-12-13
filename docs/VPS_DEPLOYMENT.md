@@ -458,9 +458,11 @@ Skip this section entirely for this deployment; keeping it for reference in case
 migration ever needs it. If you ever do have a `pg_dump -Fc` backup you want to bring in
 (a prior VPS, or a Supabase export from before the Postgres migration):
 ```bash
-deploy/vps/scripts/restore-postgres.sh /absolute/path/to/backup.dump
+deploy/vps/scripts/restore-postgres.sh /absolute/path/to/backup.dump crm_scratch    # the target database is required
 deploy/vps/scripts/healthcheck.sh
 ```
+`restore-postgres.sh` takes the dump **and** the target database, and refuses the production
+database (`POSTGRES_DB`) unless `RESTORE_ALLOW_PRODUCTION_TARGET=yes` is set for a real cutover.
 **Always rehearse this on a throwaway database first** if this is your production cutover
 — restore into a scratch Postgres container or a staging VPS, confirm the app boots and
 looks correct, *then* do the real cutover restore.
@@ -534,24 +536,25 @@ deploy/vps/docker-compose.yml --env-file deploy/vps/.env up -d --force-recreate`
 
 ### Backups
 
-Run manually any time:
+Every night `deploy/vps/scripts/backup-offsite.sh` (root cron, 03:00 IST) takes an encrypted
+backup set of the CRM database, roles, the website database, the uploaded files (the
+`app-storage` volume) and `.env` (without the master key), and copies it to the off-server
+backup bucket (AWS S3 Mumbai, 30 days, Object Lock). Every week
+`deploy/vps/scripts/backup-restore-test.sh` pulls the newest set back from the bucket and
+restores it into a throwaway PostgreSQL container to prove it works. Setup, schedule, alerts
+and restores: [runbooks/BACKUP_AND_RESTORE.md](runbooks/BACKUP_AND_RESTORE.md). Losing the
+whole server: [runbooks/REBUILD_ON_NEW_HOST.md](runbooks/REBUILD_ON_NEW_HOST.md).
+
+A manual on-host dump is still available for a one-off checkpoint:
 ```bash
 deploy/vps/scripts/backup-postgres.sh
 ```
-Automate it daily via the `deploy` user's crontab:
-```bash
-crontab -e
-```
-```
-0 3 * * * /opt/unnatify-crm/deploy/vps/scripts/backup-postgres.sh >> /opt/unnatify-crm/deploy/vps/backups/backup.log 2>&1
-```
-Back up the `deploy/vps/backups/` directory itself off-VPS periodically (e.g. synced to
-S3/Backblaze/another host) — a backup that only lives on the same machine as the
-database doesn't protect you from disk failure or the VPS being lost entirely.
 
-**Rehearse a restore quarterly**, on a scratch environment, not production:
+Restore a dump only into a disposable database unless this is a real disaster recovery;
+`restore-postgres.sh` takes the dump **and** the target database name:
 ```bash
-deploy/vps/scripts/restore-postgres.sh /opt/unnatify-crm/deploy/vps/backups/<latest>.dump
+deploy/vps/scripts/verify-backup-restore.sh /opt/unnatify-crm/deploy/vps/backups/<latest>.dump      # automatic, disposable database
+deploy/vps/scripts/restore-postgres.sh /opt/unnatify-crm/deploy/vps/backups/<latest>.dump crm_scratch
 deploy/vps/scripts/healthcheck.sh
 ```
 
@@ -576,10 +579,10 @@ deploy/vps/scripts/rollback.sh               # the version deployed before the c
 deploy/vps/scripts/rollback.sh sha-xxxxxxx   # or a named one
 ```
 It doesn't run migrations: they only add, so an older version runs on the newer schema.
-If a migration is the problem and you need to restore data too, fall back to your most
-recent `backup-postgres.sh` dump via `restore-postgres.sh` — this is why the quarterly
-restore rehearsal matters: you want the first time you run a real restore under pressure
-to not be the first time you've ever run it.
+If a migration is the problem and you need to restore data too, follow the full disaster
+restore in [runbooks/BACKUP_AND_RESTORE.md](runbooks/BACKUP_AND_RESTORE.md) §5, from the newest
+nightly set or the `predeploy/` set taken before the deploy. The weekly automatic restore test
+means that runbook's steps are exercised every week, not first under pressure.
 
 ---
 

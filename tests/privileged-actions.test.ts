@@ -20,6 +20,16 @@ vi.mock("@/lib/server/crm", () => crmMocks);
 vi.mock("@/lib/server/security-policy", () => policyMocks);
 vi.mock("@/lib/server/admin", () => adminMocks);
 vi.mock("@/lib/server/api-keys", () => apiKeyMocks);
+// B21: platform-scoped settings/requests/decisions commit with a platform audit row.
+const platformAuditMocks = vi.hoisted(() => {
+  const tx = { query: vi.fn() };
+  return {
+    tx,
+    withPlatformAdminTransaction: vi.fn(async (_actor: unknown, _scope: unknown, work: (client: unknown) => unknown) => work(tx)),
+    writePlatformAuditRow: vi.fn().mockResolvedValue("platform-audit-1"),
+  };
+});
+vi.mock("@/lib/server/platform-audit", () => platformAuditMocks);
 
 import {
   isPrivilegedActionApprovalRequired,
@@ -60,7 +70,7 @@ function pendingRow(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   dbMocks.query.mockReset().mockResolvedValue([]);
   dbMocks.queryOne.mockReset();
-  dbMocks.execute.mockReset().mockResolvedValue(undefined);
+  dbMocks.execute.mockReset().mockResolvedValue(1);
   crmMocks.createAuditLog.mockClear();
   policyMocks.getEffectiveSecurityPolicy.mockReset().mockResolvedValue({ privilegedActionApprovalRequired: false });
   adminMocks.setTenantStatusForPlatformAdmin.mockClear();
@@ -68,6 +78,8 @@ beforeEach(() => {
   adminMocks.updatePermissionTemplateForTenant.mockClear();
   apiKeyMocks.rotateApiKeyForTenant.mockClear();
   apiKeyMocks.decideApiKeyRotationRequest.mockClear();
+  platformAuditMocks.withPlatformAdminTransaction.mockClear();
+  platformAuditMocks.writePlatformAuditRow.mockClear();
 });
 
 describe("isPrivilegedActionApprovalRequired", () => {
@@ -97,8 +109,13 @@ describe("getPlatformSecuritySettings / updatePlatformSecuritySettings", () => {
   });
 
   it("upserts on update", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce({ privilegedActionApprovalRequired: false });
     await updatePlatformSecuritySettings(platformAdmin1, true);
-    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("on conflict"), [true, "platform-1", expect.any(String)]);
+    expect(platformAuditMocks.withPlatformAdminTransaction).toHaveBeenCalledWith(platformAdmin1, {}, expect.any(Function));
+    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("on conflict"), [true, "platform-1", expect.any(String)], platformAuditMocks.tx);
+    expect(platformAuditMocks.writePlatformAuditRow).toHaveBeenCalledWith(platformAuditMocks.tx, expect.objectContaining({
+      action: "PLATFORM_SECURITY_SETTINGS_CHANGED", before: { privilegedActionApprovalRequired: false }, after: { privilegedActionApprovalRequired: true },
+    }));
   });
 });
 
@@ -112,8 +129,18 @@ describe("createPrivilegedActionRequest", () => {
       payload: {},
     });
     expect(id).toEqual(expect.any(String));
-    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("insert into \"PrivilegedActionRequest\""), expect.arrayContaining(["admin-1"]));
+    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("insert into \"PrivilegedActionRequest\""), expect.arrayContaining(["admin-1"]), undefined);
     expect(crmMocks.createAuditLog).toHaveBeenCalledWith(admin1, "PRIVILEGED_ACTION_REQUESTED", "API_KEY", "key-1", null, null, expect.objectContaining({ actionType: "CONNECTOR_SECRET_UPDATE" }));
+    expect(platformAuditMocks.writePlatformAuditRow).not.toHaveBeenCalled();
+  });
+
+  it("records a platform-scoped request (no workspace) in the platform audit, in the same transaction", async () => {
+    await createPrivilegedActionRequest(platformAdmin2, { tenantId: null, actionType: "TENANT_SUSPEND", targetType: "TENANT", targetId: "tenant-x", payload: {}, reason: "Unpaid" });
+    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("insert into \"PrivilegedActionRequest\""), expect.any(Array), platformAuditMocks.tx);
+    expect(platformAuditMocks.writePlatformAuditRow).toHaveBeenCalledWith(platformAuditMocks.tx, expect.objectContaining({
+      action: "PRIVILEGED_ACTION_REQUESTED", reason: "Unpaid", target: expect.objectContaining({ type: "PRIVILEGED_ACTION_REQUEST", tenantId: "tenant-x" }),
+    }));
+    expect(crmMocks.createAuditLog).not.toHaveBeenCalled();
   });
 });
 
@@ -152,7 +179,8 @@ describe("approvePrivilegedActionRequest", () => {
     dbMocks.queryOne.mockResolvedValueOnce(pendingRow({ tenantId: null, actionType: "TENANT_SUSPEND", targetId: "tenant-x", requestedBy: "platform-1", reason: "Unpaid invoices" }));
     const result = await approvePrivilegedActionRequest(platformAdmin2, "request-1");
     expect(adminMocks.setTenantStatusForPlatformAdmin).toHaveBeenCalledWith({ id: "platform-1" }, "tenant-x", "SUSPENDED", { reason: "Unpaid invoices", requestId: "request-1", approvedBy: platformAdmin2.id });
-    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("status = 'EXECUTED'"), expect.anything());
+    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("status = 'PENDING'"), ["EXECUTED", "platform-2", expect.any(String), "request-1"], platformAuditMocks.tx);
+    expect(platformAuditMocks.writePlatformAuditRow).toHaveBeenCalledWith(platformAuditMocks.tx, expect.objectContaining({ action: "PRIVILEGED_ACTION_APPROVED", after: expect.objectContaining({ status: "EXECUTED" }) }));
     expect(result).toEqual({ status: "EXECUTED" });
   });
 
@@ -190,7 +218,7 @@ describe("approvePrivilegedActionRequest", () => {
     }));
     const result = await approvePrivilegedActionRequest(platformAdmin2, "request-1");
     expect(adminMocks.impersonateTenantUser).not.toHaveBeenCalled();
-    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("status = 'APPROVED'"), expect.anything());
+    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining('update "PrivilegedActionRequest"'), ["APPROVED", "platform-2", expect.any(String), "request-1"], platformAuditMocks.tx);
     expect(result).toEqual({ status: "APPROVED" });
   });
 });

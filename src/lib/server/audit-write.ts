@@ -22,6 +22,9 @@ export async function writeAuditRow(
   user: AuditWriter,
   row: { action: string; entityType: string; entityId: string; before?: unknown; after?: unknown; diff?: unknown; extraMetadata?: Record<string, unknown> | null },
   client?: Queryable,
+  // An owner connection the caller already holds (B21 platform transactions): the saved-membership
+  // recheck runs on it instead of borrowing another owner connection under restricted execution.
+  options: { authorityClient?: Queryable } = {},
 ) {
   if (!user.tenantId || !user.id) throw new Error("TENANT_CONTEXT_REQUIRED");
   // A platform actor may belong to another/no tenant. Verify that special case against saved
@@ -33,7 +36,7 @@ export async function writeAuditRow(
        where p."userId" = $1 and p."isActive" = true and u."deletedAt" is null limit 1`, [user.id],
       // Legacy owner transactions must reuse their held connection: competing platform audits
       // would otherwise wait for another connection from the same exhausted owner pool.
-      client && process.env.ENFORCE_TENANT_RLS !== "true" ? client : undefined,
+      options.authorityClient ?? (client && process.env.ENFORCE_TENANT_RLS !== "true" ? client : undefined),
     );
     if (!platformActor) throw new Error("FORBIDDEN");
   }

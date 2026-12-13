@@ -17,6 +17,7 @@ const SECRET = "Bearer sk-live-very-secret-123";
 const server = {
   isActive: true,
   callUpdateUrl: "https://crm.example.com/api/integrations/telephony/webhook/u/s/t",
+  routingLookupUrl: "https://crm.example.com/api/integrations/telephony/routing/u/s/t",
   config: {
     provider: "custom", clickToCallUrl: "https://api.dialler.example/c2c", clickToCallMethod: "POST", clickToCallRequestType: "JSON",
     clickToCallHeaders: [{ key: "Authorization", value: SECRET }, { key: "X-Account", value: "acct-9" }],
@@ -153,6 +154,8 @@ describe("samples and the tab", () => {
   it("shows the secret URL, mapping editors and the signed-secret block, with the secret hidden", () => {
     const out = renderToStaticMarkup(createElement(CallUpdatesTab, tabProps()));
     expect(out).toContain("https://crm.example.com/api/integrations/telephony/webhook/u/s/t");
+    expect(out).toContain("Inbound routing lookup URL");
+    expect(out).toContain("https://crm.example.com/api/integrations/telephony/routing/u/s/t");
     expect(out).toContain("Get a new URL");
     expect(out).toContain("Field names");
     expect(out).toContain("Status words");
@@ -161,8 +164,9 @@ describe("samples and the tab", () => {
     expect(out).toMatch(/<input[^>]*id="phone-webhook-signing-secret"[^>]*type="password"|<input[^>]*type="password"[^>]*id="phone-webhook-signing-secret"/);
   });
   it("asks the admin to save first when there is no URL yet", () => {
-    const out = renderToStaticMarkup(createElement(CallUpdatesTab, tabProps({ ...draftFromServer(server), callUpdateUrl: null })));
+    const out = renderToStaticMarkup(createElement(CallUpdatesTab, tabProps({ ...draftFromServer(server), callUpdateUrl: null, routingLookupUrl: null })));
     expect(out).toContain("Save the phone system once");
+    expect(out).not.toContain("/routing/u/");
     expect(out).not.toContain("Get a new URL");
   });
 });

@@ -5,6 +5,7 @@ import { query, queryOne, execute, queryOneAsSystem, executeAsSystem } from "@/l
 import { generateTotpSecret, generateTotpUri, matchTotpStep, generateBackupCodes } from "@/lib/server/totp";
 import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { createAuditLog } from "@/lib/server/crm";
+import { recordAccountSecurityEvent } from "@/lib/server/password-policy";
 import { revokeAllOtherSessions, revokeAllSessionsForUser } from "@/lib/server/sessions";
 import { isSystemEmailConfigured, sendSystemEmail } from "@/lib/server/system-email";
 import { readStoredSecret, sealSecret } from "@/lib/server/secret-encryption";
@@ -150,7 +151,7 @@ export async function confirmMfaEnrollment(user: TenantUser, token: string) {
     );
   }
 
-  await createAuditLog(user as any, "MFA_ENROLLED", "USER", user.id, null, null, null).catch(() => undefined);
+  await recordAccountSecurityEvent(user, "MFA_ENROLLED");
   await afterMfaChange(user, "ENABLED");
   return { backupCodes };
 }
@@ -165,7 +166,7 @@ export async function disableMfa(user: TenantUser, token: string) {
   await execute(`update "User" set "mfaEnabled" = false, "mfaSecret" = null, "mfaEnrolledAt" = null, "mfaLastTotpStep" = null where id = $1`, [user.id]);
   await execute(`delete from "MfaBackupCode" where "userId" = $1`, [user.id]);
   await execute(`delete from "TrustedDevice" where "userId" = $1`, [user.id]);
-  await createAuditLog(user as any, "MFA_DISABLED", "USER", user.id, null, null, null).catch(() => undefined);
+  await recordAccountSecurityEvent(user, "MFA_DISABLED");
   await afterMfaChange(user, "DISABLED");
 }
 
@@ -193,14 +194,14 @@ export async function verifyMfaLoginCode(user: TenantUser, code: string): Promis
   if (!row?.mfaSecret) return { valid: false, usedBackupCode: false };
   const totp = await claimTotpCode(user.id, row.mfaSecret, code, true);
   if (totp === "ACCEPTED") {
-    await createAuditLog(user as any, "MFA_VERIFIED", "USER", user.id, null, null, null).catch(() => undefined);
+    await recordAccountSecurityEvent(user, "MFA_VERIFIED");
     return { valid: true, usedBackupCode: false };
   }
   if (totp === "NO_MATCH" && (await consumeBackupCodeIfValid(user.id, code))) {
-    await createAuditLog(user as any, "MFA_VERIFIED_WITH_BACKUP_CODE", "USER", user.id, null, null, null).catch(() => undefined);
+    await recordAccountSecurityEvent(user, "MFA_VERIFIED_WITH_BACKUP_CODE");
     return { valid: true, usedBackupCode: true };
   }
-  await createAuditLog(user as any, totp === "REPLAYED" ? "MFA_CODE_REPLAYED" : "MFA_VERIFICATION_FAILED", "USER", user.id, null, null, null).catch(() => undefined);
+  await recordAccountSecurityEvent(user, totp === "REPLAYED" ? "MFA_CODE_REPLAYED" : "MFA_VERIFICATION_FAILED", { outcome: "DENIED" });
   return { valid: false, usedBackupCode: false };
 }
 
@@ -224,7 +225,7 @@ export async function regenerateBackupCodes(user: TenantUser, token: string) {
       [randomUUID(), user.id, user.tenantId, codeHash, now],
     );
   }
-  await createAuditLog(user as any, "MFA_BACKUP_CODES_REGENERATED", "USER", user.id, null, null, null).catch(() => undefined);
+  await recordAccountSecurityEvent(user, "MFA_BACKUP_CODES_REGENERATED");
   await afterMfaChange(user, "BACKUP_CODES_REGENERATED");
   return { backupCodes };
 }

@@ -65,10 +65,11 @@ export async function checkCommServiceRole({ target, runtimeRole, a }: Input) {
     };
 
     // Design §7 denied: CRM tables (including secrets and platform outboxes), DDL, sequences, legacy helpers, role switching.
-    for (const table of ["User", "PasswordResetToken", "ApiKey", "CommunicationOutbox", "SecurityPolicy", "PlatformAdmin", "Tenant", "Lead", "AuditLog", "Notification"]) {
+    for (const table of ["User", "PasswordResetToken", "ApiKey", "CommunicationOutbox", "SecurityPolicy", "PlatformAdmin", "Tenant", "Lead", "AuditLog", "Notification", "PlatformAuditLog"]) {
       await denied(`select public."${table}"`, `select 1 from public."${table}" limit 1`);
     }
     await denied("insert DomainEventOutbox (A03 forgery)", `insert into public."DomainEventOutbox" (id) values ('x')`);
+    await denied("insert PlatformAuditLog (B21 forgery)", `insert into public."PlatformAuditLog" (id,"actorType",channel,action,"targetType") values ('x','SYSTEM','JOB','FORGED_ROW','TENANT')`);
     await denied("update CommunicationOutbox", `update public."CommunicationOutbox" set status='SENT' where id=$1`, [outboxId]);
     await denied("create table in public", "create table public.comm_g2_probe (id int)");
     await denied("create table in comm", "create table comm.comm_g2_probe (id int)");

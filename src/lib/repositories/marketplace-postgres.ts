@@ -6,6 +6,29 @@ import { assertModuleEnabled } from "@/lib/server/module-entitlements";
 import { encryptSecretAtRest } from "@/lib/server/secret-encryption";
 import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { APP_SIGNING_COLUMNS, appSignatureHeaders, type AppSigningRow } from "@/lib/server/app-signing";
+import { recordPlatformAuditBestEffort } from "@/lib/server/platform-audit";
+import { writeAuditRow } from "@/lib/server/audit-write";
+
+// B21: a platform admin's marketplace decision. These actions are single statements on the
+// system pool with no surrounding transaction, so the platform audit row is written standalone
+// afterwards (design 6.3; a failure is logged). The publishing workspace's own copy now carries
+// the verified platform actor, so it is no longer dropped, and links the platform row.
+async function recordMarketplacePlatformDecision(
+  adminId: string,
+  platform: { action: string; targetType: string; targetId: string; tenantId: string | null; after?: Record<string, unknown>; reason?: string | null; metadata?: Record<string, unknown> },
+  copy: { tenantId: string | null; action: string; entityType: string; entityId: string; after?: unknown; diff?: Record<string, unknown> },
+) {
+  const platformAuditId = await recordPlatformAuditBestEffort({
+    actor: { kind: "PLATFORM_ADMIN", userId: adminId }, action: platform.action,
+    target: { type: platform.targetType, id: platform.targetId, tenantId: platform.tenantId },
+    after: platform.after ?? null, reason: platform.reason ?? null, metadata: platform.metadata ?? null, channel: "HTTP",
+  });
+  if (!copy.tenantId) return;
+  await writeAuditRow({ id: adminId, tenantId: copy.tenantId, isPlatformAdmin: true }, {
+    action: copy.action, entityType: copy.entityType, entityId: copy.entityId, before: null, after: copy.after ?? null, diff: copy.diff ?? null,
+    extraMetadata: platformAuditId ? { platformAuditId } : null,
+  }).catch(() => undefined);
+}
 
 type TenantUser = { id: string; tenantId: string | null; isPlatformAdmin?: boolean };
 
@@ -813,7 +836,8 @@ export async function approvePlatformWritePermissions(platformAdminUser: { id: s
   }
   await executeAsSystem(`update "TenantAppInstall" set "pendingPlatformPermissions" = null, "updatedAt" = $1 where id = $2`, [now, installId]);
   await bumpInstalledVersionToLatestApproved(install.appId, installId, now);
-  await createAuditLog({ id: platformAdminUser.id, tenantId } as any, "APPROVE_PLATFORM_PERMISSIONS", "TENANT_APP_INSTALL", installId, null, pending, {}).catch(() => undefined);
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_PLATFORM_PERMISSIONS_APPROVED", targetType: "TENANT_APP_INSTALL", targetId: installId, tenantId, after: { grantedPermissions: pending } },
+    { tenantId, action: "APPROVE_PLATFORM_PERMISSIONS", entityType: "TENANT_APP_INSTALL", entityId: installId, after: pending, diff: {} });
   return { installId, grantedPermissions: pending };
 }
 
@@ -824,7 +848,8 @@ export async function rejectPlatformWritePermissions(platformAdminUser: { id: st
     [now, tenantId, installId],
   );
   if (!install) throw new Error("NO_PENDING_PLATFORM_PERMISSION_CHANGE");
-  await createAuditLog({ id: platformAdminUser.id, tenantId } as any, "REJECT_PLATFORM_PERMISSIONS", "TENANT_APP_INSTALL", installId, null, null, {}).catch(() => undefined);
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_PLATFORM_PERMISSIONS_REJECTED", targetType: "TENANT_APP_INSTALL", targetId: installId, tenantId },
+    { tenantId, action: "REJECT_PLATFORM_PERMISSIONS", entityType: "TENANT_APP_INSTALL", entityId: installId, diff: {} });
   return { installId };
 }
 
@@ -1097,7 +1122,8 @@ export async function suspendAppAsPlatformAdmin(platformAdminUser: { id: string 
     `update "TenantAppInstall" set status = 'SUSPENDED', "suspendedAt" = $1, "suspendedReason" = $2, "updatedAt" = $1 where "appId" = $3 and status = 'INSTALLED'`,
     [now, reason || "Suspended by platform admin", appId],
   );
-  await createAuditLog({ id: platformAdminUser.id, tenantId: app.tenantId } as any, "PLATFORM_ADMIN_SUSPEND", "MARKETPLACE_APP", appId, null, null, { reason }).catch(() => undefined);
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_APP_SUSPENDED", targetType: "MARKETPLACE_APP", targetId: appId, tenantId: app.tenantId, after: { status: "SUSPENDED" }, reason },
+    { tenantId: app.tenantId, action: "PLATFORM_ADMIN_SUSPEND", entityType: "MARKETPLACE_APP", entityId: appId, diff: { reason } });
   return app;
 }
 
@@ -1127,7 +1153,8 @@ export async function rotateAppSecretAsPlatformAdmin(platformAdminUser: { id: st
     [encryptSecretAtRest(secret), existing.secret, new Date(now.getTime() + ROTATION_GRACE_MS).toISOString(), now.toISOString(), platformAdminUser.id, existing.id],
   );
   if (!updated) throw new Error("APP_SECRET_ROTATE_FAILED");
-  await createAuditLog({ id: platformAdminUser.id, tenantId } as any, "PLATFORM_ADMIN_ROTATE_SECRET", "TENANT_APP_SECRET", existing.id, null, null, { appId }).catch(() => undefined);
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_APP_SECRET_ROTATED", targetType: "TENANT_APP_SECRET", targetId: existing.id, tenantId, metadata: { appId } },
+    { tenantId, action: "PLATFORM_ADMIN_ROTATE_SECRET", entityType: "TENANT_APP_SECRET", entityId: existing.id, diff: { appId } });
   return { secret };
 }
 
@@ -1169,9 +1196,8 @@ export async function approveAppVersion(platformAdminUser: { id: string }, versi
       [now, platformAdminUser.id, version.appId],
     );
   }
-  await createAuditLog({ id: platformAdminUser.id, tenantId: app?.tenantId } as any, "APPROVE_VERSION", "MARKETPLACE_APP_VERSION", versionId, null, version, {
-    publishedApp: !!publishedApp,
-  }).catch(() => undefined);
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_VERSION_APPROVED", targetType: "MARKETPLACE_APP_VERSION", targetId: versionId, tenantId: app?.tenantId ?? null, after: { versionStatus: (version as { status?: unknown } | null)?.status ?? null }, metadata: { publishedApp: !!publishedApp } },
+    { tenantId: app?.tenantId ?? null, action: "APPROVE_VERSION", entityType: "MARKETPLACE_APP_VERSION", entityId: versionId, after: version, diff: { publishedApp: !!publishedApp } });
   return { version, app: publishedApp ?? app };
 }
 
@@ -1193,7 +1219,8 @@ export async function rejectAppVersion(platformAdminUser: { id: string }, versio
       [reason ?? null, now, version.appId],
     );
   }
-  await createAuditLog({ id: platformAdminUser.id, tenantId: app?.tenantId } as any, "REJECT_VERSION", "MARKETPLACE_APP_VERSION", versionId, null, version, { reason }).catch(() => undefined);
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_VERSION_REJECTED", targetType: "MARKETPLACE_APP_VERSION", targetId: versionId, tenantId: app?.tenantId ?? null, after: { versionStatus: (version as { status?: unknown } | null)?.status ?? null }, reason },
+    { tenantId: app?.tenantId ?? null, action: "REJECT_VERSION", entityType: "MARKETPLACE_APP_VERSION", entityId: versionId, after: version, diff: { reason } });
   return { version, app: rejectedApp ?? app };
 }
 
@@ -1209,7 +1236,8 @@ export async function unpublishApp(platformAdminUser: { id: string }, appId: str
     [now, platformAdminUser.id, appId],
   );
   if (!app) throw new Error("MARKETPLACE_APP_NOT_PUBLISHED");
-  await createAuditLog({ id: platformAdminUser.id, tenantId: app.tenantId } as any, "UNPUBLISH", "MARKETPLACE_APP", appId, null, app, { reason }).catch(() => undefined);
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_APP_UNPUBLISHED", targetType: "MARKETPLACE_APP", targetId: appId, tenantId: app.tenantId, after: { status: (app as { status?: unknown }).status ?? null }, reason },
+    { tenantId: app.tenantId, action: "UNPUBLISH", entityType: "MARKETPLACE_APP", entityId: appId, after: app, diff: { reason } });
   return app;
 }
 
@@ -1228,7 +1256,8 @@ export async function setAppTrustLevel(platformAdminUser: { id: string }, appId:
     [trustLevel, platformAdminUser.id, now, appId],
   );
   if (!app) throw new Error("MARKETPLACE_APP_NOT_FOUND");
-  await createAuditLog({ id: platformAdminUser.id, tenantId: app.tenantId } as any, "SET_TRUST_LEVEL", "MARKETPLACE_APP", appId, null, null, { trustLevel }).catch(() => undefined);
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_APP_TRUST_LEVEL_SET", targetType: "MARKETPLACE_APP", targetId: appId, tenantId: app.tenantId, after: { trustLevel } },
+    { tenantId: app.tenantId, action: "SET_TRUST_LEVEL", entityType: "MARKETPLACE_APP", entityId: appId, diff: { trustLevel } });
   return app;
 }
 
@@ -1245,9 +1274,8 @@ export async function blockAppForTenant(platformAdminUser: { id: string }, tenan
      on conflict ("tenantId", "appId") do update set reason = excluded.reason, "blockedBy" = excluded."blockedBy", "createdAt" = excluded."createdAt"`,
     [randomUUID(), tenantId, appId, reason, platformAdminUser.id, now],
   );
-  await createAuditLog({ id: platformAdminUser.id, tenantId: app.tenantId } as any, "BLOCK_TENANT", "MARKETPLACE_APP", appId, null, null, { blockedTenantId: tenantId, reason }).catch(
-    () => undefined,
-  );
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_APP_TENANT_BLOCKED", targetType: "MARKETPLACE_APP", targetId: appId, tenantId, after: { blockedTenantId: tenantId }, reason, metadata: { publisherTenantId: app.tenantId } },
+    { tenantId: app.tenantId, action: "BLOCK_TENANT", entityType: "MARKETPLACE_APP", entityId: appId, diff: { blockedTenantId: tenantId, reason } });
   return { tenantId, appId, reason };
 }
 
@@ -1255,9 +1283,8 @@ export async function unblockAppForTenant(platformAdminUser: { id: string }, ten
   const removed = await executeAsSystem(`delete from "MarketplaceAppTenantBlock" where "tenantId" = $1 and "appId" = $2`, [tenantId, appId]);
   if (!removed) throw new Error("APP_TENANT_BLOCK_NOT_FOUND");
   const app = await queryOneAsSystem<{ tenantId: string }>(`select "tenantId" from "MarketplaceApp" where id = $1`, [appId]);
-  await createAuditLog({ id: platformAdminUser.id, tenantId: app?.tenantId } as any, "UNBLOCK_TENANT", "MARKETPLACE_APP", appId, null, null, { unblockedTenantId: tenantId }).catch(
-    () => undefined,
-  );
+  await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_APP_TENANT_UNBLOCKED", targetType: "MARKETPLACE_APP", targetId: appId, tenantId, after: { blockedTenantId: null }, metadata: { publisherTenantId: app?.tenantId ?? null } },
+    { tenantId: app?.tenantId ?? null, action: "UNBLOCK_TENANT", entityType: "MARKETPLACE_APP", entityId: appId, diff: { unblockedTenantId: tenantId } });
   return { tenantId, appId };
 }
 

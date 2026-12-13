@@ -123,6 +123,17 @@ describe("updateSecurityPolicy", () => {
     expect(updateCall[0]).not.toContain("notARealColumn");
   });
 
+  it("updates the global row with exactly as many parameters as placeholders (B21 finding)", async () => {
+    dbMocks.queryOne
+      .mockResolvedValueOnce({ id: "policy-global", tenantId: null })
+      .mockResolvedValueOnce({ id: "policy-global", tenantId: null, maxLoginAttempts: 7 });
+    await updateSecurityPolicy("global", { maxLoginAttempts: 7 });
+    const [sql, values] = dbMocks.queryOne.mock.calls[1];
+    expect(sql).toContain('"tenantId" is null');
+    const placeholders = new Set(String(sql).match(/\$\d+/g));
+    expect(values).toHaveLength(placeholders.size);
+  });
+
   it("ignores enforceAuditLogging because audit logging always runs", async () => {
     dbMocks.queryOne
       .mockResolvedValueOnce({ id: "policy-1", tenantId: "tenant-a" })

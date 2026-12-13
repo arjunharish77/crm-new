@@ -68,6 +68,9 @@ async function main() {
     await target.query(`grant connect on database "${database}" to "${runtime}"`);
     await target.query(`grant usage on schema public to "${runtime}"`);
     await target.query(`grant select, insert, update, delete on "SenderIdentity", "CommunicationProviderConfig", "AuditLog", "DomainEventOutbox" to "${runtime}"`);
+    // B21 hardening grant list: the restricted runtime role may only INSERT platform audit rows
+    // (RLS: its own target workspace, platform-admin actor). No SELECT/UPDATE/DELETE.
+    await target.query(`grant insert on "PlatformAuditLog" to "${runtime}"`);
     const { closePool, getRuntimePool } = await import("../src/lib/db/pool");
     closePools = closePool;
     const { withTransaction, withRestrictedTenantTransaction } = await import("../src/lib/db/transaction");
@@ -176,6 +179,8 @@ async function main() {
     await checkPlatformBootstrap({ target, runtimeRole: runtime, a, b });
     const { checkModuleEmergencies } = await import("./lib/module-emergency-check");
     await checkModuleEmergencies({ target, runtimeRole: runtime, a, b });
+    const { checkPlatformAudit } = await import("./lib/platform-audit-check");
+    await checkPlatformAudit({ target, runtimeRole: runtime, a, b });
     const { checkInboundHmac } = await import("./lib/inbound-hmac-check");
     await checkInboundHmac({ target, runtimeRole: runtime, a, b });
     const { checkCommunicationWorker } = await import("./lib/communication-worker-check");

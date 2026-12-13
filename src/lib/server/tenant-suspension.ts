@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { queryAsSystem } from "@/lib/db/query";
+import { queryAsSystem, type Queryable } from "@/lib/db/query";
 
 // A suspended workspace's queued work is held. On reactivation:
 //  - always: queued messages more than 7 days past their send time are cancelled instead of
@@ -30,7 +30,7 @@ export type SuspensionRelease = {
 // Suspending stops running and scheduled campaigns and remembers which status each had, so
 // reactivation can put it back. Campaigns an admin had already paused aren't touched. In an UPDATE
 // every expression reads the old row, so `status` in jsonb_build_object is the status before it.
-export async function pauseCampaignsForSuspension(tenantId: string): Promise<string[]> {
+export async function pauseCampaignsForSuspension(tenantId: string, client?: Queryable): Promise<string[]> {
   const rows = await queryAsSystem<{ id: string }>(
     `update "MarketingCampaign"
      set "launchState" = coalesce("launchState", '{}'::jsonb) || jsonb_build_object('pausedBySuspension', true, 'statusBeforeSuspension', status),
@@ -39,6 +39,7 @@ export async function pauseCampaignsForSuspension(tenantId: string): Promise<str
      where "tenantId" = $1 and status in ('RUNNING', 'SCHEDULED')
      returning id`,
     [tenantId],
+    ...(client ? [client] as const : []),
   );
   return rows.map((row) => row.id);
 }

@@ -7,6 +7,9 @@
  *   - suspending pauses a running campaign and records when it started; reactivating cancels a message held more than 7 days past its send time (with the reason) and its recipient row, keeps a newer one queued, and resumes the campaign;
  *   - after a suspension of more than 7 days the campaign stays paused (with an audit entry saying why), delayed automation steps and webhook deliveries more than 7 days overdue are cancelled (the step shows in run history), newer ones stay; Resume clears the markers;
  *   - an unknown workspace is TENANT_NOT_FOUND rather than a silent success.
+ *   - B21: the actor is a platform admin with no workspace (the case that used to answer 500 after
+ *     saving); each change also leaves one platform audit row, linked from the workspace copy, and
+ *     an ordinary workspace user is refused without changing anything.
  * Temporary tenant, removed afterwards.
  * Run: tsx scripts/tenant-suspend-audit-smoke.ts
  */
@@ -31,15 +34,29 @@ async function main() {
     checks++;
   };
   const tenantId = randomUUID();
+  let actorId: string | null = null;
+  let membershipId: string | null = null;
+  let platformRoleId: string | null = null;
   const status = async () => (await q(`select status from "Tenant" where id = $1`, [tenantId])).rows[0].status;
   const audit = async (action: string) => (await q(`select "userId", diff from "AuditLog" where "tenantId" = $1 and action = $2 and "entityId" = $1 order by "createdAt"`, [tenantId, action])).rows;
   try {
     await q(`insert into "Tenant" (id, name, status, "updatedAt") values ($1, 'Suspend audit smoke', 'ACTIVE', now())`, [tenantId]);
     const roleId = randomUUID();
     await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Smoke', '{}', now())`, [roleId, tenantId]);
-    const actorId = randomUUID();
-    await q(`insert into "User" (id, "tenantId", email, name, password, "roleId", "updatedAt") values ($1, $2, $3, 'Smoke actor', 'x', $4, now())`, [actorId, tenantId, `actor.${actorId.slice(0, 8)}@smoke.invalid`, roleId]);
+    const memberId = randomUUID();
+    await q(`insert into "User" (id, "tenantId", email, name, password, "roleId", "updatedAt") values ($1, $2, $3, 'Smoke member', 'x', $4, now())`, [memberId, tenantId, `member.${memberId.slice(0, 8)}@smoke.invalid`, roleId]);
+    // A platform admin with no workspace of its own, as bootstrap creates them.
+    platformRoleId = randomUUID();
+    await q(`insert into "Role" (id, name, permissions, "updatedAt") values ($1, 'Smoke platform', '{}', now())`, [platformRoleId]);
+    actorId = randomUUID();
+    await q(`insert into "User" (id, email, name, password, "roleId", "updatedAt") values ($1, $2, 'Smoke platform admin', 'x', $3, now())`, [actorId, `platform.${actorId.slice(0, 8)}@smoke.invalid`, platformRoleId]);
+    membershipId = randomUUID();
+    await q(`insert into "PlatformAdmin" (id, "userId", permissions, "updatedAt") values ($1, $2, '{}', now())`, [membershipId, actorId]);
     const actor = { id: actorId };
+    const platformAudit = async (action: string) => (await q(`select id, "actorType", "actorUserId", reason from "PlatformAuditLog" where "targetTenantId" = $1 and action = $2 order by "occurredAt"`, [tenantId, action])).rows;
+
+    await rejects(() => setTenantStatusForPlatformAdmin({ id: memberId }, tenantId, "SUSPENDED", { reason: "Not a platform admin" }), "FORBIDDEN", "an ordinary workspace user cannot suspend the workspace");
+    check((await status()) === "ACTIVE", "and the workspace stays active");
 
     await rejects(() => setTenantStatusForPlatformAdmin(actor, tenantId, "SUSPENDED", { reason: "   " }), "SUSPEND_REASON_REQUIRED", "a suspension without a reason is refused");
     check((await status()) === "ACTIVE", "and the workspace stays active");
@@ -48,16 +65,20 @@ async function main() {
     check((await status()) === "SUSPENDED", "with a reason, the workspace is suspended");
     const suspended = await audit("TENANT_SUSPENDED");
     check(suspended.length === 1 && suspended[0].userId === actorId && suspended[0].diff?.reason === "Unpaid invoices", "and its audit log says who suspended it and why");
+    const platformSuspended = await platformAudit("TENANT_SUSPENDED");
+    check(platformSuspended.length === 1 && platformSuspended[0].actorType === "PLATFORM_ADMIN" && platformSuspended[0].actorUserId === actorId && platformSuspended[0].reason === "Unpaid invoices", "and the platform audit has one row with who and why");
+    check((await q(`select metadata->>'platformAuditId' as id from "AuditLog" where "tenantId" = $1 and action = 'TENANT_SUSPENDED'`, [tenantId])).rows[0]?.id === platformSuspended[0].id, "which the workspace's own entry links to");
 
     await setTenantStatusForPlatformAdmin(actor, tenantId, "ACTIVE", {});
     check((await status()) === "ACTIVE", "reactivating needs no note");
     const reactivated = await audit("TENANT_REACTIVATED");
     check(reactivated.length === 1 && reactivated[0].userId === actorId && reactivated[0].diff?.reason === null, "and is in the audit log too");
+    check((await platformAudit("TENANT_REACTIVATED")).length === 1, "and in the platform audit");
 
         const campaignId = randomUUID();
         await q(
           `insert into "MarketingCampaign" (id, "tenantId", name, channel, status, "launchState", "updatedAt") values ($1, $2, 'Smoke campaign', 'EMAIL', 'RUNNING', $3, now())`,
-          [campaignId, tenantId, { startedBy: actorId, startedAt: new Date().toISOString(), total: 10, queued: 2, afterId: null, done: false, leaseUntil: null }],
+          [campaignId, tenantId, { startedBy: memberId, startedAt: new Date().toISOString(), total: 10, queued: 2, afterId: null, done: false, leaseUntil: null }],
         );
         const campaign = async () => (await q(`select status, "launchState" from "MarketingCampaign" where id = $1`, [campaignId])).rows[0];
         const suspendedAt = async () => (await q(`select "suspendedAt" from "Tenant" where id = $1`, [tenantId])).rows[0].suspendedAt;
@@ -173,7 +194,7 @@ async function main() {
         check(oldState.run.status === "CANCELLED" && oldState.run.error === "held over 7 days while suspended", "and its queued run is cancelled");
         check(newState.event.status === "PENDING" && newState.run.status === "QUEUED", "an overflow event 1 day old still runs");
 
-        await updateMarketingCampaignStatusForTenant({ id: actorId, tenantId, isTenantAdmin: true } as any, campaignId, "RUNNING");
+        await updateMarketingCampaignStatusForTenant({ id: memberId, tenantId, isTenantAdmin: true } as any, campaignId, "RUNNING");
         const afterResume = await campaign();
         check(afterResume.status === "RUNNING" && afterResume.launchState.keptPausedAfterSuspension === undefined && afterResume.launchState.done === false, "an admin's Resume carries on and clears the markers");
 
@@ -184,6 +205,10 @@ async function main() {
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
     for (let pass = 0; pass < 6; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId"::text = $1`, [tenantId]).catch(() => undefined);
     await q(`delete from "Tenant" where id = $1`, [tenantId]);
+    // Platform audit rows are append-only and stay (they name ids only); the fixture account goes.
+    if (membershipId) await q(`delete from "PlatformAdmin" where id = $1`, [membershipId]);
+    if (actorId) await q(`delete from "User" where id = $1`, [actorId]).catch(() => undefined);
+    if (platformRoleId) await q(`delete from "Role" where id = $1`, [platformRoleId]).catch(() => undefined);
   }
 }
 

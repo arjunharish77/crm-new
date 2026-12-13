@@ -1,6 +1,6 @@
 # Communications P0: prompt for the next agent
 
-**Snapshot:** 12 December 2026; latest implementation **P0-32 / B20** (voice knowledge scope). Group 1's named items are complete. Group 2 design approved (P0-33) and its P0 pieces done (P0-34). Next: owner/operator inputs for groups 3-7, one question at a time. Owner decisions P0-28: spec order, go-live waits for Communications, launch line P0–P3. **P0 incomplete; P1 not started.**
+**Snapshot:** 13 December 2026; latest implementation **P0-39 / B21** (platform-wide audit trail, migration 0169 fixture-applied only). Group 1's named items are complete. Group 2 design approved (P0-33) and its P0 pieces done (P0-34). B21/G5 designs owner-approved (P0-38). Next: **G5 credential storage/rotation**, then owner/operator inputs for groups 3-7, one question at a time. Owner decisions P0-28: spec order, go-live waits for Communications, launch line P0–P3. **P0 incomplete; P1 not started.**
 
 Copy the entire fenced prompt into the receiving agent's session when you want it to continue. For a status-only review, request that explicitly instead. The linked [detailed handoff](AGENT_HANDOFF.md) is the living current-state record; this prompt is not a replacement for the specification or authorization for production changes. If the repository or records have moved on, use the latest verified snapshot and update this prompt after the slice.
 
@@ -25,7 +25,14 @@ Repository and authority
   simply to make an implementation appear compliant.
 
 Current state to verify, not blindly assume
-- Latest local implementation is P0-32 / B20 (B20_VOICE_KNOWLEDGE_SCOPE_CONTRACT.md:
+- Latest local implementation is P0-39 / B21 (B21_PLATFORM_AUDIT_CONTRACT.md):
+  append-only PlatformAuditLog (migration 0169, trigger-enforced; runner revokes
+  UPDATE/DELETE/TRUNCATE), writePlatformAuditRow joined to each platform caller's
+  transaction, GET /api/platform-admin/audit (view/filter only, no export). It fixed
+  suspend/reactivate and sign-in networks 500s after saving, dropped impersonation
+  audits, the always-empty platform audit page and the global security-policy PATCH.
+  Owner B21 answers: no hash chain, keep everything, view only. Before that
+  P0-32 / B20 (B20_VOICE_KNOWLEDGE_SCOPE_CONTRACT.md:
   knowledge passages tenant-scoped and serialized). Before that P0-31 / B18-B19 (see
   B18_B19_SYSTEM_AUTOMATIONS_CONTRACT.md): system-started automations act as
   the automation's author (else first user), resolved once per run; the
@@ -40,17 +47,24 @@ Current state to verify, not blindly assume
 - Owner decisions (P0-28, recorded in the handoff): follow the spec order (full
   P0 exit, then P1); customer go-live waits for Communications; launch line is
   P0-P3 (email incl. campaigns); WhatsApp P4-P5 after launch. Do not re-ask.
-- Last evidence (Node 24.24.0, disposable PG16.14): 360 unit files / 4,346
-  tests, TypeScript, full CRM lint; focused harness 0, expanded ID-only audit 0,
-  historical producer 2 for B07 only. Two phase A smokes have stale assertions
+- Last evidence (P0-39; Node 24.24.0, disposable PG16.14): 372 unit files /
+  4,524 tests, TypeScript, full CRM lint; focused harness 0 (26 PASS), expanded
+  ID-only audit 0, historical producer 2 for B07 only; seven related smokes pass
+  on a ci-seed disposable DB. Fixture platform tokens in the B21 check carry
+  "gitleaks:allow" comments (CI runs gitleaks). Two phase A smokes have stale assertions
   (form-submit fixture, voice-bot-knowledge unknown-site wording); see the
   phase A ledger. Not P0 readiness.
 - The shell's default Node may be 23; use a Node 24 binary on PATH for checks.
 - Seven P0 work groups remain (handoff section 8).
+- Migration 0169 (B21) is fixture-applied only: not normal-dev, not production.
 - Migrations 0165-0168 are applied to the normal local dev DB (P0-28). VPS
   migrations, flags, roles and producer activation are unchanged.
 
 Next local task
+0. G5 credential storage/rotation (G5_CREDENTIAL_CONTRACT.md; owner answers Q1-Q5
+   in the handoff). Reproduce its measured gaps first in the harness. Its access
+   audit uses writePlatformAuditRow (add registry entries); next migration 0170.
+   Do not touch files another agent is editing (deploy/vps, phase-b ledger).
 1. Read the handoff's "Concrete next starting brief: remaining P0 groups need
    owner/operator inputs" (table of groups 3-7 and the input each needs).
 2. Storage provider is decided (P0-35): AWS S3, Mumbai (ap-south-1), same AWS
@@ -100,7 +114,7 @@ Verification and delivery
 - No browser, proxy, live provider, Docker, remote CI, load or real recovery
   certification follows from unit/native tests. Report unrun/failed checks plainly.
 - After a meaningful slice, update AGENT_HANDOFF.md, append PROGRESS.md (next
-  entry P0-36 unless already taken), update affected contracts/matrices and
+  entry P0-40 unless already taken), update affected contracts/matrices and
   TRACEABILITY.md, and refresh NEXT_AGENT_PROMPT.md. Distinguish implemented,
   tested, fixture-applied, normal-dev-applied, deployed and production-activated.
 - Report the result, relevant paths, verification and limits, remaining groups

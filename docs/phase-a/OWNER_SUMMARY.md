@@ -38,7 +38,7 @@
 
 1. **Commit and push** the working tree (you).
 2. **Production `.env`:**
-   - set `MARKETPLACE_SECRET_ENCRYPTION_KEY` (the app refuses to start without it);
+   - `MARKETPLACE_SECRET_ENCRYPTION_KEY` must be set. If it is missing on an existing install, set it to **the current `JWT_SECRET` value**, never a new random one: older saved secrets were encrypted with a key derived from `JWT_SECRET`, and a new value makes them unreadable;
    - set `APP_URL` to the public https address;
    - set `DEMO_PASSWORD` only if you seed the demo in production;
    - leave `FILE_STORAGE_DRIVER=local` until the S3 buckets exist.

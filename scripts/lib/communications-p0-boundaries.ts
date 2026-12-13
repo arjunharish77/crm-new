@@ -3,6 +3,7 @@ import { auditApiKeyCrud } from "./api-key-crud-check";
 import { auditCommunicationProducers } from "./communication-producer-check";
 import { auditSystemAutomations } from "./system-automation-check";
 import { auditVoiceKnowledge } from "./voice-knowledge-check";
+import { auditPlatformAudit } from "./platform-audit-check";
 // Used only by the opt-in disposable-database harness. These probes document release blockers;
 // they never change the configured development/production database, send through a provider
 // or start the CRM app/worker process.
@@ -177,6 +178,8 @@ export async function auditCommunicationsP0Boundaries(input: {
   passed.push(...systemAutomations.passed); findings.push(...systemAutomations.findings);
   const voiceKnowledge = await auditVoiceKnowledge(input);
   passed.push(...voiceKnowledge.passed); findings.push(...voiceKnowledge.findings);
+  const platformAudit = await auditPlatformAudit(input);
+  passed.push(...platformAudit.passed); findings.push(...platformAudit.findings);
   const scim = await auditScimMutations(input);
   passed.push(...scim.passed);
   findings.push(...scim.findings);

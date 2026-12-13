@@ -283,6 +283,29 @@ services:
       # business reaching Postgres/Redis/ml-service directly -- only the app containers it
       # forwards HTTP to on `edge`.
 
+  # Phase B B1-2 (OPS-1; Communications P0 group 6): a one-off service that moves encrypted backup
+  # sets to and from the BACKUP bucket (AWS S3 Mumbai). Run only by deploy/vps/scripts/backup-offsite.sh
+  # and backup-restore-test.sh (`--profile ops run --rm --no-deps backup ...`); never started by `up`.
+  # It gets its own env file holding only the backup bucket settings and the backup IAM user's key:
+  # web and worker never see those, and this service never sees deploy/vps/.env. The files tarball is
+  # made by a separate `docker run` against the app-storage volume, so this service doesn't mount it.
+  # It runs as root (with no capabilities) because the staging folders are root-only (0700/0600).
+  backup:
+    image: ${CRM_IMAGE:-unnatify-crm}:${CRM_VERSION:-local}
+    profiles: ["ops"]
+    env_file:
+      - path: .env.backup
+        required: false # so other compose commands work before B1-0; the CLI refuses without settings
+    user: "0:0"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["node_modules/.bin/tsx", "scripts/ops/backup-s3.ts"]
+    volumes:
+      - ./backups:/backups
+    networks:
+      - backup-egress
+      # Only outbound HTTPS to S3 is needed: not on data-pg, data-redis, ml-net, voice-net or edge.
+
 # F19 fix (WP06): "All Compose services share one env file / network". Networks are now
 # segmented so that a container can only reach, at the Docker-network level, the other
 # containers it actually has a legitimate reason to talk to -- narrowing what a compromise
@@ -301,6 +324,8 @@ services:
 #   edge:       caddy, plus only the HTTP services it reverse-proxies to (web,
 #               unnatividya-web, voice-bot) -- worker and unnatividya-crm-worker aren't fronted
 #               by Caddy and don't need to be reachable from it.
+#   backup-egress: only the one-off `backup` service (phase B B1-2), for outbound HTTPS to the
+#               S3 backup bucket; no other container is on it.
 #
 # Every network is declared explicitly on every service (none rely on Compose's implicit
 # "default" network), and Docker's per-network internal DNS still resolves service names
@@ -314,6 +339,7 @@ networks:
   ml-net:
   voice-net:
   edge:
+  backup-egress:
 
 volumes:
   postgres-data:

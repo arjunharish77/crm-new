@@ -126,7 +126,8 @@ This is subagent-driven development, adapted to these rules (no git writes, no w
    - copy: "Recent calls" vs "Recent Call Logs" in custom-request-editor.tsx;
    - from T13-UI: admin settings GET returns header values and the signing secret in clear (weigh write-only headers).
 2. ~~A **final full gate on a quiet machine**~~ **Done 2026-12-13 (passed):** full vitest 365/4,455, tsc, lint, all 88 `.ts` smokes (one at a time, demo-seed last, disposable DB) and `npm run build`. See the ledger for the fixture notes. **Smokes expect dev-DB fixtures:** the seed admin `admintest@test.com`, an active PlatformAdmin and a lead in the seed tenant. On a fresh disposable DB, seed those first. Browser `ui-*.cjs` smokes not run (no browser). Original item: tsc, lint, the full vitest run, every `scripts/*-smoke.ts` run one at a time with demo-seed last, and `npm run build`.
-3. ~~An **owner summary**~~ **Done 2026-12-13:** [OWNER_SUMMARY.md](OWNER_SUMMARY.md) (deploy checklist, browser checks, known limits). **Phase A, demo and telephony are complete locally; uncommitted, not deployed.**
+3. ~~An **owner summary**~~ **Done 2026-12-13:** [OWNER_SUMMARY.md](OWNER_SUMMARY.md) (deploy checklist, browser checks, known limits). **Committed as `c606f5e` and deployed to the VPS by the owner on 2026-12-13 (reported fine).** Still owed: the owner's browser checks, platform admins' 2FA enrolment, and the CI result for `c606f5e`.
+4. **T19 inbound routing lookup (sticky agent): done locally 2026-12-13, uncommitted.** `GET/POST /api/integrations/telephony/routing/u/<settingId>/<token>?caller=<number>` answers the caller's lead owner (owner decision: owner only, no availability check, no fallback; no lead = `found:false`). Shown in Call updates as "Inbound routing lookup URL". Guide: [TELEPHONY_CUSTOM_CONNECTOR.md](../TELEPHONY_CUSTOM_CONNECTOR.md) §5. The MCube integration document (Claude Docs) describes it for MCube. Browser check owed: the new block in the Call updates tab.
 
 ## 4. Owner decisions (binding; quick reference)
 - **Phase A §5 decisions:** see PHASE_A_STOP_SHIP_PLAN.md. Selected ones:
@@ -165,10 +166,12 @@ This is subagent-driven development, adapted to these rules (no git writes, no w
 
 ## 5. Deploy checklist (collected; keep adding)
 - **Production `.env`:**
-  - `MARKETPLACE_SECRET_ENCRYPTION_KEY`; the app throws if it's missing.
+  - `MARKETPLACE_SECRET_ENCRYPTION_KEY`; the app throws if it's missing. On an existing install, if it's missing, set it to the current `JWT_SECRET` value, never a new random one (secret-encryption.ts O1 note).
+  - `COMMUNICATIONS_WEBHOOK_SECRET` is retired (per-connector webhook tokens since A4-6); remove it or leave it, it's unused. `MODEL_SCORING_ENABLED=false` (the default when unset).
   - `APP_URL` as the public https URL, which List-Unsubscribe needs.
   - `DEMO_PASSWORD`, only if you seed the demo there.
 - **Caddy:** pin the Caddy image version, and redeploy Caddy after T11 (for the agent panel frame). Run the plan's curl IP check before any customer enables the allowlist.
+- **Before the next deploy (with the B1 backup service):** run `docker compose version` on the VPS; it must be **2.24 or later**. The compose file now uses `env_file: {path, required: false}`, which older Compose can't parse, and that would break every compose command.
 - **During the migration deploy, stop web and worker.**
 - **After deploy, run once:** `npx tsx scripts/encrypt-secrets-at-rest.ts` (dry run first), then `npx tsx scripts/recompute-rule-scores.ts`.
 - **Platform admins** must enrol two-factor. Locally only, `ALLOW_PLATFORM_ADMIN_WITHOUT_MFA=true` waives it.

@@ -42,6 +42,12 @@ export async function checkPlatformBootstrap({ target, runtimeRole, a, b }: { ta
     assert.equal(row.rolePermissions.platform, true); assert.equal(row.isActive, true); assert.equal(row.canImpersonate, true);
     assert.ok(await bcrypt.compare(password, row.password));
     assert.equal((await target.query('select id from "PlatformAdmin" where "isActive"=true')).rowCount, 1);
+    // B21: the setup and the membership it created are both recorded, attributed to the setup.
+    const audit = (await target.query('select action,"actorType","actorUserId",channel from "PlatformAuditLog" where "actorUserId"=$1 order by action', [row.id])).rows;
+    assert.deepEqual(audit, [
+      { action: "PLATFORM_ADMIN_MEMBERSHIP_CHANGED", actorType: "BOOTSTRAP", actorUserId: row.id, channel: "SETUP" },
+      { action: "PLATFORM_BOOTSTRAP_COMPLETED", actorType: "BOOTSTRAP", actorUserId: row.id, channel: "SETUP" },
+    ]);
   };
   try {
     if (policies.length) await target.query('update "SecurityPolicy" set "minPasswordLength"=28 where "tenantId" is null');

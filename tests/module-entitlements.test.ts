@@ -65,6 +65,11 @@ vi.mock("@/lib/db/transaction", () => ({
   },
 }));
 
+// B21: the platform audit row joins the module transaction; its own behaviour is tested in
+// tests/platform-audit.test.ts and the PG16 harness.
+const platformAudit = vi.hoisted(() => ({ writePlatformAuditRow: vi.fn(async () => "platform-audit-1") }));
+vi.mock("@/lib/server/platform-audit", () => platformAudit);
+
 const PLATFORM_ADMIN = { id: "platform-admin-1", tenantId: null, isPlatformAdmin: true };
 
 describe("Module entitlements", () => {
@@ -97,6 +102,10 @@ describe("Module entitlements", () => {
 
     expect(state.auditLog).toHaveLength(1);
     expect(state.auditLog[0]).toMatchObject({ tenantId: "tenant-1", moduleKey: "NEXT_BEST_ACTION", action: "SUSPENDED", reason: "Billing hold" });
+    expect(platformAudit.writePlatformAuditRow).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      actor: { kind: "PLATFORM_ADMIN", userId: "platform-admin-1" }, action: "TENANT_MODULE_CHANGED", reason: "Billing hold",
+      target: { type: "TENANT_MODULE", id: "NEXT_BEST_ACTION", tenantId: "tenant-1" }, after: expect.objectContaining({ status: "SUSPENDED" }),
+    }));
   });
 
   it("bypasses the check entirely for platform admins", async () => {
