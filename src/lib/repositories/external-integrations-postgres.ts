@@ -1,7 +1,13 @@
 import { assertTenantModule } from "@/lib/server/module-entitlements";
+import { isPhoneFormat, PhoneValidationError, type PhoneFormat } from "@/lib/phone";
+import { PHONE_TOKEN_ALIASES, withAliases } from "@/lib/phone-token-names";
+import { recordPhoneTokens } from "@/lib/server/phone-tokens";
+import { loadCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { DatabaseError } from "@/lib/db/errors";
+import { OutboundTimeoutError, safeOutboundFetch } from "@/lib/server/safe-fetch";
+import { openSecretJson, sealSecretJson } from "@/lib/server/secret-encryption";
 
 type TenantUser = {
   id: string;
@@ -10,8 +16,10 @@ type TenantUser = {
 
 const REDACTED = "[REDACTED]";
 const PUSH_TIMEOUT_MS = 15_000;
+const PUSH_MAX_RESPONSE_BYTES = 256 * 1024;
 
 export type IntegrationConfig = {
+  phoneFormat?: PhoneFormat;
   payloadTemplate: string;
   headers?: Record<string, string>;
   queryParams?: Record<string, string>;
@@ -70,7 +78,7 @@ export async function createExternalIntegrationForTenant(user: TenantUser, paylo
         String(payload.httpMethod ?? "POST").toUpperCase(),
         String(payload.authType ?? "NONE"),
         normalizeConfig(payload.config),
-        normalizeSecretConfig(payload.secretConfig),
+        sealSecretJson(normalizeSecretConfig(payload.secretConfig)),
         payload.isActive !== false,
         user.id,
         now,
@@ -104,7 +112,7 @@ export async function updateExternalIntegrationForTenant(user: TenantUser, id: s
   if (payload.httpMethod !== undefined) setColumn("httpMethod", String(payload.httpMethod).toUpperCase());
   if (payload.authType !== undefined) setColumn("authType", String(payload.authType));
   if (payload.config !== undefined) setColumn("config", normalizeConfig(payload.config));
-  if (payload.secretConfig !== undefined) setColumn("secretConfig", normalizeSecretConfig(payload.secretConfig));
+  if (payload.secretConfig !== undefined) setColumn("secretConfig", sealSecretJson(normalizeSecretConfig(payload.secretConfig)));
   if (payload.isActive !== undefined) setColumn("isActive", Boolean(payload.isActive));
   setColumn("updatedBy", user.id);
   columns.push(`"updatedAt" = $${index}`);
@@ -135,7 +143,9 @@ export async function deleteExternalIntegrationForTenant(user: TenantUser, id: s
 
 function normalizeConfig(input: unknown): IntegrationConfig {
   const source = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  if (source.phoneFormat !== undefined && !isPhoneFormat(source.phoneFormat)) throw new PhoneValidationError("Select a valid phone output format.");
   return {
+    phoneFormat: isPhoneFormat(source.phoneFormat) ? source.phoneFormat : "DASHED",
     payloadTemplate: typeof source.payloadTemplate === "string" ? source.payloadTemplate : "{}",
     headers: isStringRecord(source.headers) ? source.headers : undefined,
     queryParams: isStringRecord(source.queryParams) ? source.queryParams : undefined,
@@ -167,14 +177,14 @@ function substituteTemplateValue(value: unknown, tokens: Record<string, unknown>
     const exactMatch = value.match(/^\{\{\s*([\w.]+)\s*\}\}$/);
     if (exactMatch) {
       const key = exactMatch[1];
-      if (!(key in tokens)) {
+      if (!Object.hasOwn(tokens, key)) {
         unresolved.add(key);
         return "";
       }
       return tokens[key] ?? "";
     }
     return value.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_match, key) => {
-      if (!(key in tokens)) {
+      if (!Object.hasOwn(tokens, key)) {
         unresolved.add(key);
         return "";
       }
@@ -259,6 +269,10 @@ function tryParseJson(text: string): unknown {
   }
 }
 
+async function customFieldsOf(tenantId: string, object: "LEAD" | "OPPORTUNITY", recordId: string) {
+  return (await loadCustomFieldValues(tenantId, object, [recordId])).get(recordId) ?? {};
+}
+
 async function resolveExternalPushRequest(
   tenantId: string,
   integration: any,
@@ -266,6 +280,10 @@ async function resolveExternalPushRequest(
   opportunityId: string | null,
 ) {
   const tokens = await resolvePushTokens(tenantId, leadId, opportunityId);
+  const lead = leadId ? { ...Object.fromEntries(Object.entries(tokens).filter(([key]) => key.startsWith("lead.")).map(([key, value]) => [key.slice(5), value])), customFields: await customFieldsOf(tenantId, "LEAD", leadId) } : null;
+  const opportunity = opportunityId ? { ownerId: tokens["opportunity.ownerId"], customFields: await customFieldsOf(tenantId, "OPPORTUNITY", opportunityId) } : null;
+  const format = isPhoneFormat(integration.config?.phoneFormat) ? integration.config.phoneFormat : undefined; // else the workspace display format
+  Object.assign(tokens, withAliases(await recordPhoneTokens(tenantId, { lead, opportunity }, { defaultFormat: format }), PHONE_TOKEN_ALIASES.externalPush));
   const { body, unresolvedTokens } = buildPushBody(integration.config?.payloadTemplate ?? "{}", tokens);
   const method = String(integration.httpMethod || "POST").toUpperCase();
   const url = buildRequestUrl(integration);
@@ -286,7 +304,7 @@ async function loadActiveIntegration(user: TenantUser, integrationId: string) {
     [user.tenantId, integrationId],
   );
   if (!integration) throw new Error("INTEGRATION_NOT_FOUND");
-  return integration;
+  return { ...integration, secretConfig: openSecretJson<IntegrationSecretConfig>(integration.secretConfig) };
 }
 
 export async function previewExternalIntegrationPush(
@@ -318,9 +336,6 @@ export async function pushExternalIntegration(
   const opportunityId = input.opportunityId ?? null;
   const resolved = await resolveExternalPushRequest(user.tenantId as string, integration, leadId, opportunityId);
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), PUSH_TIMEOUT_MS);
-
   let status: "SUCCESS" | "FAILED" = "FAILED";
   let responseStatusCode: number | null = null;
   let responseBody: unknown = null;
@@ -328,15 +343,15 @@ export async function pushExternalIntegration(
   let errorMessage: string | null = null;
 
   try {
-    const response = await fetch(resolved.url.toString(), {
+    // SSRF guard, no redirects (the credentials must not follow one), 15 s, at most 256 KB of
+    // the answer kept.
+    const response = await safeOutboundFetch(resolved.url.toString(), {
       method: resolved.method,
       headers: resolved.headers,
       body: resolved.method === "GET" || resolved.method === "HEAD" ? undefined : JSON.stringify(resolved.body),
-      signal: controller.signal,
-    });
+    }, { timeoutMs: PUSH_TIMEOUT_MS, maxResponseBytes: PUSH_MAX_RESPONSE_BYTES });
     responseStatusCode = response.status;
-    const rawText = await response.text().catch(() => "");
-    responseBody = rawText ? tryParseJson(rawText) : null;
+    responseBody = response.text ? (response.truncated ? response.text : tryParseJson(response.text)) : null;
     if (response.ok) {
       status = "SUCCESS";
       externalRecordId = extractExternalRecordId(responseBody);
@@ -344,11 +359,9 @@ export async function pushExternalIntegration(
       errorMessage = `Request failed with status ${response.status}`;
     }
   } catch (error) {
-    // Network failure (DNS, connection refused, timeout abort) has no status/body at all --
-    // distinct from an HTTP error status, which is handled in the branch above.
-    errorMessage = error instanceof Error ? (error.name === "AbortError" ? "Request timed out" : error.message) : "Network error";
-  } finally {
-    clearTimeout(timeout);
+    // Refused address, timeout or network failure: no status/body at all -- distinct from an
+    // HTTP error status, which is handled above.
+    errorMessage = error instanceof OutboundTimeoutError ? "Request timed out" : error instanceof Error ? error.message : "Network error";
   }
 
   const requestPayloadSnapshot = {

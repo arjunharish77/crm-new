@@ -163,7 +163,7 @@ export function AnalyticsDashboard({ formId }: AnalyticsDashboardProps) {
                 <MetricCard
                     title="Duplicates"
                     value={stats.duplicate}
-                    subtitle={`${duplicatePercent}% merged or skipped`}
+                    subtitle={`${duplicatePercent}% from people already in your leads`}
                     icon={<CopyAllOutlinedIcon className="size-4 text-tertiary" />}
                     tintClassName="bg-tertiary/12"
                 />

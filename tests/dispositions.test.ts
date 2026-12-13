@@ -8,6 +8,7 @@ const tasksRepoMocks = vi.hoisted(() => ({ createTaskForTenant: vi.fn() }));
 const automationsMocks = vi.hoisted(() => ({ runAutomationsForEvent: vi.fn().mockResolvedValue([]) }));
 const callQueuesMocks = vi.hoisted(() => ({ removeCallFromQueue: vi.fn().mockResolvedValue(undefined) }));
 const callCampaignsMocks = vi.hoisted(() => ({ recordCallCampaignAttemptOutcome: vi.fn().mockResolvedValue(undefined) }));
+const callLogAccessMocks = vi.hoisted(() => ({ getCallLogForUser: vi.fn() }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/crm", () => crmMocks);
@@ -17,6 +18,7 @@ vi.mock("@/lib/repositories/tasks-postgres", () => tasksRepoMocks);
 vi.mock("@/lib/repositories/automations-postgres", () => automationsMocks);
 vi.mock("@/lib/server/call-queues", () => callQueuesMocks);
 vi.mock("@/lib/server/call-campaigns", () => callCampaignsMocks);
+vi.mock("@/lib/server/call-log-access", () => callLogAccessMocks);
 
 import {
   listDispositionGroupsForTenant,
@@ -41,7 +43,7 @@ describe("call disposition framework", () => {
   beforeEach(() => {
     dbMocks.query.mockReset();
     dbMocks.queryOne.mockReset();
-    dbMocks.execute.mockReset();
+    dbMocks.execute.mockReset().mockResolvedValue(1);
     crmMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
     leadsRepoMocks.getLeadForTenant.mockReset();
     opportunitiesRepoMocks.getOpportunityForTenant.mockReset();
@@ -49,6 +51,7 @@ describe("call disposition framework", () => {
     automationsMocks.runAutomationsForEvent.mockReset().mockResolvedValue([]);
     callQueuesMocks.removeCallFromQueue.mockReset().mockResolvedValue(undefined);
     callCampaignsMocks.recordCallCampaignAttemptOutcome.mockReset().mockResolvedValue(undefined);
+    callLogAccessMocks.getCallLogForUser.mockReset().mockImplementation(async (_user: unknown, id: string) => ({ id, leadId: null, opportunityId: null, activityId: null }));
   });
 
   describe("listCallDispositionsForTenant", () => {
@@ -275,6 +278,39 @@ describe("call disposition framework", () => {
       await logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", leadId: "lead-1", callLogId: "call-1" });
 
       expect(callQueuesMocks.removeCallFromQueue).toHaveBeenCalledWith("tenant-a", "call-1");
+    });
+
+    it("takes the lead, opportunity and activity from the call when the input has none", async () => {
+      callLogAccessMocks.getCallLogForUser.mockResolvedValueOnce({ id: "call-1", leadId: "lead-9", opportunityId: null, activityId: "act-9" });
+      dbMocks.queryOne
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "disposition-1" });
+      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-9", name: "Jane" });
+
+      await logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", callLogId: "call-1" });
+
+      const insertValues = dbMocks.queryOne.mock.calls[1][1];
+      expect(insertValues).toContain("lead-9");
+      expect(insertValues).toContain("act-9");
+      expect(leadsRepoMocks.getLeadForTenant).toHaveBeenCalledWith(user, "lead-9");
+    });
+
+    it("refuses a call the user may not see", async () => {
+      callLogAccessMocks.getCallLogForUser.mockRejectedValueOnce(new Error("FORBIDDEN"));
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] });
+      await expect(logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", callLogId: "call-1" })).rejects.toThrow("FORBIDDEN");
+    });
+
+    it("links an unmatched call to the lead the outcome is logged against", async () => {
+      dbMocks.queryOne
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "disposition-1" });
+      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
+      dbMocks.execute.mockResolvedValue(1);
+
+      await logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", leadId: "lead-1", callLogId: "call-1" });
+
+      expect(dbMocks.execute.mock.calls.some(([sql, values]) => String(sql).includes('update "TelephonyCallLog" set "leadId"') && values[0] === "lead-1" && values[1] === "call-1")).toBe(true);
     });
 
     it("does not touch the call queue when no callLogId is given", async () => {

@@ -66,7 +66,7 @@ async function main() {
     await page.getByText("Connector failing", { exact: true }).waitFor();
     assert.ok(await page.getByText("Work backed up", { exact: true }).isVisible());
     assert.ok(await page.getByText("Setup incomplete", { exact: true }).isVisible());
-    assert.ok(await page.getByText("Not built yet", { exact: true }).isVisible());
+    assert.ok(await page.getByText("Not available", { exact: true }).isVisible());
     assert.equal(await page.getByRole("link", { name: "Create an assignment rule" }).getAttribute("href"), "/dashboard/settings/automation/assignment-rules");
     assert.equal(await page.getByText("automation.processDue").count(), 0);
     checks.push("Tenant admin sees health badges, the problem and a fix-it link; no worker job names");

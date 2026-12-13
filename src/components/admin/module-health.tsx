@@ -19,7 +19,7 @@ export const MODULE_HEALTH_LABEL: Record<ModuleHealthState, string> = {
     SUSPENDED: "Suspended",
     TRIAL_EXPIRED: "Trial expired",
     DISABLED: "Disabled",
-    NOT_AVAILABLE: "Not built yet",
+    NOT_AVAILABLE: "Not available",
 };
 
 const TONE: Record<ModuleHealthState, string> = {

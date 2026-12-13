@@ -25,6 +25,8 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ defaultScimRoleId: body.defaultScimRoleId || null });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof Error && error.message === "SCIM_DEFAULT_ROLE_IS_ADMIN") return badRequest("Pick a role that isn't an administrator role. SCIM can't create administrators.");
+    if (error instanceof Error && error.message === "SCIM_DEFAULT_ROLE_NOT_FOUND") return badRequest("That role doesn't exist in this workspace");
     return serverError("Failed to update default SCIM role", error);
   }
 }

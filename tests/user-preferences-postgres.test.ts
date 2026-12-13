@@ -27,6 +27,18 @@ describe("getUserPreferencesForTenant", () => {
 });
 
 describe("updateUserPreferencesForTenant", () => {
+  it("ignores and clears a personal currency override (amounts always use the workspace currency)", async () => {
+    dbMocks.queryOne
+      .mockResolvedValueOnce({ preferences: { density: "compact", currencyOverride: "USD" } })
+      .mockResolvedValueOnce({ preferences: { density: "compact" } });
+
+    await updateUserPreferencesForTenant(user, { currencyOverride: "EUR" } as any);
+
+    const updateCall = dbMocks.queryOne.mock.calls[1];
+    expect(updateCall[1][0]).toEqual({ density: "compact" });
+  });
+
+
   beforeEach(() => {
     dbMocks.queryOne.mockReset();
   });

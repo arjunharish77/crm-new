@@ -11,6 +11,7 @@ const authAdminMocks = vi.hoisted(() => ({ getCurrentUserById: vi.fn() }));
 const jobQueueMocks = vi.hoisted(() => ({ enqueueImportJob: vi.fn().mockResolvedValue(undefined) }));
 const notificationMocks = vi.hoisted(() => ({ createUserNotification: vi.fn().mockResolvedValue(undefined) }));
 
+vi.mock("@/lib/server/phone", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/server/phone")>(), getTenantPhoneCountry: vi.fn(async () => "IN") }));
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/repositories/leads-postgres", () => leadsRepoMocks);
 vi.mock("@/lib/repositories/auth-admin-postgres", () => authAdminMocks);
@@ -53,6 +54,7 @@ describe("import governance", () => {
       expect(dbMocks.execute.mock.calls[0][0]).toContain('insert into "ImportJob"');
       expect(dbMocks.execute.mock.calls[0][1][4]).toBe("QUEUED");
       expect(jobQueueMocks.enqueueImportJob).toHaveBeenCalledTimes(1);
+      expect(dbMocks.execute.mock.calls[0][1][5].defaultPhoneCountry).toBe("IN");
     });
 
     it("gates a destructive (UPDATE) import behind approval and does not enqueue it", async () => {
@@ -269,5 +271,41 @@ describe("import governance", () => {
         createImportTemplateForTenant(user, { name: "Dup", module: "LEAD", mappings: [], duplicateMode: "SKIP" }),
       ).rejects.toThrow("DUPLICATE_IMPORT_TEMPLATE_NAME");
     });
+  });
+});
+
+describe("imports name their file", () => {
+  beforeEach(() => {
+    Object.entries(dbMocks).forEach(([key, mock]) => { if (key !== "jsonbParam") (mock as ReturnType<typeof vi.fn>).mockReset(); });
+    leadsRepoMocks.createLeadForTenant.mockReset().mockResolvedValue({ id: "lead-1" });
+    authAdminMocks.getCurrentUserById.mockReset().mockResolvedValue(user);
+  });
+
+  it("stores a safe file name", async () => {
+    const { importFileLabel } = await import("@/lib/server/crm");
+    expect(importFileLabel("C:\\Users\\me\\march leads.csv")).toBe("march leads.csv");
+    expect(importFileLabel("../../etc/passwd")).toBe("passwd");
+    expect(importFileLabel("")).toBe("inline.csv");
+    expect(importFileLabel(42)).toBe("inline.csv");
+    expect(importFileLabel("x".repeat(300) + ".csv").length).toBe(200);
+    dbMocks.execute.mockResolvedValue(1);
+    dbMocks.queryOne.mockResolvedValue({ id: "job-1", status: "QUEUED" });
+    await queueImportForTenant(user, { module: "LEAD", duplicateMode: "SKIP", rows: [{ name: "A" }], fileName: "march.csv" });
+    const insert = dbMocks.execute.mock.calls.find((call) => String(call[0]).includes('insert into "ImportJob"'))!;
+    expect(insert[1]).toContain("march.csv");
+  });
+
+  it("creates records under the import as their source", async () => {
+    dbMocks.queryOne.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes("set status = 'PROCESSING'")) return { id: "job-1", tenantId: "tenant-a", userId: "user-1", module: "LEAD", filePath: "march.csv", mapping: { fields: [{ source: "name", target: "name" }], duplicateMode: "SKIP" }, rows: [{ name: "Asha" }], progress: null, attempts: 1 };
+      if (text.includes("set progress = $2")) return { cancelRequested: false };
+      if (text.includes("set status = $1, stats = $2")) return { id: "job-1", status: "COMPLETED" };
+      return null;
+    });
+    dbMocks.query.mockResolvedValue([]);
+    dbMocks.execute.mockResolvedValue(1);
+    await processImportJob("job-1");
+    expect(leadsRepoMocks.createLeadForTenant.mock.calls[0][0]).toMatchObject({ id: "user-1", changeSource: { kind: "IMPORT", id: "job-1", label: "march.csv" } });
   });
 });

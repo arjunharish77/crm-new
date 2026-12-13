@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useSyncExternalStore } from "react";
-import { storageGet, storageSet } from "@/lib/storage";
+import { storageGet, storageRemove, storageSet } from "@/lib/storage";
+import { registerSessionCache } from "@/lib/session-cache-registry";
 
 // Gap checklist Module 10's "user workspace personalization" item -- a tiny localStorage cache
 // of this user's own /settings/personalization payload, written once by GeneralSettingsProvider
@@ -11,6 +12,15 @@ const CACHE_KEY = "unnatify.personalization";
 const CHANGE_EVENT = "unnatify:personalization-change";
 // Kept in memory as well, so subscribers still update where browser storage is blocked.
 let latest: string | null = null;
+
+// The next person in this tab must not inherit these (pinned modules, landing page).
+// GeneralSettingsProvider saves the new person's copy after sign-in.
+registerSessionCache(() => {
+    latest = null;
+    if (typeof window === "undefined") return;
+    storageRemove(CACHE_KEY);
+    window.dispatchEvent(new Event(CHANGE_EVENT));
+});
 
 export function savePersonalizationCache(data: Record<string, unknown> | null | undefined) {
     if (typeof window === "undefined" || !data) return;

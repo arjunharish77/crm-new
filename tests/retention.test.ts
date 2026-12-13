@@ -122,6 +122,17 @@ describe("enforceDataRetentionForTenant", () => {
     expect(String(leadCall[0])).toContain("[Retained data purged]");
     expect(String(leadCall[0])).toContain('"mergedIntoId" is null');
 
+    // Clearing notes marks the activity as last changed by the retention policy and audits only
+    // that the field was cleared; the audit row never holds the erased text.
+    const activityCall = dbMocks.execute.mock.calls[2];
+    const activitySql = String(activityCall[0]);
+    expect(activitySql).toContain('"updatedSource" = \'{"kind":"RETENTION"}\'');
+    expect(activitySql).toContain('insert into "AuditLog"');
+    expect(activitySql).toContain('"cleared":true');
+    expect(activitySql).toMatch(/insert into "AuditLog"[\s\S]*null, null,/);
+    // Only ids come out of the update, so no notes text can reach the audit insert.
+    expect(activitySql).toContain('returning a.id, a."tenantId", a."createdBy"');
+
     const auditCall = dbMocks.execute.mock.calls[3];
     expect(String(auditCall[0])).toContain('delete from "AuditLog"');
     expect(String(auditCall[0])).toContain('"legalHold" = false'); // retention exceptions: a held row survives the purge

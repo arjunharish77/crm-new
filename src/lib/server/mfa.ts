@@ -2,18 +2,63 @@ import { randomUUID, randomBytes, createHash } from "crypto";
 import bcrypt from "bcryptjs";
 import QRCode from "qrcode";
 import { query, queryOne, execute, queryOneAsSystem, executeAsSystem } from "@/lib/db/query";
-import { generateTotpSecret, generateTotpUri, verifyTotpToken, generateBackupCodes } from "@/lib/server/totp";
-import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
+import { generateTotpSecret, generateTotpUri, matchTotpStep, generateBackupCodes } from "@/lib/server/totp";
+import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { createAuditLog } from "@/lib/server/crm";
-import { revokeAllSessionsForUser } from "@/lib/server/sessions";
+import { revokeAllOtherSessions, revokeAllSessionsForUser } from "@/lib/server/sessions";
+import { isSystemEmailConfigured, sendSystemEmail } from "@/lib/server/system-email";
+import { readStoredSecret, sealSecret } from "@/lib/server/secret-encryption";
 
 const TRUSTED_DEVICE_DAYS = 30;
 const BACKUP_CODE_COUNT = 10;
 
-type TenantUser = { id: string; tenantId: string | null };
+// sessionId: the request's own session (from requireCurrentUser), kept when other sessions end.
+type TenantUser = { id: string; tenantId: string | null; sessionId?: string | null };
 
 function hashToken(raw: string) {
   return createHash("sha256").update(raw).digest("hex");
+}
+
+// A TOTP code is accepted once. The time step it matched is claimed atomically: a second use of
+// the same code (or an older one) inside its drift window updates no row.
+type TotpCheck = "ACCEPTED" | "REPLAYED" | "NO_MATCH";
+async function claimTotpCode(userId: string, secret: string, code: string, system = false): Promise<TotpCheck> {
+  // The seed is stored encrypted (legacy rows may still be plain text until backfilled).
+  const step = matchTotpStep(readStoredSecret(secret) ?? "", code);
+  if (step === null) return "NO_MATCH";
+  const run = system ? executeAsSystem : execute;
+  const claimed = await run(
+    `update "User" set "mfaLastTotpStep" = $1 where id = $2 and ("mfaLastTotpStep" is null or "mfaLastTotpStep" < $1)`,
+    [step, userId],
+  );
+  return claimed > 0 ? "ACCEPTED" : "REPLAYED";
+}
+
+// A two-factor change ends every other signed-in device and tells the account holder, so a
+// change they didn't make is noticed. Best effort: email failures never block it.
+async function afterMfaChange(user: TenantUser, change: "ENABLED" | "DISABLED" | "BACKUP_CODES_REGENERATED") {
+  if (change !== "BACKUP_CODES_REGENERATED" && user.sessionId) {
+    await revokeAllOtherSessions(user.id, user.sessionId, user.id).catch(() => undefined);
+  }
+  void notifyMfaChange(user.id, change).catch(() => undefined);
+}
+
+const MFA_CHANGE_SUBJECT = {
+  ENABLED: "Two-factor sign-in was turned on",
+  DISABLED: "Two-factor sign-in was turned off",
+  BACKUP_CODES_REGENERATED: "New two-factor backup codes were created",
+} as const;
+
+async function notifyMfaChange(userId: string, change: keyof typeof MFA_CHANGE_SUBJECT) {
+  if (!isSystemEmailConfigured()) return;
+  const row = await queryOne<{ email: string | null; name: string | null }>(`select email, name from "User" where id = $1`, [userId]);
+  if (!row?.email) return;
+  const greeting = row.name ? `Hi ${row.name.split(" ")[0]},` : "Hi,";
+  await sendSystemEmail({
+    to: row.email,
+    subject: MFA_CHANGE_SUBJECT[change],
+    text: `${greeting}\n\n${MFA_CHANGE_SUBJECT[change]} on your account just now. Other devices signed in as you were signed out.\n\nIf this wasn't you, reset your password straight away and ask your workspace administrator to reset your two-factor sign-in.\n`,
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -25,13 +70,19 @@ function hashToken(raw: string) {
 export type MfaRequirement = { required: boolean; source: "USER_OVERRIDE" | "ROLE" | "POLICY_REQUIRED_ALL" | "POLICY_REQUIRED_NEW_USERS" | "NOT_REQUIRED"; graceDeadline: string | null };
 
 export async function resolveMfaRequirement(userId: string, tenantId: string | null, userCreatedAt: string): Promise<MfaRequirement> {
-  const policy = await getEffectiveSecurityPolicy(tenantId);
-  const row = await queryOne<{ userOverride: boolean | null; roleRequired: boolean | null }>(
-    `select u."mfaRequired" as "userOverride", r."mfaRequired" as "roleRequired"
+  const policy = await getEffectiveSecurityPolicyForAuthUser({ id: userId, tenantId });
+  // The only caller is the login flow, before tenant context exists. Preserve user/role
+  // overrides there too; bind the saved user to its tenant and reject foreign role links.
+  const row = await queryOneAsSystem<{ userOverride: boolean | null; roleRequired: boolean | null; assignedRoleId: string | null; roleId: string | null }>(
+    `select u."mfaRequired" as "userOverride", r."mfaRequired" as "roleRequired",
+       u."roleId" as "assignedRoleId", r.id as "roleId"
      from "User" u left join "Role" r on r.id = u."roleId"
-     where u.id = $1 limit 1`,
-    [userId],
+       and (r."tenantId" = u."tenantId" or r."tenantId" is null)
+     where u.id = $1 and u."tenantId" is not distinct from $2::text
+       and u."deletedAt" is null limit 1`,
+    [userId, tenantId],
   );
+  if (!row || (row.assignedRoleId && !row.roleId)) throw new Error("AUTH_POLICY_SUBJECT_NOT_FOUND");
 
   const graceDeadline = (reason: "REQUIRED_ALL" | "REQUIRED_NEW_USERS") => {
     if (!policy.mfaEnforcedSince) return null;
@@ -63,25 +114,31 @@ export function isPastMfaGracePeriod(requirement: MfaRequirement): boolean {
 // Enrollment
 // ---------------------------------------------------------------------------------------------
 
-// Writes the secret immediately but leaves mfaEnabled=false until confirmEnrollment proves the
-// user actually scanned it correctly -- an abandoned enrollment just leaves an inert, unused
-// secret sitting on the row (mfaEnabled stays false, so it has zero effect on login) rather
-// than needing a separate "pending secret" table.
-export async function startMfaEnrollment(user: TenantUser, accountEmail: string) {
+// Needs the current password and never replaces an active factor: to move two-factor to a new
+// phone, turn it off first (that needs a code from the current one). The secret is written with
+// mfaEnabled still false until confirm proves it, so an abandoned enrolment leaves an inert secret.
+export async function startMfaEnrollment(user: TenantUser, accountEmail: string, currentPassword: string) {
+  const row = await queryOne<{ mfaEnabled: boolean; password: string | null }>(`select "mfaEnabled", password from "User" where id = $1`, [user.id]);
+  if (!row) throw new Error("UNAUTHORIZED");
+  if (row.mfaEnabled) throw new Error("MFA_ALREADY_ENABLED");
+  if (!currentPassword || !row.password || !(await bcrypt.compare(currentPassword, row.password))) throw new Error("INVALID_CURRENT_PASSWORD");
   const secret = generateTotpSecret();
-  await execute(`update "User" set "mfaSecret" = $1 where id = $2`, [secret, user.id]);
+  // The "mfaEnabled" = false guard also covers a confirm racing this request. The last accepted
+  // step belongs to the old secret, so it is cleared or it could reject the new secret's first code.
+  await execute(`update "User" set "mfaSecret" = $1, "mfaLastTotpStep" = null where id = $2 and "mfaEnabled" = false`, [sealSecret(secret), user.id]);
   const uri = generateTotpUri(secret, accountEmail);
   const qrCodeDataUri = await QRCode.toDataURL(uri);
   return { secret, otpauthUri: uri, qrCodeDataUri };
 }
 
 export async function confirmMfaEnrollment(user: TenantUser, token: string) {
-  const row = await queryOne<{ mfaSecret: string | null }>(`select "mfaSecret" from "User" where id = $1`, [user.id]);
+  const row = await queryOne<{ mfaSecret: string | null; mfaEnabled: boolean }>(`select "mfaSecret", "mfaEnabled" from "User" where id = $1`, [user.id]);
+  if (row?.mfaEnabled) throw new Error("MFA_ALREADY_ENABLED");
   if (!row?.mfaSecret) throw new Error("MFA_ENROLLMENT_NOT_STARTED");
-  if (!verifyTotpToken(row.mfaSecret, token)) throw new Error("INVALID_MFA_CODE");
+  if ((await claimTotpCode(user.id, row.mfaSecret, token)) !== "ACCEPTED") throw new Error("INVALID_MFA_CODE");
 
   const now = new Date().toISOString();
-  await execute(`update "User" set "mfaEnabled" = true, "mfaEnrolledAt" = $1 where id = $2`, [now, user.id]);
+  await execute(`update "User" set "mfaEnabled" = true, "mfaEnrolledAt" = $1 where id = $2 and "mfaEnabled" = false`, [now, user.id]);
 
   const backupCodes = generateBackupCodes(BACKUP_CODE_COUNT);
   await execute(`delete from "MfaBackupCode" where "userId" = $1`, [user.id]); // clear any codes from a prior enrollment
@@ -94,18 +151,22 @@ export async function confirmMfaEnrollment(user: TenantUser, token: string) {
   }
 
   await createAuditLog(user as any, "MFA_ENROLLED", "USER", user.id, null, null, null).catch(() => undefined);
+  await afterMfaChange(user, "ENABLED");
   return { backupCodes };
 }
 
 export async function disableMfa(user: TenantUser, token: string) {
   const row = await queryOne<{ mfaSecret: string | null; mfaEnabled: boolean }>(`select "mfaSecret", "mfaEnabled" from "User" where id = $1`, [user.id]);
   if (!row?.mfaEnabled || !row.mfaSecret) throw new Error("MFA_NOT_ENABLED");
-  if (!verifyTotpToken(row.mfaSecret, token) && !(await consumeBackupCodeIfValid(user.id, token))) throw new Error("INVALID_MFA_CODE");
+  const totp = await claimTotpCode(user.id, row.mfaSecret, token);
+  if (totp === "REPLAYED") throw new Error("INVALID_MFA_CODE");
+  if (totp === "NO_MATCH" && !(await consumeBackupCodeIfValid(user.id, token))) throw new Error("INVALID_MFA_CODE");
 
-  await execute(`update "User" set "mfaEnabled" = false, "mfaSecret" = null, "mfaEnrolledAt" = null where id = $1`, [user.id]);
+  await execute(`update "User" set "mfaEnabled" = false, "mfaSecret" = null, "mfaEnrolledAt" = null, "mfaLastTotpStep" = null where id = $1`, [user.id]);
   await execute(`delete from "MfaBackupCode" where "userId" = $1`, [user.id]);
   await execute(`delete from "TrustedDevice" where "userId" = $1`, [user.id]);
   await createAuditLog(user as any, "MFA_DISABLED", "USER", user.id, null, null, null).catch(() => undefined);
+  await afterMfaChange(user, "DISABLED");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -116,8 +177,9 @@ async function consumeBackupCodeIfValid(userId: string, rawCode: string): Promis
   const candidates = await query<{ id: string; codeHash: string }>(`select id, "codeHash" from "MfaBackupCode" where "userId" = $1 and used = false`, [userId]);
   for (const candidate of candidates) {
     if (await bcrypt.compare(rawCode.trim().toUpperCase(), candidate.codeHash)) {
-      await execute(`update "MfaBackupCode" set used = true, "usedAt" = $1 where id = $2`, [new Date().toISOString(), candidate.id]);
-      return true;
+      // Only the request that flips it from unused wins; a parallel one updates 0 rows.
+      const claimed = await execute(`update "MfaBackupCode" set used = true, "usedAt" = $1 where id = $2 and used = false`, [new Date().toISOString(), candidate.id]);
+      return claimed > 0;
     }
   }
   return false;
@@ -129,15 +191,16 @@ async function consumeBackupCodeIfValid(userId: string, rawCode: string): Promis
 export async function verifyMfaLoginCode(user: TenantUser, code: string): Promise<{ valid: boolean; usedBackupCode: boolean }> {
   const row = await queryOneAsSystem<{ mfaSecret: string | null }>(`select "mfaSecret" from "User" where id = $1`, [user.id]);
   if (!row?.mfaSecret) return { valid: false, usedBackupCode: false };
-  if (verifyTotpToken(row.mfaSecret, code)) {
+  const totp = await claimTotpCode(user.id, row.mfaSecret, code, true);
+  if (totp === "ACCEPTED") {
     await createAuditLog(user as any, "MFA_VERIFIED", "USER", user.id, null, null, null).catch(() => undefined);
     return { valid: true, usedBackupCode: false };
   }
-  if (await consumeBackupCodeIfValid(user.id, code)) {
+  if (totp === "NO_MATCH" && (await consumeBackupCodeIfValid(user.id, code))) {
     await createAuditLog(user as any, "MFA_VERIFIED_WITH_BACKUP_CODE", "USER", user.id, null, null, null).catch(() => undefined);
     return { valid: true, usedBackupCode: true };
   }
-  await createAuditLog(user as any, "MFA_VERIFICATION_FAILED", "USER", user.id, null, null, null).catch(() => undefined);
+  await createAuditLog(user as any, totp === "REPLAYED" ? "MFA_CODE_REPLAYED" : "MFA_VERIFICATION_FAILED", "USER", user.id, null, null, null).catch(() => undefined);
   return { valid: false, usedBackupCode: false };
 }
 
@@ -149,7 +212,7 @@ export async function countRemainingBackupCodes(userId: string) {
 export async function regenerateBackupCodes(user: TenantUser, token: string) {
   const row = await queryOne<{ mfaSecret: string | null; mfaEnabled: boolean }>(`select "mfaSecret", "mfaEnabled" from "User" where id = $1`, [user.id]);
   if (!row?.mfaEnabled || !row.mfaSecret) throw new Error("MFA_NOT_ENABLED");
-  if (!verifyTotpToken(row.mfaSecret, token)) throw new Error("INVALID_MFA_CODE");
+  if ((await claimTotpCode(user.id, row.mfaSecret, token)) !== "ACCEPTED") throw new Error("INVALID_MFA_CODE");
 
   const backupCodes = generateBackupCodes(BACKUP_CODE_COUNT);
   const now = new Date().toISOString();
@@ -162,6 +225,7 @@ export async function regenerateBackupCodes(user: TenantUser, token: string) {
     );
   }
   await createAuditLog(user as any, "MFA_BACKUP_CODES_REGENERATED", "USER", user.id, null, null, null).catch(() => undefined);
+  await afterMfaChange(user, "BACKUP_CODES_REGENERATED");
   return { backupCodes };
 }
 
@@ -214,7 +278,7 @@ export async function revokeTrustedDevice(userId: string, deviceId: string) {
 export async function resetMfaForUserAsAdmin(adminUser: TenantUser, targetUserId: string, targetTenantId: string) {
   const target = await queryOne<{ id: string }>(`select id from "User" where id = $1 and "tenantId" = $2`, [targetUserId, targetTenantId]);
   if (!target) throw new Error("USER_NOT_FOUND");
-  await execute(`update "User" set "mfaEnabled" = false, "mfaSecret" = null, "mfaEnrolledAt" = null where id = $1`, [targetUserId]);
+  await execute(`update "User" set "mfaEnabled" = false, "mfaSecret" = null, "mfaEnrolledAt" = null, "mfaLastTotpStep" = null where id = $1`, [targetUserId]);
   await execute(`delete from "MfaBackupCode" where "userId" = $1`, [targetUserId]);
   await execute(`delete from "TrustedDevice" where "userId" = $1`, [targetUserId]);
   // Whoever is signed in as that user signs in again (with their password, then a new two-factor set-up) (S3).

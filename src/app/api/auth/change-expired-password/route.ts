@@ -3,7 +3,9 @@ import { getActivePlatformAdminByUserId, getLoginUserById, isTenantSuspended } f
 import { verifyPasswordChangeToken } from "@/lib/server/auth";
 import { issueSessionForUser } from "@/lib/server/login-flow";
 import { changeExpiredPassword, PasswordPolicyError } from "@/lib/server/password-policy";
-import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { isNetworkAllowedForWorkspace } from "@/lib/server/workspace-networks";
+import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 import { clientIpFromRequest } from "@/lib/server/rate-limit";
 
 // Completes a login that was interrupted by a policy-driven password-expiry block (see
@@ -33,14 +35,20 @@ export async function POST(request: Request) {
     return unauthorized("This account has been deactivated. Contact your administrator.");
   }
 
+  // Same network rule as the password step.
+  const ip = clientIpFromRequest(request);
+  if (!platformAdmin && user.tenantId && !(await isNetworkAllowedForWorkspace(user.tenantId, ip, user))) {
+    return userMessage(NETWORK_NOT_ALLOWED_MESSAGE, 403);
+  }
+
   try {
-    await changeExpiredPassword(user, String(newPassword));
+    await changeExpiredPassword(user, String(newPassword), String(passwordChangeToken));
   } catch (error) {
+    if (error instanceof Error && ["PASSWORD_CHANGE_NO_LONGER_VALID", "PASSWORD_SUBJECT_UNAVAILABLE"].includes(error.message)) return unauthorized("Please log in again to continue");
     if (error instanceof PasswordPolicyError) return badRequest(error.errors.join(", "));
     return serverError("Failed to change password", error);
   }
 
-  const ip = clientIpFromRequest(request);
   const { accessToken, expiresInSeconds } = await issueSessionForUser(user, {
     isPlatformAdmin: !!platformAdmin,
     platformAdminId: platformAdmin?.id ?? null,

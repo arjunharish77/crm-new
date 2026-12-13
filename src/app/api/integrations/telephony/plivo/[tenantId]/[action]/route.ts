@@ -128,9 +128,9 @@ async function answerXml(tenantId: string, config: PlivoConfig, form: URLSearchP
     const customer = normalizePhone(call?.toNumber, countryCode);
     if (!call || !customer) return plivoSpeakXml("Sorry, this call could not be connected.");
     if (!replay) later("answer", () => syncPlivoEvent(tenantId, form, "answer", callId, { config }));
-    return plivoDialXml(tenantId, { target: customer, callId, recordingEnabled, callerId: normalizePhone(config.outboundCallerId || config.inboundNumber, countryCode), timeoutSeconds });
+    return plivoDialXml(tenantId, { target: customer, callId, recordingEnabled, callerId: normalizePhone(call.metadata?.callerId || config.outboundCallerId || config.inboundNumber, countryCode), timeoutSeconds });
   }
-  const route = await inboundPlivoTarget(tenantId, config, form.get("From") ?? "");
+  const route = await inboundPlivoTarget(tenantId, config, form.get("From") ?? "", form.get("To"));
   // Voice bots (wave F): a number set to Bot, or Owner then bot outside the bot's hours, is
   // answered by the bot. If the bot can't take the call, people's routing carries on.
   const bot = replay ? null : await inboundBotForNumber(tenantId, config, form.get("To"));
@@ -147,7 +147,9 @@ async function answerXml(tenantId: string, config: PlivoConfig, form: URLSearchP
     return plivoSpeakXml(plivoUnavailableMessage(config));
   }
   if (!replay) later("answer", () => syncPlivoEvent(tenantId, form, "answer", callId, { config, route, metadata: { stage: "primary" } }));
-  return plivoDialXml(tenantId, { target: route.target, callId, recordingEnabled, callerId: normalizePhone(config.inboundNumber || config.outboundCallerId, countryCode), timeoutSeconds, stage: "primary" });
+  // A team's number shows as the caller ID, so the team's phones see which line was dialled.
+  const callerId = route.teamId ? normalizePhone(form.get("To"), countryCode) : normalizePhone(config.inboundNumber || config.outboundCallerId, countryCode);
+  return plivoDialXml(tenantId, { target: route.target, targets: route.targets, callId, recordingEnabled, callerId, timeoutSeconds, stage: "primary" });
 }
 
 // The dial ended. Outbound: hang up. Inbound and unanswered: try the default agent phone once
@@ -162,7 +164,7 @@ async function dialStatusXml(tenantId: string, config: PlivoConfig, form: URLSea
   }
   if (stage !== "fallback") {
     const fallback = plivoDefaultAgentTarget(config);
-    const dialled = call?.metadata?.agentPhone ?? (await inboundPlivoTarget(tenantId, config, form.get("From") ?? "")).target;
+    const dialled = call?.metadata?.agentPhone ?? (await inboundPlivoTarget(tenantId, config, form.get("From") ?? "", call?.toNumber ?? form.get("To"))).target;
     if (fallback && fallback !== dialled) {
       if (!replay) later("fallback", async () => syncPlivoEvent(tenantId, form, "dial-status", callId, {
         config, status: "ringing", agentId: await userIdForPhone(tenantId, config, fallback),

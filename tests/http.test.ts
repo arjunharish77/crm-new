@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { serverError } from "@/lib/server/http";
+import { apiKeyAuthErrorResponse, serverError } from "@/lib/server/http";
 import { RateLimitExceededError } from "@/lib/server/rate-limit";
 
 // WP11 (F29): serverError's second (error) parameter is the single choke point that maps
@@ -48,5 +48,13 @@ describe("serverError", () => {
     const response = serverError("fallback", new Error("FEATURE_DISABLED:payoutsEnabled"));
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ code: "MODULE_DISABLED", module: "PAYOUTS", message: "Payouts is not enabled for this workspace" });
+  });
+});
+
+describe("apiKeyAuthErrorResponse", () => {
+  it("answers 403 for a suspended workspace's key", async () => {
+    const response = apiKeyAuthErrorResponse("WORKSPACE_SUSPENDED");
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ message: "This workspace is suspended" });
   });
 });

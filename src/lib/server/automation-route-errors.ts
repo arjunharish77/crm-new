@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
+import { WEBHOOK_STEP_PROBLEM_TEXT } from "@/lib/automation-webhook-step";
 import { badRequest, forbidden, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
+
+const FIELD_NOT_WRITABLE = "AUTOMATION_FIELD_NOT_WRITABLE:";
+const WEBHOOK_STEP_INVALID = "AUTOMATION_WEBHOOK_STEP_INVALID:";
+const LEAD_STATUS_UNKNOWN = "AUTOMATION_LEAD_STATUS_UNKNOWN:";
 
 // Shared error mapping for the automation draft, publish and version routes (decision 29).
 export function automationRouteError(error: unknown, fallback: string) {
@@ -15,5 +20,26 @@ export function automationRouteError(error: unknown, fallback: string) {
   if (message === "AUTOMATION_TRIGGER_REQUIRED") return badRequest("Choose what starts the automation before publishing");
   if (message === "AUTOMATION_WORKFLOW_INVALID") return badRequest("The workflow can't be read; reload the builder and try again");
   if (message === "AUTOMATION_STEP_UNSUPPORTED") return userMessage("The workflow has a step this version of the CRM doesn't know. Remove it and publish again.");
+  if (message.startsWith(FIELD_NOT_WRITABLE)) {
+    const field = (error as { field?: string }).field ?? message.slice(FIELD_NOT_WRITABLE.length).split(".").slice(1).join(".");
+    return userMessage(`An update step changes "${field}", which automations can't change. Choose another field, then save again.`);
+  }
+  if (message === "AUTOMATION_PUBLISH_FORBIDDEN") {
+    return userMessage("Only workspace admins can publish automations or switch them on. Your changes are saved as a draft; ask an admin to publish them.", 403);
+  }
+  if (message.startsWith(WEBHOOK_STEP_INVALID)) {
+    const problem = message.slice(WEBHOOK_STEP_INVALID.length) as keyof typeof WEBHOOK_STEP_PROBLEM_TEXT;
+    return userMessage(`A webhook step needs fixing: ${WEBHOOK_STEP_PROBLEM_TEXT[problem] ?? "check its address and settings."}`);
+  }
+  if (message.startsWith(LEAD_STATUS_UNKNOWN)) {
+    return userMessage(`An update step sets the lead status to "${message.slice(LEAD_STATUS_UNKNOWN.length)}", which isn't an active status in this workspace. Choose one of your statuses, then save again.`);
+  }
   return serverError(fallback, error);
+}
+
+// For the older create/update routes that map their own errors: true when automationRouteError
+// has a specific answer for this error that those routes don't.
+export function isAutomationValidationError(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  return message.startsWith(FIELD_NOT_WRITABLE) || message.startsWith(LEAD_STATUS_UNKNOWN) || message.startsWith(WEBHOOK_STEP_INVALID) || message === "AUTOMATION_PUBLISH_FORBIDDEN";
 }

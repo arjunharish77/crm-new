@@ -115,6 +115,8 @@ async function main() {
         }
         await q(`insert into "IntegrationSetting" (id, "tenantId", type, config, "isActive", "updatedAt") values ($1, $2, 'TELEPHONY', $3, true, now())`, [randomUUID(), tenantId, {
             provider: "plivo", plivoAuthId: "MASMOKE", plivoAuthTokenEncrypted: encryptSecretAtRest(AUTH_TOKEN), outboundCallerId: OUR_NUMBER, inboundNumber: OUR_NUMBER,
+            // Calling quiet hours (21:00-09:00 by default) would hold calls when the smoke runs at night.
+            callingQuietHours: { enabled: false },
         }]);
         await saveVoiceProviderSettings(tenantId, ownerId, { groqKey: "gsk-triggers-smoke", googleKey: "AIza-triggers-smoke", claudeKey: "sk-ant-triggers-smoke" });
         const owned = async (input: Record<string, unknown>, actor: any = owner) => {

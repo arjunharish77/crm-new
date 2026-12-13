@@ -1,7 +1,11 @@
+import { phoneKey } from "@/lib/phone";
 import type { CreateUnitOfWork } from "./create-unit-of-work";
+import { getTenantPhoneCountry, tenantPhoneColumns } from "@/lib/server/phone";
+import { normalizePhoneFilterValues } from "@/lib/phone-filters";
 import { randomUUID, createHash } from "crypto";
 import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { bestEffort } from "@/lib/db/transaction-safety";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { distributeRecord } from "@/lib/server/distribution-engine";
 import { refreshNextBestActionsForRecord } from "@/lib/server/next-best-action";
@@ -15,12 +19,16 @@ import { maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
+import { loadActiveLeadScoringRules, ruleScoreForLead } from "@/lib/server/lead-rule-score";
+import { isSystemSource, type ChangeSource } from "@/lib/change-source";
+import { writeAuditRow } from "@/lib/server/audit-write";
 
 type TenantUser = {
   apiKeyId?: string;
-  // Who really made a change done under this user, for the record's history (voice bot wave E:
-  // a bot's answers copied to the record are "set by voice bot").
-  changeSource?: { kind: "VOICE_BOT"; label: string; botId: string; callId?: string | null };
+  // Who really made a change done under this user (automation, form, import, voice bot...); see
+  // change-source.ts.
+  changeSource?: ChangeSource | null;
   // Imports and demo data aren't new enquiries: no instant voice bot call (wave F).
   bulkCreate?: boolean;
   id: string;
@@ -49,7 +57,7 @@ type LeadFilterInput =
       conditions?: LeadFilterCondition[];
     };
 
-const LEAD_COLUMNS = '"duplicateWarnings", id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId"';
+export const LEAD_COLUMNS = '"duplicateWarnings", "phoneReviewReason", "phoneCountryCode", "phoneNational", id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId"';
 
 // WP09 (F12): predictive-score fields compile as an inline `id in (select ...)` subquery against
 // "RecordScore" (see the `subquery` descriptor on FilterColumnEntry in query-filters.ts) so they
@@ -57,7 +65,7 @@ const LEAD_COLUMNS = '"duplicateWarnings", id, name, email, phone, company, sour
 // resolved into a record-id list beforehand and ANDed onto the whole where clause -- the fix for
 // the audit's own example of a top-level OR (source = web OR predictiveScoreBand = HOT) silently
 // becoming an AND.
-const RECORD_SCORE_SUBQUERY = { table: '"RecordScore"', matchColumn: '"recordId"', recordType: "LEAD" };
+const RECORD_SCORE_SUBQUERY = { table: '"RecordScore"', matchColumn: '"recordId"', recordType: "LEAD", enabled: isModelScoringEnabled };
 
 const LEAD_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["id", { column: "id", kind: "text" }],
@@ -88,6 +96,14 @@ const LEAD_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
 
 function normalizeLeadFilters(filters: LeadFilterInput[] | LeadFilterInput | null) {
   return normalizeFilterGroups(filters) as LeadFilterInput[];
+}
+
+// Normalises the filter shape, resolves @me/@myteam tokens and converts exact-match phone values to E.164.
+async function prepareLeadFilters(user: TenantUser, filters: LeadFilterInput[] | LeadFilterInput | null) {
+  const resolved = await substituteUserTokens(normalizeLeadFilters(filters), user);
+  // The tenant's default country is only needed when a phone condition is present.
+  if (!JSON.stringify(resolved).includes("phone")) return resolved;
+  return normalizePhoneFilterValues(resolved, await getTenantPhoneCountry(user.tenantId));
 }
 
 // WP09 (F11 follow-up): exported (was previously private to this file) so opportunities-postgres.ts
@@ -133,7 +149,8 @@ export function buildLeadWhere(user: TenantUser, filters: LeadFilterInput[] | nu
 }
 
 async function getPredictiveScoreMap(tenantId: string | null, recordIds: string[]) {
-  if (!recordIds.length) return new Map<string, any>();
+  // Stored model scores are kept but not shown while model scoring is off.
+  if (!recordIds.length || !isModelScoringEnabled()) return new Map<string, any>();
   const rows = await query<any>(
     `select id, "recordType", "recordId", "fitScore", "engagementScore", "conversionProbability",
             "winProbability", "stallRisk", "scoreBand", confidence, reasons, source,
@@ -170,8 +187,18 @@ export async function getPendingNbaCountMap(tenantId: string | null, recordIds: 
 // template marks "hidden" for this user (e.g. phone/email for a role that shouldn't see them)
 // is masked before the record ever leaves the repository -- previously LEAD_COLUMNS always
 // included every column regardless of what the template configured.
+// The phone's two parts exist for exports only; no response carries them.
+export function stripPhoneParts<T>(lead: T): T {
+  if (!lead || typeof lead !== "object") return lead;
+  const { phoneCountryCode: _countryCode, phoneNational: _national, ...rest } = lead as Record<string, unknown>;
+  return rest as T;
+}
+
 function maskLead<T extends Record<string, any>>(user: TenantUser, lead: T): T {
-  return maskCustomFieldsForUser(user, "leads", maskFieldsForUser(user, "leads", lead));
+  // Replayed idempotency snapshots can predate standardization. Never unmask a hidden field.
+  let visible = maskCustomFieldsForUser(user, "leads", maskFieldsForUser(user, "leads", lead));
+  if (visible.phone && !visible.phoneReviewReason) visible = { ...visible, phone: phoneKey(visible.phone) ?? visible.phone };
+  return stripPhoneParts(visible);
 }
 
 // Custom field values given with a lead (`customFields`, or `data` from the record form), less
@@ -235,37 +262,38 @@ export async function createAuditLog(
   // rolls back with the record change itself rather than as a separate, independently-fallible
   // write. flagAuditLogIfAnomalous's own update reads the just-inserted row by id, so it must
   // use the SAME client -- a different pooled connection wouldn't see an uncommitted insert.
-  const base = user.apiKeyId ? {apiKeyId:user.apiKeyId} : user.isImpersonating && user.impersonatedBy ? { impersonatedBy: user.impersonatedBy } : null;
-  const metadata = user.changeSource ? { ...(base ?? {}), source: user.changeSource } : base;
-  const id = randomUUID();
-  await execute(
-    `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [id, user.tenantId, user.id, action, entityType, entityId, before, after, diff, metadata, new Date().toISOString()],
-    client,
-  );
+  const id = await writeAuditRow(user, { action, entityType, entityId, before, after, diff }, client);
   // "Anomaly flags" (gap checklist: "audit review workflows") -- real but deliberately narrow:
   // a rate-based check reusing the existing Redis-backed rate limiter (more than N of the same
   // action by one user within a window gets flagged for a reviewer), not ML/statistical
   // modeling. Runs at this one choke point so every one of the ~90 call sites gets it for free.
-  await flagAuditLogIfAnomalous(id, user.id, action, client).catch(() => undefined);
+  // Per-user anomaly flags are about people; a campaign or provider updating thousands of rows
+  // under one stand-in user is not an anomaly.
+  if (isSystemSource(user.changeSource)) return;
+  await flagAuditLogIfAnomalous(id, user.id, action, client);
 }
 
 const ANOMALY_ACTION_LIMIT = 20;
 const ANOMALY_WINDOW_SECONDS = 10 * 60;
 
 async function flagAuditLogIfAnomalous(auditLogId: string, userId: string, action: string, client?: Queryable) {
-  const result = await checkRateLimit({
-    key: `audit-anomaly:${userId}:${action}`,
-    limit: ANOMALY_ACTION_LIMIT,
-    windowSeconds: ANOMALY_WINDOW_SECONDS,
-  });
-  if (!result.allowed) {
-    await execute(`update "AuditLog" set flagged = true, "flagReason" = $1 where id = $2`, [
-      `More than ${ANOMALY_ACTION_LIMIT} "${action}" actions by this user within ${ANOMALY_WINDOW_SECONDS / 60} minutes`,
-      auditLogId,
-    ], client);
+  let allowed = true;
+  try {
+    allowed = (await checkRateLimit({
+      key: `audit-anomaly:${userId}:${action}`,
+      limit: ANOMALY_ACTION_LIMIT,
+      windowSeconds: ANOMALY_WINDOW_SECONDS,
+    })).allowed;
+  } catch {
+    // The limiter being unavailable never blocks or flags a write.
+    return;
   }
+  if (allowed) return;
+  // The flag is optional; under a savepoint its failure can't abort the caller's transaction.
+  await bestEffort(client, "audit_anomaly_flag", (c) => execute(`update "AuditLog" set flagged = true, "flagReason" = $1 where id = $2`, [
+    `More than ${ANOMALY_ACTION_LIMIT} "${action}" actions by this user within ${ANOMALY_WINDOW_SECONDS / 60} minutes`,
+    auditLogId,
+  ], c));
 }
 
 function fieldDiff(before: Record<string, any>, after: Record<string, any>) {
@@ -292,7 +320,7 @@ function fieldDiff(before: Record<string, any>, after: Record<string, any>) {
 // The number of leads matching `filters` that this user can see -- the same count listLeadsForTenant
 // reports, without loading a page of rows.
 export async function countLeadsMatchingForTenant(user: TenantUser, filters: LeadFilterInput[] | null = null) {
-  const resolvedFilters = await substituteUserTokens(normalizeLeadFilters(filters), user);
+  const resolvedFilters = await prepareLeadFilters(user, filters);
   const where = buildLeadWhere(user, resolvedFilters, await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters));
   const row = await queryOne<{ count: number }>(`select count(*)::int as count from "Lead" ${where.sql}`, where.values);
   return row?.count ?? 0;
@@ -387,7 +415,7 @@ export async function listLeadsForTenant(
   // "@myteam" needs a DB lookup, so it's resolved here, once, before the synchronous
   // buildLeadWhere runs, rather than making buildLeadWhere itself async (which would ripple
   // into its several other no-filter call sites below).
-  const resolvedFilters = await substituteUserTokens(normalizeLeadFilters(filters), user);
+  const resolvedFilters = await prepareLeadFilters(user, filters);
   const customColumns = await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters);
   if (options.strictFilters) assertFilterGroupsSupported(resolvedFilters, new Map([...LEAD_FILTER_COLUMNS, ...customColumns]));
   const where = appendWhere(applyLeadSearch(buildLeadWhere(user, resolvedFilters, customColumns), options.search), options.extraWhere);
@@ -501,6 +529,17 @@ export async function queueEnquiryCall(tenantId: string, lead: { id: string; sou
   await queueEnquiryVoiceBotCall(tenantId, lead).catch((error) => console.warn("Voice bot enquiry call not queued", error instanceof Error ? error.message : error));
 }
 
+// What follows the creation of any lead, once it is committed (forms, the app, the API and
+// imports used to differ here). Assignment is not part of it: the caller assigns first (or, for
+// a public form, inside its own transaction) and passes the lead with its owner. Never throws.
+export async function runLeadCreatedAfterCommit(user: TenantUser, lead: Record<string, any> & { id: string }, options: { enquiryCall: boolean }) {
+  await runAutomationsForEvent(user, "LEAD_CREATED", "LEAD", lead.id, lead).catch(() => undefined);
+  if (options.enquiryCall && user.tenantId) await queueEnquiryCall(user.tenantId, lead);
+  await enqueueAppEvent(user.tenantId, "LEAD_CREATED", lead).catch(() => undefined);
+  await refreshNextBestActionsForRecord(user, "LEAD", lead.id).catch(() => undefined);
+  await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
+}
+
 export async function createLeadForTenant(user: TenantUser, payload: Record<string, unknown>, idempotencyKey?: string | null, unit?: CreateUnitOfWork) {
   const requestHash = idempotencyKey ? hashIdempotentRequestBody(payload) : null;
 
@@ -518,6 +557,7 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
   }
 
   const objectId = await getObjectId(user);
+  const phone = await tenantPhoneColumns(user.tenantId, payload.phone, unit?.tx);
   const now = new Date().toISOString();
   const id = randomUUID();
   // The tenant's first Open status when none is given (was a fixed "NEW").
@@ -525,21 +565,27 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
 
   const insertLeadAndReplayRow = async () => {
     const write = async (client: Queryable) => {
+      const score = ruleScoreForLead(await loadActiveLeadScoringRules(user.tenantId, client), {
+        name: payload.name, email: payload.email, phone: payload.phone, company: payload.company, source: payload.source, status,
+      });
       const lead = await queryOne<any>(
-        `insert into "Lead" (id, name, email, phone, company, source, status, "tenantId", "createdBy", "objectId", score, tags, "createdAt", "updatedAt")
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12, $12)
+        `insert into "Lead" (id, name, email, phone, "phoneCountryCode", "phoneNational", company, source, status, "tenantId", "createdBy", "objectId", score, tags, "createdAt", "updatedAt")
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)
          returning ${LEAD_COLUMNS}`,
         [
           id,
           payload.name,
           payload.email || null,
-          payload.phone || null,
+          phone.phone,
+          phone.phoneCountryCode,
+          phone.phoneNational,
           payload.company || null,
           payload.source || null,
           status,
           user.tenantId,
           user.id,
           objectId,
+          score,
           [],
           now,
         ],
@@ -592,14 +638,10 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
   }
 
   const complete = async () => {
-  const distribution = await distributeRecord(user, "LEAD", raw.id, raw).catch(() => null);
-  const rawWithOwner = distribution?.assignedUserId ? { ...raw, ownerId: distribution.assignedUserId, assignedUserId: distribution.assignedUserId } : raw;
-  await runAutomationsForEvent(user, "LEAD_CREATED", "LEAD", rawWithOwner.id, rawWithOwner).catch(() => undefined);
-  if (!user.bulkCreate && user.tenantId) await queueEnquiryCall(user.tenantId, rawWithOwner);
-  await enqueueAppEvent(user.tenantId, "LEAD_CREATED", rawWithOwner).catch(() => undefined);
-  await refreshNextBestActionsForRecord(user, "LEAD", rawWithOwner.id);
-  await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
-  return maskLead(user, rawWithOwner);
+    const distribution = await distributeRecord(user, "LEAD", raw.id, raw).catch(() => null);
+    const rawWithOwner = distribution?.assignedUserId ? { ...raw, ownerId: distribution.assignedUserId, assignedUserId: distribution.assignedUserId } : raw;
+    await runLeadCreatedAfterCommit(user, rawWithOwner, { enquiryCall: !user.bulkCreate });
+    return maskLead(user, rawWithOwner);
   };
   if (unit) { unit.afterCommit.push(complete); return maskLead(user, raw); }
   return complete();
@@ -640,37 +682,63 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
   // form field would never be submitted in the first place.
   const { sanitized } = sanitizeWritePayload(user, "leads", payload);
 
-  const nextName = sanitized.name !== undefined ? sanitized.name : existing.name;
-  const nextEmail = sanitized.email !== undefined ? sanitized.email : existing.email;
-  const nextPhone = sanitized.phone !== undefined ? sanitized.phone : existing.phone;
-  const nextCompany = sanitized.company !== undefined ? sanitized.company : existing.company;
-  const nextSource = sanitized.source !== undefined ? sanitized.source : existing.source;
+  // Validated before the transaction starts, so an invalid phone is refused without a lock.
+  const phoneChange = sanitized.phone !== undefined ? await tenantPhoneColumns(user.tenantId, sanitized.phone) : null;
   // Tenant-configurable statuses (UI/UX plan decision 6): stored as the status key; an unknown
   // status is refused (LEAD_STATUS_UNKNOWN) unless it is the lead's current one.
-  const nextStatus = sanitized.status !== undefined
+  const status = sanitized.status !== undefined
     ? await resolveLeadStatusForWrite(user.tenantId, sanitized.status, existing.status)
-    : existing.status;
-  const nextOwnerId = sanitized.ownerId !== undefined ? sanitized.ownerId : existing.ownerId;
+    : undefined;
+
+  // Only the fields this request sends are written, so a concurrent edit to another field is
+  // never overwritten with a stale value. If two people change the same field, the later save wins.
+  const patch: Array<[string, unknown]> = [];
+  if (sanitized.name !== undefined) patch.push(["name", sanitized.name]);
+  if (sanitized.email !== undefined) patch.push(["email", sanitized.email || null]);
+  if (phoneChange) {
+    patch.push(["phone", phoneChange.phone || null]);
+    patch.push(['"phoneCountryCode"', phoneChange.phoneCountryCode]);
+    patch.push(['"phoneNational"', phoneChange.phoneNational]);
+    patch.push(['"phoneReviewReason"', null]);
+  }
+  if (sanitized.company !== undefined) patch.push(["company", sanitized.company || null]);
+  if (sanitized.source !== undefined) patch.push(["source", sanitized.source || null]);
+  if (status) patch.push(["status", status]);
+  if (sanitized.ownerId !== undefined) patch.push(['"ownerId"', sanitized.ownerId || null]);
 
   // WP08 (F13): atomic core -- the update, its mandatory audit row, and durable WebhookOutbox
   // rows commit together or none do (same reasoning as createLeadForTenant's atomic core above).
   const rawUpdated = await withTransaction(user as any, async (client) => {
+    // The row as it is now, locked until commit: the audit diff compares against this, not
+    // against the read above.
+    const where = buildLeadWhere(user, null);
+    const lockValues = where.values.concat([id]);
+    const locked = await queryOne<any>(`select ${LEAD_COLUMNS} from "Lead" ${where.sql} and id = $${lockValues.length} for update`, lockValues, client);
+    if (!locked) return null;
+    // Rule score from the values the row will have after this save.
+    const nextValues: Record<string, unknown> = { ...locked };
+    for (const [column, value] of patch) nextValues[column.replace(/"/g, "")] = value;
+    const ruleScore = ruleScoreForLead(await loadActiveLeadScoringRules(user.tenantId, client), nextValues);
+    const writes = Number(locked.score) !== ruleScore ? [...patch, ["score", ruleScore] as [string, unknown]] : patch;
+    const before = { ...(await withLeadCustomFields(user.tenantId, locked, client)), assignedUserId: locked.ownerId ?? null, predictiveScore: existing.predictiveScore, pendingNbaCount: existing.pendingNbaCount };
+
+    const values: unknown[] = [];
+    const sets = writes.map(([column, value]) => {
+      values.push(value);
+      return `${column} = $${values.length}`;
+    });
+    values.push(new Date().toISOString());
+    sets.push(`"updatedAt" = $${values.length}`);
+    values.push(id);
+    const idParam = values.length;
+    let tenantSql = '"tenantId" is null';
+    if (user.tenantId) {
+      values.push(user.tenantId);
+      tenantSql = `"tenantId" = $${values.length}`;
+    }
     const lead = await queryOne<any>(
-      `update "Lead"
-       set name = $1, email = $2, phone = $3, company = $4, source = $5, status = $6, "ownerId" = $7, "updatedAt" = $8
-       where ${user.tenantId ? '"tenantId" = $9' : '"tenantId" is null'} and id = $${user.tenantId ? 10 : 9}
-       returning ${LEAD_COLUMNS}`,
-      [
-        nextName,
-        nextEmail || null,
-        nextPhone || null,
-        nextCompany || null,
-        nextSource || null,
-        nextStatus || existing.status,
-        nextOwnerId || null,
-        new Date().toISOString(),
-        ...(user.tenantId ? [user.tenantId, id] : [id]),
-      ],
+      `update "Lead" set ${sets.join(", ")} where ${tenantSql} and id = $${idParam} returning ${LEAD_COLUMNS}`,
+      values,
       client,
     );
     if (!lead) return null;
@@ -680,8 +748,8 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
     // webhooks, marketplace events, NBA refresh) -- masking is a policy for what the ACTING
     // user's own API response shows, not for what the record actually contains internally.
     const updated = { ...leadWithFields, assignedUserId: lead.ownerId ?? null, predictiveScore: existing.predictiveScore, pendingNbaCount: existing.pendingNbaCount };
-    const diff = fieldDiff(existing, updated);
-    await createAuditLog(user, "UPDATE", "LEAD", updated.id, existing, updated, Object.keys(diff).length ? diff : null, client);
+    const diff = fieldDiff(before, updated);
+    await createAuditLog(user, "UPDATE", "LEAD", updated.id, before, updated, Object.keys(diff).length ? diff : null, client);
     await enqueueWebhookEvent(user.tenantId, "LEAD_UPDATED", updated, client);
     return updated;
   });
@@ -697,7 +765,7 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
 // filters, under the same record access, so a bulk action changes exactly what the count said.
 // At most `cap` ids; `truncated` says more match, and callers refuse rather than act on part.
 export async function listLeadIdsForTenant(user: TenantUser, filters: LeadFilterInput[] | LeadFilterInput | null, cap = 5000, search?: string | null) {
-  const resolvedFilters = await substituteUserTokens(normalizeLeadFilters(filters), user);
+  const resolvedFilters = await prepareLeadFilters(user, filters);
   const customColumns = await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters);
   const where = applyLeadSearch(buildLeadWhere(user, resolvedFilters, customColumns), search);
   const rows = await query<{ id: string }>(
@@ -725,7 +793,7 @@ export async function deleteLeadsForTenant(user: TenantUser, ids: string[]) {
 export type LeadAudienceQuery = { filters?: LeadFilterInput[] | null; strictFilters?: boolean; staticListId?: string | null };
 
 async function leadAudienceWhere(user: TenantUser, input: LeadAudienceQuery) {
-  const resolvedFilters = await substituteUserTokens(normalizeLeadFilters(input.filters ?? null), user);
+  const resolvedFilters = await prepareLeadFilters(user, input.filters ?? null);
   const customColumns = await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters);
   if (input.strictFilters) assertFilterGroupsSupported(resolvedFilters, new Map([...LEAD_FILTER_COLUMNS, ...customColumns]));
   const where = buildLeadWhere(user, resolvedFilters, customColumns);
@@ -755,12 +823,12 @@ export async function listLeadAudiencePageForTenant(user: TenantUser, input: Lea
   return query<any>(`select ${LEAD_COLUMNS} from "Lead" ${sql} order by id limit $${values.length}`, values);
 }
 
-export async function filterVisibleLeadIds(user: TenantUser, leadIds: string[]): Promise<Set<string>> {
+export async function filterVisibleLeadIds(user: TenantUser, leadIds: string[], client?: Parameters<typeof query>[2]): Promise<Set<string>> {
   const unique = [...new Set(leadIds.map(String))];
   if (!unique.length || !user.tenantId) return new Set();
   const clauses = ['"tenantId" = $1', '"mergedIntoId" is null', 'id::text = any($2::text[])'];
   const values: unknown[] = [user.tenantId, unique];
   applyRecordScopeClause(clauses, values, user, "LEAD", 1);
-  const rows = await query<{ id: string }>(`select id from "Lead" where ${clauses.join(" and ")}`, values);
+  const rows = await query<{ id: string }>(`select id from "Lead" where ${clauses.join(" and ")}`, values, client);
   return new Set(rows.map((row) => String(row.id)));
 }

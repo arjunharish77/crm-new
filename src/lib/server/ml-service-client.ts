@@ -2,6 +2,9 @@
 // additive: every call is wrapped so a network error, timeout, or unreachable service
 // (e.g. not running in local dev, per ML_SERVICE_URL being unset) just returns null and
 // recompute proceeds with the existing JS heuristic/logistic-regression candidates.
+// While model scoring is switched off platform-wide (MODEL_SCORING_ENABLED) nothing is called.
+
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -41,6 +44,7 @@ export type MlScoreResult = {
 };
 
 function mlServiceConfig() {
+  if (!isModelScoringEnabled()) return null; // model scoring is off platform-wide
   const url = process.env.ML_SERVICE_URL;
   if (!url) return null;
   return { url: url.replace(/\/$/, ""), secret: process.env.ML_SERVICE_SECRET || null };

@@ -1,6 +1,6 @@
 import { apiLeadCreate, validIdempotencyKey } from "@/lib/server/create-records";
 import { NextResponse } from "next/server";
-import { buildApiKeyWriteActor, ApiKeyAuthenticationError, authenticateApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
+import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
 import { createLeadForTenant, listLeadsForTenant } from "@/lib/server/crm";
 import { apiKeyAuthErrorResponse, badRequest, conflict, forbidden, serverError } from "@/lib/server/http";
 
@@ -8,7 +8,7 @@ import { apiKeyAuthErrorResponse, badRequest, conflict, forbidden, serverError }
 // console" checklist item) -- authenticated exclusively via API key (no session/JWT fallback,
 // since this namespace exists specifically for a tenant's own external systems/scripts, not
 // the CRM's own frontend), permission-scoped per key, rate-limited, IP-allowlisted, and
-// last-used-tracked all through the single authenticateApiKeyRequest entry point. Reuses
+// last-used-tracked all through the single runApiKeyRequest entry point. Reuses
 // listLeadsForTenant/createLeadForTenant unchanged -- passing a pseudo-user with no `role`
 // gives the key ALL-tenant record-scope by default (matching how a server-to-server credential
 // should behave), with the actual permission gate enforced separately below via the key's own
@@ -16,14 +16,15 @@ import { apiKeyAuthErrorResponse, badRequest, conflict, forbidden, serverError }
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
-    const { apiKey, tenantId } = await authenticateApiKeyRequest(request, { method: "GET", path: url.pathname, rawBody: "" });
-    if (!hasApiKeyPermission(apiKey.permissions, "leads", "read")) {
-      return forbidden("This API key does not have permission to read leads");
-    }
-    const page = Number(url.searchParams.get("page") ?? "1");
-    const limit = Number(url.searchParams.get("limit") ?? "25");
-    const result = await listLeadsForTenant({ id: apiKey.id, tenantId }, page, limit);
-    return NextResponse.json(result);
+    return await runApiKeyRequest(request, { method: "GET", path: url.pathname, rawBody: "" }, async ({ apiKey, tenantId }) => {
+      if (!hasApiKeyPermission(apiKey.permissions, "leads", "read")) {
+        return forbidden("This API key does not have permission to read leads");
+      }
+      const page = Number(url.searchParams.get("page") ?? "1");
+      const limit = Number(url.searchParams.get("limit") ?? "25");
+      const result = await listLeadsForTenant({ id: apiKey.id, tenantId }, page, limit);
+      return NextResponse.json(result);
+    });
   } catch (error) {
     if (error instanceof ApiKeyAuthenticationError) return apiKeyAuthErrorResponse(error.reason);
     return serverError("Failed to list leads", error);
@@ -34,21 +35,22 @@ export async function POST(request: Request) {
   try {
     const url = new URL(request.url);
     const rawBody = await request.text();
-    const { apiKey, tenantId } = await authenticateApiKeyRequest(request, { method: "POST", path: url.pathname, rawBody });
-    if (!hasApiKeyPermission(apiKey.permissions, "leads", "create")) {
-      return forbidden("This API key does not have permission to create leads");
-    }
-    const body = rawBody ? JSON.parse(rawBody) : {};
-    if (!body?.name || typeof body.name !== "string" || !body.name.trim()) return badRequest("name is required");
-    // WP08 (F13): external API callers are the classic case for retry-on-timeout, so an
-    // Idempotency-Key here (standard REST convention) lets a retried POST return the original
-    // lead instead of creating a duplicate.
-    const idempotencyKey = request.headers.get("idempotency-key");
-    if (!validIdempotencyKey(idempotencyKey)) return badRequest("Invalid Idempotency-Key (maximum 200 printable characters)");
-    const parsed = apiLeadCreate.safeParse(body);
-    if (!parsed.success) return badRequest(parsed.error.issues[0].message);
-    const lead = await createLeadForTenant(await buildApiKeyWriteActor(apiKey,tenantId), parsed.data, idempotencyKey);
-    return NextResponse.json(lead, { status: 201 });
+    return await runApiKeyRequest(request, { method: "POST", path: url.pathname, rawBody }, async ({ apiKey, tenantId }) => {
+      if (!hasApiKeyPermission(apiKey.permissions, "leads", "create")) {
+        return forbidden("This API key does not have permission to create leads");
+      }
+      const body = rawBody ? JSON.parse(rawBody) : {};
+      if (!body?.name || typeof body.name !== "string" || !body.name.trim()) return badRequest("name is required");
+      // WP08 (F13): external API callers are the classic case for retry-on-timeout, so an
+      // Idempotency-Key here (standard REST convention) lets a retried POST return the original
+      // lead instead of creating a duplicate.
+      const idempotencyKey = request.headers.get("idempotency-key");
+      if (!validIdempotencyKey(idempotencyKey)) return badRequest("Invalid Idempotency-Key (maximum 200 printable characters)");
+      const parsed = apiLeadCreate.safeParse(body);
+      if (!parsed.success) return badRequest(parsed.error.issues[0].message);
+      const lead = await createLeadForTenant(await buildApiKeyWriteActor(apiKey,tenantId), parsed.data, idempotencyKey);
+      return NextResponse.json(lead, { status: 201 });
+    });
   } catch (error) {
     if (error instanceof Error && error.message === "LEAD_STATUS_UNKNOWN") {
       return badRequest("Unknown lead status. Use one of the workspace's lead statuses (key or label).");

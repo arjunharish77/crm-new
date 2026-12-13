@@ -30,7 +30,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     { key: "reports", label: "Reports", description: "Reports and metrics", apiPrefixes: ["/api/reports", "/api/metrics", "/api/calculated-metrics"] },
     { key: "dashboard", label: "Dashboards", description: "Dashboards and their widgets (My day is always available)", apiPrefixes: ["/api/dashboard-layouts", "/api/dashboard-tabs", "/api/dashboard-widgets"] },
     { key: "forms", label: "Forms", description: "Lead capture forms (filling in forms on a record is always allowed)", apiPrefixes: ["/api/forms"], apiExceptions: ["/api/forms/available"] },
-    { key: "automations", label: "Automations", description: "Automation workflows", apiPrefixes: ["/api/automation-v2"] },
+    { key: "automations", label: "Automations", description: "Automation workflows", apiPrefixes: ["/api/automation-v2", "/api/automations"] },
     { key: "payouts", label: "Payouts", description: "Payouts, cycles, disputes and partner invoices", apiPrefixes: ["/api/payouts", "/api/payout-cycles", "/api/payout-disputes", "/api/payout-settings", "/api/partner-invoices"] },
     { key: "partners", label: "Partners", description: "Partner management (partners' own portal is unaffected)", apiPrefixes: ["/api/partners"], apiExceptions: ["/api/partners/me"] },
     { key: "admin", label: "Admin & Settings", description: "Full makes the role a workspace admin", apiPrefixes: [] },

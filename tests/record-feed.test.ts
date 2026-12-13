@@ -1,0 +1,154 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const queryMock = vi.hoisted(() => vi.fn());
+const visible = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/db/query", () => ({ query: queryMock, queryOne: vi.fn(async () => null), execute: vi.fn(async () => 1), jsonbParam: (v: unknown) => v }));
+vi.mock("@/lib/server/crm", () => ({ assertRecordVisibleForUser: visible }));
+vi.mock("@/lib/server/phone", () => ({ getTenantPhoneSettings: vi.fn(async () => ({ defaultPhoneCountry: "IN", phoneDisplayFormat: "DASHED" })), getTenantPhoneCountry: vi.fn(async () => "IN") }));
+vi.mock("@/lib/repositories/lead-statuses-postgres", () => ({ listLeadStatusesForTenant: vi.fn(async () => []) }));
+vi.mock("@/lib/repositories/opportunities-postgres", () => ({ listOpportunityTypesForTenant: vi.fn(async () => []) }));
+vi.mock("@/lib/repositories/automations-postgres", () => ({ runAutomationsForEvent: vi.fn() }));
+vi.mock("@/lib/repositories/custom-field-values-postgres", () => ({
+  loadCustomFieldValues: vi.fn(async () => Object.assign(new Map([["act-1", { course: "mba" }]]), { labels: { course: "Course" } })),
+  saveCustomFieldValues: vi.fn(),
+}));
+vi.mock("@/lib/repositories/activities-postgres", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/repositories/activities-postgres")>()),
+  listActivityTypesForTenant: vi.fn(async () => [{ id: "type-call", name: "Call", icon: "Phone", color: "#3b82f6", isSystem: true, systemKey: "CALL" }]),
+}));
+
+import { buildFeedQuery, decodeFeedCursor, encodeFeedCursor, getRecordFeedForUser, userNotes } from "@/lib/server/record-feed";
+
+const admin = { id: "u-priya", tenantId: "t1", isTenantAdmin: true, role: { permissions: { recordAccess: "ALL" } } };
+const callActivity = {
+  id: "act-1", tenantId: "t1", typeId: "type-call", leadId: "lead-1", opportunityId: null, outcome: "SUCCESS",
+  notes: "Direction: OUTBOUND\nProvider call ID: c-9\nFrom: +919000000001\nTo: +919876543210\nDuration: 192s\nAsked about hostel fees",
+  dueAt: null, completedAt: "2026-12-03T08:33:00.000Z", slaStatus: "MET", slaTarget: null, isRecurring: false, recurrenceRule: null, seriesId: null,
+  createdAt: "2026-12-03T08:30:00.000Z", updatedAt: "2026-12-03T09:00:00.000Z", createdBy: "u-priya",
+  createdSource: { kind: "TELEPHONY", label: "Plivo (call)" }, updatedBy: "u-ravi", updatedSource: null,
+};
+
+function route(pageRows: Array<{ kind: string; id: string; at: string }>) {
+  queryMock.mockImplementation(async (sql: string) => {
+    const text = String(sql);
+    if (text.includes("union all")) return pageRows;
+    if (text.includes('from "Activity"')) return [callActivity];
+    if (text.includes('from "TelephonyCallLog"')) return [{ id: "call-1", activityId: "act-1", direction: "OUTBOUND", fromNumber: "+919000000001", toNumber: "+919876543210", duration: 192, recordingUrl: "vps://x.mp3", agentId: "u-priya", status: "completed" }];
+    if (text.includes('from "AuditLog"') && text.includes("'UPDATE'")) return [{ id: "au-1", action: "UPDATE", entityType: "ACTIVITY", entityId: "act-1", before: { outcome: "FOLLOW_UP_NEEDED" }, after: { outcome: "SUCCESS" }, diff: { outcome: { before: "FOLLOW_UP_NEEDED", after: "SUCCESS" } }, metadata: null, userId: "u-ravi", createdAt: "2026-12-03T09:00:00.000Z" }];
+    if (text.includes('from "AuditLog"') && text.includes("id = any")) return [{ id: "del-1", action: "DELETE", entityType: "NOTE", entityId: "n9", before: { id: "n9", entityType: "LEAD", entityId: "lead-1", content: "Old note\nsecond line", authorId: "u-priya", createdAt: "2026-12-01T08:00:00.000Z" }, after: null, diff: null, metadata: null, userId: "u-ravi", createdAt: "2026-12-02T10:00:00.000Z" }];
+    if (text.includes('from "User"')) return [{ id: "u-priya", name: "Priya Nair", email: "p@x" }, { id: "u-ravi", name: "Ravi K", email: "r@x" }];
+    if (text.includes('from "FieldDefinition"')) return [{ object: "activity", key: "course", label: "Course", type: "DROPDOWN", options: [{ value: "mba", label: "MBA" }] }];
+    return [];
+  });
+}
+
+beforeEach(() => {
+  queryMock.mockReset();
+  visible.mockReset().mockResolvedValue(undefined);
+});
+
+describe("record feed helpers", () => {
+  it("round-trips the cursor and rejects junk", () => {
+    const cursor = encodeFeedCursor({ at: "2026-12-03T08:30:00.000Z", id: "act-1" });
+    expect(decodeFeedCursor(cursor)).toEqual({ at: "2026-12-03T08:30:00.000Z", id: "act-1" });
+    expect(decodeFeedCursor("not-a-cursor")).toBeNull();
+  });
+
+  it("keeps only what a person wrote in a call's notes", () => {
+    expect(userNotes(callActivity.notes, "call")).toBe("Asked about hostel fees");
+    expect(userNotes("Subject: Fees\nTo: a@x\nSent by campaign\n\nHello there\nCan you pay?", "message", { body: "Hello there\nCan you pay?" })).toBeNull();
+    expect(userNotes("Plain note", null)).toBe("Plain note");
+  });
+
+  it("merges activities, notes and tombstones for the record in one ordered, paged query", () => {
+    const { sql, values } = buildFeedQuery(admin, "LEAD", "lead-1", { kind: "all", cursor: { at: "2026-12-03T08:30:00.000Z", id: "x" }, since: null, limit: 25 });
+    expect(sql.match(/union all/g)).toHaveLength(3);
+    expect(sql).toContain('from "Activity"');
+    expect(sql).toContain('"leadId" = $');
+    expect(sql).toContain('from "Note"');
+    expect(sql).toContain("action = 'DELETE' and \"entityType\" = 'ACTIVITY' and before->>'leadId' = $");
+    expect(sql).toContain("before->>'entityType' = 'LEAD' and before->>'entityId' = $");
+    expect(sql).toContain("order by at desc, id desc limit $");
+    expect(values).toContain(26);
+    const notesOnly = buildFeedQuery(admin, "OPPORTUNITY", "opp-1", { kind: "notes", cursor: null, since: null, limit: 25 });
+    expect(notesOnly.sql).not.toContain('from "Activity"');
+    const typeOnly = buildFeedQuery(admin, "OPPORTUNITY", "opp-1", { kind: "type-call", cursor: null, since: "2026-11-01T00:00:00.000Z", limit: 25 });
+    expect(typeOnly.sql).not.toContain('from "Note"');
+    expect(typeOnly.sql).toContain('"typeId" = $');
+    expect(typeOnly.sql).toContain("before->>'typeId' = $");
+  });
+});
+
+describe("getRecordFeedForUser", () => {
+  it("describes a call without repeating the summary in the details", async () => {
+    route([{ kind: "activity", id: "act-1", at: "2026-12-03T08:30:00.000Z" }]);
+    const page = await getRecordFeedForUser(admin, "LEAD", "lead-1", {});
+    const [item] = page.items;
+    expect(item).toMatchObject({ kind: "activity", title: "Call", outcome: { label: "Successful" }, excerpt: "Asked about hostel fees", addedBy: { text: "Plivo (call)" } });
+    const labels = item.details.map((field) => field.label);
+    expect(labels).toEqual(["Notes", "Direction", "From", "To", "Agent", "Duration", "Recording", "Completed", "SLA", "Course", "Added", "Last modified"]);
+    expect(item.details.find((field) => field.label === "To")).toMatchObject({ value: "+91-9876543210" });
+    expect(item.details.find((field) => field.label === "Recording")).toMatchObject({ href: "/api/telephony/call-recordings/call-1/media" });
+    expect(item.details.find((field) => field.label === "Course")).toMatchObject({ value: "MBA" });
+    expect(item.details.find((field) => field.label === "Last modified")).toMatchObject({ actor: { text: "Ravi K" }, value: "2026-12-03T09:00:00.000Z" });
+    expect(item.history[0].changes).toEqual([{ field: "outcome", label: "Outcome", type: "TEXT", before: "Follow-up needed", after: "Successful" }]);
+    expect(labels).not.toContain("Outcome");
+  });
+
+  it("keeps a deleted note as a tombstone with its last content", async () => {
+    route([{ kind: "deleted", id: "del-1", at: "2026-12-02T10:00:00.000Z" }]);
+    const page = await getRecordFeedForUser(admin, "LEAD", "lead-1", {});
+    expect(page.items[0]).toMatchObject({ kind: "deleted", entity: "NOTE", title: "Note deleted", excerpt: "Old note", addedBy: { text: "Ravi K" } });
+    expect(page.items[0].details[0]).toMatchObject({ label: "Note", value: "Old note\nsecond line" });
+  });
+
+  it("uses the same number of queries for one item and for a full page", async () => {
+    route([{ kind: "activity", id: "act-1", at: "2026-12-03T08:30:00.000Z" }]);
+    await getRecordFeedForUser(admin, "LEAD", "lead-1", {});
+    const one = queryMock.mock.calls.length;
+    queryMock.mockClear();
+    route(Array.from({ length: 26 }, (_, index) => ({ kind: "activity", id: `act-${index}`, at: new Date(Date.UTC(2026, 11, 3, 8, 30 - index)).toISOString() })));
+    const page = await getRecordFeedForUser(admin, "LEAD", "lead-1", {});
+    expect(queryMock.mock.calls.length).toBe(one);
+    expect(page.nextCursor).not.toBeNull();
+  });
+
+  it("hides call numbers and hidden notes from a person who can't see those fields", async () => {
+    route([{ kind: "activity", id: "act-1", at: "2026-12-03T08:30:00.000Z" }]);
+    const restricted = { ...admin, isTenantAdmin: false, role: { permissions: { recordAccess: "ALL", fieldPermissions: { leads: { phone: "hidden" }, activities: { notes: "hidden", outcome: "hidden" } } } } };
+    const page = await getRecordFeedForUser(restricted, "LEAD", "lead-1", {});
+    const text = JSON.stringify(page);
+    expect(text).not.toContain("9876543210");
+    expect(text).not.toContain("919000000001");
+    expect(text).not.toContain("hostel fees");
+    expect(text).not.toContain("Follow-up needed");
+    expect(page.items[0].details.map((field) => field.label)).not.toContain("To");
+  });
+
+  it("returns notes only when the role has no Activities access", async () => {
+    route([]);
+    const noActivities = { ...admin, isTenantAdmin: false, role: { permissions: { recordAccess: "ALL", modules: { activities: "none" } } } };
+    await getRecordFeedForUser(noActivities, "LEAD", "lead-1", { kind: "all" });
+    const feedSql = String(queryMock.mock.calls.find(([sql]) => String(sql).includes("union all"))![0]);
+    expect(feedSql).not.toContain('from "Activity"');
+    expect(feedSql).not.toContain("'ACTIVITY'");
+    expect(feedSql).toContain('from "Note"');
+    queryMock.mockClear();
+    await getRecordFeedForUser({ ...noActivities, role: { permissions: { recordAccess: "ALL", modules: { activities: "read" } } } }, "LEAD", "lead-1", { kind: "all" });
+    expect(String(queryMock.mock.calls.find(([sql]) => String(sql).includes("union all"))![0])).toContain('from "Activity"');
+  });
+
+  it("shows phone numbers in the workspace's display format", async () => {
+    const { getTenantPhoneSettings } = await import("@/lib/server/phone");
+    vi.mocked(getTenantPhoneSettings).mockResolvedValueOnce({ defaultPhoneCountry: "IN", phoneDisplayFormat: "E164" } as any);
+    route([{ kind: "activity", id: "act-1", at: "2026-12-03T08:30:00.000Z" }]);
+    const page = await getRecordFeedForUser(admin, "LEAD", "lead-1", {});
+    expect(page.items[0].details.find((field) => field.label === "To")).toMatchObject({ value: "+919876543210" });
+  });
+
+  it("answers not found when the record isn't visible", async () => {
+    visible.mockRejectedValue(new Error("RECORD_NOT_FOUND"));
+    await expect(getRecordFeedForUser(admin, "LEAD", "lead-1", {})).rejects.toThrow("RECORD_NOT_FOUND");
+  });
+});

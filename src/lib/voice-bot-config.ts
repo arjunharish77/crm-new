@@ -139,6 +139,7 @@ export const STANDARD_CALLER_DETAILS = [
     { key: "opportunity.expectedCloseDate", label: "Expected close date", group: "Opportunity" },
     { key: "owner.name", label: "Owner name", group: "Owner" },
     { key: "owner.firstName", label: "Owner first name", group: "Owner" },
+    { key: "owner.phone", label: "Owner phone", group: "Owner" },
 ] as const;
 
 // Standard lead/opportunity fields a bot answer can be copied to (custom fields are added).

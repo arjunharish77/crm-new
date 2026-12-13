@@ -1,3 +1,6 @@
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
+import { phoneKey } from "@/lib/phone";
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import {
@@ -63,8 +66,11 @@ function assertSensitiveReportAccess(user: TenantUser, reportKey: string) {
   if (!SENSITIVE_REPORT_KEYS.has(reportKey)) return;
   if (user.isPlatformAdmin) return;
   const permissions = user.role && typeof user.role === "object" ? (user.role as any).permissions : null;
-  const isTenantAdmin = permissions?.recordAccess === "ALL" || permissions?.modules?.admin === "full";
-  if (!isTenantAdmin) throw new Error("SENSITIVE_REPORT_ACCESS_DENIED");
+  // ROI reports are leadership data: admins, and anyone who already sees every record. "All
+  // records" no longer makes someone an admin, but these aggregates show them nothing wider
+  // than the records they can already open.
+  const allowed = (user as any).isTenantAdmin === true || isTenantAdminPermissions(permissions) || permissions?.recordAccess === "ALL";
+  if (!allowed) throw new Error("SENSITIVE_REPORT_ACCESS_DENIED");
 }
 
 export type FunnelByStageRow = {
@@ -1294,14 +1300,16 @@ export async function getExecutiveScorecardReportForTenant(user: TenantUser, fil
         { label: "Paid payout", value: payoutSummary.totals.paidPayout },
       ],
     },
-    {
-      key: "scoring_quality",
-      label: "Scoring Quality",
-      metrics: [
-        { label: "Scoring models", value: scoringModels.length },
-        { label: "Promoted model versions", value: promotedVersions.length },
-      ],
-    },
+    ...(isModelScoringEnabled()
+      ? [{
+          key: "scoring_quality",
+          label: "Scoring Quality",
+          metrics: [
+            { label: "Scoring models", value: scoringModels.length },
+            { label: "Promoted model versions", value: promotedVersions.length },
+          ],
+        }]
+      : []),
     {
       key: "service_case_sla",
       label: "Service / Case SLA",
@@ -3366,8 +3374,7 @@ function normalizeEmail(value: unknown) {
 }
 
 function normalizePhone(value: unknown) {
-  const phone = typeof value === "string" ? value.replace(/\D/g, "") : "";
-  return phone.length >= 7 ? phone : null;
+  return phoneKey(value);
 }
 
 function isBlank(value: unknown) {

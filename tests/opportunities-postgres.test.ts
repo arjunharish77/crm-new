@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// These tests exercise model-scoring behaviour, which is off by default.
+beforeAll(() => { vi.stubEnv("MODEL_SCORING_ENABLED", "true"); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 const queryMock = vi.fn();
 const queryOneMock = vi.fn();
@@ -15,9 +19,20 @@ vi.mock("@/lib/db/query", () => ({
 // other way to reach back into it from outside the mock factory below.
 let lastTxQueryMock: ReturnType<typeof vi.fn> | null = null;
 
+const { LOCKED_OPPORTUNITY } = vi.hoisted(() => ({
+  LOCKED_OPPORTUNITY: {
+    id: "opp-1", tenantId: "tenant-1", leadId: "lead-1", opportunityTypeId: "type-1",
+    stageId: "stage-old", title: "Deal", amount: 1000, priority: "MEDIUM", tags: [], updatedAt: "2026-12-01T10:00:00.000Z",
+  },
+}));
+
 vi.mock("@/lib/db/transaction", () => ({
   withTransaction: vi.fn(async (_ctx, fn) => {
-    const tx = { query: vi.fn().mockResolvedValue({ rows: [{ id: "opp-1", stageId: "stage-new" }] }) };
+    const tx = {
+      query: vi.fn(async (sql: string) => (String(sql).includes("for update")
+        ? { rows: [LOCKED_OPPORTUNITY] }
+        : { rows: [{ id: "opp-1", stageId: "stage-new" }] })),
+    };
     lastTxQueryMock = tx.query;
     return fn(tx);
   }),
@@ -383,10 +398,36 @@ describe("updateOpportunityForTenant audit logging and stage history", () => {
 
     const auditCall = executeMock.mock.calls.find((call) => String(call[0]).includes('insert into "AuditLog"'));
     expect(auditCall).toBeDefined();
-    expect(auditCall![0]).toContain("'OPPORTUNITY'");
     const values = auditCall![1];
     expect(values[3]).toBe("UPDATE"); // action
-    expect(values[4]).toBe("opp-1"); // entityId
+    expect(values[4]).toBe("OPPORTUNITY"); // entityType
+    expect(values[5]).toBe("opp-1"); // entityId
+  });
+
+  it("writes only the fields sent and locks the row first", async () => {
+    const { updateOpportunityForTenant } = await import("@/lib/repositories/opportunities-postgres");
+    await updateOpportunityForTenant({ id: "user-1", tenantId: "tenant-1" }, "opp-1", { stageId: "stage-new" });
+    const calls = lastTxQueryMock!.mock.calls.map((call) => String(call[0]));
+    const lockIndex = calls.findIndex((sql) => sql.includes("for update"));
+    const updateIndex = calls.findIndex((sql) => sql.startsWith('update "Opportunity"'));
+    expect(lockIndex).toBeGreaterThanOrEqual(0);
+    expect(updateIndex).toBeGreaterThan(lockIndex);
+    expect(calls[updateIndex]).toMatch(/"stageId" = \$/);
+    expect(calls[updateIndex]).not.toMatch(/title =|amount =|priority =|"expectedCloseDate" =|"opportunityTypeId" =/);
+  });
+
+  it("records stage history from the locked stage, not the earlier read", async () => {
+    queryOneMock.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('from "TenantFeature"')) return null;
+      if (text.includes('from "Opportunity"')) return { ...LOCKED_OPPORTUNITY, stageId: "stage-older" }; // stale read
+      return null;
+    });
+    const { updateOpportunityForTenant } = await import("@/lib/repositories/opportunities-postgres");
+    await updateOpportunityForTenant({ id: "user-1", tenantId: "tenant-1" }, "opp-1", { stageId: "stage-new" });
+    const history = lastTxQueryMock!.mock.calls.find((call) => String(call[0]).includes('insert into "OpportunityStageHistory"'))!;
+    expect(history[1]).toEqual(expect.arrayContaining(["stage-old", "stage-new"]));
+    expect(history[1]).not.toContain("stage-older");
   });
 
   it("inserts an OpportunityStageHistory row when the stage actually changes", async () => {
@@ -482,8 +523,7 @@ describe("F03 fix: Opportunity field-permission enforcement (hidden/readonly)", 
 
     const updateCall = lastTxQueryMock!.mock.calls.find((call) => String(call[0]).startsWith('update "Opportunity"'));
     expect(updateCall).toBeDefined();
-    const values = updateCall![1];
-    expect(values[2]).toBe(1000); // amount -- real stored value, never null
+    expect(String(updateCall![0])).not.toMatch(/amount =/);
   });
 
   it("silently drops a readonly field from the update payload instead of applying it", async () => {
@@ -491,8 +531,7 @@ describe("F03 fix: Opportunity field-permission enforcement (hidden/readonly)", 
     await updateOpportunityForTenant(userWithReadonlyTitle, "opp-1", { title: "Attacker-supplied title" });
 
     const updateCall = lastTxQueryMock!.mock.calls.find((call) => String(call[0]).startsWith('update "Opportunity"'));
-    const values = updateCall![1];
-    expect(values[1]).toBe("Deal"); // unchanged -- the readonly field write was dropped
+    expect(String(updateCall![0])).not.toMatch(/title =/); // the readonly field write was dropped
   });
 
   it("behaves exactly as before when no fieldPermissions are configured (backward compatible default)", async () => {

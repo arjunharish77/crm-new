@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { Plus, Loader2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 
+import { MODULE_AVAILABILITY_NOTES, isModuleOnByDefault } from "@/lib/module-availability";
 import { MODULE_COVERAGE_NOTES, type PlatformModuleOption } from "@/lib/tenant-provisioning";
 import { dependencyViolations, requiredModules } from "@/lib/module-dependencies";
 
@@ -62,7 +63,7 @@ export function CreateTenantDialog({ onSuccess }: CreateTenantDialogProps) {
             if(controller.signal.aborted)return;
             if(!rows.length)throw new Error("The module catalog is empty. Apply database migrations first.");
             setCatalog(rows);
-            setForm(previous=>({...previous,modules:Object.fromEntries(rows.map(row=>[row.key,row.isCore || previous.modules[row.key] !== false]))}));
+            setForm(previous=>({...previous,modules:Object.fromEntries(rows.map(row=>[row.key,row.isCore || (row.availability!=="NOT_BUILT" && (row.key in previous.modules ? previous.modules[row.key] : isModuleOnByDefault(row.key)))]))}));
         }).catch(error=>{if(!controller.signal.aborted)setCatalogError(error.originalMessage || error.message || "Unable to load modules");});
         // Bundles are a convenience; if they fail to load the per-module switches still work.
         apiFetch<{ key: string; name: string; description: string | null; modules: string[] }[]>("/platform-admin/module-bundles",{signal:controller.signal})
@@ -72,11 +73,11 @@ export function CreateTenantDialog({ onSuccess }: CreateTenantDialogProps) {
     },[open,catalogAttempt]);
 
     // The bundle whose module set exactly matches the current switches, if any ("Custom" otherwise).
-    const matchingBundle = catalog ? bundles.find(bundle=>catalog.every(module=>!!form.modules[module.key] === (module.isCore || bundle.modules.includes(module.key))))?.key ?? "" : "";
+    const matchingBundle = catalog ? bundles.find(bundle=>catalog.every(module=>!!form.modules[module.key] === (module.isCore || (module.availability!=="NOT_BUILT" && bundle.modules.includes(module.key)))))?.key ?? "" : "";
     const applyBundle = (key:string) => {
         const bundle = bundles.find(entry=>entry.key===key);
         if(!bundle || !catalog) return;
-        setForm(previous=>({...previous,modules:Object.fromEntries(catalog.map(module=>[module.key,module.isCore || bundle.modules.includes(module.key)]))}));
+        setForm(previous=>({...previous,modules:Object.fromEntries(catalog.map(module=>[module.key,module.isCore || (module.availability!=="NOT_BUILT" && bundle.modules.includes(module.key))]))}));
     };
 
     // Same rule the server enforces on provisioning (src/lib/module-dependencies.ts); shown live
@@ -172,7 +173,7 @@ export function CreateTenantDialog({ onSuccess }: CreateTenantDialogProps) {
                                 <Label htmlFor="tenant-bundle">Start from a bundle</Label>
                                 <select id="tenant-bundle" className="h-10 w-full rounded-md border bg-background px-2 text-sm" disabled={loading} value={matchingBundle} onChange={event=>applyBundle(event.target.value)}>
                                     <option value="" disabled>Custom selection</option>
-                                    {bundles.map(bundle=><option key={bundle.key} value={bundle.key}>{bundle.name} ({catalog.filter(module=>module.isCore || bundle.modules.includes(module.key)).length} modules)</option>)}
+                                    {bundles.map(bundle=><option key={bundle.key} value={bundle.key}>{bundle.name} ({catalog.filter(module=>module.isCore || (module.availability!=="NOT_BUILT" && bundle.modules.includes(module.key))).length} modules)</option>)}
                                 </select>
                                 {bundles.find(bundle=>bundle.key===matchingBundle)?.description && <p className="text-xs text-muted-foreground">{bundles.find(bundle=>bundle.key===matchingBundle)?.description}</p>}
                                 <p className="text-xs text-muted-foreground">A bundle only fills in the switches below; adjust any module before provisioning.</p>
@@ -186,8 +187,8 @@ export function CreateTenantDialog({ onSuccess }: CreateTenantDialogProps) {
                             <Input aria-label="Find modules" placeholder="Find a module…" className="mt-3" value={moduleSearch} onChange={event=>setModuleSearch(event.target.value)}/>
                             <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
                                 {catalog.filter(module=>`${module.name} ${module.category} ${module.description??''}`.toLowerCase().includes(moduleSearch.toLowerCase())).map(module=><div key={module.key} className="flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-md border p-2">
-                                    <div className="min-w-0 flex-1 basis-40 break-words"><Label htmlFor={`module-${module.key}`} className="block break-words text-sm">{module.name}</Label><p className="mt-1 text-xs text-muted-foreground">{module.isCore?'Core · always enabled':module.category}</p>{module.description && <p className="mt-1 text-xs text-muted-foreground">{module.description}</p>}{requiredModules(module.key).length>0 && <p className="mt-1 text-xs text-muted-foreground">Requires {requiredModules(module.key).map(catalogName).join(' and ')}.</p>}{MODULE_COVERAGE_NOTES[module.key] && <p className="mt-2 text-xs font-medium">{MODULE_COVERAGE_NOTES[module.key]}</p>}</div>
-                                    <Switch id={`module-${module.key}`} disabled={loading||module.isCore} checked={!!form.modules[module.key]} onCheckedChange={checked=>setForm(previous=>({...previous,modules:{...previous.modules,[module.key]:checked}}))}/>
+                                    <div className="min-w-0 flex-1 basis-40 break-words"><Label htmlFor={`module-${module.key}`} className="block break-words text-sm">{module.name}</Label><p className="mt-1 text-xs text-muted-foreground">{module.availability==='NOT_BUILT'?MODULE_AVAILABILITY_NOTES.NOT_BUILT:module.isCore?'Core · always enabled':module.category}</p>{module.availability==='PLATFORM_OFF' && <p className="mt-1 text-xs text-muted-foreground">{MODULE_AVAILABILITY_NOTES.PLATFORM_OFF}</p>}{module.description && <p className="mt-1 text-xs text-muted-foreground">{module.description}</p>}{requiredModules(module.key).length>0 && <p className="mt-1 text-xs text-muted-foreground">Requires {requiredModules(module.key).map(catalogName).join(' and ')}.</p>}{MODULE_COVERAGE_NOTES[module.key] && <p className="mt-2 text-xs font-medium">{MODULE_COVERAGE_NOTES[module.key]}</p>}</div>
+                                    <Switch id={`module-${module.key}`} disabled={loading||module.isCore||module.availability==='NOT_BUILT'} checked={module.availability!=='NOT_BUILT' && !!form.modules[module.key]} onCheckedChange={checked=>setForm(previous=>({...previous,modules:{...previous.modules,[module.key]:checked}}))}/>
                                 </div>)}
                             </div>
                             {!catalog.some(module=>`${module.name} ${module.category} ${module.description??''}`.toLowerCase().includes(moduleSearch.toLowerCase())) && <p className="mt-3 text-sm text-muted-foreground">No modules match this search.</p>}

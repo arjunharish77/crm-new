@@ -96,6 +96,8 @@ jobs:
           npm run db:check-migrations
       - name: Seed a demo workspace
         run: npx tsx scripts/ci-seed.ts
+      - name: Communications restricted-role isolation (separate temporary database)
+        run: npx tsx scripts/communications-p0-isolation-check.ts --run --check-notification-ids
       - name: Database smoke tests
         run: |
           failed=""

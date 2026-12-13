@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: (_context: unknown, work: (client: unknown) => unknown) => work({ query: async () => ({ rows: [] }) }) }));
+
 // Delivery logic under test; the monthly message limit is covered by tests/usage-limits.test.ts.
 vi.mock("@/lib/server/usage-limits", () => ({ reserveMonthlyMessage: vi.fn(async () => true) }));
 
@@ -8,14 +10,17 @@ const queryMock = vi.fn();
 const queryOneMock = vi.fn();
 const executeMock = vi.fn();
 
-vi.mock("@/lib/db/query", () => ({
+vi.mock("@/lib/db/query", async () => {
+  const { communicationWorkerQueryOne } = await import("./helpers/communication-worker-db");
+  return ({
   query: queryMock,
-  queryOne: queryOneMock,
+  queryOne: communicationWorkerQueryOne(queryMock, queryOneMock),
   execute: executeMock,
   queryAsSystem: queryMock,
   queryOneAsSystem: queryOneMock,
   executeAsSystem: executeMock,
-}));
+});
+});
 
 vi.mock("@/lib/server/crm", () => ({
   createAuditLog: vi.fn(async () => null),
@@ -35,6 +40,8 @@ vi.mock("@/lib/server/next-best-action", () => ({
 // real network/DNS behavior.
 vi.mock("@/lib/server/outbound-request-guard", () => ({
   assertSafeOutboundUrl: vi.fn(async () => undefined),
+  resolveSafeOutboundDestination: vi.fn(async (raw: string) => ({ url: new URL(raw), hostname: new URL(raw).hostname, addresses: [{ address: "93.184.216.34", family: 4 as const }] })),
+  assertSafeSmtpDestination: vi.fn(async (host: string) => ({ address: "93.184.216.34", servername: host })),
   UnsafeDestinationError: class extends Error {},
 }));
 
@@ -109,8 +116,7 @@ describe("communications connectors", () => {
           payload: {},
           attempts: 0,
         },
-      ])
-      .mockResolvedValueOnce(1);
+      ]);
     queryOneMock
       // F14 fix (WP10): the SENDING claim is now an atomic compare-and-swap via queryOne
       // (previously an unconditional `query()` update with no status guard) -- this is its
@@ -125,6 +131,7 @@ describe("communications connectors", () => {
         secretConfig: { headers: { Authorization: "Bearer token" } },
       })
       .mockResolvedValueOnce({ id: "sender-1", address: "+911111111111" })
+      .mockResolvedValueOnce({ id: "outbox-1" }) // lease-guarded SENT write-back
       .mockResolvedValueOnce({ id: "event-1" });
 
     const { processCommunicationOutbox } = await import("@/lib/server/communications");
@@ -139,6 +146,74 @@ describe("communications connectors", () => {
         body: JSON.stringify({ to: "+919999999999", text: "Hello" }),
       }),
     );
+  });
+
+  it("HTTP connector body and header templates use the shared recipient tokens and the connector's phone format", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    queryMock.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: "outbox-1", tenantId: "tenant-1", channel: "SMS", recipient: "+919876543210", subject: null, body: "Hello", payload: {}, attempts: 0 },
+    ]);
+    queryOneMock
+      .mockResolvedValueOnce({ id: "outbox-1" })
+      .mockResolvedValueOnce({
+        id: "provider-1", tenantId: "tenant-1", channel: "SMS", providerType: "GENERIC_HTTP",
+        config: {
+          endpointUrl: "https://provider.example/send", phoneFormat: "NATIONAL",
+          headers: { "X-To": "{{recipient.e164}}\n" },
+          bodyTemplate: { to: "{{recipient}}", full: "{{recipient.e164}}", cc: "{{recipient.countryCodeDigits}}", old: "{{recipientE164}}", older: "{{phoneDigits}}" },
+        },
+        secretConfig: {},
+      })
+      .mockResolvedValueOnce({ id: "sender-1", address: "+911111111111" })
+      .mockResolvedValueOnce({ id: "outbox-1" }) // lease-guarded SENT write-back
+      .mockResolvedValueOnce({ id: "event-1" });
+
+    const { processCommunicationOutbox } = await import("@/lib/server/communications");
+    await processCommunicationOutbox(10, new Date("2026-07-18T00:00:00.000Z"));
+
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(String(init.body))).toEqual({ to: "9876543210", full: "+919876543210", cc: "91", old: "+919876543210", older: "919876543210" });
+    expect((init.headers as Record<string, string>)["X-To"]).toBe("+919876543210");
+  });
+
+  it("renderTemplate keeps its defaults behaviour and escapes on request", async () => {
+    const { renderTemplate } = await import("@/lib/server/communications");
+    expect(renderTemplate("{{a}} {{b}} {{c}}", { a: "x", b: "" }, { b: "dflt" })).toBe("x dflt ");
+    expect(renderTemplate("{{a}}", { a: "<b>" }, {}, "html")).toBe("&lt;b&gt;");
+    expect(renderTemplate("{{constructor}}", {}, {})).toBe("");
+  });
+
+  describe("template-backed sends merge lead values", () => {
+    const lead = { name: "<b>x</b> & Co", phone: "+919876543210" };
+    async function queueWith(channel: "EMAIL" | "SMS") {
+      const inserts: any[][] = [];
+      queryMock.mockResolvedValue([]);
+      queryOneMock.mockImplementation(async (sql: string, params: any[]) => {
+        const text = String(sql);
+        if (text.includes('from "CommunicationTemplate"')) {
+          return { id: "tpl-1", channel, subject: channel === "EMAIL" ? "Hi {{name}}" : null, body: "<p>Dear {{name}}</p> call {{phone}}", tokenDefaults: {}, lockedHeader: null, lockedFooter: null, approvalStatus: "APPROVED" };
+        }
+        if (text.includes('insert into "CommunicationOutbox"')) { inserts.push(params); return { id: "outbox-1", status: "QUEUED" }; }
+        return null;
+      });
+      const { queueCommunicationForTenant } = await import("@/lib/server/communications");
+      await queueCommunicationForTenant(
+        { id: "admin-1", tenantId: "tenant-1" },
+        { channel, recipient: channel === "EMAIL" ? "a@x.test" : "+919999999999", templateId: "tpl-1", tokens: { name: lead.name, phone: "+91-9876543210" } },
+      );
+      return inserts[0]?.filter((value) => typeof value === "string") ?? [];
+    }
+
+    it("EMAIL: the body is plain text so values are not escaped; the subject keeps header escaping", async () => {
+      const strings = await queueWith("EMAIL");
+      expect(strings).toContain("<p>Dear <b>x</b> & Co</p> call +91-9876543210");
+      expect(strings).toContain("Hi <b>x</b> & Co");
+    });
+
+    it("SMS: values render raw", async () => {
+      const strings = await queueWith("SMS");
+      expect(strings).toContain("<p>Dear <b>x</b> & Co</p> call +91-9876543210");
+    });
   });
 
   // F14 fix (WP10): processCommunicationOutbox previously set status = 'SENDING' unconditionally
@@ -188,9 +263,10 @@ describe("communications connectors", () => {
     await processCommunicationOutbox(10, new Date("2026-07-18T00:00:00.000Z"));
 
     const [claimSql, claimParams] = queryOneMock.mock.calls[0];
-    expect(String(claimSql)).toContain("status = 'QUEUED' or (status = 'SENDING' and \"leaseExpiresAt\" is not null and \"leaseExpiresAt\" <= $1)");
+    expect(String(claimSql)).toContain("status = 'QUEUED' and \"nextAttemptAt\" <= $5");
     expect(String(claimSql)).toContain('"leaseExpiresAt" = $2');
-    expect(claimParams[1]).toBe(new Date(new Date("2026-07-18T00:00:00.000Z").getTime() + 5 * 60 * 1000).toISOString());
+    // The lease is measured from the claim time, not from the tick's `now`.
+    expect(new Date(claimParams[1]).getTime() - new Date(claimParams[0]).getTime()).toBe(5 * 60 * 1000);
   });
 
   it("turns pending report email deliveries into email outbox rows", async () => {
@@ -206,16 +282,16 @@ describe("communications connectors", () => {
           format: "LINK",
         },
       ])
-      .mockResolvedValueOnce(1)
-      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce([{ id: "report-message-1" }])
       .mockResolvedValueOnce([]);
+    queryOneMock.mockResolvedValueOnce({ id: "delivery-1" });
 
     const { processCommunicationOutbox } = await import("@/lib/server/communications");
     const result = await processCommunicationOutbox(10, new Date("2026-07-18T00:00:00.000Z"));
 
     expect(result.processed).toEqual([]);
     expect(queryMock.mock.calls[1][0]).toContain('insert into "CommunicationOutbox"');
-    expect(queryMock.mock.calls[2][0]).toContain('update "ReportEmailDelivery" set status');
+    expect(queryOneMock.mock.calls[0][0]).toContain('update "ReportEmailDelivery" set status');
   });
 
   it("defers marketing campaign messages during quiet hours", async () => {
@@ -235,7 +311,7 @@ describe("communications connectors", () => {
           sourceId: "campaign-1",
         },
       ])
-      .mockResolvedValueOnce(1);
+      .mockResolvedValueOnce([{ id: "deferred" }]);
     queryOneMock.mockResolvedValueOnce({
       throttlePerMinute: 60,
       quietHours: { enabled: true, start: "21:00", end: "09:00" },
@@ -271,7 +347,7 @@ describe("communications connectors", () => {
           sourceId: "campaign-ny",
         },
       ])
-      .mockResolvedValueOnce(1);
+      .mockResolvedValueOnce([{ id: "deferred" }]);
     queryOneMock
       .mockResolvedValueOnce({ throttlePerMinute: 60, quietHours: { enabled: true, start: "21:00", end: "09:00" } })
       .mockResolvedValueOnce({ featureFlags: { generalSettings: { timezone: "America/New_York" } } });
@@ -307,7 +383,7 @@ describe("communications connectors", () => {
           sourceId: "campaign-ny",
         },
       ])
-      .mockResolvedValueOnce(1);
+      .mockResolvedValueOnce([{ id: "deferred" }]);
     queryOneMock
       .mockResolvedValueOnce({ throttlePerMinute: 60, quietHours: { enabled: true, start: "21:00", end: "09:00" } })
       .mockResolvedValueOnce({ featureFlags: { generalSettings: { timezone: "America/New_York" } } });
@@ -339,7 +415,7 @@ describe("communications connectors", () => {
           sourceId: "campaign-1",
         },
       ])
-      .mockResolvedValueOnce(1);
+      .mockResolvedValueOnce([{ id: "deferred" }]);
     queryOneMock
       .mockResolvedValueOnce({
         throttlePerMinute: 1,
@@ -423,13 +499,13 @@ describe("communications connectors", () => {
             payload: { fallback: { channel: "SMS", recipient: "+919999999999", body: "Sorry we missed you", delayMinutes: 30 } },
             attempts: 4,
           },
-        ])
-        .mockResolvedValueOnce(1); // FAILED update
+        ]);
       queryOneMock
         // F14 fix (WP10): the SENDING claim -- see the identical comment in the "processes queued
         // HTTP connector messages" test above.
         .mockResolvedValueOnce({ id: "outbox-1" })
         .mockResolvedValueOnce(null) // getProviderForMessage -> not configured -> sendMessage throws
+        .mockResolvedValueOnce({ id: "outbox-1" }) // lease-guarded FAILED write-back
         .mockResolvedValueOnce({ id: "event-1", entityType: null, entityId: null }) // recordDeliveryEvent(FAILED)
         .mockResolvedValueOnce(null) // isSuppressed(fallback)
         .mockResolvedValueOnce({ id: "outbox-fallback", tenantId: "tenant-1", channel: "SMS", recipient: "+919999999999", status: "QUEUED" }); // insert outbox(fallback)
@@ -438,7 +514,7 @@ describe("communications connectors", () => {
       const result = await processCommunicationOutbox(10, new Date("2026-07-18T10:00:00.000Z"));
 
       expect(result.processed[0]).toMatchObject({ id: "outbox-1", status: "FAILED" });
-      const fallbackInsert = queryOneMock.mock.calls[4];
+      const fallbackInsert = queryOneMock.mock.calls[5];
       expect(String(fallbackInsert[0])).toContain('insert into "CommunicationOutbox"');
       expect(fallbackInsert[1][6]).toBe("+919999999999");
       // nextAttemptAt honors the configured 30-minute delay.
@@ -665,7 +741,7 @@ describe("communications connectors", () => {
     });
 
     it("removePhoneSuppressionForTenant scopes the delete to the tenant and PHONE channel", async () => {
-      executeMock.mockResolvedValueOnce(1);
+      executeMock.mockResolvedValueOnce([{ id: "deferred" }]);
       const { removePhoneSuppressionForTenant } = await import("@/lib/server/communications");
       await removePhoneSuppressionForTenant({ id: "admin-1", tenantId: "tenant-1" }, "suppression-1");
       expect(executeMock.mock.calls[0][1]).toEqual(["suppression-1", "tenant-1"]);

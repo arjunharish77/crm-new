@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser, requireTenantAdmin } from "@/lib/server/auth";
-import { listCommunicationOutboxForTenant, queueCommunicationForTenant } from "@/lib/server/communications";
+import { listCommunicationOutboxForTenant } from "@/lib/server/communications";
+import { sendManualRecordMessage } from "@/lib/server/manual-messages";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
 
 // The workspace's outgoing messages (recipients, bodies, source records) are for admins; it
@@ -17,18 +18,26 @@ export async function GET(request: Request) {
   }
 }
 
+const MANUAL_MESSAGE_ERRORS: Record<string, string> = {
+  INVALID_COMMUNICATION_CHANNEL: "channel must be EMAIL, WHATSAPP or SMS",
+  MESSAGE_RECORD_REQUIRED: "A message must be about a lead or opportunity (entityType and entityId)",
+  COMMUNICATION_BODY_REQUIRED: "The message is empty",
+  RECORD_TYPE_NOT_SENDABLE: "A message must be about a lead or opportunity",
+  RECIPIENT_NOT_ON_RECORD: "You can only send to the record's own email address or phone number",
+};
+
 export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser(request);
     const body = await request.json().catch(() => null);
     if (!body?.channel || !body?.recipient) return badRequest("channel and recipient are required");
-    // The caller wrote this message, so {{snippet:key}} in it expands.
-    return NextResponse.json(await queueCommunicationForTenant(user, { ...body, expandSnippets: true }));
+    const outcome = await sendManualRecordMessage(user as any, body);
+    if (outcome && "pendingApproval" in outcome && outcome.pendingApproval) return NextResponse.json(outcome, { status: 202 });
+    return NextResponse.json(outcome);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "COMMUNICATION_TEMPLATE_NOT_FOUND") return badRequest("Template not found");
-    if (error instanceof Error && error.message === "TEMPLATE_CHANNEL_MISMATCH") return badRequest("That template is for a different channel");
-    if (error instanceof Error && error.message === "TEMPLATE_NOT_APPROVED") return badRequest("This template isn't approved yet. Your workspace sends only approved templates (Settings › Integrations › Email, SMS & WhatsApp).");
+    if (error instanceof Error && error.message === "RECORD_NOT_FOUND") return NextResponse.json({ message: "Record not found" }, { status: 404 });
+    if (error instanceof Error && MANUAL_MESSAGE_ERRORS[error.message]) return badRequest(MANUAL_MESSAGE_ERRORS[error.message]);
     return serverError("Failed to queue communication", error);
   }
 }

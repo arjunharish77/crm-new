@@ -1,3 +1,4 @@
+import { nbaOutcomeFor, type NbaOutcome } from "@/lib/next-best-action-labels";
 import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { assertModuleEnabled, assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
@@ -826,12 +827,13 @@ export async function respondToRecommendation(
   );
   if (!claimed) throw new Error("NBA_RECOMMENDATION_ALREADY_RESOLVED");
 
-  const data = claimed;
+  const data: Record<string, unknown> & { outcome?: NbaOutcome } = { ...claimed };
   if (input.status === "ACCEPTED") {
     try {
       const record = await fetchRecord(user, existing.recordType, existing.recordId);
       if (!record) throw new Error("NBA_RECORD_NOT_FOUND");
-      await executeRecommendation(user, existing, record);
+      // What was created, so the panel can say so and link to it.
+      data.outcome = nbaOutcomeFor(existing.actionType, await executeRecommendation(user, existing, record));
     } catch (error) {
       // Execution failed after the claim -- revert to PENDING rather than leaving the
       // recommendation marked ACCEPTED when the action never actually ran.
@@ -850,7 +852,7 @@ export async function respondToRecommendation(
      values ($1, $2, $3, $4, $5, $6)`,
     [randomUUID(), user.tenantId, recommendationId, input.status, user.id, now],
   );
-  await createAuditLog(user as any, "UPDATE", "NBA_RECOMMENDATION", recommendationId, existing, data, {
+  await createAuditLog(user as any, "UPDATE", "NBA_RECOMMENDATION", recommendationId, existing, claimed, {
     response: { status: input.status },
   });
 

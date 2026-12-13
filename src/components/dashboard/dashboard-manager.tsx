@@ -5,6 +5,7 @@
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { useConfirm } from '@/components/common/dialogs-provider';
 import { Plus, LayoutDashboard, Loader2, X, Pencil, Trash2, Save, MoreVertical, History, Copy, UserCog, Archive, RotateCcw, Download, Star, Check, ArrowLeft, ArrowRight } from 'lucide-react';
 import { ErrorState } from '@/components/common/error-state';
@@ -1025,6 +1026,8 @@ function AddWidgetDialog({ open, widget, defaultTabId, existingWidgets, onClose,
     onClose: () => void,
     onAdded: () => void,
 }) {
+    // The Predictive Scoring source is offered only while model scoring is on; a widget already using it keeps its choice.
+    const modelScoringOn = useModuleEnabled('PREDICTIVE_SCORING');
     const [title, setTitle] = useState('');
     const [source, setSource] = useState<'module' | 'report' | 'app_report'>('module');
     const [type, setType] = useState('STAT');
@@ -1452,7 +1455,7 @@ function AddWidgetDialog({ open, widget, defaultTabId, existingWidgets, onClose,
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    {REPORT_WIDGET_OPTIONS.map((option) => (
+                                    {REPORT_WIDGET_OPTIONS.filter((option) => modelScoringOn || option.value !== 'predictive_scoring' || option.value === reportKey).map((option) => (
                                         <SelectItem key={option.value} value={option.value}>
                                             {option.label}
                                         </SelectItem>

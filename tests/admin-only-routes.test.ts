@@ -24,6 +24,12 @@ const ADMIN_ONLY: Record<string, string[]> = {
   "lead-scoring/self-learning/models/[versionId]/promote": ["POST"], "lead-scoring/self-learning/overrides": ["POST", "DELETE"], "lead-scoring/self-learning/recompute": ["POST"],
   "communications/outbox": ["GET"], "communications/settings": ["GET", "PUT"], "communications/templates/[id]/approval": ["POST"],
   "governance/audit-logs/[id]/review": ["PATCH"], "governance/audit-logs/[id]/comments": ["GET", "POST"], "governance/audit-logs/[id]/legal-hold": ["PATCH", "POST"],
+  // Phase A, A6-1 (audit item 13a): workspace name/time zone/currency, the product catalog and
+  // predictive-scoring settings were open to any signed-in user (catalog: partners too).
+  "settings/general": ["PATCH"],
+  "catalog/[entity]": ["POST"], "catalog/[entity]/[id]": ["PATCH", "DELETE"],
+  "catalog/programs": ["POST"], "catalog/programs/[id]": ["PATCH", "DELETE"],
+  "lead-scoring/self-learning/settings": ["PUT"], "lead-scoring/self-learning/feature-catalog": ["PUT", "POST"],
 };
 
 function handler(source: string, method: string) {

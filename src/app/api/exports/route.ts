@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
-import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
 import { createExportRequestForUser, listExportRequestsForUser } from "@/lib/server/exports";
 
 export async function GET(request: Request) {
@@ -22,6 +22,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "INVALID_EXPORT_MODULE") return badRequest("Invalid export module");
+    if (error instanceof Error && error.message === "EXPORT_NOT_ALLOWED") return forbidden("Your role can't export this data. Ask an admin if you need it.");
     if (error instanceof Error && error.message === "TENANT_REQUIRED") return badRequest("Exports require a tenant user");
     return serverError("Failed to queue export request", error);
   }

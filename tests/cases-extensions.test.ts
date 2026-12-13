@@ -155,7 +155,13 @@ vi.mock("@/lib/db/query", () => {
     }
 
     if (sql.includes('select * from "Case" where "tenantId" = $1 and id = $2')) return state.cases.find((c) => c.tenantId === params[0] && c.id === params[1]) ?? null;
-    if (sql.includes('from "Case" where "tenantId" = $1 and id = $2 limit 1')) return state.cases.find((c) => c.tenantId === params[0] && c.id === params[1]) ?? null;
+    if (sql.includes('from "Case" where "tenantId" = $1 and id = $2 limit 1')) {
+      const row = state.cases.find((c) => c.tenantId === params[0] && c.id === params[1]);
+      if (!row) return null;
+      // Return only the selected columns, as Postgres does: a column missing from the select list is undefined.
+      const selected = [...sql.slice(sql.indexOf("select") + 6, sql.indexOf(" from")).matchAll(/"?([A-Za-z]+)"?/g)].map((m) => m[1]);
+      return Object.fromEntries(selected.map((column) => [column, row[column]]));
+    }
     if (sql.includes('select id, name, email from "User"')) return state.users.find((u) => u.id === params[1]) ?? null;
     if (sql.includes('select "managerId" from "User"')) return state.users.find((u) => u.id === params[0]) ?? null;
     if (sql.includes('from "CaseMacro" where "tenantId" = $1 and id = $2')) return state.macros.find((m) => m.tenantId === params[0] && m.id === params[1]) ?? null;

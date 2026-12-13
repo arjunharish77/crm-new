@@ -1,3 +1,4 @@
+import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import { randomUUID, createHmac, timingSafeEqual } from "crypto";
 import { execute, executeAsSystem, query, queryAsSystem, queryOne, queryOneAsSystem } from "@/lib/db/query";
 import type { VoiceBotConfig } from "@/lib/voice-bot-config";
@@ -57,8 +58,15 @@ const BLOCK_MESSAGES: Record<string, string> = {
 };
 
 function digitsOf(phone: string) {
-    return phone.replace(/\D/g, "").slice(-10);
+    return phone.replace(/\D/g, "");
 }
+
+// Stop-list reads use the exact digits first (index-friendly), then the last 10 digits: a legacy row
+// the phone normaliser could not convert keeps its raw national digits ("9123456780"), and a
+// do-not-call number must never be under-blocked (over-blocking is acceptable). Parameter is $2.
+const STOP_LIST_MATCH = `("phoneDigits" = $2 or regexp_replace(phone, '[^0-9]', '', 'g') = $2 or right("phoneDigits", 10) = right($2, 10) or right(regexp_replace(phone, '[^0-9]', '', 'g'), 10) = right($2, 10))`;
+// Same for queued/waiting calls (VoiceBotCall.phone may still be a raw national number).
+const CALL_PHONE_MATCH = (param: string) => `(regexp_replace(phone, '[^0-9]', '', 'g') = ${param} or right(regexp_replace(phone, '[^0-9]', '', 'g'), 10) = right(${param}, 10))`;
 
 // ---- Calling hours (decision 15) -----------------------------------------------------------------
 // The first moment at or after `from` inside the bot's calling days and hours, in the workspace's
@@ -109,7 +117,7 @@ export async function loadActor(tenantId: string, preferredIds: Array<string | n
     }
     const admin = await queryOneAsSystem<any>(
         `select u.id, u."teamId", r.permissions from "User" u join "Role" r on r.id = u."roleId"
-         where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE' and r.permissions -> 'modules' ->> 'admin' = 'full'
+         where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE' and ${TENANT_ADMIN_ROLE_SQL}
          order by u."createdAt" limit 1`,
         [tenantId],
     );
@@ -157,8 +165,8 @@ export async function queueVoiceBotCalls(user: TenantUser, botId: string, input:
         const phone = record?.phone ? normalizePhone(record.phone, countryCode) : null;
         let reason: string | null = !record ? "RECORD_GONE" : !phone ? "NO_PHONE" : null;
         if (!reason && phone) {
-            if (await queryOne(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and "phoneDigits" = $2`, [tenantId, digitsOf(phone)])) reason = "STOP_LIST";
-            else if (await queryOne(`select 1 from "VoiceBotCall" where "tenantId" = $1 and "botId" = $2 and right(phone, 10) = $3 and status in ('QUEUED', 'DIALING', 'IN_PROGRESS')`, [tenantId, botId, digitsOf(phone)])) reason = "ALREADY_QUEUED";
+            if (await queryOne(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and ${STOP_LIST_MATCH}`, [tenantId, digitsOf(phone)])) reason = "STOP_LIST";
+            else if (await queryOne(`select 1 from "VoiceBotCall" where "tenantId" = $1 and "botId" = $2 and ${CALL_PHONE_MATCH("$3")} and status in ('QUEUED', 'DIALING', 'IN_PROGRESS')`, [tenantId, botId, digitsOf(phone)])) reason = "ALREADY_QUEUED";
         }
         const id = randomUUID();
         await execute(
@@ -275,7 +283,7 @@ async function checkBeforeDialling(call: CallRow, timeZone: string, holidays: Se
         const lead = await queryOneAsSystem<{ mergedIntoId: string | null }>(`select "mergedIntoId" from "Lead" where id = $1 and "tenantId" = $2 and "deletedAt" is null`, [call.leadId, call.tenantId]);
         if (!lead || lead.mergedIntoId) return { action: "block", reason: "RECORD_GONE" };
     }
-    if (await queryOneAsSystem(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and "phoneDigits" = $2`, [call.tenantId, digitsOf(call.phone)])) return { action: "block", reason: "STOP_LIST" };
+    if (await queryOneAsSystem(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and ${STOP_LIST_MATCH}`, [call.tenantId, digitsOf(call.phone)])) return { action: "block", reason: "STOP_LIST" };
     const compliance = await checkTelephonyComplianceForCall(call.tenantId, call.phone, { entityType: call.opportunityId ? "OPPORTUNITY" : "LEAD", entityId: call.opportunityId ?? call.leadId });
     if (!compliance.allowed) {
         if (compliance.reason === "QUIET_HOURS") return { action: "wait", until: new Date(Date.now() + 15 * 60_000) };
@@ -298,7 +306,7 @@ async function checkBeforeDialling(call: CallRow, timeZone: string, holidays: Se
     }
     if (call.attempt === 1 && call.trigger !== "INBOUND") {
         const spoke = await queryOneAsSystem(
-            `select 1 from "VoiceBotCall" where "botId" = $1 and right(phone, 10) = $2 and "answeredAt" >= $3 and id <> $4 limit 1`,
+            `select 1 from "VoiceBotCall" where "botId" = $1 and regexp_replace(phone, '[^0-9]', '', 'g') = $2 and "answeredAt" >= $3 and id <> $4 limit 1`,
             [call.botId, digitsOf(call.phone), startOfDay.toISOString(), call.id],
         );
         if (spoke) return { action: "block", reason: "CALLED_TODAY" };
@@ -829,11 +837,12 @@ async function processClaimedCall(claimed: CallRow) {
             callbackEvent ? `Callback asked for: ${callbackEvent.detail?.when ?? "soon"}.` : null,
             call.durationSeconds ? `Duration: ${call.durationSeconds}s.` : null,
         ].filter(Boolean).join("\n");
-        const activity = await createActivityForTenant(actor as any, {
+        const activity = await createActivityForTenant({ ...actor, changeSource: { kind: "VOICE_BOT", label: bot.name, botId: bot.id, callId: call.id } } as any, {
             typeId: bot.activityTypeId, leadId: call.leadId, opportunityId: call.opportunityId,
             outcome: OUTCOME_LABELS[outcome] ?? outcome, notes, customFields: merged,
         }, { system: true });
         activityId = activity.id;
+        // Part of logging the bot's activity, not a later change: "updatedBy"/"updatedSource" stay empty.
         await executeAsSystem(`update "Activity" set "completedAt" = now(), "slaStatus" = 'MET' where id = $1`, [activityId]).catch(() => undefined);
     }
     if (call.callLogId) {
@@ -866,7 +875,7 @@ async function processClaimedCall(claimed: CallRow) {
             `insert into "VoiceBotStopList" (id, "tenantId", "phoneDigits", phone, "botId", "voiceBotCallId") values ($1, $2, $3, $4, $5, $6) on conflict ("tenantId", "phoneDigits") do nothing`,
             [randomUUID(), tenantId, digitsOf(call.phone), call.phone, bot.id, call.id],
         );
-        await executeAsSystem(`update "VoiceBotCall" set status = 'CANCELLED', "blockedReason" = 'STOP_LIST', "updatedAt" = now() where "tenantId" = $1 and right(phone, 10) = $2 and status = 'QUEUED'`, [tenantId, digitsOf(call.phone)]);
+        await executeAsSystem(`update "VoiceBotCall" set status = 'CANCELLED', "blockedReason" = 'STOP_LIST', "updatedAt" = now() where "tenantId" = $1 and ${CALL_PHONE_MATCH("$2")} and status = 'QUEUED'`, [tenantId, digitsOf(call.phone)]);
         results.stopListed = true;
     }
 
@@ -996,7 +1005,7 @@ export async function startInboundBotCall(tenantId: string, config: PlivoConfig,
     await executeAsSystem(`update "VoiceBotCall" set "sessionId" = $2, "updatedAt" = now() where id = $1`, [callUuid, session.sessionId]);
     // The call log: the bot's activity replaces the generic Call activity, as on outbound calls.
     await syncPlivoEvent(tenantId, form, "answer", callUuid, {
-        config, route: { leadId: route.leadId, agentId: route.agentId, target: null }, status: "answered",
+        config, route: { leadId: route.leadId, agentId: route.agentId, target: null, targets: [], teamId: null }, status: "answered",
         metadata: { voiceBotCallId: callUuid, voiceBotId: botId, voiceBotName: bot?.name ?? null, voiceBotKeepAudio: bot?.config.keepAudio === true, trigger: "INBOUND", answeredAt: new Date().toISOString() },
     }).catch(() => undefined);
     const callLog = await queryOneAsSystem<{ id: string }>(`select id from "TelephonyCallLog" where "tenantId" = $1 and provider = 'plivo' and "callId" = $2`, [tenantId, callUuid]);
@@ -1038,8 +1047,8 @@ export async function queueVoiceBotCallAsSystem(tenantId: string, botId: string,
     const phone = record?.phone ? normalizePhone(record.phone, plivoCountryCode(plivo)) : null;
     let reason: string | null = bot.archivedAt ? "BOT_ARCHIVED" : bot.status === "DRAFT" ? "BOT_NOT_LIVE" : !record ? "RECORD_GONE" : !phone ? "NO_PHONE" : null;
     if (!reason && phone) {
-        if (await queryOneAsSystem(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and "phoneDigits" = $2`, [tenantId, digitsOf(phone)])) reason = "STOP_LIST";
-        else if (await queryOneAsSystem(`select 1 from "VoiceBotCall" where "tenantId" = $1 and "botId" = $2 and right(phone, 10) = $3 and status in ('QUEUED', 'DIALING', 'IN_PROGRESS')`, [tenantId, botId, digitsOf(phone)])) reason = "ALREADY_QUEUED";
+        if (await queryOneAsSystem(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and ${STOP_LIST_MATCH}`, [tenantId, digitsOf(phone)])) reason = "STOP_LIST";
+        else if (await queryOneAsSystem(`select 1 from "VoiceBotCall" where "tenantId" = $1 and "botId" = $2 and ${CALL_PHONE_MATCH("$3")} and status in ('QUEUED', 'DIALING', 'IN_PROGRESS')`, [tenantId, botId, digitsOf(phone)])) reason = "ALREADY_QUEUED";
     }
     const id = randomUUID();
     await executeAsSystem(

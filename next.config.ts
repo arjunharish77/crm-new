@@ -85,7 +85,9 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
-      { source: "/:path((?!f/|public-form/).*)*", headers: SECURITY_HEADERS },
+      // The agent-panel frame route sets its own headers (a narrow frame-src for the workspace's
+      // panel host, microphone and autoplay for that host only) and must not get the app-wide CSP.
+      { source: "/:path((?!f/|public-form/|api/integrations/telephony/agent-panel/frame).*)*", headers: SECURITY_HEADERS },
       { source: "/f/:slug*", headers: EMBEDDABLE_FORM_HEADERS },
       { source: "/public-form/:id*", headers: EMBEDDABLE_FORM_HEADERS },
     ];

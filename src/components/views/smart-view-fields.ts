@@ -1,5 +1,6 @@
 import { FilterField } from "@/types/filters";
 import { SmartViewModule } from "@/types/smart-views";
+import { withoutModelScoreFields } from "@/lib/display/score";
 
 export const SMART_VIEW_MODULE_OPTIONS: Array<{ value: SmartViewModule; label: string }> = [
     { value: "LEADS", label: "Leads" },
@@ -33,34 +34,32 @@ export function smartViewModuleDisabledReason(module: SmartViewModule): string |
     return null;
 }
 
-const STATUS_OPTIONS = [
-    { label: "New", value: "NEW" },
-    { label: "Contacted", value: "CONTACTED" },
-    { label: "Qualified", value: "QUALIFIED" },
-    { label: "Converted", value: "CONVERTED" },
-    { label: "Lost", value: "LOST" },
-];
-
 export type SmartViewReferenceOptions = {
+    // The workspace's lead statuses (useLeadStatusOptions), for the Leads "Status" filter.
+    leadStatuses?: Array<{ label: string; value: string }>;
     users?: Array<{ label: string; value: string }>;
     stages?: Array<{ label: string; value: string }>;
     activityTypes?: Array<{ label: string; value: string }>;
-    leads?: Array<{ label: string; value: string }>;
-    opportunities?: Array<{ label: string; value: string }>;
     partners?: Array<{ label: string; value: string }>;
     partnerOrganizations?: Array<{ label: string; value: string }>;
     reports?: Array<{ label: string; value: string }>;
     // The workspace's custom fields ("customFields.<key>"), offered as filters and columns.
     customFields?: Partial<Record<"LEADS" | "OPPORTUNITIES", FilterField[]>>;
+    // useModuleEnabled("PREDICTIVE_SCORING"): model-score fields are offered only while it is on.
+    modelScoringOn?: boolean;
 };
 
 export function getSmartViewFields(module: SmartViewModule, references: SmartViewReferenceOptions = {}): FilterField[] {
+    return withoutModelScoreFields(allSmartViewFields(module, references), references.modelScoringOn === true);
+}
+
+function allSmartViewFields(module: SmartViewModule, references: SmartViewReferenceOptions): FilterField[] {
     if (module === "LEADS") {
         return [
             { key: "name", label: "Lead name", type: "text" },
             { key: "email", label: "Email", type: "text" },
             { key: "company", label: "Company", type: "text" },
-            { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
+            { key: "status", label: "Status", type: "select", options: references.leadStatuses ?? [] },
             { key: "source", label: "Source", type: "select", options: sourceOptions() },
             { key: "score", label: "Score", type: "number" },
             { key: "predictiveScoreBand", label: "Predictive score band", type: "select", options: scoreBandOptions() },
@@ -123,8 +122,8 @@ export function getSmartViewFields(module: SmartViewModule, references: SmartVie
             { key: "ownerId", label: "Owner", type: "select", options: references.users ?? [] },
             { key: "ownerSegment", label: "Owner segment", type: "select", options: dynamicOwnerOptions() },
             { key: "teamSegment", label: "Team segment", type: "select", options: dynamicTeamOptions() },
-            { key: "leadId", label: "Lead", type: "select", options: references.leads ?? [] },
-            { key: "opportunityId", label: "Opportunity", type: "select", options: references.opportunities ?? [] },
+            { key: "leadId", label: "Lead", type: "record", entity: "lead" },
+            { key: "opportunityId", label: "Opportunity", type: "record", entity: "opportunity" },
             { key: "dueAt", label: "Due date", type: "date" },
         ];
     }

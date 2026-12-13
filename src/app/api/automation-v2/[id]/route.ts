@@ -7,6 +7,7 @@ import {
 } from "@/lib/server/crm";
 import { badRequest, forbidden, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
 import { requireInternalUser } from "@/lib/server/auth";
+import { automationRouteError, isAutomationValidationError } from "@/lib/server/automation-route-errors";
 import { saveAutomationDraftForTenant } from "@/lib/repositories/automations-postgres";
 
 export async function GET(
@@ -20,6 +21,7 @@ export async function GET(
     if (!automation) return notFound("Automation not found");
     return NextResponse.json(automation);
   } catch (error) {
+    if (isAutomationValidationError(error)) return automationRouteError(error, "Failed to save automation");
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     return serverError("Failed to fetch automation", error);
@@ -39,6 +41,7 @@ export async function PATCH(
     const automation = await updateAutomationForTenant(user, id, body ?? {});
     return NextResponse.json(automation);
   } catch (error) {
+    if (isAutomationValidationError(error)) return automationRouteError(error, "Failed to update automation");
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {

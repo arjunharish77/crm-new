@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requirePlatformAdmin } from "@/lib/server/auth";
-import { getTenantModuleEntitlements } from "@/lib/server/module-entitlements";
+import { getTenantModuleEntitlements, withPlatformModuleTransaction } from "@/lib/server/module-entitlements";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
 
 export async function GET(
@@ -8,9 +8,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requirePlatformAdmin(request);
+    const admin = await requirePlatformAdmin(request);
     const { id } = await params;
-    const modules = await getTenantModuleEntitlements(id);
+    const modules = await withPlatformModuleTransaction(admin, id, tx => getTenantModuleEntitlements(id, tx));
     return NextResponse.json(modules);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

@@ -34,9 +34,10 @@ async function main() {
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
   const rejectsWith = async (promise: Promise<unknown>, pattern: RegExp, label: string) => { await assert.rejects(promise, pattern, label); checks++; };
 
-  // Any existing user satisfies the audit/updatedBy foreign keys; it is only referenced, never changed.
-  const admin = (await q(`select id from "User" order by "createdAt" limit 1`)).rows[0];
-  assert.ok(admin, "At least one local user is required as the audit actor");
+  // Use real saved platform authority, not an ordinary user plus a caller-supplied flag.
+  const admin = (await q(`select u.id from "User" u join "PlatformAdmin" p on p."userId"=u.id
+    where p."isActive" and u."deletedAt" is null and coalesce(u.status,'ACTIVE')='ACTIVE' order by u."createdAt" limit 1`)).rows[0];
+  assert.ok(admin, "An active local platform administrator is required as the audit actor");
   const actor = { id: admin.id as string, tenantId: null, isPlatformAdmin: true };
 
   try {
@@ -82,7 +83,9 @@ async function main() {
     }
     checks++;
 
-    // 5. Telephony off: provider events are refused and nothing is recorded.
+    // 5. Telephony off: provider events are refused and nothing is recorded. Voice bots is off by
+    // default for real workspaces (migration 0161 / provisioning); switch it on here to test the rule.
+    await setTenantModuleStatus(actor, tenant, "VOICE_BOT", "ENABLED", "smoke");
     await rejectsWith(
       setTenantModuleStatus(actor, tenant, "TELEPHONY", "DISABLED"),
       /Voice bots depends on Telephony/,
@@ -90,6 +93,7 @@ async function main() {
     );
     await setTenantModuleStatus(actor, tenant, "VOICE_BOT", "DISABLED", "smoke");
     await setTenantModuleStatus(actor, tenant, "TELEPHONY", "DISABLED", "smoke");
+    await rejectsWith(setTenantModuleStatus(actor, tenant, "COUNSELING", "ENABLED"), /MODULE_NOT_AVAILABLE/, "an unbuilt module can't be switched on");
     await rejectsWith(recordTelephonyCallEvent(tenant, { callId: "smoke-call", direction: "INBOUND", fromNumber: "+919876543210", status: "ringing" }), /MODULE_DISABLED:TELEPHONY/, "telephony event refused");
     check((await q(`select count(*)::int as n from "TelephonyCallLog" where "tenantId" = $1`, [tenant])).rows[0].n === 0, "no call log written");
 

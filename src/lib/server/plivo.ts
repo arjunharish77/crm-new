@@ -1,3 +1,6 @@
+import { phoneKey, PHONE_COUNTRIES } from "@/lib/phone";
+import { getTenantPhoneCountry } from "@/lib/server/phone";
+import { getCountryCallingCode } from "libphonenumber-js/max";
 import { createHmac, randomUUID, timingSafeEqual } from "crypto";
 import { executeAsSystem, query, queryOne, queryOneAsSystem } from "@/lib/db/query";
 import { assertModuleEnabled } from "@/lib/server/module-entitlements";
@@ -5,6 +8,10 @@ import { decryptSecretAtRest } from "@/lib/server/secret-encryption";
 import { fireRecordingAvailableAutomation, recordTelephonyCallEvent } from "@/lib/server/telephony-webhook";
 import { deletePrivateFile, writePrivateFileStream } from "@/lib/storage/file-storage";
 import { publicAppOrigin } from "@/lib/server/public-app-url";
+import { applyActivitySystemChange } from "@/lib/repositories/activities-postgres";
+import { telephonySource } from "@/lib/change-source";
+import { findSingleLeadByPhone } from "@/lib/server/telephony-lead-match";
+import { teamForInboundNumber, teamMemberUserIds } from "@/lib/server/telephony-routing";
 
 export type PlivoConfig = {
   provider?: string;
@@ -22,6 +29,9 @@ export type PlivoConfig = {
   plivoRingTimeoutSeconds?: number | string;
   // What an inbound caller hears when nobody picks up.
   plivoUnavailableMessage?: string;
+  // Teams with their own caller ID / incoming number (used while team assignment is on).
+  enableTeamAssignment?: boolean;
+  teamTelephony?: unknown;
 };
 
 export const PLIVO_CALLBACK_ACTIONS = ["answer", "event", "dial-status", "recording", "machine"] as const;
@@ -48,7 +58,7 @@ export async function getActivePlivoConfig(tenantId: string): Promise<PlivoConfi
   );
   if (!row?.isActive || String(row.config?.provider).toLowerCase() !== "plivo") throw new Error("PLIVO_NOT_ACTIVE");
   if (!row.config.plivoAuthId || !row.config.plivoAuthTokenEncrypted) throw new Error("PLIVO_CREDENTIALS_MISSING");
-  return row.config;
+  return { ...row.config, plivoDefaultCountryCode: getCountryCallingCode(await getTenantPhoneCountry(tenantId)) };
 }
 
 function token(config: PlivoConfig) {
@@ -139,15 +149,8 @@ export function plivoRingTimeout(config?: PlivoConfig | null) {
 // digits or fewer is a national number without the 0. Anything else already starts with its
 // country code ("919876543210").
 export function normalizePhone(value: unknown, defaultCountryCode = "91") {
-  const raw = String(value ?? "").trim();
-  let digits = raw.replace(/\D/g, "");
-  if (!digits) return null;
-  if (!raw.startsWith("+")) {
-    if (digits.startsWith("00")) digits = digits.slice(2);
-    else if (digits.startsWith("0")) digits = defaultCountryCode + digits.replace(/^0+/, "");
-    else if (digits.length <= 10) digits = defaultCountryCode + digits;
-  }
-  return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
+  const country = PHONE_COUNTRIES.find(item => item.dialCode === `+${defaultCountryCode.replace(/\D/g, "")}`)?.code ?? "IN";
+  return phoneKey(value, country);
 }
 
 function isPlivoNumber(config: PlivoConfig, number: string) {
@@ -174,10 +177,13 @@ export function escapeXml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[char]!);
 }
 
+const MAX_RING_TARGETS = 10;
 const XML_HEAD = `<?xml version="1.0" encoding="UTF-8"?>`;
 
 export type PlivoDialOptions = {
   target: string;
+  // Several phones rung at once (max 10); Plivo connects the first to answer. Replaces target.
+  targets?: string[];
   callId: string;
   recordingEnabled: boolean;
   callerId?: string | null;
@@ -197,8 +203,9 @@ export function plivoDialXml(tenantId: string, options: PlivoDialOptions) {
   const recording = options.recordingEnabled
     ? `<Record startOnDialAnswer="true" maxLength="14400" fileFormat="mp3" callbackUrl="${escapeXml(plivoCallbackUrl(tenantId, "recording", { callId: options.callId }))}" callbackMethod="POST" />`
     : "";
+  const numbers = (options.targets?.length ? options.targets : [options.target]).slice(0, MAX_RING_TARGETS).map((number) => `<Number>${escapeXml(number)}</Number>`).join("");
   const caller = options.callerId ? ` callerId="${escapeXml(options.callerId)}"` : "";
-  return `${XML_HEAD}<Response>${recording}<Dial${caller} timeout="${options.timeoutSeconds}" action="${escapeXml(action)}" method="POST" callbackUrl="${escapeXml(callback)}" callbackMethod="POST"><Number>${escapeXml(options.target)}</Number></Dial></Response>`;
+  return `${XML_HEAD}<Response>${recording}<Dial${caller} timeout="${options.timeoutSeconds}" action="${escapeXml(action)}" method="POST" callbackUrl="${escapeXml(callback)}" callbackMethod="POST">${numbers}</Dial></Response>`;
 }
 
 export function plivoSpeakXml(message: string) {
@@ -217,9 +224,9 @@ export function plivoUnavailableMessage(config: PlivoConfig) {
 // ---- Placing and routing calls ------------------------------------------------------------------
 // Click-to-call rings the agent first (the A leg); when they answer, the answer URL dials the
 // customer. `callId` is the CRM call log's own ID, created before this request is sent.
-export async function startPlivoCall(tenantId: string, config: PlivoConfig, agentNumber: string, customerNumber: string, callId: string) {
+export async function startPlivoCall(tenantId: string, config: PlivoConfig, agentNumber: string, customerNumber: string, callId: string, fromNumber?: string | null) {
   const countryCode = plivoCountryCode(config);
-  const from = normalizePhone(config.outboundCallerId || config.inboundNumber, countryCode);
+  const from = normalizePhone(fromNumber || config.outboundCallerId || config.inboundNumber, countryCode);
   const to = normalizePhone(agentNumber, countryCode);
   const customer = normalizePhone(customerNumber, countryCode);
   if (!from || !to || !customer) throw new Error("PLIVO_PHONE_CONFIG_INVALID");
@@ -242,31 +249,42 @@ export async function startPlivoCall(tenantId: string, config: PlivoConfig, agen
   return { requestUuid: String(body.request_uuid), agentNumber: to, customerNumber: customer, fromNumber: from };
 }
 
-export type PlivoInboundRoute = { leadId: string | null; agentId: string | null; target: string | null };
+export type PlivoInboundRoute = { leadId: string | null; agentId: string | null; target: string | null; targets: string[]; teamId: string | null };
 
 // An inbound caller who matches exactly one lead rings that lead's owner; anyone else (unknown,
-// or a number shared by several leads) rings the default agent phone.
-export async function inboundPlivoTarget(tenantId: string, config: PlivoConfig, fromNumber: string): Promise<PlivoInboundRoute> {
-  const digits = fromNumber.replace(/\D/g, "").slice(-10);
-  const matches = digits.length >= 7 ? await query<{ id: string; ownerId: string | null }>(
-    `select id, "ownerId" from "Lead" where "tenantId" = $1 and "deletedAt" is null and right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = $2 order by "updatedAt" desc limit 2`,
-    [tenantId, digits],
-  ) : [];
-  const lead = matches.length === 1 ? matches[0] : null;
+// or a number shared by several leads) rings the default agent phone. A call to a team's own
+// number (with team assignment on) rings the owner when they are on that team, else every team
+// member's phone at once.
+export async function inboundPlivoTarget(tenantId: string, config: PlivoConfig, fromNumber: string, toNumber?: string | null): Promise<PlivoInboundRoute> {
+  const normalized = normalizePhone(fromNumber, plivoCountryCode(config)) ?? "";
+  const lead = normalized ? await findSingleLeadByPhone(tenantId, normalized) : null;
   const owner = lead?.ownerId ? await queryOne<{ phone: string | null }>(`select phone from "User" where id = $1 and "tenantId" = $2 limit 1`, [lead.ownerId, tenantId]) : null;
   const ownerTarget = lead?.ownerId ? plivoAgentPhoneForUser(config, lead.ownerId, owner?.phone) : null;
-  if (ownerTarget) return { leadId: lead?.id ?? null, agentId: lead?.ownerId ?? null, target: ownerTarget };
+  const team = teamForInboundNumber(config as unknown as Record<string, unknown>, toNumber ?? null);
+  if (team) {
+    const members = await teamMemberUserIds(tenantId, team.teamId);
+    if (lead?.ownerId && ownerTarget && members.includes(lead.ownerId)) {
+      return { leadId: lead.id, agentId: lead.ownerId, target: ownerTarget, targets: [ownerTarget], teamId: team.teamId };
+    }
+    const phones = members.length
+      ? await query<{ id: string; phone: string | null }>(`select id::text as id, phone from "User" where "tenantId"::text = $1 and id::text = any($2::text[])`, [tenantId, members])
+      : [];
+    const byId = new Map(phones.map((row) => [row.id, row.phone]));
+    const targets = [...new Set(members.map((id) => plivoAgentPhoneForUser(config, id, byId.get(id))).filter((phone): phone is string => !!phone))].slice(0, MAX_RING_TARGETS);
+    if (targets.length) return { leadId: lead?.id ?? null, agentId: null, target: targets[0], targets, teamId: team.teamId };
+  }
+  if (ownerTarget) return { leadId: lead?.id ?? null, agentId: lead?.ownerId ?? null, target: ownerTarget, targets: [ownerTarget], teamId: null };
   const target = plivoDefaultAgentTarget(config);
-  if (!target) return { leadId: lead?.id ?? null, agentId: null, target: null };
-  return { leadId: lead?.id ?? null, agentId: await userIdForPhone(tenantId, config, target), target };
+  if (!target) return { leadId: lead?.id ?? null, agentId: null, target: null, targets: [], teamId: null };
+  return { leadId: lead?.id ?? null, agentId: await userIdForPhone(tenantId, config, target), target, targets: [target], teamId: null };
 }
 
 export async function userIdForPhone(tenantId: string, config: PlivoConfig, phone: string) {
   const mapped = config.userAgentMappings?.find((entry) => entry?.userId && normalizePhone(entry.phoneNumber, plivoCountryCode(config)) === phone)?.userId;
   if (mapped) return mapped;
   const user = await queryOne<{ id: string }>(
-    `select id from "User" where "tenantId" = $1 and right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = $2 order by "createdAt" asc limit 1`,
-    [tenantId, phone.replace(/\D/g, "").slice(-10)],
+    `select id from "User" where "tenantId" = $1 and regexp_replace(coalesce(phone, ''), '\\D', '', 'g') = $2 order by "createdAt" asc limit 1`,
+    [tenantId, phone.replace(/\D/g, "")],
   );
   return user?.id ?? null;
 }
@@ -352,7 +370,7 @@ export async function syncPlivoEvent(
   // Outbound calls are logged by click-to-call before Plivo is asked to dial; an unknown
   // outbound call ID isn't ours.
   if (!existing && direction === "OUTBOUND") throw new Error("PLIVO_CALL_NOT_FOUND");
-  const route = existing ? null : options.route ?? await inboundPlivoTarget(tenantId, config, params.get("From") ?? "");
+  const route = existing ? null : options.route ?? await inboundPlivoTarget(tenantId, config, params.get("From") ?? "", params.get("To"));
   const outcome = options.status ? { status: options.status } : eventOutcome(kind, params, existing, direction);
   const status = advancePlivoStatus(existing?.status, outcome.status);
   const becameTerminal = TERMINAL.has(status) && !(existing && TERMINAL.has(existing.status));
@@ -369,6 +387,8 @@ export async function syncPlivoEvent(
     hangupSource: params.get("DialBLegHangupSource") ?? (kind === "hangup" ? params.get("HangupSource") : undefined),
     agentAnsweredAt: kind === "answer" && direction === "OUTBOUND" ? new Date().toISOString() : undefined,
     agentPhone: route?.target ?? undefined,
+    routedUserId: route?.agentId ?? undefined,
+    teamId: route?.teamId ?? undefined,
     ...(outcome.metadata ?? {}),
     ...(options.metadata ?? {}),
   });
@@ -403,10 +423,12 @@ export async function savePlivoRecording(tenantId: string, params: URLSearchPara
   const activityNote = `Recording available in CRM (Plivo ID: ${recordingId}${params.get("RecordingDuration") ? `, ${params.get("RecordingDuration")}s` : ""})`;
   const syncActivity = async () => {
     if (!call.activityId) return;
-    await queryOne(
-      `update "Activity" set notes = concat_ws(E'\\n', nullif(notes, ''), $3), "updatedAt" = now() where id = $1 and "tenantId" = $2 and (notes is null or position($4 in notes) = 0) returning id`,
-      [call.activityId, tenantId, activityNote, `Plivo ID: ${recordingId}`],
-    );
+    await applyActivitySystemChange({
+      tenantId,
+      activityId: call.activityId,
+      appendNote: { text: activityNote, unlessContains: `Plivo ID: ${recordingId}` },
+      source: telephonySource("plivo", "update", callId),
+    });
   };
   if (call.recordingUrl?.startsWith("vps://")) {
     await syncActivity();

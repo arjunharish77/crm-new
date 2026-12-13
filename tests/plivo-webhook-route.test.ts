@@ -45,8 +45,8 @@ describe("Plivo callback route", () => {
     process.env.APP_URL = "https://crm.example.com";
     afterQueue.length = 0;
     nonceUsed = false;
-    config = { provider: "plivo", plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "enc", outboundCallerId: "+911111111111", inboundNumber: "+911111111111", defaultAgentNumber: "+918888888888", plivoRingTimeoutSeconds: 30 };
-    callLog = { id: "log-1", status: "dialing", direction: "OUTBOUND", fromNumber: "+911111111111", toNumber: "+913333333333", leadId: "lead-1", opportunityId: null, agentId: "user-1", metadata: {} };
+    config = { provider: "plivo", plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "enc", outboundCallerId: "+911140001111", inboundNumber: "+911140001111", defaultAgentNumber: "+918888888888", plivoRingTimeoutSeconds: 30 };
+    callLog = { id: "log-1", status: "dialing", direction: "OUTBOUND", fromNumber: "+911140001111", toNumber: "+913333333333", leadId: "lead-1", opportunityId: null, agentId: "user-1", metadata: {} };
     db.query.mockReset().mockResolvedValue([]);
     db.queryOne.mockReset().mockImplementation(async (sql: string) => {
       if (sql.includes(`from "IntegrationSetting"`)) return { isActive: true, config };
@@ -83,12 +83,34 @@ describe("Plivo callback route", () => {
     expect(response.headers.get("content-type")).toContain("application/xml");
     const xml = await response.text();
     expect(xml).toContain("<Number>+913333333333</Number>");
-    expect(xml).toContain('callerId="+911111111111"');
+    expect(xml).toContain('callerId="+911140001111"');
     expect(xml).toContain("dial-status?callId=crm-1");
     expect(telephony.recordTelephonyCallEvent).not.toHaveBeenCalled();
     await runAfterTasks();
     expect(telephony.recordTelephonyCallEvent).toHaveBeenCalledWith(TENANT, expect.objectContaining({ callId: "crm-1", status: "ringing" }), { id: "user-1", tenantId: TENANT });
     expect(db.executeAsSystem).toHaveBeenCalledWith(expect.stringContaining(`insert into "TelephonyWebhookNonce"`), [expect.any(String), TENANT, expect.stringMatching(/^nonce-/)]);
+  });
+
+  it("outbound answer shows the caller ID the call was placed from", async () => {
+    callLog = { ...callLog, metadata: { callerId: "+918045000001" } };
+    const xml = await (await signedRequest("answer", { callId: "crm-1", flow: "outbound" }, { CallUUID: "a-leg", Direction: "outbound" })).text();
+    expect(xml).toContain('callerId="+918045000001"');
+  });
+
+  it("inbound to a team's number rings the team's phones together, showing that number", async () => {
+    config = { ...config, enableTeamAssignment: true, teamTelephony: [{ teamId: "team-s", callerId: "", inboundNumber: "+918045000001", agentPanelUrl: "" }] };
+    callLog = null;
+    db.query.mockReset()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "m1" }, { id: "m2" }])
+      .mockResolvedValueOnce([{ id: "m1", phone: "9111111111" }, { id: "m2", phone: "9222222222" }]);
+    const xml = await (await signedRequest("answer", {}, { CallUUID: "in-2", Direction: "inbound", From: "917777777777", To: "918045000001" })).text();
+    expect(xml).toContain("<Number>+919111111111</Number><Number>+919222222222</Number>");
+    expect(xml).toContain('callerId="+918045000001"');
+    await runAfterTasks();
+    expect(telephony.recordTelephonyCallEvent).toHaveBeenCalledWith(TENANT, expect.objectContaining({
+      callId: "in-2", metadata: expect.objectContaining({ teamId: "team-s", stage: "primary" }),
+    }), undefined);
   });
 
   it("a replayed callback gets its answer but changes nothing", async () => {

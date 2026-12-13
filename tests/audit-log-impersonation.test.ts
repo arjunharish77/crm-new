@@ -69,3 +69,29 @@ describe("createAuditLog anomaly flagging", () => {
     await expect(createAuditLog(user, "DELETE", "LEAD", "lead-1", null, null, null)).resolves.toBeUndefined();
   });
 });
+
+describe("createAuditLog inside a transaction (BE-12)", () => {
+  const user = { id: "user-1", tenantId: "tenant-a" };
+
+  it("runs the anomaly flag under a savepoint, so a failing flag can't abort the caller's transaction", async () => {
+    rateLimitMocks.checkRateLimit.mockResolvedValueOnce({ allowed: false, remaining: 0, resetSeconds: 600 });
+    const client = { query: vi.fn(async () => ({ rows: [] })) };
+    dbMocks.execute
+      .mockResolvedValueOnce(1) // the AuditLog insert
+      .mockRejectedValueOnce(Object.assign(new Error("flag update failed"), { code: "XX000" })); // the flag update
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect(createAuditLog(user, "DELETE", "LEAD", "lead-1", null, null, null, client as any)).resolves.toBeUndefined();
+
+    const statements = client.query.mock.calls.map((call: any[]) => String(call[0]));
+    expect(statements.some((sql) => /^savepoint best_effort_\d+$/.test(sql))).toBe(true);
+    expect(statements.some((sql) => /^rollback to savepoint best_effort_\d+$/.test(sql))).toBe(true);
+    errorSpy.mockRestore();
+  });
+
+  it("a rate limiter outage never fails or flags the write", async () => {
+    rateLimitMocks.checkRateLimit.mockRejectedValueOnce(new Error("redis down"));
+    await expect(createAuditLog(user, "DELETE", "LEAD", "lead-1", null, null, null)).resolves.toBeUndefined();
+    expect(dbMocks.execute).toHaveBeenCalledTimes(1); // only the insert
+  });
+});

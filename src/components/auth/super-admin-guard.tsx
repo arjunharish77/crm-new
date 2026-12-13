@@ -3,6 +3,7 @@
 import { useAuth } from "@/providers/auth-provider";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { PlatformAdminMfaSetup } from "@/components/auth/platform-admin-mfa-setup";
 import { Loader2 } from "lucide-react";
 import { loginPathFromHere } from "@/lib/safe-return-path";
 
@@ -14,7 +15,7 @@ export function SuperAdminGuard({ children }: { children: React.ReactNode }) {
         if (!isLoading && user) {
             // Only redirect to dashboard if explicitly not a platform admin
             // This avoids redirecting if the property is still loading from /auth/me
-            if (user.isPlatformAdmin === false) {
+            if (user.isPlatformAdmin === false && !user.platformAdminMfaPending) {
                 router.push("/dashboard");
             }
         } else if (!isLoading && !user) {
@@ -29,6 +30,8 @@ export function SuperAdminGuard({ children }: { children: React.ReactNode }) {
             </div>
         );
     }
+
+    if (user?.platformAdminMfaPending) return <PlatformAdminMfaSetup />;
 
     if (!user || !user.isPlatformAdmin) {
         return null; // Will redirect

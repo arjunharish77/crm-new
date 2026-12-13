@@ -572,6 +572,25 @@ describe("Next-Best-Action engine", () => {
     expect(state.feedback).toEqual([{ recommendationId: "rec-1", outcome: "ACCEPTED" }]);
   });
 
+  it("returns what accepting created, so the panel can link to the task", async () => {
+    state.recommendations.push({
+      id: "rec-call", tenantId: "tenant-1", recordType: "LEAD", recordId: "lead-1", ownerId: "rep-1",
+      actionType: "CALL_LEAD", actionConfig: {}, status: "PENDING", reason: "No contact for 2 days",
+    });
+    const { respondToRecommendation } = await import("@/lib/server/next-best-action");
+    const updated: any = await respondToRecommendation(TENANT_USER, "rec-call", { status: "ACCEPTED" });
+    expect(updated.outcome).toEqual({
+      kind: "TASK", id: "task-1", message: 'Task created: "Call Test Lead".', href: "/dashboard/tasks?taskId=task-1", linkLabel: "Open task",
+    });
+  });
+
+  it("returns no outcome for a dismissal", async () => {
+    state.recommendations.push({ id: "rec-d", tenantId: "tenant-1", recordType: "LEAD", recordId: "lead-1", ownerId: "rep-1", actionType: "CALL_LEAD", actionConfig: {}, status: "PENDING" });
+    const { respondToRecommendation } = await import("@/lib/server/next-best-action");
+    const updated: any = await respondToRecommendation(TENANT_USER, "rec-d", { status: "DISMISSED" });
+    expect(updated.outcome).toBeUndefined();
+  });
+
   describe("completeLinkedRecommendation", () => {
     it("flips an ACCEPTED recommendation to COMPLETED and records feedback", async () => {
       state.recommendations.push({

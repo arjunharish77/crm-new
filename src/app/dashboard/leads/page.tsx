@@ -35,12 +35,16 @@ import { useLeadStatuses } from "@/hooks/use-lead-statuses";
 import { useRegisterShortcut } from "@/lib/keyboard-shortcuts";
 import { fetchMatchingIds, plural, reassignOwnersInBatches, showBulkResult } from "@/lib/bulk-selection";
 import { formatCount } from "@/lib/display/format";
+import { withoutModelScoreFields } from "@/lib/display/score";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { useRecordsChanged } from "@/lib/records-events";
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
 import { CreateLeadDialog } from "./create-lead-dialog";
 import { EditLeadDialog } from "./edit-lead-dialog";
 import { buildLeadColumns, LEAD_DEFAULT_HIDDEN } from "./columns";
+import { PhoneText } from "@/components/common/phone-text";
+import { telHref } from "@/lib/phone-client";
 
 const CATEGORY_VIEWS = ["all", "OPEN", "CONVERTED", "LOST"] as const;
 type CategoryView = (typeof CATEGORY_VIEWS)[number];
@@ -54,6 +58,8 @@ export default function LeadsPage() {
     const confirm = useConfirm();
     const nextFetchSignal = useAbortableRequest();
     const { statuses, display } = useLeadStatuses();
+    // Score band, confidence and likelihood filters are model-based; they exist only while model scoring is on.
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
 
     const [search, setSearch] = useUrlState<string>("q", "");
     const [categoryView, setCategoryView] = useUrlState<CategoryView>("view", "all", { allowed: CATEGORY_VIEWS });
@@ -340,7 +346,7 @@ export default function LeadsPage() {
         }
     });
 
-    const fieldLabels: Record<string, string> = { name: "Name", email: "Email", phone: "Phone", status: "Status", statusCategory: "Status type", source: "Source", ownerId: "Owner", createdAt: "Created", tags: "Tags", company: "Company", predictiveScoreBand: "Score band", predictiveConfidence: "Score confidence", predictiveConversionProbability: "Likelihood", predictiveStallRisk: "Stall risk" };
+    const fieldLabels: Record<string, string> = { name: "Name", email: "Email", phone: "Phone", status: "Status", statusCategory: "Status type", source: "Source", ownerId: "Owner", createdAt: "Created", tags: "Tags", company: "Company", score: "Score", predictiveScoreBand: "Score band", predictiveConfidence: "Score confidence", predictiveConversionProbability: "Likelihood", predictiveStallRisk: "Stall risk" };
     const chips = chipsFromGroups(filterGroups, applyFilterGroups, {
         field: (field) => fieldLabels[field] ?? field,
         value: (field, value) => field === "status" ? display(value).label : field === "ownerId" ? users.find((user) => user.id === value)?.name ?? "a user" : String(value ?? ""),
@@ -380,7 +386,7 @@ export default function LeadsPage() {
                 initialGroups={filterGroups}
                 storageKey="leads"
                 previewCount={previewFilterCount}
-                fields={[
+                fields={withoutModelScoreFields([
                     { label: 'Name', key: 'name', type: 'text' },
                     { label: 'Email', key: 'email', type: 'text' },
                     { label: 'Phone', key: 'phone', type: 'text' },
@@ -391,12 +397,13 @@ export default function LeadsPage() {
                     { label: 'Owner', key: 'ownerId', type: 'user', options: users.map((u) => ({ label: u.name || u.email, value: u.id })) },
                     { label: 'Created', key: 'createdAt', type: 'date' },
                     { label: 'Tags', key: 'tags', type: 'tags' },
+                    { label: 'Score', key: 'score', type: 'number' },
                     { label: 'Score band', key: 'predictiveScoreBand', type: 'select', options: [{ label: 'Hot', value: 'HOT' }, { label: 'Warm', value: 'WARM' }, { label: 'Cold', value: 'COLD' }, { label: 'At risk', value: 'RISK' }] },
                     { label: 'Score confidence', key: 'predictiveConfidence', type: 'number' },
                     { label: 'Likelihood to convert', key: 'predictiveConversionProbability', type: 'number' },
                     { label: 'Stall risk', key: 'predictiveStallRisk', type: 'number' },
                     ...customFieldFilterFields(customFieldDefinitions),
-                ]}
+                ], modelScoringOn)}
                 onApply={applyFilterGroups}
             />
 
@@ -451,7 +458,7 @@ export default function LeadsPage() {
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
                                 <DropdownMenuItem onSelect={() => setLeadToEdit(lead)}><Pencil className="size-4" />Edit</DropdownMenuItem>
-                                {lead.phone ? <DropdownMenuItem asChild><a href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}><Phone className="size-4" />Call</a></DropdownMenuItem> : null}
+                                {lead.phone ? <DropdownMenuItem asChild><a href={telHref(lead.phone) ?? undefined}><Phone className="size-4" />Call</a></DropdownMenuItem> : null}
                                 <DropdownMenuItem asChild><Link href={`/dashboard/tasks?create=1&leadId=${lead.id}`}><ListPlus className="size-4" />Add task</Link></DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>
@@ -463,7 +470,7 @@ export default function LeadsPage() {
                             <span className="min-w-0 truncate font-medium">{lead.name}</span>
                             <LeadStatusBadge value={lead.status} />
                         </div>
-                        <div className="truncate text-sm text-muted-foreground">{[lead.company, lead.phone].filter(Boolean).join(" · ") || lead.email}</div>
+                        <div className="truncate text-sm text-muted-foreground">{lead.company || lead.phone ? <>{lead.company}{lead.company && lead.phone ? " · " : ""}{lead.phone ? <PhoneText value={lead.phone} /> : null}{lead.phone && lead.phoneReviewReason ? <span className="text-status-warning-foreground"> · Needs review</span> : null}</> : lead.email}</div>
                         <div className="text-xs text-muted-foreground">
                             {lead.ownerName ?? "Unassigned"}{lead.lastActivityAt ? ` · ${formatWorkspaceRelativeTime(lead.lastActivityAt)}` : ""}
                         </div>
@@ -575,7 +582,7 @@ export default function LeadsPage() {
                 </div>
             </StandardDialog>
 
-            <RecordPreview entityType="lead" entityId={quickViewLeadId} isOpen={!!quickViewLeadId} onClose={() => setQuickViewLeadId(null)} />
+            <RecordPreview entityId={quickViewLeadId} isOpen={!!quickViewLeadId} onClose={() => setQuickViewLeadId(null)} onEdit={(lead) => { setQuickViewLeadId(null); setLeadToEdit(lead); }} />
 
             {leadToEdit && (
                 <EditLeadDialog open={!!leadToEdit} onOpenChange={(open) => { if (!open) setLeadToEdit(null); }} lead={leadToEdit} onSuccess={() => { setLeadToEdit(null); fetchData(); }} />

@@ -153,7 +153,10 @@ export async function transitionJourneyStatus(user: TenantUser, id: string, next
   // already-enrolled records keep progressing through steps they were already at.
   // Only DRAFT/APPROVED/SCHEDULED (never had anything enrolled) and ARCHIVED (terminal)
   // actually deactivate the automation.
-  await updateAutomationForTenant(user, existing.automationId, { isActive: nextStatus === "ACTIVE" || nextStatus === "PAUSED" });
+  // Going ACTIVE (launch, or resume from PAUSED) switches the automation on: admins and Marketing
+  // Journeys = Full only. Switching it off is always allowed.
+  if (nextStatus === "ACTIVE") assertCanLaunchJourneys(user);
+  await updateAutomationForTenant(user, existing.automationId, { isActive: nextStatus === "ACTIVE" || nextStatus === "PAUSED" }, { publishChecked: true });
 
   const now = new Date().toISOString();
   const data = await queryOne<any>(
@@ -210,6 +213,7 @@ export async function listJourneyVersions(user: TenantUser, journeyId: string) {
 export async function restoreJourneyVersion(user: TenantUser, journeyId: string, version: number) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertModuleEnabled(user.tenantId, "JOURNEY_ORCHESTRATION", { isPlatformAdmin: user.isPlatformAdmin });
+  assertCanLaunchJourneys(user);
   const journey = await getJourneyForTenant(user, journeyId);
   if (!journey) return null;
 
@@ -221,7 +225,7 @@ export async function restoreJourneyVersion(user: TenantUser, journeyId: string,
   );
   if (!versionRow) throw new Error("MARKETING_JOURNEY_VERSION_NOT_FOUND");
 
-  await updateAutomationForTenant(user, journey.automationId, { workflow: versionRow.workflowSnapshot });
+  await updateAutomationForTenant(user, journey.automationId, { workflow: versionRow.workflowSnapshot }, { publishChecked: true });
   const restored = await publishJourneyVersion(user, journeyId, `Restored from version ${version}`);
   await createAuditLog(user as any, "UPDATE", "MARKETING_JOURNEY", journeyId, journey, restored, { restoredFromVersion: version });
   return restored;
@@ -1085,6 +1089,21 @@ export function assertJourneyPermission(user: TenantUser, action: JourneyPermiss
   throw new Error("FORBIDDEN");
 }
 
+// Launching, resuming or restoring a journey switches on or changes the workflow its automation
+// runs on every enrolled record, so it needs a workspace admin or a role with Marketing Journeys
+// at Full (or Manage). Plain Edit or write access is not enough.
+export function canLaunchJourneys(user: TenantUser) {
+  if (user.isPlatformAdmin || user.isTenantAdmin) return true;
+  const permissions = user.role && typeof user.role === "object" ? (user.role as any).permissions : null;
+  const journeys = permissions?.modules?.journeys;
+  if (journeys === "full") return true;
+  return Boolean(journeys && typeof journeys === "object" && journeys.manage);
+}
+
+export function assertCanLaunchJourneys(user: TenantUser) {
+  if (!canLaunchJourneys(user)) throw new Error("JOURNEY_LAUNCH_FORBIDDEN");
+}
+
 // Cross-tenant worker job: notifies each AT_RISK journey's creator, matching the alerting
 // pattern already used for stale unassigned cases (alertStaleUnassignedCases).
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked, cross-tenant by its own comment.
@@ -1113,7 +1132,8 @@ export async function alertDegradedJourneys(limit = 100) {
 // (enrollmentPending) is finished as the person who started it.
 export async function processDueJourneyEnrollmentRefresh() {
   const journeys = await queryAsSystem<any>(
-    `select ${JOURNEY_COLUMNS} from "MarketingJourney" where status = 'ACTIVE' and ("continuousEnrollment" = true or "enrollmentPending" is not null)`,
+    `select ${JOURNEY_COLUMNS} from "MarketingJourney" where status = 'ACTIVE' and ("continuousEnrollment" = true or "enrollmentPending" is not null)
+       and "tenantId" in (select id from "Tenant" where status = 'ACTIVE')`,
     [],
   );
   let processed = 0;

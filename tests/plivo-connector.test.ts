@@ -5,6 +5,7 @@ import { parse as parseQuery } from "querystring";
 const db = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), queryOneAsSystem: vi.fn(), executeAsSystem: vi.fn() }));
 const files = vi.hoisted(() => ({ writePrivateFileStream: vi.fn(), deletePrivateFile: vi.fn() }));
 const telephony = vi.hoisted(() => ({ recordTelephonyCallEvent: vi.fn(), fireRecordingAvailableAutomation: vi.fn() }));
+vi.mock("@/lib/server/phone", () => ({ getTenantPhoneCountry: vi.fn(async () => "IN") }));
 vi.mock("@/lib/db/query", () => db);
 vi.mock("@/lib/server/module-entitlements", () => ({ assertModuleEnabled: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/server/secret-encryption", () => ({ decryptSecretAtRest: vi.fn(() => "token") }));
@@ -62,10 +63,10 @@ function formOf(params: Record<string, string | string[]>) {
 }
 
 const callRow = (overrides: Record<string, unknown> = {}) => ({
-  id: "log-1", status: "dialing", direction: "OUTBOUND", fromNumber: "+911111111111", toNumber: "+913333333333",
+  id: "log-1", status: "dialing", direction: "OUTBOUND", fromNumber: "+911140001111", toNumber: "+913333333333",
   leadId: "lead-1", opportunityId: null, agentId: "user-1", metadata: {}, ...overrides,
 });
-const activeConfig = { isActive: true, config: { provider: "plivo", plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "encrypted", outboundCallerId: "+911111111111", defaultAgentNumber: "+918888888888" } };
+const activeConfig = { isActive: true, config: { provider: "plivo", plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "encrypted", outboundCallerId: "+911140001111", defaultAgentNumber: "+918888888888" } };
 
 describe("native Plivo connector", () => {
   beforeEach(() => {
@@ -126,14 +127,14 @@ describe("native Plivo connector", () => {
   });
 
   it("rings the user's mapped phone, else their profile phone, never the Plivo number", () => {
-    const config = { outboundCallerId: "+911111111111", userAgentMappings: [{ userId: "u1", phoneNumber: "9222222222" }] };
+    const config = { outboundCallerId: "+911140001111", userAgentMappings: [{ userId: "u1", phoneNumber: "9222222222" }] };
     expect(plivoAgentPhoneForUser(config, "u1", "9333333333")).toBe("+919222222222");
     expect(plivoAgentPhoneForUser(config, "u2", "9333333333")).toBe("+919333333333");
-    expect(plivoAgentPhoneForUser(config, "u2", "1111111111")).toBeNull();
+    expect(plivoAgentPhoneForUser(config, "u2", "1140001111")).toBeNull();
   });
 
   it("dials with a ring timeout, a dial outcome URL and a 4-hour recording cap, and no phone numbers in URLs", () => {
-    const recorded = plivoDialXml("tenant", { target: "+919999999999", callId: "call", recordingEnabled: true, callerId: "+911111111111", timeoutSeconds: 30 });
+    const recorded = plivoDialXml("tenant", { target: "+919999999999", callId: "call", recordingEnabled: true, callerId: "+911140001111", timeoutSeconds: 30 });
     expect(recorded).toContain('<Record startOnDialAnswer="true" maxLength="14400"');
     expect(recorded).toContain("/recording?callId=call");
     expect(recorded).toContain('timeout="30"');
@@ -147,8 +148,8 @@ describe("native Plivo connector", () => {
 
   it("places the agent leg with the CRM call ID in every callback and no phone numbers in URLs", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ request_uuid: "req-1" }) }));
-    const result = await startPlivoCall("tenant", { plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "encrypted", outboundCallerId: "1111111111", plivoRingTimeoutSeconds: 25 }, "2222222222", "3333333333", "crm-call-1");
-    expect(result).toEqual({ requestUuid: "req-1", agentNumber: "+912222222222", customerNumber: "+913333333333", fromNumber: "+911111111111" });
+    const result = await startPlivoCall("tenant", { plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "encrypted", outboundCallerId: "1140001111", plivoRingTimeoutSeconds: 25 }, "2222222222", "3333333333", "crm-call-1");
+    expect(result).toEqual({ requestUuid: "req-1", agentNumber: "+912222222222", customerNumber: "+913333333333", fromNumber: "+911140001111" });
     const [endpoint, options] = vi.mocked(fetch).mock.calls[0];
     expect(endpoint).toBe("https://api.plivo.com/v1/Account/AUTH/Call/");
     const body = JSON.parse(String(options?.body));
@@ -158,22 +159,52 @@ describe("native Plivo connector", () => {
     expect(body.hangup_url).toContain("callId=crm-call-1&source=hangup");
     expect([body.answer_url, body.ring_url, body.hangup_url].join(" ")).not.toMatch(/3333333333|2222222222/);
     expect(String((options?.headers as Record<string, string>).Authorization)).toContain("Basic ");
-    await expect(startPlivoCall("tenant", { plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "encrypted", outboundCallerId: "1111111111" }, "1111111111", "3333333333", "x")).rejects.toThrow("PLIVO_AGENT_NUMBER_CANNOT_BE_PLIVO_NUMBER");
+    await expect(startPlivoCall("tenant", { plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "encrypted", outboundCallerId: "1140001111" }, "1140001111", "3333333333", "x")).rejects.toThrow("PLIVO_AGENT_NUMBER_CANNOT_BE_PLIVO_NUMBER");
   });
 
   it("routes an inbound lead to its owner, or to the default agent if the owner has no phone", async () => {
     db.query.mockResolvedValueOnce([{ id: "lead", ownerId: "owner" }]);
     db.queryOne.mockResolvedValueOnce({ phone: "+919999999999" });
-    const config = { defaultAgentNumber: "8888888888", inboundNumber: "+911111111111" };
-    expect(await inboundPlivoTarget("tenant", config, "+917777777777")).toEqual({ leadId: "lead", agentId: "owner", target: "+919999999999" });
+    const config = { defaultAgentNumber: "8888888888", inboundNumber: "+911140001111" };
+    expect(await inboundPlivoTarget("tenant", config, "+917777777777")).toEqual({ leadId: "lead", agentId: "owner", target: "+919999999999", targets: ["+919999999999"], teamId: null });
     db.query.mockResolvedValueOnce([{ id: "lead", ownerId: "owner" }]);
     db.queryOne.mockResolvedValueOnce({ phone: null }).mockResolvedValueOnce({ id: "fallback" });
-    expect(await inboundPlivoTarget("tenant", config, "+917777777777")).toEqual({ leadId: "lead", agentId: "fallback", target: "+918888888888" });
+    expect(await inboundPlivoTarget("tenant", config, "+917777777777")).toEqual({ leadId: "lead", agentId: "fallback", target: "+918888888888", targets: ["+918888888888"], teamId: null });
     db.query.mockResolvedValueOnce([{ id: "lead-1", ownerId: "one" }, { id: "lead-2", ownerId: "two" }]);
     db.queryOne.mockResolvedValueOnce({ id: "fallback" });
-    expect(await inboundPlivoTarget("tenant", config, "+917777777777")).toEqual({ leadId: null, agentId: "fallback", target: "+918888888888" });
+    expect(await inboundPlivoTarget("tenant", config, "+917777777777")).toEqual({ leadId: null, agentId: "fallback", target: "+918888888888", targets: ["+918888888888"], teamId: null });
     db.query.mockResolvedValueOnce([]);
-    expect(await inboundPlivoTarget("tenant", { defaultAgentNumber: "+911111111111", inboundNumber: "1111111111" }, "+917777777777")).toEqual({ leadId: null, agentId: null, target: null });
+    expect(await inboundPlivoTarget("tenant", { defaultAgentNumber: "+911140001111", inboundNumber: "1140001111" }, "+917777777777")).toEqual({ leadId: null, agentId: null, target: null, targets: [], teamId: null });
+  });
+
+  it("rings both phones of a team's number at once, or just the owner when they are on the team", async () => {
+    const config = {
+      defaultAgentNumber: "8888888888", inboundNumber: "+911140001111", enableTeamAssignment: true,
+      teamTelephony: [{ teamId: "team-s", callerId: "", inboundNumber: "+918045000001", agentPanelUrl: "" }],
+    };
+    db.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "m1" }, { id: "m2" }]).mockResolvedValueOnce([{ id: "m1", phone: "9111111111" }, { id: "m2", phone: "9222222222" }]);
+    expect(await inboundPlivoTarget("tenant", config, "+917777777777", "+918045000001")).toEqual({
+      leadId: null, agentId: null, target: "+919111111111", targets: ["+919111111111", "+919222222222"], teamId: "team-s",
+    });
+    db.query.mockResolvedValueOnce([{ id: "lead", ownerId: "m2" }]).mockResolvedValueOnce([{ id: "m1" }, { id: "m2" }]);
+    db.queryOne.mockResolvedValueOnce({ phone: "9222222222" });
+    expect(await inboundPlivoTarget("tenant", config, "+917777777777", "+918045000001")).toMatchObject({ agentId: "m2", targets: ["+919222222222"], teamId: "team-s" });
+    db.query.mockResolvedValueOnce([]);
+    expect(await inboundPlivoTarget("tenant", { ...config, enableTeamAssignment: false }, "+917777777777", "+918045000001")).toMatchObject({ teamId: null, targets: ["+918888888888"] });
+  });
+
+  it("places a call from the team's caller ID when one is given", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ request_uuid: "req-2" }) }));
+    await startPlivoCall("tenant", { plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "encrypted", outboundCallerId: "1140001111" }, "2222222222", "3333333333", "crm-call-2", "+918045000001");
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)).from).toBe("+918045000001");
+  });
+
+  it("renders every target as its own Number, at most ten", () => {
+    const xml = plivoDialXml("tenant", { target: "+911", targets: ["+919111111111", "+919222222222"], callId: "call", recordingEnabled: false, timeoutSeconds: 30 });
+    expect(xml.match(/<Number>/g)).toHaveLength(2);
+    expect(xml).not.toContain("<Number>+911</Number>");
+    const many = plivoDialXml("tenant", { target: "+911", targets: Array.from({ length: 14 }, (_, i) => `+9190000000${String(i).padStart(2, "0")}`), callId: "call", recordingEnabled: false, timeoutSeconds: 30 });
+    expect(many.match(/<Number>/g)).toHaveLength(10);
   });
 
   describe("call outcomes", () => {

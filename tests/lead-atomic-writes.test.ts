@@ -75,6 +75,7 @@ describe("createLeadForTenant atomic core + idempotency", () => {
     queryOneMock
       .mockResolvedValueOnce({ id: "obj-1" }) // getObjectId
       .mockResolvedValueOnce({ id: "lead-1", ownerId: null, name: "Acme" }); // the INSERT ... RETURNING
+    queryMock.mockResolvedValueOnce([]); // lead scoring rules (rule score on create)
     queryMock.mockResolvedValueOnce([{ id: "sub-1" }]); // enqueueWebhookEvent's subscription lookup
     executeMock.mockResolvedValue(1); // AuditLog insert
 
@@ -83,7 +84,7 @@ describe("createLeadForTenant atomic core + idempotency", () => {
 
     // Atomic-core order: audit insert (execute) before the webhook-subscription lookup (query).
     expect(executeMock.mock.calls[0][0]).toContain('insert into "AuditLog"');
-    expect(queryMock.mock.calls[0][0]).toContain('from "WebhookSubscription"');
+    expect(queryMock.mock.calls[1][0]).toContain('from "WebhookSubscription"');
     // After-commit work only happens once the atomic core has already returned.
     expect(distributionMocks.distributeRecord).toHaveBeenCalledTimes(1);
     expect(automationMocks.runAutomationsForEvent).toHaveBeenCalledTimes(1);
@@ -95,6 +96,7 @@ describe("createLeadForTenant atomic core + idempotency", () => {
     queryOneMock
       .mockResolvedValueOnce({ id: "obj-1" })
       .mockResolvedValueOnce({ id: "lead-1", ownerId: null, name: "Acme" });
+    queryMock.mockResolvedValueOnce([]); // lead scoring rules
     executeMock.mockRejectedValueOnce(new Error("audit insert failed"));
 
     const { createLeadForTenant } = await import("@/lib/repositories/leads-postgres");
@@ -109,6 +111,7 @@ describe("createLeadForTenant atomic core + idempotency", () => {
       .mockResolvedValueOnce({ id: "obj-1" })
       .mockResolvedValueOnce({ id: "lead-1", ownerId: null, name: "Acme" });
     executeMock.mockResolvedValue(1); // AuditLog insert succeeds
+    queryMock.mockResolvedValueOnce([]); // lead scoring rules (rule score on create)
     queryMock.mockRejectedValueOnce(new Error("webhook subscription lookup failed"));
 
     const { createLeadForTenant } = await import("@/lib/repositories/leads-postgres");
@@ -121,6 +124,7 @@ describe("createLeadForTenant atomic core + idempotency", () => {
     queryOneMock
       .mockResolvedValueOnce({ id: "obj-1" })
       .mockResolvedValueOnce({ id: "lead-1", ownerId: null, name: "Acme" });
+    queryMock.mockResolvedValueOnce([]); // lead scoring rules (rule score on create)
     queryMock.mockResolvedValueOnce([]); // no active subscriptions
     executeMock.mockResolvedValue(1);
     distributionMocks.distributeRecord.mockRejectedValueOnce(new Error("distribution engine down"));
@@ -163,6 +167,7 @@ describe("createLeadForTenant atomic core + idempotency", () => {
       .mockResolvedValueOnce(null) // first lookup: no existing key yet
       .mockResolvedValueOnce({ id: "obj-1" }) // getObjectId (only reached after the idempotency lookup misses)
       .mockResolvedValueOnce({ id: "lead-1", ownerId: null, name: "Acme" }); // INSERT ... RETURNING
+    queryMock.mockResolvedValueOnce([]); // lead scoring rules (rule score on create)
     queryMock.mockResolvedValueOnce([]); // no webhook subscriptions
     // The AuditLog insert succeeds, but the RequestIdempotencyKey insert loses the race.
     executeMock
@@ -187,6 +192,7 @@ describe("updateLeadForTenant atomic core", () => {
   it("fault after the update, before the audit row: the whole operation rejects", async () => {
     queryOneMock
       .mockResolvedValueOnce({ id: "lead-1", name: "Old", ownerId: null, status: "NEW" }) // fetchRawLead
+      .mockResolvedValueOnce({ id: "lead-1", name: "Old", ownerId: null, status: "NEW" }) // locked read
       .mockResolvedValueOnce({ id: "lead-1", name: "New", ownerId: null, status: "NEW" }); // UPDATE ... RETURNING
     queryMock.mockResolvedValueOnce([]); // getPredictiveScoreMap inside fetchRawLead
     executeMock.mockRejectedValueOnce(new Error("audit insert failed"));
@@ -194,5 +200,35 @@ describe("updateLeadForTenant atomic core", () => {
     const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
     await expect(updateLeadForTenant(user, "lead-1", { name: "New" })).rejects.toThrow("audit insert failed");
     expect(automationMocks.runAutomationsForEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("runLeadCreatedAfterCommit (one follow-up path for every way a lead is created)", () => {
+  beforeEach(() => {
+    resetAllMocks();
+  });
+
+  it("runs LEAD_CREATED automations, the app event, the NBA refresh and rollup invalidation for the lead it is given", async () => {
+    const { runLeadCreatedAfterCommit } = await import("@/lib/repositories/leads-postgres");
+    const lead = { id: "lead-9", ownerId: "rep-1", source: "FORM" };
+
+    await runLeadCreatedAfterCommit(user, lead, { enquiryCall: false });
+
+    expect(automationMocks.runAutomationsForEvent).toHaveBeenCalledWith(user, "LEAD_CREATED", "LEAD", "lead-9", lead);
+    expect(marketplaceMocks.enqueueAppEvent).toHaveBeenCalledWith("tenant-a", "LEAD_CREATED", lead);
+    expect(nbaMocks.refreshNextBestActionsForRecord).toHaveBeenCalledWith(user, "LEAD", "lead-9");
+    expect(rollupMocks.invalidateReportRollupsForTenant).toHaveBeenCalledWith("tenant-a");
+    // Assignment is the caller's job (createLeadForTenant assigns first; forms assign in their transaction).
+    expect(distributionMocks.distributeRecord).not.toHaveBeenCalled();
+  });
+
+  it("never throws when an automation or the app event fails, and still runs the rest", async () => {
+    automationMocks.runAutomationsForEvent.mockRejectedValueOnce(new Error("automation down"));
+    marketplaceMocks.enqueueAppEvent.mockRejectedValueOnce(new Error("bus down"));
+    const { runLeadCreatedAfterCommit } = await import("@/lib/repositories/leads-postgres");
+
+    await expect(runLeadCreatedAfterCommit(user, { id: "lead-9" }, { enquiryCall: false })).resolves.toBeUndefined();
+    expect(nbaMocks.refreshNextBestActionsForRecord).toHaveBeenCalledWith(user, "LEAD", "lead-9");
+    expect(rollupMocks.invalidateReportRollupsForTenant).toHaveBeenCalledWith("tenant-a");
   });
 });

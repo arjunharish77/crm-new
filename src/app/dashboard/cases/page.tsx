@@ -25,6 +25,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import type { CaseCreateOptions } from "@/lib/case-defaults";
 
 const ALL = "__all__";
 
@@ -67,17 +68,15 @@ export default function CasesPage() {
     const fetchConfig = useCallback(async () => {
         setConfigError(false);
         try {
-            const [statusesData, prioritiesData, queuesData, typesData, usersData] = await Promise.all([
-                apiFetch<any[]>("/case-statuses"),
-                apiFetch<any[]>("/case-priorities"),
-                apiFetch<any[]>("/case-queues"),
-                apiFetch<any[]>("/case-types"),
+            // Read-only options any internal user may load; the /case-* endpoints are admin-only.
+            const [options, usersData] = await Promise.all([
+                apiFetch<CaseCreateOptions>("/cases/options"),
                 apiFetch<any[]>("/users"),
             ]);
-            setStatuses(Array.isArray(statusesData) ? statusesData : []);
-            setPriorities(Array.isArray(prioritiesData) ? prioritiesData : []);
-            setQueues(Array.isArray(queuesData) ? queuesData : []);
-            setTypes(Array.isArray(typesData) ? typesData : []);
+            setStatuses(Array.isArray(options?.statuses) ? options.statuses : []);
+            setPriorities(Array.isArray(options?.priorities) ? options.priorities : []);
+            setQueues(Array.isArray(options?.queues) ? options.queues : []);
+            setTypes(Array.isArray(options?.types) ? options.types : []);
             setUsers(Array.isArray(usersData) ? usersData : []);
         } catch {
             // The list still loads; the filters and the create form say what's missing (UI/UX plan §5.15).

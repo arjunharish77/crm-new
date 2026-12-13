@@ -1,8 +1,11 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { X, Users, UsersRound, Trash2, Plus, PlayCircle, Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { RecordPicker } from "@/components/common/record-picker";
+import { pickerEntity, recordApiPath } from "@/lib/pick-record";
 import { toast } from "sonner";
 import {
     Sheet,
@@ -42,7 +45,7 @@ const NO_FOLDER = "__none__";
 
 const LEAD_BASE_FIELDS: ConditionFieldOption[] = [
     { key: "source", label: "Source", type: "select", options: ["Partner", "Google Ads", "Website", "Referral", "Direct", "Portal", "FORM"] },
-    { key: "status", label: "Status", type: "select", options: ["NEW", "QUALIFIED", "LOST", "WON"] },
+    { key: "status", label: "Status", type: "select", options: [] },
     { key: "company", label: "Company", type: "text" },
     { key: "score", label: "Score", type: "number" },
 ];
@@ -108,7 +111,11 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
             .catch(() => setCustomFields([]));
     }, [open, form.entityType]);
 
-    const baseFields = form.entityType === "OPPORTUNITY" ? OPPORTUNITY_BASE_FIELDS : LEAD_BASE_FIELDS;
+    // The workspace's statuses; an archived one a saved condition still uses stays, marked.
+    const statusOptions = useLeadStatusOptions(config.conditions);
+    const baseFields = form.entityType === "OPPORTUNITY"
+        ? OPPORTUNITY_BASE_FIELDS
+        : LEAD_BASE_FIELDS.map((field) => (field.key === "status" ? { ...field, options: statusOptions } : field));
     const opportunityFields: ConditionFieldOption[] = form.entityType === "OPPORTUNITY"
         ? [
             { key: "stageId", label: "Stage", type: "select", options: opportunityTypes.flatMap((type) => (type.stages ?? []).map((stage: any) => ({ value: stage.id, label: `${type.name}: ${stage.name}` }))) },
@@ -210,24 +217,13 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
     // rule's round-robin cursor / weighted fairness credit. See distribution-engine.ts's
     // simulateDistribution(draftRule) for the read-only server side of this.
     const [simulateOpen, setSimulateOpen] = useState(false);
-    const [sampleRecords, setSampleRecords] = useState<any[]>([]);
     const [selectedRecordId, setSelectedRecordId] = useState("");
     const [simulating, setSimulating] = useState(false);
     const [simulationResult, setSimulationResult] = useState<any>(null);
 
-    const openSimulate = async () => {
+    const openSimulate = () => {
         setSimulateOpen(true);
         setSimulationResult(null);
-        if (sampleRecords.length === 0) {
-            const endpoint = form.entityType === "OPPORTUNITY" ? "/opportunities?limit=50" : "/leads?limit=50";
-            try {
-                const data = await apiFetch<any>(endpoint);
-                const records = Array.isArray(data) ? data : data?.items ?? data?.leads ?? data?.opportunities ?? [];
-                setSampleRecords(records);
-            } catch {
-                toast.error("Failed to load sample records");
-            }
-        }
     };
 
     const buildDraftRule = () => {
@@ -262,14 +258,12 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
     };
 
     const runSimulation = async () => {
-        const record = sampleRecords.find((item) => item.id === selectedRecordId);
-        if (!record) {
-            toast.error("Select a sample record first");
-            return;
-        }
+        if (!selectedRecordId) { toast.error("Select a sample record first"); return; }
+        const entity = form.entityType === "OPPORTUNITY" ? "OPPORTUNITY" : "LEAD";
         setSimulating(true);
         setSimulationResult(null);
         try {
+            const record = await apiFetch<any>(recordApiPath(entity, selectedRecordId));
             const outcome = await apiFetch<any>("/assignment/simulate", {
                 method: "POST",
                 body: JSON.stringify({ entityType: form.entityType, record, draftRule: buildDraftRule() }),
@@ -360,7 +354,7 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
                                 <Label>Entity Type</Label>
                                 <Select
                                     value={form.entityType}
-                                    onValueChange={(value) => setForm({ ...form, entityType: value, ruleSetId: undefined })}
+                                    onValueChange={(value) => { setForm({ ...form, entityType: value, ruleSetId: undefined }); setSelectedRecordId(""); setSimulationResult(null); }}
                                 >
                                     <SelectTrigger className="w-full">
                                         <SelectValue />
@@ -710,16 +704,10 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
                             {simulateOpen && (
                                 <div className="mt-3 space-y-3">
                                     <div className="flex gap-2">
-                                        <Select value={selectedRecordId} onValueChange={setSelectedRecordId}>
-                                            <SelectTrigger className="w-full">
-                                                <SelectValue placeholder={sampleRecords.length ? "Select a sample record" : "Loading records..."} />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {sampleRecords.map((record) => (
-                                                    <SelectItem key={record.id} value={record.id}>{record.name || record.title || record.id}</SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                        <div className="min-w-0 flex-1">
+                                            <Label htmlFor="rule-simulate-record" className="sr-only">Sample record</Label>
+                                            <RecordPicker key={form.entityType} id="rule-simulate-record" entity={pickerEntity(form.entityType === "OPPORTUNITY" ? "OPPORTUNITY" : "LEAD")} value={selectedRecordId || null} onChange={(id) => setSelectedRecordId(id ?? "")} placeholder="Search for a sample record" />
+                                        </div>
                                         <Button type="button" size="sm" disabled={!selectedRecordId || simulating} onClick={runSimulation}>
                                             {simulating ? <Loader2 className="size-4 animate-spin" /> : "Run"}
                                         </Button>

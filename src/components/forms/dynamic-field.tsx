@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { PhoneInput } from '@/components/common/phone-input';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -38,6 +39,14 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
     const fieldId = `dynamic-field-${instanceId}-${field.key}`;
     const messageId = `${fieldId}-message`;
     const message = error || helperText;
+
+    if (field.type === 'PHONE' || field.key === 'phone' || field.key === 'lead.phone') {
+        return <div className="min-w-0 space-y-1.5">
+            <Label htmlFor={fieldId}>{label}</Label>
+            <PhoneInput id={fieldId} value={value || ''} onChange={onChange} aria-invalid={!!error} aria-describedby={message ? messageId : undefined} />
+            {message && <p id={messageId} className={cn('text-xs', error ? 'text-destructive' : 'text-muted-foreground')}>{message}</p>}
+        </div>;
+    }
 
     switch (field.type) {
         case 'TEXT':

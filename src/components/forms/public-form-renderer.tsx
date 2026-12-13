@@ -1,21 +1,27 @@
 import { useEffect, useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PhoneInput } from "@/components/common/phone-input";
+import { phoneCountry } from "@/lib/phone-client";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
+import { FORM_HONEYPOT_FIELD } from "@/lib/forms/form-answers";
 import { CheckCircle2 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useSearchParams } from "next/navigation";
-import { matchesLogicRule, type LogicRule } from "@/lib/forms/visibility";
+import { type LogicRule } from "@/lib/forms/visibility";
+import { checkFormValues, formFieldKind, formFieldOptions, formVisibility, type FormLayout } from "@/lib/forms/form-schema";
+import { safeFormRedirectUrl } from "@/lib/forms/redirect-url";
 import { safeFormCss } from "@/lib/forms/custom-css";
 import { storageGet, storageSet, storageRemove } from "@/lib/storage";
 
 type FormField = { id: string; label: string; type?: string; tabId?: string; helpText?: string; [key: string]: any };
 
 interface FormConfig {
+    defaultPhoneCountry?: string;
     fields: any[];
     successMessage?: string;
     redirectUrl?: string;
@@ -34,22 +40,13 @@ interface RendererProps {
     config: FormConfig;
 }
 
-// Options are usually plain strings (the string serves as both value and label), but the
-// Opportunity Type selector stores {value, label} pairs (a real id plus a human-readable name).
-// This normalizes either shape to a common {value, label} form for rendering.
-function normalizeOptions(options: Array<string | { value: string; label: string }> | undefined) {
-    if (!Array.isArray(options)) return [];
-    return options.map((option) =>
-        typeof option === "string" ? { value: option, label: option } : { value: String(option.value ?? ""), label: String(option.label ?? option.value ?? "") }
-    );
-}
-
 export function PublicFormRenderer({ slug, config }: RendererProps) {
     const searchParams = useSearchParams();
     const [formData, setFormData] = useState<Record<string, any>>({});
     const [submitting, setSubmitting] = useState(false);
+    const [honeypot, setHoneypot] = useState("");
     const [submitted, setSubmitted] = useState(false);
-    // Problems shown beside each field and summarised at the top (UI/UX plan §5.13; they were a
+    // Problems shown beside each field and summarised at the top (they were a
     // single toast listing field names).
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [submitError, setSubmitError] = useState<string | null>(null);
@@ -111,61 +108,14 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeTabId, submitted]);
 
-    // A field's own visibility, ignoring whatever section/tab it lives in -- used both to
-    // build the final visibleFields list and to decide whether a section/tab has anything
-    // left to show at all (e.g. a section whose only fields were stripped server-side for a
-    // disabled feature, or hidden by their own conditions, shouldn't render as an empty shell).
-    const opportunityTypeSelector = fields.find(f => f.mapping === "opportunity.opportunityTypeId");
-    const selectedOpportunityTypeId = opportunityTypeSelector ? formData[opportunityTypeSelector.id] : undefined;
-    const isFieldSelfVisible = (field: any) => {
-        if (field.sourceModule === "opportunity" && field.opportunityTypeId && field.opportunityTypeId !== selectedOpportunityTypeId) {
-            return false;
-        }
-        return matchesLogicRule(formData, field.logic);
-    };
-    const effectiveFieldTabId = (field: any) => field.tabId || tabs[0]?.id;
-    const effectiveFieldSectionId = (field: any) => field.sectionId || sections.find((section) => section.tabId === effectiveFieldTabId(field))?.id;
-
-    // Section/tab-level conditions -- same rule shape and evaluator as fields. A section/tab
-    // also needs at least one field that would actually be shown; otherwise it's an empty
-    // shell (e.g. every field in it stripped or independently hidden) with nothing to render.
-    const visibleSections = useMemo(
-        () =>
-            sections.filter(
-                (section) =>
-                    matchesLogicRule(formData, section.logic) &&
-                    fields.some((field) => isFieldSelfVisible(field) && effectiveFieldSectionId(field) === section.id),
-            ),
-        [sections, fields, formData],
-    );
-    const visibleTabs = useMemo(() => {
-        return tabs.filter((tab) => {
-            if (!matchesLogicRule(formData, tab.logic)) return false;
-            // A tab whose own condition passes but whose every section is hidden has
-            // nothing to show either -- skip it from the tab strip and stepper nav.
-            const tabSectionIds = visibleSections.filter((section) => section.tabId === tab.id).map((section) => section.id);
-            return tabSectionIds.length > 0;
-        });
-    }, [tabs, visibleSections, formData]);
-
-    // Conditional Logic Evaluation. A field inside a hidden section/tab is suppressed
-    // too -- not just the section/tab header -- so a required field that's only reachable
-    // through a hidden section can't block submission, and a value entered before a
-    // section/tab was hidden can't leak into the payload.
-    const visibleFields = useMemo(() => {
-        const visibleTabIds = new Set(visibleTabs.map((tab) => tab.id));
-        const visibleSectionIds = new Set(visibleSections.map((section) => section.id));
-        return fields.filter(field => {
-            if (!isFieldSelfVisible(field)) return false;
-
-            const effectiveTabId = effectiveFieldTabId(field);
-            if (effectiveTabId !== undefined && !visibleTabIds.has(effectiveTabId)) return false;
-            const effectiveSectionId = effectiveFieldSectionId(field);
-            if (effectiveSectionId !== undefined && !visibleSectionIds.has(effectiveSectionId)) return false;
-
-            return true;
-        });
-    }, [fields, formData, visibleTabs, visibleSections, tabs, sections]);
+    // What is shown is worked out by the same code the server uses to check the answers
+    // (lib/forms/form-schema.ts): fields, sections and tabs, conditions and Opportunity Type
+    // scoping included. A section or tab with nothing left to show is hidden too.
+    const layout = useMemo<FormLayout>(() => ({ fields, tabs, sections }), [fields, tabs, sections]);
+    const visibility = useMemo(() => formVisibility(layout, formData), [layout, formData]);
+    const visibleSections = sections.filter((section) => visibility.sectionIds.has(section.id));
+    const visibleTabs = useMemo(() => tabs.filter((tab) => visibility.tabIds.has(tab.id)), [tabs, visibility]);
+    const visibleFields = fields.filter((field) => visibility.fieldIds.has(field.id));
 
     useEffect(() => {
         if (visibleTabs.length && !visibleTabs.some((tab) => tab.id === activeTabId)) {
@@ -175,25 +125,14 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
 
     const activeTabIndex = visibleTabs.findIndex((tab) => tab.id === activeTabId);
 
-    const isMissingRequiredValue = (value: unknown) => {
-        if (Array.isArray(value)) return value.length === 0;
-        if (typeof value === "string") return value.trim().length === 0;
-        return !value;
-    };
-
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
-        // Check the visible fields only: required ones are filled in, email addresses look right.
-        const found: Record<string, string> = {};
-        for (const field of visibleFields) {
-            const value = formData[field.id];
-            if (field.required && isMissingRequiredValue(value)) found[field.id] = `Enter ${field.label}.`;
-            else if (field.type === 'EMAIL' && typeof value === 'string' && value.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) found[field.id] = `Enter a valid email address, like name@example.com.`;
-        }
-        setErrors(found);
+        // The same checks the server makes. Answers to hidden questions are left out.
+        const checked = checkFormValues(layout, formData, { phoneCountry: phoneCountry(config.defaultPhoneCountry) });
+        setErrors(checked.fieldErrors);
         setSubmitError(null);
-        const firstInvalid = visibleFields.find((field) => found[field.id]);
+        const firstInvalid = visibleFields.find((field) => checked.fieldErrors[field.id]);
         if (firstInvalid) {
             focusField(firstInvalid);
             return;
@@ -201,17 +140,8 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
 
         setSubmitting(true);
         try {
-            const payload: Record<string, any> = {};
-
-            // Map form fields -- only currently-visible ones, so a value entered for a field
-            // that's since become hidden (e.g. switching the Opportunity Type selector) doesn't
-            // leak into the submission.
-            visibleFields.forEach(f => {
-                const key = f.mapping || f.label;
-                if (formData[f.id] !== undefined) {
-                    payload[key] = formData[f.id];
-                }
-            });
+            // Only answers to the questions shown, cleaned as the server cleans them.
+            const payload: Record<string, any> = { ...checked.answers };
 
             // Capture UTM Parameters
             const utms = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
@@ -220,16 +150,13 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                 if (val) payload[utm] = val;
             });
 
+            if (honeypot) payload[FORM_HONEYPOT_FIELD] = honeypot;
+
             // Add metadata
             payload._metadata = {
                 url: window.location.href,
                 referrer: document.referrer,
                 timestamp: new Date().toISOString()
-            };
-            payload._context = {
-                leadId: searchParams.get("leadId"),
-                opportunityId: searchParams.get("opportunityId"),
-                activityId: searchParams.get("activityId"),
             };
 
             const result = await apiFetch<{ warnings?: string[] }>(`/public/forms/${slug}/submit`, {
@@ -243,12 +170,20 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
 
             storageRemove(draftKey);
             setSubmitted(true);
-            if (config.redirectUrl) {
+            const redirectTo = safeFormRedirectUrl(config.redirectUrl);
+            if (redirectTo) {
                 setTimeout(() => {
-                    window.location.href = config.redirectUrl!;
+                    window.location.assign(redirectTo);
                 }, 2000);
             }
         } catch (error: any) {
+            // A refusal from the server's check is shown by each question, like the page's own.
+            const fieldErrors = error?.body?.fieldErrors;
+            if (fieldErrors && typeof fieldErrors === "object") {
+                setErrors(fieldErrors);
+                const first = visibleFields.find((field) => fieldErrors[field.id]);
+                if (first) focusField(first);
+            }
             setSubmitError(error?.message || "Your answers couldn't be sent. Try again.");
             setSubmitting(false);
         }
@@ -295,6 +230,11 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
         <>
             {config.customCss && <style dangerouslySetInnerHTML={{ __html: safeFormCss(config.customCss) }} />}
             <form onSubmit={handleSubmit} noValidate className={`space-y-4 form-theme-${config.theme || 'default'}`}>
+                {/* Spam trap: hidden from people and screen readers; form-filling bots fill it in. */}
+                <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", top: "auto", width: 1, height: 1, overflow: "hidden" }}>
+                    <label htmlFor={FORM_HONEYPOT_FIELD}>Leave this field empty</label>
+                    <input id={FORM_HONEYPOT_FIELD} name={FORM_HONEYPOT_FIELD} type="text" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(event) => setHoneypot(event.target.value)} />
+                </div>
                 {errorEntries.length > 0 && (
                     <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
                         <p className="font-semibold text-destructive">{errorEntries.length === 1 ? "One answer needs fixing" : `${errorEntries.length} answers need fixing`}</p>
@@ -342,9 +282,9 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                         <div key={section.id} className="space-y-3">
                             {config.showSectionNames !== false && <h3 className="text-sm font-bold text-foreground">{section.label}</h3>}
                             <div className={config.layoutColumns === 1 ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 @min-[440px]/public-form:grid-cols-2 gap-4"}>
-                {sectionFields.map((field) => (
+                {sectionFields.map((field) => { const kind = formFieldKind(field); return (
                     <div key={field.id} className="min-w-0 break-words space-y-2 animate-in fade-in slide-in-from-top-2 duration-200">
-                        {field.type !== 'HIDDEN' && (
+                        {kind !== 'hidden' && (
                             <Label htmlFor={field.id} className="text-sm font-semibold text-foreground">
                                 {field.label}
                                 {field.required && <span className="text-destructive ml-1" aria-hidden>*</span>}{field.required && <span className="sr-only"> (required)</span>}
@@ -352,9 +292,9 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                         )}
 
                         <div className="relative">
-                            {field.type === 'HIDDEN' ? (
+                            {kind === 'hidden' ? (
                                 <input id={field.id} type="hidden" value={formData[field.id] || ''} readOnly />
-                            ) : field.type === 'TEXTAREA' ? (
+                            ) : kind === 'textarea' ? (
                                 <Textarea
                                     id={field.id}
                                     {...fieldA11y(field)}
@@ -363,21 +303,21 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                                     onChange={e => handleChange(field.id, e.target.value)}
                                     className="min-h-[120px] resize-y"
                                 />
-                            ) : field.type === 'SELECT' ? (
+                            ) : kind === 'select' ? (
                                 <Select onValueChange={val => handleChange(field.id, val)} value={formData[field.id] || ''}>
                                     <SelectTrigger id={field.id} className="w-full" {...fieldA11y(field)}>
                                         <SelectValue placeholder={field.placeholder || "Select option..."} />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        {normalizeOptions(field.options).map((opt) => (
+                                        {formFieldOptions(field).map((opt) => (
                                             <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
-                            ) : field.type === 'CHECKBOX' ? (
+                            ) : (kind === 'multi' || kind === 'boolean') ? (
                                 <div className="space-y-2 pt-1">
-                                    {field.options && field.options.length > 0 ? (
-                                        normalizeOptions(field.options).map((opt) => (
+                                    {kind === 'multi' ? (
+                                        formFieldOptions(field).map((opt) => (
                                             <div key={opt.value} className="flex items-center space-x-2">
                                                 <Checkbox
                                                     id={`${field.id}-${opt.value}`}
@@ -411,9 +351,9 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                                         </div>
                                     )}
                                 </div>
-                            ) : field.type === 'RADIO' ? (
+                            ) : kind === 'radio' ? (
                                 <div className="space-y-2 pt-1">
-                                    {normalizeOptions(field.options).map((opt) => (
+                                    {formFieldOptions(field).map((opt) => (
                                         <div key={opt.value} className="flex items-center space-x-2">
                                             <input
                                                 type="radio"
@@ -431,11 +371,13 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                                         </div>
                                     ))}
                                 </div>
-                            ) : field.type === 'FILE' ? (
+                            ) : kind === 'phone' ? (
+                                <PhoneInput id={field.id} {...fieldA11y(field)} value={formData[field.id] || ''} onChange={value => handleChange(field.id, value)} defaultCountry={phoneCountry(config.defaultPhoneCountry)} />
+                            ) : kind === 'file' ? (
                                 <div className="rounded-md bg-status-warning px-3 py-2 text-sm text-status-warning-foreground">
                                     File upload fields are not supported in this hosted form yet.
                                 </div>
-                            ) : field.type === 'FORMULA' ? (
+                            ) : kind === 'readonly' ? (
                                 <Input
                                     id={field.id}
                                     type="text"
@@ -447,7 +389,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                                 <Input
                                     id={field.id}
                                     {...fieldA11y(field)}
-                                    type={field.type === 'NUMBER' ? 'number' : field.type === 'EMAIL' ? 'email' : field.type === 'DATE' ? 'date' : 'text'}
+                                    type={kind === 'number' ? 'number' : kind === 'email' ? 'email' : kind === 'date' ? 'date' : kind === 'url' ? 'url' : 'text'}
                                     placeholder={field.placeholder}
                                     value={formData[field.id] || ''}
                                     onChange={e => handleChange(field.id, e.target.value)}
@@ -455,10 +397,10 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                                 />
                             )}
                         </div>
-                        {field.type !== 'HIDDEN' && field.helpText && <p id={`${field.id}-help`} className="text-xs text-muted-foreground mt-1">{field.helpText}</p>}
+                        {kind !== 'hidden' && field.helpText && <p id={`${field.id}-help`} className="text-xs text-muted-foreground mt-1">{field.helpText}</p>}
                         {errors[field.id] ? <p id={`${field.id}-error`} tabIndex={-1} className="text-xs font-medium text-destructive">{errors[field.id]}</p> : null}
                     </div>
-                ))}
+                ); })}
                             </div>
                         </div>
                     );

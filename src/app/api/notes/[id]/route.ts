@@ -23,6 +23,10 @@ export async function PATCH(
       return unauthorized();
     }
 
+    if (error instanceof Error && error.message === "NOTE_NOT_FOUND") {
+      return NextResponse.json({ message: "Note not found" }, { status: 404 });
+    }
+
     return serverError("Failed to update note", error);
   }
 }
@@ -39,6 +43,10 @@ export async function DELETE(
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {
       return unauthorized();
+    }
+
+    if (error instanceof Error && error.message === "NOTE_NOT_FOUND") {
+      return NextResponse.json({ message: "Note not found" }, { status: 404 });
     }
 
     return serverError("Failed to delete note", error);

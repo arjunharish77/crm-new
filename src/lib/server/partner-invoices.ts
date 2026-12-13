@@ -1,4 +1,5 @@
 import { assertTenantModule } from "@/lib/server/module-entitlements";
+import { csvQuotedCell as escapeCsv } from "@/lib/csv-safe";
 import { randomUUID } from "crypto";
 import { createAuditLog } from "@/lib/server/crm";
 import {
@@ -18,6 +19,7 @@ type TenantUser = {
   tenantId: string | null;
   isTenantAdmin?: boolean;
   isPlatformAdmin?: boolean;
+  isPartner?: boolean;
   role?: { permissions?: any } | string | null;
 };
 
@@ -482,6 +484,9 @@ export async function listPartnerInvoicesForPartner(user: TenantUser, partnerId:
 // building — no new dependency needed for a format this simple.
 export async function generateCycleFinanceCsv(user: TenantUser, cycleId: string) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  // Lists every partner's payout, so a partner never gets it.
+  const permissions = user.role && typeof user.role === "object" ? user.role.permissions : null;
+  if (user.isPartner || permissions?.isPartnerRole) throw new Error("FORBIDDEN");
   await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   const payouts = await query<any>(
     `select id, "partnerId", "totalCommissionAmount", status, "paymentReference"
@@ -508,11 +513,6 @@ export async function generateCycleFinanceCsv(user: TenantUser, cycleId: string)
   const profileMap = new Map(profiles.map((row) => [row.userId, row]));
   const invoiceMap = new Map(invoices.map((inv) => [inv.payoutId, inv.invoiceNumber]));
 
-  const escapeCsv = (value: unknown) => {
-    const text = String(value ?? "");
-    const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
-    return `"${safe.replace(/"/g, '""')}"`;
-  };
   const rows = payouts.map((payout: any) => {
     const profile = profileMap.get(payout.partnerId);
     const user2 = userMap.get(payout.partnerId);

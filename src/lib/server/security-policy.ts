@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, execute, jsonbParam, queryAsSystem, queryOneAsSystem } from "@/lib/db/query";
+import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, type Queryable } from "@/lib/db/query";
+import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
 
 // "SecurityPolicy" is a pre-existing table (db-bootstrap/base-schema.sql) that had zero
 // backing code anywhere in this app before this pass -- see migration 0076's comment for the
@@ -120,12 +121,17 @@ export async function getOrCreateSecurityPolicy(tenantIdOrGlobal: string) {
   return created;
 }
 
+// Only settings something enforces can be changed here. Audit logging, failed-login logging,
+// login notifications and the old enableTwoFactor flag are stored columns nothing reads (audit
+// and failed-login logging are always on). The IP restriction and its allow/block lists are
+// real but are saved only through saveWorkspaceNetworkPolicy, which validates them; this
+// generic patch never writes them. Re-add a field only together with the code that enforces it.
+// enforceAuditLogging is not editable: audit logging always runs; the column is kept.
 const EDITABLE_FIELDS = [
   "minPasswordLength", "requireUppercase", "requireLowercase", "requireNumbers", "requireSpecialChars",
   "passwordExpiryDays", "preventPasswordReuse", "sessionTimeoutMinutes", "maxConcurrentSessions",
-  "enforceSessionTimeout", "maxLoginAttempts", "lockoutDurationMinutes", "enableTwoFactor",
-  "allowedIpRanges", "blockedIpRanges", "enforceIpRestrictions", "enforceAuditLogging",
-  "logFailedLoginAttempts", "requireLoginNotifications", "mfaEnforcementMode", "mfaGracePeriodDays",
+  "enforceSessionTimeout", "maxLoginAttempts", "lockoutDurationMinutes",
+  "mfaEnforcementMode", "mfaGracePeriodDays",
   "privilegedActionApprovalRequired", "reassignmentApprovalRequired", "reassignmentLimitCount", "reassignmentLimitWindowDays",
 ] as const;
 
@@ -148,12 +154,9 @@ export async function updateSecurityPolicy(tenantIdOrGlobal: string, patch: Reco
     patchValues.mfaEnforcedSince = new Date().toISOString();
   }
 
-  // "allowedIpRanges"/"blockedIpRanges" are jsonb columns storing an array -- a raw array
-  // parameter would be misserialized by node-postgres (see jsonbParam's own doc comment in
-  // db/query.ts). No caller sends these today (latent-only), but a dynamic column-driven patch
-  // like this one is exactly the shape that's easy to miss when a caller eventually does.
-  const JSONB_ARRAY_FIELDS = new Set(["allowedIpRanges", "blockedIpRanges"]);
-  const values: unknown[] = columns.map((key) => (JSONB_ARRAY_FIELDS.has(key) ? jsonbParam(patchValues[key]) : patchValues[key]));
+  // No jsonb column is editable here. If one is added back, wrap it in jsonbParam:
+  // node-postgres misserializes a raw array parameter.
+  const values: unknown[] = columns.map((key) => patchValues[key]);
   const assignments = columns.map((key, index) => `"${key}" = $${index + 1}`);
   values.push(new Date().toISOString());
   assignments.push(`"updatedAt" = $${values.length}`);
@@ -167,18 +170,55 @@ export async function updateSecurityPolicy(tenantIdOrGlobal: string, patch: Reco
   return updated;
 }
 
-// The actual per-request resolver: a tenant-specific policy row wins if one exists, otherwise
+// The ordinary scoped per-request resolver: a tenant-specific policy row wins if one exists, otherwise
 // fall back to the global row, otherwise the hardcoded schema-matching defaults above -- so
-// login/session enforcement always has a real value to check against even before any admin
-// ever visits the settings page.
-export async function getEffectiveSecurityPolicy(tenantId: string | null): Promise<typeof DEFAULT_SECURITY_POLICY> {
+// callers have a real value even before an admin visits settings. Authentication checks that
+// run before tenant context exists must use the separate subject-bound resolver below.
+export async function getEffectiveSecurityPolicy(tenantId: string | null, client?: Queryable): Promise<typeof DEFAULT_SECURITY_POLICY> {
   const rows = await query<SecurityPolicy>(
     `select ${COLUMNS} from "SecurityPolicy" where ${tenantId ? '"tenantId" = $1 or "tenantId" is null' : '"tenantId" is null'} order by "tenantId" nulls last limit ${tenantId ? 2 : 1}`,
     tenantId ? [tenantId] : [],
+    client,
   );
   const specific = tenantId ? rows.find((row) => row.tenantId === tenantId) : null;
   const fallback = rows.find((row) => row.tenantId === null);
   const resolved = specific ?? fallback;
   if (!resolved) return DEFAULT_SECURITY_POLICY;
   return resolved;
+}
+
+// A new tenant has no policy of its own. Preserve the global creation policy even under
+// RLS, independent of a platform actor's home tenant. Fixed CRM-only read after authority.
+export async function getSecurityPolicyForTenantProvisioning(actor: { id: string }): Promise<typeof DEFAULT_SECURITY_POLICY> {
+  await requireSavedPlatformAdmin(actor);
+  const row = await queryOneAsSystem<SecurityPolicy>(
+    `select ${COLUMNS} from "SecurityPolicy" where "tenantId" is null limit 1`, [],
+  );
+  return row ?? DEFAULT_SECURITY_POLICY;
+}
+
+// B01 / PRE_AUTH: login, validated pending/reset tokens and saved sessions need policy
+// before ordinary tenant context exists. Keep the general resolver above scoped. This
+// CRM-internal read accepts a subject already loaded by those trusted auth flows, verifies
+// its saved user/tenant pair, and selects only that tenant's policy or the global fallback.
+// It does not authenticate a user, establish request context or authorize business data.
+// Never expose it as an arbitrary tenant/user policy API or a communications-service grant.
+export async function getEffectiveSecurityPolicyForAuthUser(user: { id: string; tenantId: string | null }, client?: Queryable): Promise<typeof DEFAULT_SECURITY_POLICY> {
+  const row = await queryOneAsSystem<{ subjectId: string; policy: SecurityPolicy | null }>(
+    `select u.id as "subjectId", row_to_json(p) as policy
+     from "User" u
+     left join lateral (
+       select ${COLUMNS} from "SecurityPolicy"
+       where "tenantId" = u."tenantId" or "tenantId" is null
+       order by "tenantId" nulls last limit 1
+     ) p on true
+     where u.id = $1 and u."tenantId" is not distinct from $2::text
+       and u."deletedAt" is null
+     limit 1`,
+    [user.id, user.tenantId],
+    client,
+  );
+  // A stale/mismatched subject must not turn an enforced policy into permissive defaults.
+  if (!row || row.subjectId !== user.id) throw new Error("AUTH_POLICY_SUBJECT_NOT_FOUND");
+  return row.policy ?? DEFAULT_SECURITY_POLICY;
 }

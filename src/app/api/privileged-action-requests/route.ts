@@ -11,15 +11,16 @@ export async function GET(request: Request) {
     const user = await requireCurrentUser(request);
     const url = new URL(request.url);
     const status = url.searchParams.get("status") ?? undefined;
+    const keyRotationRequester = url.searchParams.get("kind") === "api-key-rotation" ? user.id : undefined;
 
     if (user.isPlatformAdmin) {
-      const requests = await listPrivilegedActionRequests({ tenantId: null }, status);
+      const requests = await listPrivilegedActionRequests({ tenantId: keyRotationRequester ? user.tenantId : null }, status, keyRotationRequester);
       return NextResponse.json(requests);
     }
 
     await requireTenantAdmin(request);
     if (!user.tenantId) return forbidden("A tenant context is required");
-    const requests = await listPrivilegedActionRequests({ tenantId: user.tenantId }, status);
+    const requests = await listPrivilegedActionRequests({ tenantId: user.tenantId }, status, keyRotationRequester);
     return NextResponse.json(requests);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

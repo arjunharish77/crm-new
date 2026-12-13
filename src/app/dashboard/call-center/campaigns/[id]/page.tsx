@@ -15,6 +15,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useClickToCall } from "@/hooks/use-click-to-call";
 import { LogCallOutcomeDialog } from "@/components/telephony/log-call-outcome-dialog";
+import { PhoneText } from "@/components/common/phone-text";
 
 type CampaignRecord = {
     id: string;
@@ -66,7 +67,7 @@ function CallCampaignWorkspacePageContent() {
     const placeCall = () => {
         if (!current) return;
         const phone = current.member.leadId ? current.record?.phone : current.record?.lead?.phone;
-        call(phone, { leadId: current.member.leadId ?? undefined, opportunityId: current.member.opportunityId ?? undefined });
+        call(phone, { leadId: current.member.leadId ?? undefined, opportunityId: current.member.opportunityId ?? undefined, track: false });
     };
 
     const recordLabel = current?.record?.name || current?.record?.title || "Unknown";
@@ -111,7 +112,7 @@ function CallCampaignWorkspacePageContent() {
                         )}
                         <Badge variant="outline">Attempt {current.member.attempts}</Badge>
                     </div>
-                    <p className="text-sm text-muted-foreground">{current.record?.phone || current.record?.lead?.phone || "No phone on record"}</p>
+                    <p className="text-sm text-muted-foreground">{(current.record?.phone || current.record?.lead?.phone) ? <PhoneText value={current.record?.phone || current.record?.lead?.phone} /> : "No phone on record"}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                         <Button disabled={calling} onClick={placeCall}>
                             <PhoneCall className="size-4" />

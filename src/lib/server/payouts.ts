@@ -1,4 +1,5 @@
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
+import { csvQuotedCell as escapeCsv } from "@/lib/csv-safe";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { randomUUID } from "crypto";
 import { createAuditLog } from "@/lib/server/crm";
@@ -848,11 +849,6 @@ export async function generatePayoutStatementCsv(user: TenantUser, payoutId: str
   const breakdown = await getPayoutBreakdownForPartner(user, payoutId);
   if (!breakdown) return null;
 
-  const escapeCsv = (value: unknown) => {
-    const text = String(value ?? "");
-    const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
-    return `"${safe.replace(/"/g, '""')}"`;
-  };
   const lines = [
     `Payout Statement`,
     `Cycle,${escapeCsv(breakdown.cycle.cycleLabel)}`,

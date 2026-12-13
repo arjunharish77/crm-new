@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem } from "@/lib/db/query";
-import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
+import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
+import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 
 const ABSOLUTE_SESSION_DAYS = 7;
 const IMPERSONATION_SESSION_HOURS = 4;
@@ -65,16 +65,16 @@ export async function createUserSession(input: {
   const hours = input.isImpersonation ? IMPERSONATION_SESSION_HOURS : ABSOLUTE_SESSION_DAYS * 24;
   const expiresAt = new Date(now.getTime() + hours * 60 * 60 * 1000).toISOString();
 
+  // Resolve before inserting, so a stale/mismatched auth subject cannot leave a new session.
+  const policy = input.isImpersonation ? null : await getEffectiveSecurityPolicyForAuthUser({ id: input.userId, tenantId: input.tenantId });
+
   await executeAsSystem(
     `insert into "UserSession" (id, "tenantId", "userId", "userAgent", "ipAddress", "isImpersonation", "impersonatedBy", reason, "createdAt", "lastActiveAt", "expiresAt")
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)`,
     [id, input.tenantId, input.userId, input.userAgent ?? null, input.ipAddress ?? null, !!input.isImpersonation, input.impersonatedBy ?? null, input.reason ?? null, now.toISOString(), expiresAt],
   );
 
-  if (!input.isImpersonation) {
-    // NOT converted -- getEffectiveSecurityPolicy is shared with many ordinary per-tenant
-    // callers (see plan doc open question); flagged rather than blanket-converted.
-    const policy = await getEffectiveSecurityPolicy(input.tenantId);
+  if (policy) {
     await enforceMaxConcurrentSessions(input.userId, policy.maxConcurrentSessions);
   }
 
@@ -118,7 +118,7 @@ export async function validateSession(sessionId: string): Promise<SessionValidat
   if (new Date(row.expiresAt).getTime() <= Date.now()) return { valid: false, reason: "EXPIRED" };
 
   if (!row.isImpersonation) {
-    const policy = await getEffectiveSecurityPolicy(row.tenantId);
+    const policy = await getEffectiveSecurityPolicyForAuthUser({ id: row.userId, tenantId: row.tenantId });
     if (policy.enforceSessionTimeout) {
       const idleMs = Date.now() - new Date(row.lastActiveAt).getTime();
       if (idleMs > policy.sessionTimeoutMinutes * 60 * 1000) return { valid: false, reason: "IDLE_TIMEOUT" };
@@ -154,11 +154,12 @@ export async function revokeSession(userId: string, sessionId: string, revokedBy
   if (!updated) throw new Error("SESSION_NOT_FOUND");
 }
 
-export async function revokeAllOtherSessions(userId: string, currentSessionId: string, revokedBy: string) {
+export async function revokeAllOtherSessions(userId: string, currentSessionId: string, revokedBy: string, client?: Queryable) {
   const result = await execute(
     `update "UserSession" set "revokedAt" = $1, "revokedBy" = $2, "revokedReason" = 'USER_REVOKED_ALL_OTHERS'
      where "userId" = $3 and id <> $4 and "revokedAt" is null`,
     [new Date().toISOString(), revokedBy, userId, currentSessionId],
+    ...(client ? [client] as const : []),
   );
   return { revoked: result };
 }
@@ -191,11 +192,12 @@ export async function revokeSessionAsAdmin(tenantId: string, userId: string, ses
 // login, on the assumption the old password may have been compromised.
 // WP07 (F04): PRE_AUTH, disposition B -- its one caller, resetPasswordWithToken, runs entirely
 // pre-session (a token-based reset, not a logged-in user changing their own password).
-export async function revokeAllSessionsForUser(userId: string, reason: string) {
+export async function revokeAllSessionsForUser(userId: string, reason: string, client?: Queryable, tenantId?: string) {
   await executeAsSystem(
     `update "UserSession" set "revokedAt" = $1, "revokedBy" = $2, "revokedReason" = $3
-     where "userId" = $2 and "revokedAt" is null`,
-    [new Date().toISOString(), userId, reason],
+     where "userId" = $2 and "revokedAt" is null${tenantId ? ' and "tenantId" = $4' : ""}`,
+    [new Date().toISOString(), userId, reason, ...(tenantId ? [tenantId] : [])],
+    ...(client ? [client] as const : []),
   );
 }
 

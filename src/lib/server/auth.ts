@@ -1,11 +1,14 @@
 import jwt, { type SignOptions } from "jsonwebtoken";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import * as pgAuth from "@/lib/repositories/auth-admin-postgres";
 import { assertGeneralRateLimit } from "@/lib/server/rate-limit";
 import { validateSession, touchSessionIfStale } from "@/lib/server/sessions";
 import { beginRequestContext, enterTenantContext } from "@/lib/db/tenant-context";
 import { canUseModule, moduleRequirementForRequest } from "@/lib/module-access";
 import { ModuleAccessError } from "@/lib/server/module-access-error";
+import { clientIpFromHeaders } from "@/lib/server/client-ip";
+import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
+import { assertWorkspaceNetworkAllowed } from "@/lib/server/workspace-networks";
 
 type JwtPayload = {
   sub: string;
@@ -124,12 +127,18 @@ export async function getSessionFromCookie() {
   return { token, payload };
 }
 
+// Platform admins can open and change every workspace, so their platform powers need two-factor.
+// Local development (and the API regression smoke) can waive it; production can't.
+function platformAdminMfaWaived() {
+  return process.env.NODE_ENV !== "production" && process.env.ALLOW_PLATFORM_ADMIN_WITHOUT_MFA === "true";
+}
+
 // Shared by getCurrentUser (cookie/bearer path) and the SSE route's query-string token path --
 // F05 fix: the SSE route previously loaded the user straight from the token's "sub" without
 // checking tenant suspension or validating the session row, so a suspended tenant's user or a
 // revoked session could still open a live notification stream. Every consumer of a verified
 // token now goes through the exact same policy.
-async function resolveUserFromPayload(payload: JwtPayload) {
+async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | null, skipNetworkCheck = false) {
   const user = await pgAuth.getCurrentUserById(payload.sub);
   if (!user) return null;
   // changeTenantStatus (and its suspend/unsuspend API routes) has always updated
@@ -151,6 +160,20 @@ async function resolveUserFromPayload(payload: JwtPayload) {
   if (!validation.valid) return null;
   touchSessionIfStale(payload.sid, validation.row.lastActiveAt).catch(() => undefined);
 
+  // Until two-factor is on, a platform admin is an ordinary signed-in user: this one switch removes
+  // requirePlatformAdmin, the requireTenantAdmin bypass and the module-access bypass together.
+  const platformAdminMfaPending = !!user.isPlatformAdmin && !user.mfaEnabled && !platformAdminMfaWaived();
+
+  // A workspace limited to approved networks refuses every request from elsewhere, not only the
+  // sign-in. Platform admins (once their two-factor gate above is passed) and impersonation
+  // sessions are exempt: they are how a locked-out workspace is helped. Partner users are exempt
+  // when the workspace turns that on (checked inside). Throws NetworkNotAllowedError;
+  // getCurrentUser/getUserFromToken treat it as signed out, requireCurrentUser lets it through so
+  // the reply says why (http.ts serverError). Runs before tenant context is entered, so a refused
+  // user never gets one. Logout skips only this check, so it can always end the session.
+  if (!skipNetworkCheck && user.tenantId && !(user.isPlatformAdmin && !platformAdminMfaPending) && !payload.isImpersonating) {
+    await assertWorkspaceNetworkAllowed({ id: user.id, tenantId: user.tenantId, isPartner: !!user.isPartner }, clientIp);
+  }
   // WP07 (F04): make this request's tenant/user/role visible to the db query layer for the rest
   // of this async chain (see tenant-context.ts) so query()/queryOne()/execute() can set a
   // transaction-local "app.tenant_id" for RLS without every one of their ~90 call sites needing a
@@ -161,6 +184,8 @@ async function resolveUserFromPayload(payload: JwtPayload) {
 
   return {
     ...user,
+    isPlatformAdmin: platformAdminMfaPending ? false : user.isPlatformAdmin,
+    platformAdminMfaPending,
     isImpersonating: !!payload.isImpersonating,
     impersonatedBy: payload.impersonatedBy ?? null,
     sessionId: payload.sid ?? null,
@@ -171,22 +196,50 @@ async function resolveUserFromPayload(payload: JwtPayload) {
 // cookie/Authorization-header convention (currently: the notifications SSE route's query-string
 // token, since EventSource cannot set a custom header). Applies the identical purpose/
 // suspension/session checks as getCurrentUser -- see resolveUserFromPayload.
-export async function getUserFromToken(token: string) {
+// Throws NetworkNotAllowedError; the entry points below decide what that means.
+async function resolveToken(token: string, clientIp: string | null, skipNetworkCheck = false) {
   const payload = await verifyAuthToken(token);
   if (!payload) return null;
-  return resolveUserFromPayload(payload);
+  return resolveUserFromPayload(payload, clientIp, skipNetworkCheck);
 }
 
-export async function getCurrentUser(request?: Request) {
+function signedOutWhenNetworkRefused(error: unknown): null {
+  if (error instanceof NetworkNotAllowedError) return null;
+  throw error;
+}
+
+// `clientIp`: the caller's address. Without one, a workspace that limits networks refuses.
+export async function getUserFromToken(token: string, clientIp: string | null = null) {
+  return resolveToken(token, clientIp).catch(signedOutWhenNetworkRefused);
+}
+
+// The connecting address: from the Request when there is one, otherwise from the current Next
+// request's headers (callers of getCurrentUser() with no argument). Null outside a request.
+async function requestClientIp(request?: Request) {
+  if (request) return clientIpFromHeaders(request.headers);
+  try {
+    return clientIpFromHeaders(await headers());
+  } catch {
+    return null;
+  }
+}
+
+async function currentUserOrThrow(request?: Request, skipNetworkCheck = false) {
   const bearerToken = request ? readBearerToken(request) : null;
   const cookieSession = bearerToken ? null : await getSessionFromCookie();
   const token = bearerToken ?? cookieSession?.token ?? null;
+  if (!token) return null;
+  return resolveToken(token, await requestClientIp(request), skipNetworkCheck);
+}
 
-  if (!token) {
-    return null;
-  }
+// For sign-out only: resolves the session without the sign-in network rule, so someone on a
+// refused network can still end their server-side session.
+export async function getCurrentUserForSignOut(request?: Request) {
+  return currentUserOrThrow(request, true);
+}
 
-  return getUserFromToken(token);
+export async function getCurrentUser(request?: Request) {
+  return currentUserOrThrow(request).catch(signedOutWhenNetworkRefused);
 }
 
 export function requireCurrentUser(request?: Request) {
@@ -197,7 +250,9 @@ export function requireCurrentUser(request?: Request) {
 }
 
 async function requireCurrentUserResolved(request?: Request) {
-  const user = await getCurrentUser(request);
+  // currentUserOrThrow, not getCurrentUser: a network refusal must reach serverError (a 401 that
+  // says why), not become a bare "UNAUTHORIZED".
+  const user = await currentUserOrThrow(request);
 
   if (!user) {
     throw new Error("UNAUTHORIZED");
@@ -218,7 +273,7 @@ async function requireCurrentUserResolved(request?: Request) {
 // Round-2 plan S11: impersonation is for seeing and fixing records as the person sees them. It
 // must not change how anyone signs in or what they may access, so these areas are read-only
 // while impersonating: own password and two-factor, users, roles, permission templates,
-// sessions, API keys and SCIM settings.
+// sessions, API keys, sign-in networks and SCIM settings.
 const IMPERSONATION_READ_ONLY_PREFIXES = [
   "/api/auth/change-password",
   "/api/auth/change-expired-password",
@@ -230,6 +285,7 @@ const IMPERSONATION_READ_ONLY_PREFIXES = [
   "/api/permission-templates",
   "/api/sessions",
   "/api/settings/api-keys",
+  "/api/settings/security/networks",
 ];
 
 export function impersonationBlocksRequest(method: string, pathname: string) {
@@ -286,10 +342,9 @@ export async function requireInternalUser(request?: Request) {
   return user;
 }
 
-// Tenant-admin gate for new admin-only surface (partner management, commission rules,
-// payout approval). Mirrors the "Tenant Admin" seed role's permissions shape
-// (recordAccess: "ALL" or modules.admin === "full") since no requireTenantAdmin
-// helper existed anywhere in the app prior to this.
+// Tenant-admin gate for admin-only surface (partner management, commission rules, payout
+// approval). "Admin" is Role.permissions.modules.admin === "full" (see lib/tenant-admin.ts);
+// "All records" is visibility only.
 export async function requireTenantAdmin(request?: Request) {
   const user = await requireCurrentUser(request);
 

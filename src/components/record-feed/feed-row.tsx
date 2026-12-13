@@ -1,0 +1,153 @@
+"use client";
+
+import { useCallback, useState } from "react";
+import Link from "next/link";
+import * as LucideIcons from "lucide-react";
+import { ChevronDown } from "lucide-react";
+import { formatWorkspaceDateTime, formatWorkspaceTime } from "@/lib/date-format";
+import { formatChangeValue } from "@/lib/display/change-value";
+import type { ChangeActor } from "@/lib/change-source";
+import type { ChangeEntry, FeedField, FieldChange } from "@/types/record-feed";
+import { cn } from "@/lib/utils";
+
+// One compact, expandable line of the Activity or History tab.
+// The whole summary is the button; the opened part is a region after it, so links are never
+// inside the button. Several rows can be open at once (useOpenSet).
+
+export type FeedRowModel = {
+  id: string;
+  icon: string | null;
+  color?: string | null;
+  muted?: boolean; // deleted items
+  title: string;
+  meta?: string | null;
+  excerpt?: string | null;
+  by: ChangeActor;
+  at: string;
+  details?: FeedField[];
+  links?: Array<{ label: string; href: string | null }>;
+  reason?: string | null;
+  changes?: FieldChange[];
+  history?: ChangeEntry[];
+};
+
+export function useOpenSet() {
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const toggle = useCallback((id: string) => {
+    setOpen((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  return { isOpen: (id: string) => open.has(id), toggle };
+}
+
+function Actor({ actor }: { actor: ChangeActor }) {
+  return actor.href ? (
+    <Link href={actor.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{actor.text}</Link>
+  ) : (
+    <span>{actor.text}</span>
+  );
+}
+
+function Value({ field }: { field: FeedField }) {
+  if (field.actor) {
+    return <><Actor actor={field.actor} /> · <time dateTime={String(field.value)}>{formatWorkspaceDateTime(String(field.value))}</time></>;
+  }
+  const text = formatChangeValue(field.type, field.value);
+  if (field.href) {
+    const external = field.href.startsWith("/api/");
+    return external
+      ? <a href={field.href} target="_blank" rel="noopener noreferrer" className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}<span className="sr-only"> (opens in a new tab)</span></a>
+      : <Link href={field.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}</Link>;
+  }
+  return <span className={cn(field.type === "LONG_TEXT" && "whitespace-pre-wrap")}>{text}</span>;
+}
+
+export function ChangeList({ changes }: { changes: FieldChange[] }) {
+  return (
+    <ul className="space-y-0.5 text-sm">
+      {changes.map((change) => (
+        <li key={change.field} className="break-words [overflow-wrap:anywhere]">
+          <span className="text-muted-foreground">{change.label}: </span>
+          {change.beforeUnknown ? null : (
+            <>
+              <span className="text-muted-foreground">{formatChangeValue(change.type, change.before)}</span>
+              <span aria-hidden> → </span>
+              <span className="sr-only"> changed to </span>
+            </>
+          )}
+          <span className={cn(change.type === "LONG_TEXT" && "whitespace-pre-wrap")}>{formatChangeValue(change.type, change.after)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: boolean; onToggle: () => void }) {
+  const panelId = `feed-row-${row.id}`;
+  const Icon = ((row.icon && (LucideIcons as any)[row.icon]) || LucideIcons.FileText) as typeof LucideIcons.FileText;
+  const details = row.details ?? [];
+  return (
+    <li className={cn(row.muted && "text-muted-foreground")}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={onToggle}
+        className="flex min-h-11 w-full items-start gap-3 px-3 py-2.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span aria-hidden className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted" style={{ color: row.color || undefined }}>
+          <Icon size={13} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 truncate text-sm">
+              <span className="font-medium">{row.title}</span>
+              {row.meta ? <span className="text-muted-foreground"> · {row.meta}</span> : null}
+            </span>
+            <time dateTime={row.at} title={formatWorkspaceDateTime(row.at)} className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatWorkspaceTime(row.at)}</time>
+          </span>
+          {!open && row.excerpt ? <span className="block truncate text-sm">{row.excerpt}</span> : null}
+          <span className="block truncate text-xs text-muted-foreground">{row.by.text}</span>
+        </span>
+        <ChevronDown aria-hidden size={16} className={cn("mt-1 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")} />
+      </button>
+      {open ? (
+        <div id={panelId} role="region" aria-label={`${row.title}, details`} className="space-y-3 border-t px-3 pb-3 pt-2 sm:pl-12">
+          {details.length ? (
+            <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
+              {details.map((field, index) => (
+                <div key={`${index}:${field.label}`} className="contents">
+                  <dt className="text-muted-foreground">{field.label}</dt>
+                  <dd className="min-w-0 break-words [overflow-wrap:anywhere] max-sm:mb-1">{<Value field={field} />}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {row.reason ? <p className="text-sm text-muted-foreground">{row.reason}</p> : null}
+          {row.changes?.length ? <ChangeList changes={row.changes} /> : null}
+          {row.links?.length ? (
+            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              {row.links.map((link) => <li key={link.href ?? link.label}>{link.href ? <Link href={link.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{link.label}</Link> : <span className="text-muted-foreground">{link.label}</span>}</li>)}
+            </ul>
+          ) : null}
+          {row.history?.length ? (
+            <section aria-label="Change history" className="space-y-2">
+              <h5 className="text-xs font-medium text-muted-foreground">Change history</h5>
+              {row.history.map((entry) => (
+                <div key={entry.id} className="space-y-0.5">
+                  <p className="text-xs text-muted-foreground"><Actor actor={entry.by} /> · <time dateTime={entry.at}>{formatWorkspaceDateTime(entry.at)}</time></p>
+                  {entry.reason ? <p className="text-xs text-muted-foreground">{entry.reason}</p> : null}
+                  <ChangeList changes={entry.changes} />
+                </div>
+              ))}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}

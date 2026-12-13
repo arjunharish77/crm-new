@@ -62,6 +62,7 @@ describe("exports.ts audit logging", () => {
     storageMocks.deletePrivateFile.mockResolvedValue(undefined);
     jobQueueMocks.enqueueExportJob.mockReset().mockResolvedValue(undefined);
     crmMocks.createAuditLog.mockClear();
+    dbMocks.query.mockResolvedValue([]); // no sensitive-field rules unless a test sets them
   });
 
   it("audit-logs export request creation", async () => {
@@ -85,10 +86,10 @@ describe("exports.ts audit logging", () => {
     dbMocks.execute.mockResolvedValue(1);
     dbMocks.queryOne.mockResolvedValueOnce({ id: "export-2", moduleName: "AUDIT_LOGS", status: "QUEUED" });
 
-    await createExportRequestForUser(user, { moduleName: "AUDIT_LOGS", filters: { flagged: true } });
+    await createExportRequestForUser({ ...user, isTenantAdmin: true }, { moduleName: "AUDIT_LOGS", filters: { flagged: true } });
 
     expect(crmMocks.createAuditLog).toHaveBeenCalledWith(
-      user,
+      expect.objectContaining({ id: "user-1" }),
       "CREATE",
       "EXPORT_REQUEST",
       expect.any(String),
@@ -165,8 +166,8 @@ describe("exports.ts audit logging", () => {
   });
 
   describe("sensitive-field approval gate", () => {
-    it("queues immediately when no requested column is flagged as sensitive", async () => {
-      dbMocks.query.mockResolvedValueOnce([]); // no sensitive-field rules for this module
+    it("queues immediately when the module has no rules", async () => {
+      dbMocks.query.mockResolvedValueOnce([]); // no sensitive-field rules
       dbMocks.execute.mockResolvedValue(1);
       dbMocks.queryOne.mockResolvedValueOnce({ id: "export-1", status: "QUEUED" });
 
@@ -179,16 +180,53 @@ describe("exports.ts audit logging", () => {
       expect(insertCall[1][5]).toBe("QUEUED");
     });
 
-    it("gates an export behind approval when a requested column is flagged sensitive, and does not enqueue it", async () => {
-      dbMocks.query.mockResolvedValueOnce([{ fieldKey: "ssn" }]);
+    it("needs approval when a flagged built-in field is in the file, even with no columns sent (SEC-5)", async () => {
+      dbMocks.query
+        .mockResolvedValueOnce([{ fieldKey: "Email" }]) // rules
+        .mockResolvedValueOnce([]); // no custom fields
       dbMocks.execute.mockResolvedValue(1);
       dbMocks.queryOne.mockResolvedValueOnce({ id: "export-1", status: "PENDING_APPROVAL" });
 
-      await createExportRequestForUser(user, { moduleName: "LEADS", columns: ["name", "ssn"] });
+      await createExportRequestForUser(user, { moduleName: "LEADS", columns: [] });
 
       const insertCall = dbMocks.execute.mock.calls[0];
       expect(insertCall[1][5]).toBe("PENDING_APPROVAL");
+      expect(JSON.parse(insertCall[1][8]).sensitiveColumns).toEqual(["Email"]);
       expect(jobQueueMocks.enqueueExportJob).not.toHaveBeenCalled();
+    });
+
+    it("needs approval when a flagged custom field is in the file", async () => {
+      dbMocks.query
+        .mockResolvedValueOnce([{ fieldKey: "dateOfBirth" }])
+        .mockResolvedValueOnce([{ key: "dateOfBirth", label: "Date of birth" }]);
+      dbMocks.execute.mockResolvedValue(1);
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "export-1", status: "PENDING_APPROVAL" });
+
+      await createExportRequestForUser(user, { moduleName: "LEADS" });
+
+      expect(dbMocks.execute.mock.calls[0][1][5]).toBe("PENDING_APPROVAL");
+    });
+
+    it("queues when the flagged field is not in this export", async () => {
+      dbMocks.query
+        .mockResolvedValueOnce([{ fieldKey: "ssn" }])
+        .mockResolvedValueOnce([]); // no custom field called ssn
+      dbMocks.execute.mockResolvedValue(1);
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "export-1", status: "QUEUED" });
+
+      await createExportRequestForUser(user, { moduleName: "LEADS", columns: ["ssn"] });
+
+      expect(dbMocks.execute.mock.calls[0][1][5]).toBe("QUEUED");
+    });
+
+    it("applies every REPORTS rule, since report columns vary", async () => {
+      dbMocks.query.mockResolvedValueOnce([{ fieldKey: "phone" }]);
+      dbMocks.execute.mockResolvedValue(1);
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "export-1", status: "PENDING_APPROVAL" });
+
+      await createExportRequestForUser(user, { moduleName: "REPORTS", filters: { reportKind: "INBUILT", reportKey: "rep_performance" } });
+
+      expect(dbMocks.execute.mock.calls[0][1][5]).toBe("PENDING_APPROVAL");
     });
   });
 

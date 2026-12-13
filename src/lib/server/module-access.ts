@@ -1,7 +1,10 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, execute } from "@/lib/db/query";
+import { query, queryOne, queryOneAsSystem, execute } from "@/lib/db/query";
 import { dependencyViolations } from "@/lib/module-dependencies";
-import { getTenantModuleEntitlements, setTenantModuleStatus, type ModuleStatus } from "@/lib/server/module-entitlements";
+import { NOT_BUILT_MODULE_KEYS, isModuleShownToTenant } from "@/lib/module-availability";
+import { applyTenantModuleStatus, getTenantModuleEntitlements, withPlatformModuleTransaction, type ModuleStatus } from "@/lib/server/module-entitlements";
+import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
+import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 
 // Tenant-facing module visibility + access requests, and platform-wide module bundles (Module 21,
 // decisions confirmed 2026-09-29). Tenant admins can see their modules and request access; only
@@ -15,7 +18,7 @@ async function notify(userId: string, tenantId: string | null, title: string, me
   await createUserNotification({ tenantId, userId, title, message, data }).catch(() => undefined);
 }
 
-/** A tenant admin's view: every catalog module, its status/trial end, and any pending request. */
+/** A tenant admin's view: the modules this workspace can have (not unbuilt or platform-off ones, and off-by-default ones only once enabled), with status/trial end and any pending request. */
 export async function listModulesForTenantAdmin(user: User) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   const [modules, pending] = await Promise.all([
@@ -27,7 +30,7 @@ export async function listModulesForTenantAdmin(user: User) {
   ]);
   const pendingByKey = new Map(pending.map((row) => [row.moduleKey, row]));
   // Internal platform-admin reasons are not shown to tenants.
-  return modules.map((moduleRow: any) => ({
+  return modules.filter((moduleRow: any) => isModuleShownToTenant(moduleRow.key, moduleRow.status, moduleRow.availability)).map((moduleRow: any) => ({
     key: moduleRow.key,
     name: moduleRow.name,
     description: moduleRow.description,
@@ -97,27 +100,40 @@ export async function resolveModuleAccessRequest(
   requestId: string,
   input: { decision: "APPROVED" | "DECLINED"; note?: string | null; status?: "ENABLED" | "TRIAL"; trialEndsAt?: string | null },
 ) {
-  const request = await queryOne<{ tenantId: string; moduleKey: string; requestedBy: string; status: string }>(
-    `select "tenantId", "moduleKey", "requestedBy", status from "ModuleAccessRequest" where id = $1`,
+  await requireSavedPlatformAdmin(platformAdmin);
+  // Fixed global discovery of the saved target only, after platform authority is checked.
+  const target = await queryOneAsSystem<{ tenantId: string }>(
+    `select "tenantId" from "ModuleAccessRequest" where id = $1`,
     [requestId],
   );
-  if (!request) throw new Error("MODULE_REQUEST_NOT_FOUND");
-  if (request.status !== "PENDING") throw new Error("MODULE_REQUEST_ALREADY_RESOLVED");
+  if (!target) throw new Error("MODULE_REQUEST_NOT_FOUND");
   const note = input.note?.trim() ? input.note.trim().slice(0, 1000) : null;
-  if (input.decision === "APPROVED") {
-    // Throws (and leaves the request pending) on a dependency refusal or missing trial date.
-    await setTenantModuleStatus(platformAdmin, request.tenantId, request.moduleKey, input.status ?? "ENABLED", note ?? "Access request approved", { trialEndsAt: input.trialEndsAt ?? null });
-  }
-  const resolved = await queryOne<{ id: string }>(
-    `update "ModuleAccessRequest" set status = $2, "resolvedBy" = $3, "resolvedAt" = now(), "resolutionNote" = $4 where id = $1 and status = 'PENDING' returning id`,
-    [requestId, input.decision, platformAdmin.id, note],
-  );
-  if (!resolved) throw new Error("MODULE_REQUEST_ALREADY_RESOLVED");
-  const catalogEntry = await queryOne<{ name: string }>(`select name from "PlatformModule" where key = $1`, [request.moduleKey]);
+  if (!["APPROVED", "DECLINED"].includes(input.decision)) throw new Error("INVALID_MODULE_DECISION");
+  const { request, catalogEntry } = await withPlatformModuleTransaction(platformAdmin, target.tenantId, async tx => {
+    // The module lock always precedes the request lock; competing decisions have one winner.
+    const request = await queryOne<{ tenantId: string; moduleKey: string; requestedBy: string; status: string }>(
+      `select "tenantId", "moduleKey", "requestedBy", status from "ModuleAccessRequest" where id = $1 and "tenantId" = $2 for update`,
+      [requestId, target.tenantId], tx,
+    );
+    if (!request) throw new Error("MODULE_REQUEST_NOT_FOUND");
+    if (request.status !== "PENDING") throw new Error("MODULE_REQUEST_ALREADY_RESOLVED");
+    if (input.decision === "APPROVED") {
+      await applyTenantModuleStatus(tx, platformAdmin.id, request.tenantId, request.moduleKey, input.status ?? "ENABLED", note ?? "Access request approved", { trialEndsAt: input.trialEndsAt ?? null });
+    }
+    const resolved = await queryOne<{ id: string }>(
+      `update "ModuleAccessRequest" set status = $3, "resolvedBy" = $4, "resolvedAt" = now(), "resolutionNote" = $5 where id = $1 and "tenantId" = $2 and status = 'PENDING' returning id`,
+      [requestId, target.tenantId, input.decision, platformAdmin.id, note], tx,
+    );
+    if (!resolved) throw new Error("MODULE_REQUEST_ALREADY_RESOLVED");
+    const catalogEntry = await queryOne<{ name: string }>(`select name from "PlatformModule" where key = $1`, [request.moduleKey], tx);
+    return { request, catalogEntry };
+  });
   const outcome = input.decision === "APPROVED"
     ? `${catalogEntry?.name ?? request.moduleKey} is now ${input.status === "TRIAL" ? "on trial" : "enabled"} for your workspace.`
     : `Your request for ${catalogEntry?.name ?? request.moduleKey} was declined.`;
-  await notify(request.requestedBy, request.tenantId, `Module request ${input.decision === "APPROVED" ? "approved" : "declined"}`, note ? `${outcome} Note: ${note}` : outcome, { event: "MODULE_ACCESS_RESOLVED", moduleKey: request.moduleKey, requestId, decision: input.decision });
+  // Existing best-effort notice follows commit, under the saved target rather than a foreign parent.
+  await runWithTenantContext({ tenantId: request.tenantId, userId: platformAdmin.id, roleId: null, requestId: getTenantContext()?.requestId ?? null }, () =>
+    notify(request.requestedBy, request.tenantId, `Module request ${input.decision === "APPROVED" ? "approved" : "declined"}`, note ? `${outcome} Note: ${note}` : outcome, { event: "MODULE_ACCESS_RESOLVED", moduleKey: request.moduleKey, requestId, decision: input.decision }));
   return { id: requestId, status: input.decision };
 }
 
@@ -140,6 +156,8 @@ export async function saveModuleBundle(platformAdmin: User, key: string, input: 
   const modules = [...new Set(input.modules ?? [])];
   const unknown = modules.filter((moduleKey) => !known.has(moduleKey));
   if (unknown.length) throw new Error(`BUNDLE_INVALID: Unknown modules: ${unknown.join(", ")}`);
+  const notBuilt = modules.filter((moduleKey) => (NOT_BUILT_MODULE_KEYS as readonly string[]).includes(moduleKey));
+  if (notBuilt.length) throw new Error(`BUNDLE_INVALID: Not built yet: ${notBuilt.map((moduleKey) => catalog.find((entry) => entry.key === moduleKey)?.name ?? moduleKey).join(", ")}`);
   const missingCore = catalog.filter((entry) => entry.isCore && !modules.includes(entry.key)).map((entry) => entry.name);
   if (missingCore.length) throw new Error(`BUNDLE_INVALID: Core modules must be included: ${missingCore.join(", ")}`);
   const names = Object.fromEntries(catalog.map((entry) => [entry.key, entry.name]));

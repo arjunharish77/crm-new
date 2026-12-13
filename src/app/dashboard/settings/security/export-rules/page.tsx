@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { humanizeEnum } from "@/lib/display/status";
 
 type SensitiveFieldRule = { id: string; moduleName: string; fieldKey: string; createdAt: string };
-const MODULES = ["LEADS", "OPPORTUNITIES", "ACTIVITIES", "TASKS", "PARTNERS", "PAYOUTS", "REPORTS", "FORMS"];
+const MODULES = ["LEADS", "OPPORTUNITIES", "ACTIVITIES", "TASKS", "PARTNERS", "PAYOUTS", "REPORTS", "FORMS", "USERS"];
 
 // Settings › Security & compliance › Export rules (UI/UX plan §5.17): an export that includes one
 // of these fields waits for an admin to approve it. These rules were on the Exports page, which
@@ -72,8 +72,8 @@ export default function ExportRulesPage() {
 
     return (
         <div className="min-w-0 max-w-4xl">
-            <PageHeader title="Export rules" description="Fields that make an export wait for an admin's approval before it runs." />
-            <Section layout="split" id="add-rule" title="Add a field" description="Use the field's key, as it appears in the field editor or the API.">
+            <PageHeader title="Export rules" description="Fields that make an export wait for an admin's approval before it runs. Leads and opportunities exports always include every built-in and custom field, so a rule here applies to every export of that data. A rule on Reports or Forms applies to every report or form export." />
+            <Section layout="split" id="add-rule" title="Add a field" description="Use the field's key as it appears in the field editor or the API (for example email, phone, dateOfBirth). Upper and lower case don't matter.">
                 <form onSubmit={add} className="flex flex-wrap items-end gap-2" noValidate>
                     <div className="space-y-1.5">
                         <Label htmlFor="rule-module">Data</Label>

@@ -1,10 +1,13 @@
 import { type TenantProvisioningInput } from "@/lib/tenant-provisioning";
+import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import * as pgAdmin from "@/lib/repositories/auth-admin-postgres";
 import { signAuthToken } from "@/lib/server/auth";
 import { createAuditLog } from "@/lib/server/crm";
 import { createUserSession } from "@/lib/server/sessions";
-import { queryAsSystem, queryOneAsSystem } from "@/lib/db/query";
+import { queryAsSystem, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import { revokeAllSessionsForUser } from "@/lib/server/sessions";
+import { pauseCampaignsForSuspension, releaseWorkspaceAfterSuspension, type SuspensionRelease } from "@/lib/server/tenant-suspension";
+import { withUserManagementContext, type UserManagementActor } from "@/lib/server/user-management-context";
 
 // Loose actor shape -- createAuditLog only ever reads id/tenantId off it.
 type AuditActor = { id: string; tenantId: string | null };
@@ -22,6 +25,7 @@ type CreateUserInput = {
   email: string;
   phone?: string | null;
   password: string;
+  status?: "ACTIVE" | "INACTIVE";
   roleId: string;
   permissionTemplateId?: string;
   teamId?: string;
@@ -84,46 +88,62 @@ export async function listTenantUsers(tenantId: string | null) {
   return pgAdmin.listTenantUsers(tenantId);
 }
 
-export async function createTenantScopedUser(tenantId: string, input: CreateUserInput) {
-  return pgAdmin.createTenantScopedUser(tenantId, input);
+export async function createTenantScopedUser(tenantId: string, input: CreateUserInput, actor?: UserManagementActor, unit?: CreateUnitOfWork) {
+  return pgAdmin.createTenantScopedUser(tenantId, input, actor, ...(unit ? [unit] as const : []));
 }
 
-export async function updateTenantScopedUser(tenantId: string, userId: string, input: UpdateUserInput, actor?: AuditActor) {
-  const permissionRelevant = input.roleId !== undefined || input.permissionTemplateId !== undefined;
-  const before = permissionRelevant ? await pgAdmin.getTenantScopedUserPermissionSummary(tenantId, userId) : null;
-  const updated: any = await pgAdmin.updateTenantScopedUser(tenantId, userId, input);
-  const permissionChanged = permissionRelevant && !!before && (
-    (before.roleId ?? null) !== (updated.roleId ?? null) ||
-    (before.permissionTemplateId ?? null) !== (updated.permissionTemplateId ?? null)
-  );
-  // Deactivating someone, or changing their role or permission template, ends their open
-  // sessions, so the change applies at once rather than when a token expires (S3).
-  if ((input.status !== undefined && input.status !== "ACTIVE") || permissionChanged) {
-    await revokeAllSessionsForUser(userId, input.status !== undefined && input.status !== "ACTIVE" ? "USER_DEACTIVATED" : "PERMISSIONS_CHANGED");
-  }
-  if (permissionChanged && actor) {
-    await createAuditLog(actor, "UPDATE", "USER_PERMISSIONS", userId, before, {
-      roleId: updated.roleId,
-      permissionTemplateId: updated.permissionTemplateId,
-    }, {
-      roleId: { before: before?.roleId ?? null, after: updated.roleId ?? null },
-      permissionTemplateId: { before: before?.permissionTemplateId ?? null, after: updated.permissionTemplateId ?? null },
-    }).catch(() => undefined);
-  }
-  return updated;
+export async function updateTenantScopedUser(tenantId: string, userId: string, input: UpdateUserInput, actor?: UserManagementActor, unit?: CreateUnitOfWork) {
+  return withUserManagementContext(tenantId, actor, async (context) => {
+    const permissionRelevant = input.roleId !== undefined || input.permissionTemplateId !== undefined;
+    const before = permissionRelevant ? await pgAdmin.getTenantScopedUserPermissionSummary(tenantId, userId, ...(unit ? [unit.tx] as const : [])) : null;
+    const updated: any = await pgAdmin.updateTenantScopedUser(tenantId, userId, input, context.id ? context : undefined, ...(unit ? [unit] as const : []));
+    const permissionChanged = permissionRelevant && !!before && (
+      (before.roleId ?? null) !== (updated.roleId ?? null) ||
+      (before.permissionTemplateId ?? null) !== (updated.permissionTemplateId ?? null)
+    );
+    // Deactivating someone, or changing their role or permission template, ends their open
+    // sessions, so the change applies at once rather than when a token expires (S3).
+    if ((input.status !== undefined && input.status !== "ACTIVE") || permissionChanged) {
+      const reason = input.status !== undefined && input.status !== "ACTIVE" ? "USER_DEACTIVATED" : "PERMISSIONS_CHANGED";
+      if (unit) await revokeAllSessionsForUser(userId, reason, unit.tx, tenantId);
+      else await revokeAllSessionsForUser(userId, reason);
+    }
+    if (permissionChanged && actor) {
+      const audit = () => createAuditLog({ ...actor, tenantId }, "UPDATE", "USER_PERMISSIONS", userId, before, {
+        roleId: updated.roleId,
+        permissionTemplateId: updated.permissionTemplateId,
+      }, {
+        roleId: { before: before?.roleId ?? null, after: updated.roleId ?? null },
+        permissionTemplateId: { before: before?.permissionTemplateId ?? null, after: updated.permissionTemplateId ?? null },
+      }, ...(unit ? [unit.tx] as const : []));
+      if (unit) await audit();
+      else await audit().catch(() => undefined);
+    }
+    return updated;
+  });
 }
 
 export async function listTenantRoles(tenantId: string | null) {
   return pgAdmin.listTenantRoles(tenantId);
 }
 
+// A partner role with Admin & Settings = Full would look like an admin in the editor but is never
+// treated as one; refuse the combination so the saved role matches what it does.
+function assertPartnerRoleNotAdmin(input: RoleInput) {
+  if (input.permissions?.isPartnerRole === true && input.permissions.modules?.admin !== undefined && input.permissions.modules.admin !== "none") {
+    throw new Error("PARTNER_ROLE_CANNOT_BE_ADMIN");
+  }
+}
+
 export async function createTenantRole(tenantId: string, input: RoleInput, actor?: AuditActor) {
+  assertPartnerRoleNotAdmin(input);
   const role: any = await pgAdmin.createTenantRole(tenantId, input);
   if (actor) await createAuditLog(actor, "CREATE", "ROLE", role.id, null, role, null).catch(() => undefined);
   return role;
 }
 
 export async function updateTenantRole(tenantId: string, roleId: string, input: RoleInput, actor?: AuditActor) {
+  assertPartnerRoleNotAdmin(input);
   const before = actor ? await pgAdmin.getTenantRoleById(tenantId, roleId) : null;
   const role = await pgAdmin.updateTenantRole(tenantId, roleId, input);
   if (actor) await createAuditLog(actor, "UPDATE", "ROLE", roleId, before, role, null).catch(() => undefined);
@@ -231,7 +251,8 @@ export async function getPlatformAutomationStats() {
   };
 }
 
-export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { id: string }) {
+export async function createTenantWithAdmin(input: CreateTenantInput, actor: { id: string }) {
+  if (!actor?.id) throw new Error("FORBIDDEN");
   return pgAdmin.createTenantWithAdmin(input, actor);
 }
 
@@ -250,17 +271,45 @@ export async function setTenantStatusForPlatformAdmin(
 ) {
   const reason = String(input.reason ?? "").trim().slice(0, 1000);
   if (status === "SUSPENDED" && !reason) throw new Error("SUSPEND_REASON_REQUIRED");
+  // Reactivating a suspended workspace first releases its held queue (cancels what is more than
+  // 7 days overdue; resumes or keeps paused its campaigns depending on how long it was suspended)
+  // while it is still suspended, so no sweep sends anything in between, and only then turns it on.
+  let released: SuspensionRelease | null = null;
+  if (status === "ACTIVE") {
+    const current = await queryOneAsSystem<{ status: string; suspendedAt: string | Date | null }>(
+      'select status, "suspendedAt" from "Tenant" where id = $1',
+      [tenantId],
+    );
+    if (current?.status === "SUSPENDED") released = await releaseWorkspaceAfterSuspension(tenantId, { suspendedAt: current.suspendedAt ?? null });
+  }
   await pgAdmin.changeTenantStatus(tenantId, status);
+  // Suspending stops the workspace's campaigns too (the sweeps already skip it).
+  const pausedCampaignIds = status === "SUSPENDED" ? await pauseCampaignsForSuspension(tenantId) : [];
+  const auditActor = { id: actor.id, tenantId };
+  // Each campaign kept paused says why in its own history.
+  for (const campaignId of released?.keptPausedCampaignIds ?? []) {
+    const days = released?.suspendedDays;
+    await createAuditLog(auditActor, "UPDATE", "MARKETING_CAMPAIGN", campaignId, null, null, {
+      reason: `Kept paused: the workspace was suspended for ${days === null || days === undefined ? "an unknown time" : `${days} days`} (more than 7). An admin resumes it.`,
+      suspendedDays: days ?? null,
+    });
+  }
   // Attributed to the workspace (not the platform admin's own, usually-null tenant) so it shows
   // in that workspace's audit log, as impersonation does.
   await createAuditLog(
-    { id: actor.id, tenantId },
+    auditActor,
     status === "SUSPENDED" ? "TENANT_SUSPENDED" : "TENANT_REACTIVATED",
     "TENANT",
     tenantId,
     null,
     { status },
-    { platformAdminUserId: actor.id, reason: reason || null, ...(input.requestId ? { requestId: input.requestId, approvedBy: input.approvedBy ?? null } : {}) },
+    {
+      platformAdminUserId: actor.id,
+      reason: reason || null,
+      ...(input.requestId ? { requestId: input.requestId, approvedBy: input.approvedBy ?? null } : {}),
+      ...(pausedCampaignIds.length ? { pausedCampaignIds } : {}),
+      ...(released ?? {}),
+    },
   );
 }
 
@@ -272,12 +321,12 @@ export async function upsertTenantMaintenanceBanner(tenantId: string, input: { a
   return pgAdmin.upsertTenantMaintenanceBanner(tenantId, input);
 }
 
-export async function getTenantFeatureFlags(tenantId: string): Promise<TenantFeatureFlags> {
-  return pgAdmin.getTenantFeatureFlags(tenantId);
+export async function getTenantFeatureFlags(tenantId: string, client?: Queryable): Promise<TenantFeatureFlags> {
+  return pgAdmin.getTenantFeatureFlags(tenantId, ...(client ? [client] as const : []));
 }
 
-export async function updateTenantFeatureFlags(tenantId: string, flags: Partial<TenantFeatureFlags>) {
-  return pgAdmin.updateTenantFeatureFlags(tenantId, flags);
+export async function updateTenantFeatureFlags(tenantId: string, flags: Partial<TenantFeatureFlags>, client?: Queryable) {
+  return pgAdmin.updateTenantFeatureFlags(tenantId, flags, ...(client ? [client] as const : []));
 }
 
 export async function getTenantConfigForPlatformAdmin(tenantId: string) {

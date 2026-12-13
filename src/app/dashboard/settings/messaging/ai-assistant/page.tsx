@@ -227,8 +227,8 @@ export default function AiAssistantSettingsPage() {
 
                         <div className="flex min-w-0 flex-wrap items-center justify-between border-t pt-4">
                             <div>
-                                <p className="text-sm font-semibold">Require a second admin&apos;s approval for AI-drafted sends</p>
-                                <p className="text-xs text-muted-foreground">Every send still requires the drafting user&apos;s own confirmation regardless of this setting -- this adds a distinct second approver on top, mirroring the reassignment-approval control.</p>
+                                <p className="text-sm font-semibold">Require a second admin&apos;s approval for one-off messages</p>
+                                <p className="text-xs text-muted-foreground">Applies to AI-drafted sends and to messages typed with &quot;Send message&quot; on a lead or opportunity. Workspace admins&apos; own messages aren&apos;t held. Campaigns and automations are unaffected.</p>
                             </div>
                             <Switch
                                 checked={settings.approvalRequiredForExternalSends}
@@ -305,6 +305,9 @@ export default function AiAssistantSettingsPage() {
                                 <Card className="p-4"><p className="text-xs text-muted-foreground">Est. cost (all time)</p><p className="text-xl font-semibold">${Number(usage.totals?.cost ?? 0).toFixed(2)}</p></Card>
                                 <Card className="p-4"><p className="text-xs text-muted-foreground">Avg latency</p><p className="text-xl font-semibold">{Math.round(Number(usage.totals?.avgLatencyMs ?? 0))}ms</p></Card>
                             </div>
+                            {usage.budget?.costIsEstimate && (
+                                <p className="text-xs text-muted-foreground">Estimated: this model isn&apos;t in the price list, so a high rate is assumed.</p>
+                            )}
                             {(usage.budget?.dailyAlert || usage.budget?.monthlyAlert) && (
                                 <Alert variant="destructive">
                                     <AlertDescription>

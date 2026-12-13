@@ -10,7 +10,10 @@ import { NbaCountChip } from "@/components/next-best-action/nba-count-chip";
 import { LeadStatusSelect } from "@/components/leads/lead-status";
 import { formatWorkspaceDate, formatWorkspaceRelativeTime, isPastDate } from "@/lib/date-format";
 import { statusDisplay } from "@/lib/display/status";
+import { leadScoreDisplay } from "@/lib/display/score";
 import { cn } from "@/lib/utils";
+import { PhoneText } from "@/components/common/phone-text";
+import { telHref } from "@/lib/phone-client";
 
 export type LeadColumnActions = {
     // Inline status edit -- resolves once the PATCH settles (or throws), so the cell can
@@ -55,24 +58,38 @@ const BAND_DOT: Record<string, string> = {
     accent: "bg-status-accent-foreground",
 };
 
-// One compact Score column (decision 21): the likelihood as a number with a small band dot; band,
-// likelihood and confidence in the tooltip.
+// One compact Score column: the rule score (0-100 from the workspace's scoring rules), with the
+// source named in a tooltip. When model scoring is switched on and a lead has a model score, that
+// shows instead as a number with a small band dot.
 function ScoreCell({ lead }: { lead: Lead }) {
-    const score = lead.predictiveScore;
-    const value = score?.conversionProbability ?? null;
-    if (!score || value === null) return <span className="text-muted-foreground">—</span>;
+    const display = leadScoreDisplay(lead);
+    if (display.kind === "NONE") return <span className="text-muted-foreground">—</span>;
+    if (display.kind === "RULE") {
+        return (
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <span className="tabular-nums" tabIndex={0}>
+                        {display.value}
+                        <span className="sr-only">, {display.label}</span>
+                    </span>
+                </TooltipTrigger>
+                <TooltipContent>{display.label}</TooltipContent>
+            </Tooltip>
+        );
+    }
+    const score = lead.predictiveScore!;
     const band = statusDisplay("scoreBand", score.scoreBand);
     return (
         <Tooltip>
             <TooltipTrigger asChild>
                 <span className="inline-flex items-center gap-1.5 tabular-nums" tabIndex={0}>
                     <span aria-hidden className={cn("size-2 rounded-full", BAND_DOT[band.tone])} />
-                    {Math.round(value)}
+                    {display.value}
                     <span className="sr-only">, {band.label}</span>
                 </span>
             </TooltipTrigger>
             <TooltipContent>
-                {band.label} · {Math.round(value)}% likely to convert · {Math.round(score.confidence ?? 0)}% confidence
+                {band.label} · {display.value}% likely to convert
             </TooltipContent>
         </Tooltip>
     );
@@ -128,15 +145,15 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             id: "phone",
             header: "Phone",
             size: 150,
-            cell: ({ row }) => row.original.phone ? (
+            cell: ({ row }) => row.original.phoneReviewReason ? <span title={row.original.phoneReviewReason} className="text-status-warning-foreground">{row.original.phone} · Needs review</span> : row.original.phone ? (
                 <a
-                    href={`tel:${row.original.phone.replace(/[^\d+]/g, "")}`}
+                    href={telHref(row.original.phone) ?? undefined}
                     onClick={(event) => event.stopPropagation()}
-                    aria-label={`Call ${row.original.name}: ${row.original.phone}`}
                     className="inline-flex items-center gap-1.5 tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                     <Phone className="size-3.5 text-muted-foreground" aria-hidden />
-                    {row.original.phone}
+                    <span className="sr-only">Call {row.original.name}: </span>
+                    <PhoneText value={row.original.phone} />
                 </a>
             ) : <span className="text-muted-foreground">—</span>,
         },
@@ -175,7 +192,7 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             cell: ({ row }) => <NextTaskCell lead={row.original} />,
         },
         {
-            accessorKey: "predictiveScore",
+            accessorKey: "score",
             id: "score",
             header: "Score",
             enableSorting: true,

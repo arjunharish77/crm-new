@@ -10,7 +10,7 @@ import { Lead } from "@/types/leads";
 import { Slot } from "@radix-ui/react-slot";
 
 interface CreateLeadDialogProps {
-    onSuccess: () => void;
+    onSuccess: (lead?: any) => void;
     trigger?: React.ReactNode;
     open?: boolean; // Controlled
     onOpenChange?: (open: boolean) => void; // Controlled
@@ -60,8 +60,8 @@ export function CreateLeadDialog({ onSuccess, trigger, open: controlledOpen, onO
                 </div>
                 <LeadForm
                     initialData={initialData}
-                    onSuccess={() => {
-                        onSuccess();
+                    onSuccess={(lead?: any) => {
+                        onSuccess(lead);
                         handleClose();
                     }}
                     onCancel={handleClose}

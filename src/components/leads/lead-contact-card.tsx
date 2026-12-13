@@ -19,6 +19,8 @@ import { fadeInUp } from '@/lib/motion';
 import { apiFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useModuleEnabled } from '@/components/auth/feature-gate';
+import { PhoneText, usePhoneDisplayFormat } from "@/components/common/phone-text";
+import { displayPhone } from "@/lib/phone-client";
 
 interface LeadContactCardProps {
     lead: {
@@ -44,6 +46,7 @@ function getStatusClassName(status: string): string {
 }
 
 export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }: LeadContactCardProps) {
+    const phoneFormat = usePhoneDisplayFormat();
     const telephonyEnabled = useModuleEnabled('TELEPHONY');
     const copyToClipboard = async (text: string, label: string) => {
         try {
@@ -136,10 +139,10 @@ export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }:
                                             }}
                                             className="truncate rounded-sm border-0 bg-transparent p-0 text-sm font-bold text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                         >
-                                            {lead.phone}
+                                            <PhoneText value={lead.phone} />
                                         </button>
                                     ) : (
-                                        <span className="truncate text-sm font-bold text-foreground">{lead.phone}</span>
+                                        <span className="truncate text-sm font-bold text-foreground"><PhoneText value={lead.phone} /></span>
                                     )}
                                 </div>
                                 <Tooltip>
@@ -147,7 +150,7 @@ export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }:
                                         <Button
                                             size="icon-sm"
                                             variant="ghost"
-                                            onClick={() => copyToClipboard(lead.phone!, 'Phone')}
+                                            onClick={() => copyToClipboard(displayPhone(lead.phone, phoneFormat), 'Phone')}
                                             className="ml-1 opacity-0 transition-opacity group-hover:opacity-100"
                                         >
                                             <Copy className="size-4" />

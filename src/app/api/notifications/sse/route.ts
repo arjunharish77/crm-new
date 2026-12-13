@@ -1,9 +1,12 @@
 import { requireCurrentUser } from "@/lib/server/auth";
 import { unauthorized } from "@/lib/server/http";
-import { query as dbQuery } from "@/lib/db/query";
 import { subscribeToNotifications } from "@/lib/server/realtime-notifications";
+import { readUnreadNotificationSnapshot } from "@/lib/server/notification-reader";
 import { validateSession } from "@/lib/server/sessions";
 import { isTenantSuspended } from "@/lib/repositories/auth-admin-postgres";
+import { clientIpFromHeaders } from "@/lib/server/client-ip";
+import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
+import { assertWorkspaceNetworkAllowed } from "@/lib/server/workspace-networks";
 
 export const runtime = "nodejs";
 
@@ -71,6 +74,19 @@ export async function GET(request: Request) {
               return;
             }
           }
+          // A workspace that narrows its networks (or turns partners back in) closes streams that
+          // are open from an address it no longer allows.
+          if (user.tenantId && !user.isPlatformAdmin && !user.isImpersonating) {
+            try {
+              await assertWorkspaceNetworkAllowed({ id: user.id, tenantId: user.tenantId, isPartner: !!user.isPartner }, clientIpFromHeaders(request.headers));
+            } catch (error) {
+              if (error instanceof NetworkNotAllowedError) {
+                closeUnauthorized();
+                return;
+              }
+              throw error;
+            }
+          }
           if (user.tenantId && !user.isPlatformAdmin && (await isTenantSuspended(user.tenantId))) {
             closeUnauthorized();
           }
@@ -80,32 +96,11 @@ export async function GET(request: Request) {
         }
       }, REAUTH_INTERVAL_MS);
 
-      try {
-        // F10 fix: one shared LISTEN connection per web process (see realtime-notifications.ts),
-        // not one dedicated connection per browser stream -- this stays bounded regardless of
-        // how many streams are open, instead of exhausting the (default max-3) realtime pool.
-        unsubscribe = await subscribeToNotifications({ userId: user.id, tenantId: user.tenantId, send });
-      } catch {
-        clearInterval(heartbeat);
-        clearInterval(reauth);
-        send({ type: "error", message: "Realtime notifications unavailable" });
+      const closeForResync = () => {
         streamClosed = true;
-        try {
-          controller.close();
-        } catch {
-          // The browser may already have closed the stream.
-        }
-        return;
-      }
-
-      const unread = await dbQuery(
-        user.tenantId
-          ? `select id, title, message, data, "createdAt" from "Notification" where "userId"::text = $1 and "isRead" = false and "tenantId"::text = $2 order by "createdAt" desc limit 20`
-          : `select id, title, message, data, "createdAt" from "Notification" where "userId"::text = $1 and "isRead" = false and "tenantId" is null order by "createdAt" desc limit 20`,
-        user.tenantId ? [String(user.id), String(user.tenantId)] : [String(user.id)],
-      );
-      send({ type: "snapshot", notifications: unread });
-      send({ type: "heartbeat" });
+        cleanup?.();
+        try { controller.close(); } catch { /* Already disconnected. */ }
+      };
       cleanup = () => {
         if (cleanedUp) return;
         cleanedUp = true;
@@ -114,8 +109,28 @@ export async function GET(request: Request) {
         clearInterval(heartbeat);
         clearInterval(reauth);
         unsubscribe?.();
+        request.signal.removeEventListener("abort", closeForResync);
       };
-      request.signal.addEventListener("abort", () => cleanup?.(), { once: true });
+      request.signal.addEventListener("abort", closeForResync, { once: true });
+      if (request.signal.aborted) { closeForResync(); return; }
+
+      try {
+        // F10 fix: one shared LISTEN connection per web process (see realtime-notifications.ts),
+        // not one dedicated connection per browser stream -- this stays bounded regardless of
+        // how many streams are open, instead of exhausting the (default max-3) realtime pool.
+        unsubscribe = await subscribeToNotifications({ userId: user.id, tenantId: user.tenantId, isPlatformAdmin: user.isPlatformAdmin, send, onResync: closeForResync });
+        // An abort can arrive while the shared LISTEN connection is being established.
+        if (streamClosed) { unsubscribe(); return; }
+      } catch {
+        closeForResync();
+        return;
+      }
+
+      try {
+        const unread = await readUnreadNotificationSnapshot({ userId: user.id, tenantId: user.tenantId, isPlatformAdmin: user.isPlatformAdmin });
+        send({ type: "snapshot", notifications: unread });
+        send({ type: "heartbeat" });
+      } catch { closeForResync(); }
     },
     cancel() {
       cleanup?.();

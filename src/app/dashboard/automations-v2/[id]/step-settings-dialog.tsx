@@ -1,4 +1,6 @@
 "use client";
+import { PhoneFormatSelect } from "@/components/common/phone-format-select";
+import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,14 +11,51 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { SamplePayload, type SamplePayloadData } from "@/components/common/sample-payload";
 import { Save, Split, User, Plus, Trash2, Info, Users } from "lucide-react";
 import { DEFAULT_WORKSPACE_TIME_ZONE, getDisplaySettings } from "@/lib/date-format";
+import { SelectField } from "@/components/voice-bots/builder/select-field";
+import { WEBHOOK_DELIVERY_MODE_OPTIONS, WEBHOOK_STEP_PROBLEM_TEXT, webhookDeliveryMode, webhookStepProblem } from "@/lib/automation-webhook-step";
 import { MultiValueDropdown, STEP_EXPLANATIONS } from "./builder-shared";
 import type { AutomationBuilder } from "./use-automation-builder";
+
+// What the step will send for an example lead, built by the server with the step's own code.
+// Refreshed when the method, format or address change.
+function WebhookStepSample({ url, method, phoneFormat }: { url: string; method: string; phoneFormat: string }) {
+    const [sample, setSample] = useState<SamplePayloadData | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    useEffect(() => {
+        let cancelled = false;
+        setLoading(true);
+        const timer = setTimeout(() => {
+            apiFetch<SamplePayloadData>("/automations/webhook-sample", { method: "POST", body: JSON.stringify({ url, method, phoneFormat }) })
+                .then((data) => { if (!cancelled) { setSample(data); setError(null); } })
+                .catch((e: any) => { if (!cancelled) setError(e?.message || "Could not build the sample"); })
+                .finally(() => { if (!cancelled) setLoading(false); });
+        }, 300);
+        return () => { cancelled = true; clearTimeout(timer); };
+    }, [url, method, phoneFormat]);
+    return (
+        <div className="min-w-0 space-y-3 rounded-lg border p-3 md:col-span-2">
+            <div>
+                <h3 className="text-sm font-medium">What is sent</h3>
+                <p className="text-xs text-muted-foreground">Values come from an example lead.</p>
+            </div>
+            <SamplePayload sample={sample} loading={loading} error={error} />
+        </div>
+    );
+}
 
 // The dialog that configures a step, moved here from page.tsx unchanged.
 export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
     const { automationId, selectedNode, configDialogOpen, setConfigDialogOpen, description, triggerType, getAvailableTriggerTypes, activityTypes, opportunityTypes, users, teams, otherAutomations, taskPlaybooks, leadLists, availableAppActions, voiceBots, nodeConfig, setNodeConfig, updateNodeConfig, closeStepDialog, updateMultiBranch, addMultiBranch, removeMultiBranch, updateCondition, addCondition, removeCondition, updateFieldUpdate, addFieldUpdate, removeFieldUpdate, updateSplitVariant, addSplitVariant, removeSplitVariant, stageOptions, allConditionFields, defaultConditionField, fieldOptionsForValue, fieldOptionsForNode } = s;
+    // A webhook step can't be saved without a full web address.
+    const webhookProblem = selectedNode?.data?.type === 'webhook' ? webhookStepProblem(nodeConfig) : null;
+    const webhookUrlError = webhookProblem === 'URL_REQUIRED' || webhookProblem === 'URL_INVALID' ? WEBHOOK_STEP_PROBLEM_TEXT[webhookProblem] : null;
+    const deliveryMode = webhookDeliveryMode(nodeConfig);
     return (
         <>
             <StandardDialog
@@ -29,6 +68,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                     <>
                         <Button variant="ghost" onClick={closeStepDialog}>Cancel</Button>
                         <Button
+                            disabled={Boolean(webhookProblem)}
                             onClick={() => {
                                 updateNodeConfig();
                                 setConfigDialogOpen(false);
@@ -766,20 +806,40 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 ) : null}
                                 {selectedNode.data?.type === 'webhook' ? (
                                     <>
-                                        <div className="space-y-2">
-                                            <Label>URL</Label>
-                                            <Input value={nodeConfig.url || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, url: e.target.value })} />
+                                        <p className="text-sm text-muted-foreground md:col-span-2">Sends the record&apos;s fields as JSON (phone in the format chosen below).</p>
+                                        <PhoneFormatSelect value={nodeConfig.phoneFormat ?? 'DASHED'} onChange={phoneFormat => setNodeConfig({ ...nodeConfig, phoneFormat })} />
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="webhook-url">URL<span aria-hidden className="text-destructive"> *</span></Label>
+                                            <Input
+                                                id="webhook-url"
+                                                type="url"
+                                                inputMode="url"
+                                                placeholder="https://"
+                                                aria-required
+                                                aria-invalid={webhookUrlError ? true : undefined}
+                                                aria-describedby={webhookUrlError ? 'webhook-url-error' : undefined}
+                                                value={nodeConfig.url || ''}
+                                                onChange={(e) => setNodeConfig({ ...nodeConfig, url: e.target.value })}
+                                            />
+                                            {webhookUrlError ? <p id="webhook-url-error" className="text-xs text-destructive">{webhookUrlError}</p> : null}
                                         </div>
-                                        <div className="space-y-2">
-                                            <Label>Method</Label>
-                                            <Select value={nodeConfig.method || 'POST'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, method: value })}>
-                                                <SelectTrigger><SelectValue /></SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="GET">GET</SelectItem>
-                                                    <SelectItem value="POST">POST</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
+                                        <SelectField id="webhook-method" label="Method" value={String(nodeConfig.method || 'POST').toUpperCase()} onValueChange={(value) => setNodeConfig({ ...nodeConfig, method: value })}>
+                                            <SelectItem value="GET">GET</SelectItem>
+                                            <SelectItem value="POST">POST</SelectItem>
+                                            <SelectItem value="PUT">PUT</SelectItem>
+                                            <SelectItem value="PATCH">PATCH</SelectItem>
+                                        </SelectField>
+                                        <SelectField
+                                            id="webhook-delivery-mode"
+                                            className="md:col-span-2"
+                                            label="When it runs"
+                                            value={deliveryMode}
+                                            onValueChange={(value) => setNodeConfig({ ...nodeConfig, deliveryMode: value })}
+                                            help={WEBHOOK_DELIVERY_MODE_OPTIONS.find((option) => option.value === deliveryMode)?.help}
+                                        >
+                                            {WEBHOOK_DELIVERY_MODE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                                        </SelectField>
+                                        <WebhookStepSample url={String(nodeConfig.url || '')} method={String(nodeConfig.method || 'POST').toUpperCase()} phoneFormat={String(nodeConfig.phoneFormat ?? 'DASHED')} />
                                     </>
                                 ) : (
                                     <>
@@ -793,10 +853,13 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                         </div>
                                     </>
                                 )}
-                                <div className="space-y-2 md:col-span-2">
-                                    <Label>{selectedNode.data?.type === 'webhook' ? 'Body (JSON)' : 'Message'}</Label>
-                                    <Textarea rows={3} value={selectedNode.data?.type === 'webhook' ? nodeConfig.body || '' : nodeConfig.message || nodeConfig.body || ''} onChange={(e) => setNodeConfig(selectedNode.data?.type === 'webhook' ? { ...nodeConfig, body: e.target.value } : { ...nodeConfig, message: e.target.value, body: e.target.value })} />
-                                </div>
+                                {selectedNode.data?.type !== 'webhook' && (
+                                    <div className="space-y-2 md:col-span-2">
+                                        <Label>Message</Label>
+                                        <Textarea rows={3} value={nodeConfig.message || nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, message: e.target.value, body: e.target.value })} />
+                                        <div className="mt-2"><PhoneTokenHelp context="automation" /></div>
+                                    </div>
+                                )}
                                 {selectedNode.data?.type === 'send_email' && (
                                     <>
                                         <div className="space-y-2">
@@ -921,6 +984,8 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                         {selectedNode.data?.type === 'call_app_action' && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
                                 <Label>App Action</Label>
+                                <PhoneFormatSelect value={nodeConfig.phoneFormat ?? "DASHED"} onChange={phoneFormat => setNodeConfig({ ...nodeConfig, phoneFormat })} />
+                                <PhoneTokenHelp context="automation" />
                                 <Select
                                     value={nodeConfig.appId && nodeConfig.actionKey ? `${nodeConfig.appId}|||${nodeConfig.actionKey}` : ''}
                                     onValueChange={(value) => {

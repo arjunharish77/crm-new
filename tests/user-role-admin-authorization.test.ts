@@ -19,20 +19,27 @@ const fixtures = vi.hoisted(() => ({
   validate: vi.fn(),
   update: vi.fn(),
   createRole: vi.fn(),
+  createUser: vi.fn(),
 }));
 
 vi.mock("@/lib/repositories/auth-admin-postgres", () => ({ getCurrentUserById: fixtures.getUser }));
 vi.mock("@/lib/server/rate-limit", () => ({ assertGeneralRateLimit: vi.fn(), RateLimitExceededError: class extends Error {} }));
 vi.mock("@/lib/server/sessions", () => ({ validateSession: fixtures.validate, touchSessionIfStale: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/lib/server/workspace-networks", () => ({ assertWorkspaceNetworkAllowed: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/server/admin", () => ({
   updateTenantScopedUser: fixtures.update,
   createTenantRole: fixtures.createRole,
   listTenantRoles: vi.fn(),
+  createTenantScopedUser: fixtures.createUser,
+  listTenantUsers: vi.fn(),
 }));
+vi.mock("@/lib/server/security-policy", () => ({ getEffectiveSecurityPolicy: vi.fn(async () => ({})) }));
+vi.mock("@/lib/server/password-policy", () => ({ validatePasswordStrength: vi.fn(() => []) }));
 
 import { signAuthToken } from "@/lib/server/auth";
 import { PATCH } from "@/app/api/users/[id]/route";
 import { POST } from "@/app/api/roles/route";
+import { POST as createUser } from "@/app/api/users/route";
 
 function request(actingUserId: string, body?: object) {
   return signAuthToken({ sub: actingUserId, email: "x@example.invalid", tenantId: "tenant-1", sid: "session-1" }).then(
@@ -50,6 +57,21 @@ beforeEach(() => {
   fixtures.validate.mockResolvedValue({ valid: true, row: { lastActiveAt: new Date().toISOString() } });
   fixtures.update.mockResolvedValue({ id: "user-1", roleId: "admin-role" });
   fixtures.createRole.mockResolvedValue({ id: "new-admin-role" });
+  fixtures.createUser.mockResolvedValue({ id: "new-user" });
+});
+
+describe("user creation authorization and actor threading", () => {
+  const input = { name: "Generated User", email: "a@test.invalid", password: "Test-Only-2026!", roleId: "role-1", tenantId: "forged-tenant", isPlatformAdmin: true };
+  it("refuses an ordinary user before calling the user writer", async () => {
+    fixtures.getUser.mockResolvedValue(fixtures.ordinaryUser);
+    expect((await createUser(await request(fixtures.ordinaryUser.id, input))).status).toBe(403);
+    expect(fixtures.createUser).not.toHaveBeenCalled();
+  });
+  it("uses the authenticated admin tenant/actor rather than body claims", async () => {
+    fixtures.getUser.mockResolvedValue(fixtures.tenantAdminUser);
+    expect((await createUser(await request(fixtures.tenantAdminUser.id, input))).status).toBe(200);
+    expect(fixtures.createUser).toHaveBeenCalledWith("tenant-1", expect.any(Object), expect.objectContaining({ id: "admin-1", tenantId: "tenant-1", isPlatformAdmin: false }));
+  });
 });
 
 describe("F02 fix: PATCH /api/users/[id] requires Tenant Admin", () => {

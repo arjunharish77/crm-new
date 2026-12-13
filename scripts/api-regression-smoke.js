@@ -72,7 +72,7 @@ async function discoverContext() {
          join "Role" r on r.id::text = u."roleId"::text
          where u."tenantId" = $1
            and u.status = 'ACTIVE'
-           and (r.permissions->>'recordAccess' = 'ALL' or r.permissions->'modules'->>'admin' = 'full')
+           and r.permissions->'modules'->>'admin' = 'full'
          order by u."createdAt" asc
          limit 1`,
         [tenantId],
@@ -97,7 +97,7 @@ async function discoverContext() {
 
   const platformAdmin = (
     await pool.query(
-      `select u.id, u.email, u.name, u."tenantId", u."roleId", pa.id as "platformAdminId"
+      `select u.id, u.email, u.name, u."tenantId", u."roleId", u."mfaEnabled", pa.id as "platformAdminId"
        from "PlatformAdmin" pa
        join "User" u on u.id = pa."userId"
        where pa."isActive" = true and u.status = 'ACTIVE'
@@ -248,7 +248,10 @@ async function webhookSecretSmoke(user) {
   await publicApi("POST", `/api/communications/webhooks/email?tenantId=${user.tenantId}`, {
     eventType: "DELIVERED",
     providerMessageId: `${runId}-invalid-message`,
-  }, { "x-communications-webhook-secret": "wrong-secret" }, [403], "communications webhook rejects bad secret");
+  }, { "x-communications-webhook-secret": "wrong-secret" }, [410], "the retired global-secret communications webhook is gone");
+  await publicApi("POST", `/api/communications/webhooks/provider/not-a-connector/${"0".repeat(64)}`, {
+    eventType: "DELIVERED",
+  }, {}, [404], "a provider webhook with an unknown connector/token is refused");
 
   // The old server-wide shared secret is refused (round-2 plan S1); only the workspace's own
   // signed requests (x-webhook-signature over "<timestamp>.<body>") are accepted.
@@ -277,7 +280,9 @@ async function webhookSecretSmoke(user) {
     const inboundLead = await publicApi("POST", `/api/integrations/inbound/leads/${user.tenantId}`, leadBody, signed(inboundSettings.currentSecret, leadBody), [200], "inbound lead webhook accepts a signed request");
     if (inboundLead?.id) state.createdLeadIds.push(inboundLead.id);
   }
-  const telephonySetting = (await pool.query(`select config->>'webhookSecret' as secret from "IntegrationSetting" where "tenantId" = $1 and type = 'TELEPHONY' limit 1`, [user.tenantId])).rows[0];
+  // The telephony webhook secret is encrypted at rest; the admin settings API returns it in clear.
+  const telephonySettings = await api(user, "GET", "/api/integrations/telephony", undefined, [200, 403], "telephony settings (admin)");
+  const telephonySetting = telephonySettings?.config?.webhookSecret ? { secret: telephonySettings.config.webhookSecret } : null;
   if (telephonySetting?.secret) {
     const callBody = {
       tenantId: user.tenantId,
@@ -294,22 +299,15 @@ async function webhookSecretSmoke(user) {
   } else {
     console.log("skip signed telephony webhook smoke: no telephony webhook secret configured for this workspace");
   }
-
-  if (process.env.COMMUNICATIONS_WEBHOOK_SECRET) {
-    const event = await publicApi("POST", `/api/communications/webhooks/email?tenantId=${user.tenantId}`, {
-      eventType: "DELIVERED",
-      providerMessageId: `${runId}-message`,
-      payload: { source: "api-regression-smoke" },
-    }, { "x-communications-webhook-secret": process.env.COMMUNICATIONS_WEBHOOK_SECRET }, [200], "communications webhook accepts valid secret");
-    if (event?.id) state.createdCommunicationDeliveryEventIds.push(event.id);
-  } else {
-    console.log("skip valid communications webhook smoke: COMMUNICATIONS_WEBHOOK_SECRET is not set in the smoke process");
-  }
 }
 
 async function platformAdminSmoke(platformAdmin) {
   if (!platformAdmin?.id) {
     console.log("skip platform-admin smoke: no active platform admin user found");
+    return;
+  }
+  if (!platformAdmin.mfaEnabled && process.env.ALLOW_PLATFORM_ADMIN_WITHOUT_MFA !== "true") {
+    console.log("skip platform-admin smoke: the platform admin has no two-factor; run the dev server and this smoke with ALLOW_PLATFORM_ADMIN_WITHOUT_MFA=true");
     return;
   }
 

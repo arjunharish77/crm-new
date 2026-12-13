@@ -12,7 +12,6 @@ export type UserPreferences = {
   density?: "compact" | "comfortable" | null;
   notifications?: { mutedCategories?: string[] };
   timezoneOverride?: string | null;
-  currencyOverride?: string | null;
   tables?: Record<string, { density?: "compact" | "comfortable"; columnVisibility?: Record<string, boolean> }>;
   // Gap checklist Module 10's "saved workspace layouts" item -- per-module default view mode
   // (e.g. Tasks' "list"/"calendar", Opportunities' "LIST"/"KANBAN"/"ANALYTICS") and per-module
@@ -50,7 +49,10 @@ function deepMerge<T extends Record<string, any>>(base: T, patch: Partial<T>): T
 // update convention (e.g. TenantConfig.featureFlags patching).
 export async function updateUserPreferencesForTenant(user: TenantUser, patch: Partial<UserPreferences>): Promise<UserPreferences> {
   const current = await getUserPreferencesForTenant(user);
-  const next = deepMerge(current, patch);
+  const next: Record<string, unknown> = deepMerge(current, patch);
+  // There is no personal currency: it relabelled amounts without converting them. Ignore one
+  // sent by an old client and drop one stored earlier.
+  delete next.currencyOverride;
   const updated = await queryOne<{ preferences: UserPreferences }>(
     `update "User" set preferences = $1 where id = $2 and ${user.tenantId ? `"tenantId" = $3` : `"tenantId" is null`} returning preferences`,
     user.tenantId ? [next, user.id, user.tenantId] : [next, user.id],

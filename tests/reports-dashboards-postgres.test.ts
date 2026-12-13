@@ -1,6 +1,10 @@
 // Business-data tests use an enabled catalog; combined gate behavior is tested separately.
 vi.mock("@/lib/server/module-entitlements", () => ({isModuleEnabledForTenant:vi.fn().mockResolvedValue(true)}));
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// These tests exercise model-scoring behaviour, which is off by default.
+beforeAll(() => { vi.stubEnv("MODEL_SCORING_ENABLED", "true"); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 const queryMock = vi.fn();
 const queryOneMock = vi.fn();

@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const queryMock = vi.fn();
 const queryOneMock = vi.fn();
 const executeMock = vi.fn();
+const createUserNotificationMock = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/server/notifications", () => ({ createUserNotification: createUserNotificationMock }));
 
 vi.mock("@/lib/db/query", () => ({
   query: queryMock,
@@ -53,5 +55,17 @@ describe("direct Postgres tasks repository", () => {
     expect(result).toEqual({ processed: [{ taskId: "task-1" }, { taskId: "task-2" }] });
     expect(executeMock).toHaveBeenCalledTimes(2);
     expect(executeMock.mock.calls[0][0]).toContain('"reminderAt" = null');
+  });
+
+  it("writes the reminder's due time in the workspace time zone, not the server's", async () => {
+    queryMock.mockResolvedValueOnce([{ id: "task-1", tenantId: "tenant-1", ownerId: "user-1", title: "Call parent", dueAt: "2026-07-18T09:30:00.000Z", metadata: {} }]);
+    queryOneMock.mockImplementation(async (sql: string) =>
+      String(sql).includes('"TenantConfig"') ? { featureFlags: { generalSettings: { timezone: "Asia/Kolkata" } } } : null,
+    );
+    const { processDueTaskReminders } = await import("@/lib/repositories/tasks-postgres");
+    await processDueTaskReminders(new Date("2026-07-18T09:00:00.000Z"));
+    expect(createUserNotificationMock).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'Reminder: "Call parent" is due 18/07/2026, 03:00 PM.',
+    }));
   });
 });

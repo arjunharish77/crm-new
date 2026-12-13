@@ -50,6 +50,13 @@ const dbMocks = vi.hoisted(() => {
         state.CommissionLedger.push(entry);
         return entry;
       }
+      if (sql.includes('from "CommissionLedger"') && sql.includes('"opportunityId" = $2')) {
+        const rows = state.CommissionLedger.filter((entry) => entry.tenantId === params[0] && entry.opportunityId === params[1] && entry.partnerId === params[2]);
+        return {
+          earned: rows.filter((entry) => entry.entryType === "EARNED").length,
+          net: rows.reduce((sum, entry) => sum + (entry.entryType === "CORRECTION_DEBIT" ? -Number(entry.commissionAmount) : Number(entry.commissionAmount)), 0),
+        };
+      }
       return null;
     }),
     execute: vi.fn(),
@@ -149,6 +156,55 @@ describe("calculateAndRecordCommissionForOpportunity — trigger-time flow", () 
     opportunityTypeId: "type-x",
     amount: 70000,
   };
+
+  const activePartnerWithRule = () => {
+    dbMocks.state.PartnerProfile = [{ id: "pp-1", tenantId: TENANT, userId: partnerUserId, status: "ACTIVE" }];
+    dbMocks.state.CommissionRule = [{
+      id: "rule-1", tenantId: TENANT, name: "Default", partnerId: null, opportunityTypeId: null, conditions: {},
+      ruleType: "PERCENTAGE", value: 8, priority: 1, isActive: true, effectiveFrom: null, effectiveTo: null, createdAt: new Date().toISOString(),
+    }];
+  };
+
+  it("records the commission only once per opportunity and partner, however often it runs", async () => {
+    activePartnerWithRule();
+    const first = await calculateAndRecordCommissionForOpportunity(adminUser, opportunity, "OPPORTUNITY_STAGE_CHANGED");
+    const second = await calculateAndRecordCommissionForOpportunity(adminUser, opportunity, "OPPORTUNITY_STAGE_CHANGED");
+    expect(first).not.toBeNull();
+    expect(second).toBeNull();
+    expect(dbMocks.state.CommissionLedger.filter((entry) => entry.entryType === "EARNED")).toHaveLength(1);
+  });
+
+  it("may earn again once the earlier commission was fully reversed by a correction", async () => {
+    activePartnerWithRule();
+    dbMocks.state.CommissionLedger.push(
+      { id: "e1", tenantId: TENANT, partnerId: partnerUserId, opportunityId: "opp-1", entryType: "EARNED", commissionAmount: 5600, createdAt: "2026-01-01" },
+      { id: "e2", tenantId: TENANT, partnerId: partnerUserId, opportunityId: "opp-1", entryType: "CORRECTION_DEBIT", commissionAmount: 5600, createdAt: "2026-01-02" },
+    );
+    const entry = await calculateAndRecordCommissionForOpportunity(adminUser, opportunity, "OPPORTUNITY_STAGE_CHANGED");
+    expect(entry).not.toBeNull();
+  });
+
+  it("does not earn again after a partial correction (net still positive)", async () => {
+    activePartnerWithRule();
+    dbMocks.state.CommissionLedger.push(
+      { id: "e1", tenantId: TENANT, partnerId: partnerUserId, opportunityId: "opp-1", entryType: "EARNED", commissionAmount: 5600, createdAt: "2026-01-01" },
+      { id: "e2", tenantId: TENANT, partnerId: partnerUserId, opportunityId: "opp-1", entryType: "CORRECTION_DEBIT", commissionAmount: 600, createdAt: "2026-01-02" },
+    );
+    expect(await calculateAndRecordCommissionForOpportunity(adminUser, opportunity, "OPPORTUNITY_STAGE_CHANGED")).toBeNull();
+  });
+
+  it("with a transaction client: locks the opportunity and runs every statement on that client", async () => {
+    activePartnerWithRule();
+    const client = { query: vi.fn() };
+    await calculateAndRecordCommissionForOpportunity(adminUser, opportunity, "OPPORTUNITY_STAGE_CHANGED", { client: client as any });
+    const lockCall = dbMocks.execute.mock.calls.find((call) => String(call[0]).includes("pg_advisory_xact_lock"));
+    expect(lockCall?.[1]).toEqual([`commission:${TENANT}:opp-1`]);
+    expect(lockCall?.[2]).toBe(client);
+    // The Payouts module check reads committed settings without a client; skip it.
+    const recordQueries = (calls: any[][]) => calls.filter((call) => !String(call[0]).includes("TenantModuleEntitlement"));
+    for (const call of recordQueries(dbMocks.queryOne.mock.calls)) expect(call[2]).toBe(client);
+    for (const call of recordQueries(dbMocks.query.mock.calls)) expect(call[2]).toBe(client);
+  });
 
   it("writes a ledger entry when the owner is an active partner and a rule matches", async () => {
     dbMocks.state.PartnerProfile = [{ id: "pp-1", tenantId: TENANT, userId: partnerUserId, status: "ACTIVE" }];

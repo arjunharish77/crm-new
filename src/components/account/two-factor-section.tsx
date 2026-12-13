@@ -43,12 +43,13 @@ function LeaveCodesWarning({ onStay, onLeave }: { onStay: () => void; onLeave: (
     );
 }
 
-// Enrollment is a 3-step wizard: start (QR shown) -> confirm (prove it with a live code) ->
-// backup codes shown exactly once (only bcrypt hashes are ever stored server-side, see mfa.ts).
-type EnrollStep = "scan" | "backup-codes";
+// Enrollment is a 4-step wizard: password (checked before any QR code is shown) -> scan -> confirm
+// (prove it with a live code) -> backup codes shown exactly once (only bcrypt hashes are stored).
+type EnrollStep = "password" | "scan" | "backup-codes";
 
 function EnrollDialog({ open, onClose, onEnrolled }: { open: boolean; onClose: () => void; onEnrolled: () => void }) {
-    const [step, setStep] = useState<EnrollStep>("scan");
+    const [step, setStep] = useState<EnrollStep>("password");
+    const [password, setPassword] = useState("");
     const [starting, setStarting] = useState(false);
     const [qrCodeDataUri, setQrCodeDataUri] = useState<string | null>(null);
     const [secret, setSecret] = useState<string | null>(null);
@@ -56,28 +57,41 @@ function EnrollDialog({ open, onClose, onEnrolled }: { open: boolean; onClose: (
     const [confirming, setConfirming] = useState(false);
     const [backupCodes, setBackupCodes] = useState<string[]>([]);
     const [leaving, setLeaving] = useState(false);
-
-    const [startError, setStartError] = useState(false);
-    const [attempt, setAttempt] = useState(0);
+    const [startError, setStartError] = useState("");
     const [confirmError, setConfirmError] = useState("");
     useEffect(() => {
         if (!open) return;
-        let active = true;
-        setStartError(false);
+        setStep("password");
+        setPassword("");
+        setStartError("");
         setConfirmError("");
         setSecret(null);
         setQrCodeDataUri(null);
-        setStep("scan");
         setCode("");
         setBackupCodes([]);
         setLeaving(false);
+        setStarting(false);
+    }, [open]);
+
+    const start = async () => {
+        if (starting || !password) return;
+        setStartError("");
         setStarting(true);
-        apiFetch<{ secret: string; qrCodeDataUri: string }>("/mfa/enroll/start", { method: "POST" })
-            .then((data) => { if (!active) return; setQrCodeDataUri(data.qrCodeDataUri); setSecret(data.secret); })
-            .catch(() => { if (active) setStartError(true); })
-            .finally(() => { if (active) setStarting(false); });
-        return () => { active = false; };
-    }, [open, attempt]);
+        try {
+            const data = await apiFetch<{ secret: string; qrCodeDataUri: string }>("/mfa/enroll/start", {
+                method: "POST",
+                body: JSON.stringify({ currentPassword: password }),
+            });
+            setQrCodeDataUri(data.qrCodeDataUri);
+            setSecret(data.secret);
+            setPassword("");
+            setStep("scan");
+        } catch (error: any) {
+            setStartError(error?.message || "Two-factor set-up couldn't be started");
+        } finally {
+            setStarting(false);
+        }
+    };
 
     const confirm = async () => {
         if (confirming || code.trim().length < 6) return;
@@ -117,12 +131,24 @@ function EnrollDialog({ open, onClose, onEnrolled }: { open: boolean; onClose: (
 
     return (
         <StandardDialog open={open} onClose={requestClose} title="Turn on two-factor" icon={<ShieldCheck className="size-4" />} maxWidth="sm">
-            {step === "scan" ? (
+            {step === "password" ? (
+                <form className="space-y-4 py-2" onSubmit={(event) => { event.preventDefault(); void start(); }}>
+                    <p className="text-sm text-muted-foreground">Enter your password to set up two-factor sign-in.</p>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="enroll-password">Current password</Label>
+                        <Input id="enroll-password" type="password" autoComplete="current-password" autoFocus disabled={starting}
+                            value={password} onChange={(event) => setPassword(event.target.value)} />
+                        {startError && <p role="alert" className="break-words text-sm text-destructive">{startError}</p>}
+                    </div>
+                    <div className="flex justify-end">
+                        <Button type="submit" disabled={starting || !password}>
+                            {starting && <Loader2 className="size-4 animate-spin" />}
+                            Continue
+                        </Button>
+                    </div>
+                </form>
+            ) : step === "scan" ? (
                 <div className="space-y-4 py-2">
-                    {starting ? (
-                        <div className="flex justify-center py-8"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>
-                    ) : startError ? <ErrorState description="Enrollment could not be started." onRetry={() => setAttempt(value => value + 1)} /> : (
-                        <>
                             <p className="text-sm text-muted-foreground">
                                 Scan this QR code with an authenticator app (Google Authenticator, Authy, 1Password, etc.).
                             </p>
@@ -157,8 +183,6 @@ function EnrollDialog({ open, onClose, onEnrolled }: { open: boolean; onClose: (
                                     Verify and turn on
                                 </Button>
                             </div>
-                        </>
-                    )}
                 </div>
             ) : (
                 <div className="space-y-4 py-2">

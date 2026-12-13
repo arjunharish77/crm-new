@@ -1,12 +1,21 @@
+import { getTenantTimeZone, zonedWallClockParts } from "@/lib/server/date-format";
+import { phoneKey } from "@/lib/phone";
+import { getPhoneInputCountry } from "@/lib/server/phone";
 import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID, createHmac, timingSafeEqual } from "crypto";
 import { query, queryOne, execute } from "@/lib/db/query";
 import { createAuditLog, createActivityForTenant, ensureSystemActivityType } from "@/lib/server/crm";
+import { applyActivitySystemChange } from "@/lib/repositories/activities-postgres";
+import { telephonySource } from "@/lib/change-source";
+import { ANSWERED_CALL_STATUSES as ANSWERED_STATUSES, MISSED_CALL_STATUSES as MISSED_STATUSES, FAILED_CALL_STATUSES as FAILED_STATUSES, TERMINAL_CALL_STATUSES as TERMINAL_STATUSES } from "@/lib/telephony-call-status";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { isPhoneOptedOut, isPhoneSuppressed } from "@/lib/server/communications";
-import { getInboundCallerContextForTenant } from "@/lib/server/inbound-caller-context";
+import { getInboundCallerContextForTenant, scopeInboundCallerContext } from "@/lib/server/inbound-caller-context";
 import { createUserNotification } from "@/lib/server/notifications";
 import { queueTelephonyCall } from "@/lib/server/call-queues";
+import { externalPopupUrl, providerDisplayName, resolveInboundPopupRecipients } from "@/lib/server/telephony-routing";
+import { sealSecret } from "@/lib/server/secret-encryption";
+import { openStoredSecretOrNull } from "@/lib/server/telephony-secrets";
 
 type TenantUser = {
   id: string;
@@ -16,11 +25,6 @@ type TenantUser = {
 
 const REPLAY_WINDOW_SECONDS = 5 * 60;
 const ROTATION_GRACE_MS = 24 * 60 * 60 * 1000;
-const ANSWERED_STATUSES = new Set(["completed"]);
-const MISSED_STATUSES = new Set(["missed", "no-answer"]);
-const FAILED_STATUSES = new Set(["failed", "busy"]);
-const VOICEMAIL_STATUSES = new Set(["voicemail"]);
-const TERMINAL_STATUSES = new Set([...ANSWERED_STATUSES, ...MISSED_STATUSES, ...FAILED_STATUSES, ...VOICEMAIL_STATUSES]);
 
 async function getTelephonySetting(tenantId: string) {
   return queryOne<{ id: string; config: any; isActive: boolean }>(
@@ -34,15 +38,17 @@ function parseTimeOfDay(value: unknown, fallback: string) {
   return { hours: Math.max(0, Math.min(23, Number(hoursRaw || 0))), minutes: Math.max(0, Math.min(59, Number(minutesRaw || 0))) };
 }
 
-// Same server-local-time window check the pre-existing marketing-campaign quiet hours
-// (communications.ts's nextQuietHoursExit) already uses -- no per-tenant timezone lookup,
-// matching that established, already-accepted simplification rather than introducing a new
-// one just for calling.
-function isWithinQuietHours(now: Date, quietHours: { enabled?: boolean; start?: string; end?: string } | undefined) {
-  if (!quietHours?.enabled) return false;
-  const start = parseTimeOfDay(quietHours.start, "21:00");
-  const end = parseTimeOfDay(quietHours.end, "09:00");
-  const minutesNow = now.getHours() * 60 + now.getMinutes();
+// Quiet hours are the workspace's local hours (India: 21:00-09:00 IST), not the server's clock
+// (UTC in the container). Used before every click-to-call, call-campaign and voice-bot dial.
+// A workspace that never set them gets 21:00-09:00.
+export const DEFAULT_CALLING_QUIET_HOURS_ENABLED = true;
+
+export function isWithinQuietHours(now: Date, quietHours: { enabled?: boolean; start?: string; end?: string } | undefined, timeZone: string) {
+  if (!(quietHours?.enabled ?? DEFAULT_CALLING_QUIET_HOURS_ENABLED)) return false;
+  const start = parseTimeOfDay(quietHours?.start, "21:00");
+  const end = parseTimeOfDay(quietHours?.end, "09:00");
+  const parts = zonedWallClockParts(now, timeZone);
+  const minutesNow = parts.hour * 60 + parts.minute;
   const startMinutes = start.hours * 60 + start.minutes;
   const endMinutes = end.hours * 60 + end.minutes;
   const crossesMidnight = startMinutes > endMinutes;
@@ -72,11 +78,15 @@ export async function checkTelephonyComplianceForCall(
   tenantId: string,
   phoneNumber: string,
   context: { entityType?: "LEAD" | "OPPORTUNITY"; entityId?: string | null } = {},
+  now: Date = new Date(),
 ): Promise<TelephonyComplianceResult> {
   if (await isPhoneSuppressed(tenantId, phoneNumber)) return { allowed: false, reason: "SUPPRESSED" };
   if (await isPhoneOptedOut(tenantId, context.entityType, context.entityId)) return { allowed: false, reason: "OPTED_OUT" };
   const setting = await getTelephonySetting(tenantId);
-  if (isWithinQuietHours(new Date(), setting?.config?.callingQuietHours)) return { allowed: false, reason: "QUIET_HOURS" };
+  const quietHours = setting?.config?.callingQuietHours;
+  if ((quietHours?.enabled ?? DEFAULT_CALLING_QUIET_HOURS_ENABLED) && isWithinQuietHours(now, quietHours, await getTenantTimeZone(tenantId))) {
+    return { allowed: false, reason: "QUIET_HOURS" };
+  }
   return { allowed: true };
 }
 
@@ -90,11 +100,15 @@ export async function rotateTelephonyWebhookSecret(user: TenantUser) {
   const setting = await getTelephonySetting(user.tenantId);
   if (!setting) throw new Error("TELEPHONY_NOT_CONFIGURED");
   const now = new Date();
+  // Both secrets are stored encrypted; the new one is returned in clear once, for the admin to
+  // paste into the provider. A legacy plain-text current secret is encrypted as it moves to "previous".
+  const newSecret = randomUUID().replace(/-/g, "");
+  const existingSecret = typeof setting.config?.webhookSecret === "string" && setting.config.webhookSecret ? setting.config.webhookSecret : null;
   const nextConfig = {
     ...setting.config,
-    webhookSecret: randomUUID().replace(/-/g, ""),
-    previousWebhookSecret: setting.config?.webhookSecret ?? null,
-    previousWebhookSecretExpiresAt: setting.config?.webhookSecret ? new Date(now.getTime() + ROTATION_GRACE_MS).toISOString() : null,
+    webhookSecret: sealSecret(newSecret),
+    previousWebhookSecret: existingSecret ? sealSecret(existingSecret) : null,
+    previousWebhookSecretExpiresAt: existingSecret ? new Date(now.getTime() + ROTATION_GRACE_MS).toISOString() : null,
   };
   const updated = await queryOne<{ id: string; config: any }>(
     `update "IntegrationSetting" set config = $1, "updatedAt" = $2 where id = $3 returning id, config`,
@@ -102,7 +116,7 @@ export async function rotateTelephonyWebhookSecret(user: TenantUser) {
   );
   if (!updated) throw new Error("TELEPHONY_WEBHOOK_ROTATE_FAILED");
   await createAuditLog(user, "UPDATE", "TELEPHONY_WEBHOOK_SECRET", setting.id, null, null, { action: "rotate" });
-  return { webhookSecret: nextConfig.webhookSecret, hasPreviousSecret: !!nextConfig.previousWebhookSecret, previousWebhookSecretExpiresAt: nextConfig.previousWebhookSecretExpiresAt };
+  return { webhookSecret: newSecret, hasPreviousSecret: !!existingSecret, previousWebhookSecretExpiresAt: nextConfig.previousWebhookSecretExpiresAt };
 }
 
 function hmacHex(secret: string, payload: string) {
@@ -133,13 +147,13 @@ export async function verifyTelephonyWebhookRequest(
   if (Math.abs(Date.now() / 1000 - timestampSeconds) > REPLAY_WINDOW_SECONDS) return { ok: false, reason: "STALE_TIMESTAMP" };
 
   const setting = await getTelephonySetting(tenantId);
-  const currentSecret = setting?.config?.webhookSecret;
+  const currentSecret = openStoredSecretOrNull(setting?.config?.webhookSecret);
   if (!currentSecret) return { ok: false, reason: "NOT_CONFIGURED" };
 
   const signedPayload = `${headers.timestamp}.${rawBody}`;
   if (safeEqualHex(hmacHex(currentSecret, signedPayload), headers.signature)) return { ok: true, mode: "hmac" };
 
-  const previousSecret = setting?.config?.previousWebhookSecret;
+  const previousSecret = openStoredSecretOrNull(setting?.config?.previousWebhookSecret);
   const previousExpiresAt = setting?.config?.previousWebhookSecretExpiresAt ? new Date(setting.config.previousWebhookSecretExpiresAt).getTime() : 0;
   if (previousSecret && previousExpiresAt > Date.now() && safeEqualHex(hmacHex(previousSecret, signedPayload), headers.signature)) {
     return { ok: true, mode: "hmac" };
@@ -183,16 +197,44 @@ async function handleNewInboundCall(actor: TenantUser, tenantId: string, config:
   if (!phoneNumber) return;
 
   const context = await getInboundCallerContextForTenant({ id: actor.id, tenantId }, phoneNumber);
-  const matchedLead = context.leadMatches[0];
 
-  await createUserNotification({
-    tenantId,
-    userId: actor.id,
-    title: "Incoming call",
-    message: matchedLead ? `${matchedLead.name} · ${phoneNumber}` : phoneNumber,
-    data: { type: "INBOUND_CALL", callLogId: callLog.id, context },
-    category: "CALLS",
-  }).catch(() => undefined);
+  if (config?.enableAgentPopup !== false) {
+    // A failure while choosing recipients must not skip the queue routing below.
+    try {
+      const settings: Record<string, unknown> = config ?? {};
+      const leadId = callLog.leadId ? String(callLog.leadId) : null;
+      const routedUserId = (callLog.metadata as { routedUserId?: unknown } | null | undefined)?.routedUserId;
+      const recipients = await resolveInboundPopupRecipients(tenantId, settings, {
+        agentUserId: routedUserId ? String(routedUserId) : null,
+        leadId,
+        toNumber: callLog.toNumber ? String(callLog.toNumber) : null,
+      });
+      const popup = {
+        hideClose: !!config?.hideAgentPopupClose,
+        externalUrl: externalPopupUrl(settings, { callLogId: String(callLog.id), fromNumber: phoneNumber, leadId }),
+        providerName: providerDisplayName(settings),
+      };
+      const { getCurrentUserById } = await import("@/lib/repositories/auth-admin-postgres");
+      for (const userId of recipients.userIds) {
+        // TR-I2: each recipient sees only the records they could open (record scope + field masking).
+        const viewer = await getCurrentUserById(userId).catch(() => null);
+        if (!viewer || viewer.tenantId !== tenantId) continue;
+        const visible = await scopeInboundCallerContext(viewer as any, context).catch(() => null);
+        if (!visible) continue;
+        const shownLead = visible.leadMatches[0];
+        await createUserNotification({
+          tenantId,
+          userId,
+          title: "Incoming call",
+          message: shownLead ? `${shownLead.name} · ${phoneNumber}` : phoneNumber,
+          data: { type: "INBOUND_CALL", callLogId: callLog.id, context: visible, popup, routedBy: recipients.reason },
+          category: "CALLS",
+        }).catch(() => undefined);
+      }
+    } catch {
+      // The call is still logged and queued.
+    }
+  }
 
   // Queue routing: only for calls that actually need triage -- a call already matched to a
   // real Lead/Opportunity is being worked directly by whichever agent answered it, not sitting
@@ -275,19 +317,25 @@ async function resolveCallEventActor(tenantId: string, config: any, input: Recor
 export async function recordTelephonyCallEvent(tenantId: string, input: Record<string, unknown>, actorOverride?: TenantUser, retried = false): Promise<any> {
   await assertModuleEnabled(tenantId, "TELEPHONY");
   const setting = await getTelephonySetting(tenantId);
+  input = { ...input };
+  for (const key of ["fromNumber", "toNumber"]) {
+    if (typeof input[key] === "string" && input[key]) input[key] = phoneKey(input[key], await getPhoneInputCountry(tenantId, input[key])) ?? input[key];
+  }
   const actor = actorOverride ?? (await resolveCallEventActor(tenantId, setting?.config, input));
   if (!actor) throw new Error("NO_TENANT_USER");
 
   const provider = input.provider ? String(input.provider) : "manual";
+  const providerLabel = provider === "custom" ? String(setting?.config?.customProviderName || "Phone system") : provider;
   const callId = input.callId ? String(input.callId) : randomUUID();
   const requestedStatus = input.status ? String(input.status) : "completed";
   const now = new Date().toISOString();
+  const providerCallIdValue = input.providerCallId ? String(input.providerCallId).slice(0, 200) : null;
 
   const existing = await queryOne<{ id: string; status: string; activityId: string | null; startedAt: string; recordingUrl: string | null; duration: number | null; endedAt: string | null; leadId: string | null; opportunityId: string | null; agentId: string | null; direction: string; fromNumber: string | null; toNumber: string | null; metadata: Record<string, unknown> }>(
     `select id, status, "activityId", "startedAt", "recordingUrl", duration, "endedAt", "leadId", "opportunityId", "agentId", direction, "fromNumber", "toNumber", metadata from "TelephonyCallLog" where "tenantId" = $1 and provider = $2 and "callId" = $3 limit 1`,
     [tenantId, provider, callId],
   );
-  const status = existing && provider === "plivo" && TERMINAL_STATUSES.has(existing.status) && !TERMINAL_STATUSES.has(requestedStatus)
+  const status = existing && provider !== "manual" && TERMINAL_STATUSES.has(existing.status) && !TERMINAL_STATUSES.has(requestedStatus)
     ? existing.status : requestedStatus;
 
   const wasTerminalAlready = existing ? TERMINAL_STATUSES.has(existing.status) : false;
@@ -323,8 +371,12 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
         input.recordingUrl || existing?.recordingUrl ? `Recording available in CRM${(input.metadata as any)?.recordingId ?? existing?.metadata?.recordingId ? ` (Plivo ID: ${(input.metadata as any)?.recordingId ?? existing?.metadata?.recordingId})` : ""}` : null,
       ].filter(Boolean).join("\n");
       if (activityId) {
-        await execute(`update "Activity" set outcome = $1, notes = $2, "updatedAt" = now() where id = $3 and "tenantId" = $4`,
-          [status === "completed" ? "SUCCESS" : status, notes, activityId, tenantId]);
+        await applyActivitySystemChange({
+          tenantId,
+          activityId,
+          patch: { outcome: status === "completed" ? "SUCCESS" : status, notes },
+          source: telephonySource(providerLabel, "update", callId),
+        });
       } else {
         const claimed = await queryOne<{ id: string }>(
           `update "TelephonyCallLog" set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('activityClaimedAt', now())
@@ -332,7 +384,7 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
           [callLogId, tenantId],
         );
         if (!claimed) return;
-        const activity = await createActivityForTenant(actor, {
+        const activity = await createActivityForTenant({ ...actor, changeSource: telephonySource(providerLabel, "create", callId) }, {
           typeId: await ensureSystemActivityType(actor, "CALL"),
           leadId: input.leadId ?? existing?.leadId,
           opportunityId: input.opportunityId ?? existing?.opportunityId,
@@ -352,11 +404,11 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
     const updated = await queryOne<any>(
       `update "TelephonyCallLog"
        set status = $1, duration = coalesce($2, duration), "recordingUrl" = coalesce($3, "recordingUrl"), "activityId" = coalesce($4, "activityId"), "endedAt" = coalesce($5, "endedAt"), metadata = coalesce(metadata, '{}'::jsonb) || $6::jsonb, "recordingExpiresAt" = coalesce($7, "recordingExpiresAt"),
-           "leadId" = coalesce($9, "leadId"), "opportunityId" = coalesce($10, "opportunityId"), "agentId" = coalesce($11, "agentId"), "fromNumber" = coalesce($12, "fromNumber"), "toNumber" = coalesce($13, "toNumber")
+           "leadId" = coalesce($9, "leadId"), "opportunityId" = coalesce($10, "opportunityId"), "agentId" = coalesce($11, "agentId"), "fromNumber" = coalesce($12, "fromNumber"), "toNumber" = coalesce($13, "toNumber"), "providerCallId" = coalesce("providerCallId", $14)
        where id = $8
        returning id, provider, "callId", direction, "fromNumber", "toNumber", status, duration,
                  "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
-                 "startedAt", "endedAt", "createdAt", "recordingExpiresAt", transcript`,
+                 "startedAt", "endedAt", "createdAt", "recordingExpiresAt", transcript, "providerCallId"`,
       [
         status,
         input.duration == null ? null : Number(input.duration),
@@ -371,6 +423,7 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
         input.agentId ? String(input.agentId) : null,
         input.fromNumber ? String(input.fromNumber) : null,
         input.toNumber ? String(input.toNumber) : null,
+        providerCallIdValue,
       ],
     );
     await createAuditLog(actor, "UPDATE", "TELEPHONY_CALL_LOG", existing.id, null, updated, { status }).catch(() => undefined);
@@ -388,12 +441,12 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
   const inserted = await queryOne<any>(
     `insert into "TelephonyCallLog" (
        id, "tenantId", provider, "callId", direction, "fromNumber", "toNumber", status, duration,
-       "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata, "startedAt", "endedAt", "createdAt", "recordingExpiresAt"
-     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+       "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata, "startedAt", "endedAt", "createdAt", "recordingExpiresAt", "providerCallId"
+     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
      on conflict ("tenantId", provider, "callId") do nothing
      returning id, provider, "callId", direction, "fromNumber", "toNumber", status, duration,
                "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
-               "startedAt", "endedAt", "createdAt", "recordingExpiresAt", transcript`,
+               "startedAt", "endedAt", "createdAt", "recordingExpiresAt", transcript, "providerCallId"`,
     [
       randomUUID(),
       tenantId,
@@ -414,6 +467,7 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
       input.endedAt ? String(input.endedAt) : null,
       now,
       newRecordingExpiresAt,
+      providerCallIdValue,
     ],
   );
   if (!inserted) {

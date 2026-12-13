@@ -19,6 +19,10 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LogCallOutcomeDialog } from "@/components/telephony/log-call-outcome-dialog";
+import { PhoneText } from "@/components/common/phone-text";
+import { isMissedCallStatus, callbackNumber } from "@/lib/telephony-call-status";
+import { useActiveCall } from "@/providers/active-call-provider";
+import { useClickToCall } from "@/hooks/use-click-to-call";
 
 const POLL_INTERVAL_MS = 20_000;
 
@@ -101,7 +105,7 @@ function recordHref(row: { leadId?: string | null; opportunityId?: string | null
     return null;
 }
 
-function CallListCard({ title, icon: Icon, calls, emptyText }: { title: string; icon: typeof PhoneCall; calls: CallRow[]; emptyText: string }) {
+function CallListCard({ title, icon: Icon, calls, emptyText, onLogOutcome, onCallBack }: { title: string; icon: typeof PhoneCall; calls: CallRow[]; emptyText: string; onLogOutcome?: (call: CallRow) => void; onCallBack?: (call: CallRow) => void }) {
     return (
         <Card className="overflow-hidden py-0">
             <div className="flex items-center gap-2 border-b p-3">
@@ -127,8 +131,14 @@ function CallListCard({ title, icon: Icon, calls, emptyText }: { title: string; 
                                         <span className="block truncate text-sm font-medium">{label}</span>
                                     )}
                                     <p className="text-xs text-muted-foreground">
-                                        {call.direction} · {call.status} · {call.toNumber || call.fromNumber || "—"}
+                                        {humanizeEnum(call.direction)} · {humanizeEnum(call.status)} · {call.toNumber || call.fromNumber ? <PhoneText value={call.toNumber || call.fromNumber} /> : "—"}
                                     </p>
+                                </div>
+                                <div className="flex shrink-0 gap-1.5">
+                                    {onCallBack && isMissedCallStatus(call.status) && callbackNumber(call) ? (
+                                        <Button size="xs" variant="outline" onClick={() => onCallBack(call)}><PhoneOutgoing className="size-3.5" />Call back</Button>
+                                    ) : null}
+                                    {onLogOutcome ? <Button size="xs" variant="outline" onClick={() => onLogOutcome(call)}>Log outcome</Button> : null}
                                 </div>
                                 <span className="shrink-0 text-xs text-muted-foreground">{formatWorkspaceDateTime(call.startedAt)}</span>
                             </div>
@@ -437,7 +447,7 @@ function QueueBacklogCard({ queues, agents, onChanged }: { queues: QueueHealthRo
                                             <div key={call.id} className="flex flex-wrap items-center justify-between gap-2 p-3 pl-6">
                                                 <div className="min-w-0 flex-1 basis-40 break-words">
                                                     <p className="block truncate text-sm font-medium">
-                                                        {call.leadName || call.opportunityTitle || call.fromNumber || call.toNumber || "Unknown"}
+                                                        {call.leadName || call.opportunityTitle || ((call.fromNumber || call.toNumber) ? <PhoneText value={call.fromNumber || call.toNumber} /> : "Unknown")}
                                                     </p>
                                                     <p className="text-xs text-muted-foreground">
                                                         {humanizeEnum(call.queueType)} · {humanizeEnum(call.priority)} · queued {formatWorkspaceDateTime(call.queuedAt)}
@@ -517,6 +527,8 @@ function MyCampaignsCard({ refreshToken }: { refreshToken: number }) {
 }
 
 function CallCenterWorkspacePageContent() {
+    const { openOutcome } = useActiveCall();
+    const { call: placeCall } = useClickToCall();
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [workspace, setWorkspace] = useState<Workspace | null>(null);
     const [loading, setLoading] = useState(true);
@@ -542,6 +554,9 @@ function CallCenterWorkspacePageContent() {
             });
     }, []);
 
+    const logCallOutcome = (row: CallRow) => openOutcome({ callLogId: row.id, leadId: row.leadId, opportunityId: row.opportunityId, callStatus: row.status });
+    const callBack = (row: CallRow) => { void placeCall(callbackNumber(row), { leadId: row.leadId, opportunityId: row.opportunityId, label: row.leadName }); };
+
     useEffect(() => { load(); }, [load]);
     // Paused while the tab is hidden (round-2 plan P9).
     useVisibleInterval(load, POLL_INTERVAL_MS);
@@ -565,8 +580,8 @@ function CallCenterWorkspacePageContent() {
                 <h2 className="mb-2 text-base font-semibold">My work</h2>
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                     <MyCampaignsCard refreshToken={refreshToken} />
-                    <CallListCard title="Live calls" icon={PhoneCall} calls={workspace.myLiveCalls} emptyText="No calls in progress." />
-                    <CallListCard title="Missed calls today" icon={PhoneMissed} calls={workspace.myMissedCallsToday} emptyText="No missed calls today." />
+                    <CallListCard title="Live calls" icon={PhoneCall} calls={workspace.myLiveCalls} emptyText="No calls in progress." onLogOutcome={logCallOutcome} />
+                    <CallListCard title="Missed calls today" icon={PhoneMissed} calls={workspace.myMissedCallsToday} emptyText="No missed calls today." onLogOutcome={logCallOutcome} onCallBack={callBack} />
                     <CallbacksCard title="Callbacks due" callbacks={workspace.myCallbacksDue} onLog={setLogOutcomeFor} now={now} />
                     <DispositionsCard title="Recent outcomes" dispositions={workspace.myRecentDispositions} />
                     <OpenRecordsCard title="My open leads" records={workspace.myOpenLeads} hrefBase="/dashboard/leads" />
@@ -578,8 +593,8 @@ function CallCenterWorkspacePageContent() {
                 <div>
                     <h2 className="mb-2 text-base font-semibold">Team</h2>
                     <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                        <CallListCard title="Team live calls" icon={PhoneCall} calls={workspace.team.liveCalls} emptyText="No calls in progress." />
-                        <CallListCard title="Team missed calls today" icon={PhoneMissed} calls={workspace.team.missedCallsToday} emptyText="No missed calls today." />
+                        <CallListCard title="Team live calls" icon={PhoneCall} calls={workspace.team.liveCalls} emptyText="No calls in progress." onLogOutcome={logCallOutcome} />
+                        <CallListCard title="Team missed calls today" icon={PhoneMissed} calls={workspace.team.missedCallsToday} emptyText="No missed calls today." onLogOutcome={logCallOutcome} onCallBack={callBack} />
                         <CallbacksCard title="Team callbacks due" callbacks={workspace.team.callbacksDue} onLog={setLogOutcomeFor} now={now} />
                         <AgentAvailabilityCard agents={workspace.team.agentAvailability} />
                         <QueueBacklogCard queues={workspace.team.queueHealth} agents={workspace.team.agentAvailability} onChanged={load} />

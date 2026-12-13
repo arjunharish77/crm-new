@@ -253,7 +253,9 @@ export async function leadAudienceForList(user: TenantUser, id: string): Promise
   return list.type === "SMART" ? { filters: normalizeLeadListFilters(list.filters) as any } : { staticListId: String(list.id) };
 }
 
-async function insertLeadListMembers(user: TenantUser, listId: string, leadIds: string[], now = new Date().toISOString()) {
+type ListClient = Parameters<typeof execute>[2];
+
+async function insertLeadListMembers(user: TenantUser, listId: string, leadIds: string[], now = new Date().toISOString(), client?: ListClient) {
   if (leadIds.length === 0) return;
   const values: unknown[] = [];
   const tuples = leadIds.map((leadId) => {
@@ -266,7 +268,35 @@ async function insertLeadListMembers(user: TenantUser, listId: string, leadIds: 
      values ${tuples.join(", ")}
      on conflict ("tenantId", "listId", "leadId") do nothing`,
     values,
+    client,
   );
+}
+
+// An automation's add, on the run's own connection so the membership commits or rolls back with
+// the run and never waits on a lock the run holds. Returns the leads actually added.
+export async function addLeadsToStaticListOnClient(user: TenantUser, id: string, leadIds: string[], client: ListClient): Promise<string[]> {
+  const values: unknown[] = [id];
+  const list = await queryOne<{ id: string; type: string }>(
+    `select id, type from "LeadList" where id::text = $1 and ${tenantClause(user, values)} limit 1`,
+    [String(id), ...values.slice(1)],
+    client,
+  );
+  if (!list) throw new Error("LEAD_LIST_NOT_FOUND");
+  if (list.type !== "STATIC") throw new Error("SMART_LIST_MEMBERSHIP_IS_FILTER_BASED");
+  const uniqueLeadIds = [...new Set(leadIds.map(String))];
+  const visible = await pgLeads.filterVisibleLeadIds(user, uniqueLeadIds, client);
+  if (uniqueLeadIds.some((leadId) => !visible.has(leadId))) throw new Error("LEADS_NOT_VISIBLE");
+  const existingValues: unknown[] = [id, uniqueLeadIds];
+  const existing = await query<{ leadId: string }>(
+    `select "leadId" from "LeadListMember"
+     where "listId" = $1::uuid and "leadId" = any($2::text[]) and ${tenantClause(user, existingValues)}`,
+    [String(list.id), uniqueLeadIds, ...existingValues.slice(2)],
+    client,
+  );
+  const present = new Set(existing.map((member) => member.leadId));
+  const added = uniqueLeadIds.filter((leadId) => !present.has(leadId));
+  await insertLeadListMembers(user, id, added, undefined, client);
+  return added;
 }
 
 export async function addLeadsToLeadListForTenant(user: TenantUser, id: string, leadIds: string[]) {
@@ -297,12 +327,13 @@ export async function addLeadsToLeadListForTenant(user: TenantUser, id: string, 
   return { ...updated, addedLeadIds: newLeadIds };
 }
 
-export async function removeLeadFromLeadListForTenant(user: TenantUser, id: string, leadId: string) {
+export async function removeLeadFromLeadListForTenant(user: TenantUser, id: string, leadId: string, client?: ListClient) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id))) return;
   const values: unknown[] = [id, leadId];
   await execute(
     `delete from "LeadListMember"
      where "listId" = $1::uuid and "leadId" = $2 and ${tenantClause(user, values)}`,
     [String(id), String(leadId), ...values.slice(2)],
+    client,
   );
 }

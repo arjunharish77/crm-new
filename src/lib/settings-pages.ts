@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
     AudioLines, Bot, Boxes, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
-    KeyRound, Layers, LifeBuoy, ListChecks, Megaphone, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
+    KeyRound, Layers, LifeBuoy, ListChecks, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
     ShieldCheck, Sparkles, Store, Headset, Gauge, TextQuote, MessagesSquare, StickyNote, BookOpen, FileLock, Table2, Tags, TimerReset, Trophy, UserCheck, UserCog, Users, UsersRound, Wallet,
 } from "lucide-react";
 
@@ -56,6 +56,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "security", title: "Data privacy requests", href: `${base}/security/privacy-requests`, icon: Fingerprint, description: "Export or erase a person's data on request.", keywords: ["gdpr", "dpdp", "erasure", "export"] },
     { group: "security", title: "Export rules", href: `${base}/security/export-rules`, icon: FileLock, description: "Fields that make an export wait for an admin's approval.", keywords: ["sensitive fields", "exports", "approval"] },
     { group: "security", title: "API keys", href: `${base}/security/api-keys`, icon: KeyRound, description: "Keys for the developer API.", keywords: ["token", "developer"], gate: { feature: "apiAccessEnabled" } },
+    { group: "security", title: "Sign-in networks", href: `${base}/security/networks`, icon: Network, description: "Only allow sign-in from your organisation's networks.", keywords: ["ip", "ip address", "allowlist", "whitelist", "ip restrictions", "cidr", "vpn", "office network"] },
 
     { group: "data", title: "Objects & fields", href: `${base}/data/fields`, icon: Table2, description: "Custom fields on leads, opportunities and activities, and fields per type.", keywords: ["custom fields", "fields"] },
     { group: "data", title: "Lead statuses", href: `${base}/data/lead-statuses`, icon: Tags, description: "The statuses a lead moves through, and which count as converted or lost." },
@@ -65,12 +66,12 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "data", title: "Duplicates", href: `${base}/data/duplicates`, icon: Copy, description: "Duplicate rules, and duplicates to review and merge.", keywords: ["dedupe", "merge", "duplicate rules"] },
 
     { group: "automation", title: "Assignment rules", href: `${base}/automation/assignment-rules`, icon: GitBranch, description: "Who new leads and opportunities go to.", keywords: ["routing", "round robin", "distribution"] },
-    { group: "automation", title: "Lead scoring", href: `${base}/automation/lead-scoring`, icon: Sparkles, description: "Scoring rules and the learned model.", gate: { module: "PREDICTIVE_SCORING" } },
+    { group: "automation", title: "Lead scoring", href: `${base}/automation/lead-scoring`, icon: Sparkles, description: "Scoring rules for leads." },
     { group: "automation", title: "Recommended actions", href: `${base}/automation/recommended-actions`, icon: Compass, description: "What the app suggests doing next on a record.", keywords: ["next best action", "nba"], gate: { module: "NEXT_BEST_ACTION" } },
     { group: "automation", title: "Task playbooks", href: `${base}/automation/task-playbooks`, icon: ListChecks, description: "Sets of tasks to add to a record in one go." },
     { group: "automation", title: "Service levels", href: `${base}/automation/service-levels`, icon: TimerReset, description: "How quickly tasks must be done, by priority.", keywords: ["sla", "task sla"] },
 
-    { group: "calling", title: "Phone system", href: `${base}/integrations?section=phone-system`, icon: Headset, description: "Connect your telephony provider, numbers, recording and do-not-call list.", keywords: ["telephony", "exotel", "twilio", "recording", "do not call", "suppression"], gate: { module: "TELEPHONY" } },
+    { group: "calling", title: "Phone system", href: `${base}/integrations?section=phone-system`, icon: Headset, description: "Connect your telephony provider, numbers, recording and do-not-call list.", keywords: ["telephony", "plivo", "custom connector", "dialler", "click to call", "call updates", "recording", "do not call", "suppression", "agent panel"], gate: { module: "TELEPHONY" } },
     { group: "calling", title: "Call outcomes", href: `${base}/calling/outcomes`, icon: PhoneCall, description: "Outcomes and dispositions agents choose after a call.", keywords: ["dispositions"], gate: { module: "TELEPHONY" } },
     { group: "calling", title: "Call scripts", href: `${base}/calling/scripts`, icon: FileText, description: "Scripts shown to agents during a call.", gate: { module: "TELEPHONY" } },
     { group: "calling", title: "Call campaigns", href: `${base}/calling/campaigns`, icon: Megaphone, description: "Outbound calling campaigns and their lists.", gate: { module: "TELEPHONY" } },

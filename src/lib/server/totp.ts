@@ -81,18 +81,23 @@ function currentTimeStep(atMs: number) {
 // Window of ±1 time step (±30s) tolerates ordinary clock drift between the server and the
 // user's device without meaningfully widening the guessable window (an attacker still only
 // gets 3 total 6-digit codes valid at any moment, same order of magnitude as no window at all).
+// Returns the time step the code matched so the caller can refuse a replay of that step, or null.
 // `atMs` defaults to the real clock but is injectable so tests aren't flaky near a 30s boundary.
-export function verifyTotpToken(secret: string, token: string, windowSteps = 1, atMs: number = Date.now()): boolean {
+export function matchTotpStep(secret: string, token: string, windowSteps = 1, atMs: number = Date.now()): number | null {
   const cleanToken = token.replace(/\s/g, "");
-  if (!/^\d{6}$/.test(cleanToken)) return false;
+  if (!/^\d{6}$/.test(cleanToken)) return null;
   const step = currentTimeStep(atMs);
   for (let offset = -windowSteps; offset <= windowSteps; offset++) {
     const candidate = hotp(secret, step + offset);
     const a = Buffer.from(candidate);
     const b = Buffer.from(cleanToken);
-    if (a.length === b.length && timingSafeEqual(a, b)) return true;
+    if (a.length === b.length && timingSafeEqual(a, b)) return step + offset;
   }
-  return false;
+  return null;
+}
+
+export function verifyTotpToken(secret: string, token: string, windowSteps = 1, atMs: number = Date.now()): boolean {
+  return matchTotpStep(secret, token, windowSteps, atMs) !== null;
 }
 
 // Backup codes: 10-character alphanumeric, grouped for readability (XXXX-XXXX), generated in

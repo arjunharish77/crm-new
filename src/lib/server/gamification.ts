@@ -3,7 +3,7 @@ import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/en
 import { randomUUID } from "crypto";
 import { createAuditLog, automationConditionMatches } from "@/lib/server/crm";
 import { userMatchesTargetingConfig, type ParticipantConfig } from "@/lib/server/partner-access";
-import { execute, query, queryOne, jsonbParam } from "@/lib/db/query";
+import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 
 type TenantUser = {
   id: string;
@@ -336,7 +336,8 @@ export async function writeGamificationPointsLedgerEntry(
     sourceEntityId?: string | null;
     triggerEvent?: string | null;
     redemptionId?: string | null;
-  }
+  },
+  client?: Queryable,
 ) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   const data = await queryOne<any>(
@@ -360,9 +361,10 @@ export async function writeGamificationPointsLedgerEntry(
       user.id,
       new Date().toISOString(),
     ],
+    client,
   );
   if (!data) throw new Error("GAMIFICATION_LEDGER_INSERT_FAILED");
-  await createAuditLog(user as any, "CREATE", "GAMIFICATION_POINTS_LEDGER", data.id, null, data, null);
+  await createAuditLog(user as any, "CREATE", "GAMIFICATION_POINTS_LEDGER", data.id, null, data, null, client);
   return data;
 }
 
@@ -371,16 +373,19 @@ export function resolveTargetUserId(entityType: string, record: Record<string, a
   return record.ownerId ?? null; // LEAD, OPPORTUNITY
 }
 
-// Trigger-time flow called from the "award_points" automation action node. Resolves
-// the record's owner (or, for activities, whoever logged it), determines whether
-// they're a partner, evaluates every matching GamificationRule, and writes one
-// ledger entry per match. No-op if there's no resolvable target user.
+// Trigger-time flow called from the "award_points" automation step. Resolves the record's owner
+// (or, for activities, whoever logged it), determines whether they're a partner, evaluates every
+// matching GamificationRule, and writes one ledger entry per match. No-op if there's no
+// resolvable target user. With `client` (the automation run's transaction) all writes happen in
+// that transaction; settings and rules are read from committed configuration.
 export async function awardPointsForEvent(
   user: TenantUser,
   entityType: string,
   record: Record<string, any>,
-  triggerEventType: string
+  triggerEventType: string,
+  options: { client?: Queryable } = {},
 ) {
+  const { client } = options;
   if (!user.tenantId) return [];
   if (!(await isFeatureEnabledForTenant(user.tenantId, "gamificationEnabled"))) return [];
   const targetUserId = resolveTargetUserId(entityType, record);
@@ -389,7 +394,7 @@ export async function awardPointsForEvent(
     await createAuditLog(user as any, "SKIP", "GAMIFICATION_POINTS_LEDGER", targetUserId, null, null, {
       reason: "USER_NOT_IN_GAMIFICATION_PARTICIPANTS",
       targetUserId,
-    });
+    }, client);
     return [];
   }
 
@@ -397,6 +402,7 @@ export async function awardPointsForEvent(
   const partnerProfile = await queryOne<any>(
     'select id from "PartnerProfile" where "tenantId" = $1 and "userId" = $2 limit 1',
     [user.tenantId, targetUserId],
+    client,
   );
   isPartnerUser = !!partnerProfile;
 
@@ -413,7 +419,7 @@ export async function awardPointsForEvent(
     requireManagerReviewAbovePoints?: number;
   };
   const dailyCap = Number(antiGamingRules.maxPointsPerUserPerDay ?? 0);
-  let remainingDailyPoints = dailyCap > 0 ? Math.max(dailyCap - await getPositivePointsEarnedToday(user, targetUserId), 0) : Number.POSITIVE_INFINITY;
+  let remainingDailyPoints = dailyCap > 0 ? Math.max(dailyCap - await getPositivePointsEarnedToday(user, targetUserId, client), 0) : Number.POSITIVE_INFINITY;
   const duplicateWindowMinutes = Number(antiGamingRules.duplicateEventWindowMinutes ?? 0);
   const reviewThreshold = Number(antiGamingRules.requireManagerReviewAbovePoints ?? 0);
 
@@ -425,7 +431,7 @@ export async function awardPointsForEvent(
         pointsAwarded: rule.pointsAwarded,
         threshold: reviewThreshold,
         targetUserId,
-      });
+      }, client);
       continue;
     }
     if (duplicateWindowMinutes > 0 && await hasRecentDuplicateAward(user, {
@@ -435,12 +441,12 @@ export async function awardPointsForEvent(
       sourceEntityId: record.id ?? null,
       triggerEvent: triggerEventType,
       duplicateWindowMinutes,
-    })) {
+    }, client)) {
       await createAuditLog(user as any, "SKIP", "GAMIFICATION_POINTS_LEDGER", rule.id, null, null, {
         reason: "DUPLICATE_EVENT_WINDOW",
         duplicateWindowMinutes,
         targetUserId,
-      });
+      }, client);
       continue;
     }
     const pointsToAward = Math.min(Number(rule.pointsAwarded ?? 0), remainingDailyPoints);
@@ -449,7 +455,7 @@ export async function awardPointsForEvent(
         reason: "DAILY_CAP_REACHED",
         dailyCap,
         targetUserId,
-      });
+      }, client);
       continue;
     }
     entries.push(
@@ -461,14 +467,14 @@ export async function awardPointsForEvent(
         sourceEntityType: entityType,
         sourceEntityId: record.id ?? null,
         triggerEvent: triggerEventType,
-      })
+      }, client)
     );
     remainingDailyPoints -= pointsToAward;
   }
   return entries;
 }
 
-async function getPositivePointsEarnedToday(user: TenantUser, targetUserId: string) {
+async function getPositivePointsEarnedToday(user: TenantUser, targetUserId: string, client?: Queryable) {
   if (!user.tenantId) return 0;
   const start = new Date();
   start.setUTCHours(0, 0, 0, 0);
@@ -477,6 +483,7 @@ async function getPositivePointsEarnedToday(user: TenantUser, targetUserId: stri
      from "GamificationPointsLedger"
      where "tenantId" = $1 and "userId" = $2 and "createdAt" >= $3`,
     [user.tenantId, targetUserId, start.toISOString()],
+    client,
   );
   return rows.reduce((sum: number, entry: any) => {
     const points = Number(entry.points ?? 0);
@@ -493,7 +500,8 @@ async function hasRecentDuplicateAward(
     sourceEntityId: string | null;
     triggerEvent: string;
     duplicateWindowMinutes: number;
-  }
+  },
+  client?: Queryable,
 ) {
   if (!user.tenantId || !input.sourceEntityId) return false;
   const since = new Date(Date.now() - input.duplicateWindowMinutes * 60 * 1000).toISOString();
@@ -513,6 +521,7 @@ async function hasRecentDuplicateAward(
       input.triggerEvent,
       since,
     ],
+    client,
   );
   return !!row;
 }
@@ -660,7 +669,7 @@ export async function updateGamificationRedemptionStatus(
             "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
             notes, "failureReason", "reviewedBy", "reviewedAt", "createdAt", "updatedAt"
      from "GamificationRedemption"
-     where "tenantId" = $1 and id = $2 and "deletedAt" is null
+     where "tenantId" = $1 and id = $2
      limit 1`,
     [user.tenantId, id],
   );
@@ -672,7 +681,7 @@ export async function updateGamificationRedemptionStatus(
     `update "GamificationRedemption"
      set status = $1, "thirdPartyReference" = $2, "failureReason" = $3,
          "reviewedBy" = $4, "reviewedAt" = $5, "updatedAt" = $5
-     where "tenantId" = $6 and id = $7
+     where "tenantId" = $6 and id = $7 and status = 'REQUESTED'
      returning id, "tenantId", "userId", "redemptionType", "pointsRedeemed", "monetaryAmount",
                "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
                notes, "failureReason", "reviewedBy", "reviewedAt", "createdAt", "updatedAt"`,

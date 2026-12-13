@@ -307,6 +307,7 @@ export type FilterColumnEntry = {
     table: string; // already-quoted, e.g. `"RecordScore"`
     matchColumn: string; // already-quoted, e.g. `"recordId"`
     recordType: string; // fixed literal for this columnMap (e.g. "LEAD"), not user input
+    enabled?: () => boolean; // false: the condition matches nothing (e.g. model scores switched off)
   };
 };
 
@@ -349,6 +350,10 @@ export function buildGroupedFilterClause(
       const entry = columnMap.get(condition.field);
       if (!entry) continue;
       if (entry.subquery) {
+        if (entry.subquery.enabled && !entry.subquery.enabled()) {
+          groupClauses.push("false");
+          continue;
+        }
         const innerClauses: string[] = [];
         pushClause(innerClauses, values, `"recordType" = ?`, entry.subquery.recordType);
         if (subqueryTenantId) pushClause(innerClauses, values, `"tenantId" = ?`, subqueryTenantId);

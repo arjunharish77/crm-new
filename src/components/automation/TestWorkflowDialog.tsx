@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -8,6 +8,8 @@ import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { StandardDialog } from '@/components/common/standard-dialog';
 import { FlaskConical, Play, CheckCircle2, XCircle, AlertTriangle, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { RecordPicker } from '@/components/common/record-picker';
+import { pickerEntity } from '@/lib/pick-record';
 
 interface TestDialogProps {
     open: boolean;
@@ -19,38 +21,8 @@ interface TestDialogProps {
 export function TestWorkflowDialog({ open, onClose, automationId, automationName }: TestDialogProps) {
     const [entityType, setEntityType] = useState<'LEAD' | 'OPPORTUNITY'>('LEAD');
     const [entityId, setEntityId] = useState('');
-    const [leads, setLeads] = useState<any[]>([]);
-    const [opportunities, setOpportunities] = useState<any[]>([]);
-    const [loadingRecords, setLoadingRecords] = useState(false);
     const [testing, setTesting] = useState(false);
     const [testResults, setTestResults] = useState<any>(null);
-
-    useEffect(() => {
-        if (!open) return;
-        setLoadingRecords(true);
-        Promise.all([
-            apiFetch<any>('/leads?limit=100')
-                .then((response) => setLeads(Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : []))
-                .catch(() => setLeads([])),
-            apiFetch<any>('/opportunities?limit=100')
-                .then((response) => setOpportunities(Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : []))
-                .catch(() => setOpportunities([])),
-        ]).finally(() => setLoadingRecords(false));
-    }, [open]);
-
-    const recordOptions = useMemo(() => {
-        return entityType === 'LEAD'
-            ? leads.map((lead) => ({
-                id: lead.id,
-                label: lead.name || lead.email || lead.company || 'Unnamed lead',
-                description: [lead.email, lead.company].filter(Boolean).join(' | '),
-            }))
-            : opportunities.map((opportunity) => ({
-                id: opportunity.id,
-                label: opportunity.title || opportunity.name || 'Untitled opportunity',
-                description: opportunity.lead?.name || opportunity.leadName || opportunity.stage?.name || '',
-            }));
-    }, [entityType, leads, opportunities]);
 
     const runTest = async () => {
         if (!entityId) return;
@@ -118,20 +90,8 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
                     </Select>
                 </div>
                 <div className="space-y-2">
-                    <Label>{entityType === 'LEAD' ? 'Lead' : 'Opportunity'}</Label>
-                    <Select value={entityId || '__none__'} onValueChange={(value) => setEntityId(value === '__none__' ? '' : value)}>
-                        <SelectTrigger className="w-full">
-                            <SelectValue placeholder={loadingRecords ? 'Loading records...' : 'Select a record'} />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="__none__">Select a record</SelectItem>
-                            {recordOptions.map((record) => (
-                                <SelectItem key={record.id} value={record.id}>
-                                    {record.label}{record.description ? ` - ${record.description}` : ''}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
+                    <Label htmlFor="test-workflow-record">{entityType === 'LEAD' ? 'Lead' : 'Opportunity'}</Label>
+                    <RecordPicker key={entityType} id="test-workflow-record" entity={pickerEntity(entityType)} value={entityId || null} onChange={(id) => { setEntityId(id ?? ''); setTestResults(null); }} placeholder="Search for a record" />
                 </div>
                 <Button onClick={runTest} disabled={testing || !entityId} className="w-full">
                     {testing ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}

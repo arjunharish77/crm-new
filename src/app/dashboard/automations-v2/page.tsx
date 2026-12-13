@@ -46,6 +46,8 @@ export default function AutomationsV2Page() {
     const { user } = useAuth();
     // Archive, restore and delete for good: the creator or an admin (decided 2026-10-03).
     const canManage = (item: { createdBy?: string | null }) => !user || !!(user as any).isTenantAdmin || !!(user as any).isPlatformAdmin || (!!item.createdBy && item.createdBy === user.id);
+    // Only workspace admins switch an automation on; switching off stays open to everyone.
+    const isAdmin = !!(user as any)?.isTenantAdmin || !!(user as any)?.isPlatformAdmin;
     const router = useRouter();
     const [automations, setAutomations] = useState<Automation[]>([]);
     const [loading, setLoading] = useState(true);
@@ -216,9 +218,9 @@ export default function AutomationsV2Page() {
                             ) : (
                                 <>
                                     <DropdownMenuItem asChild><Link href={`/dashboard/automations-v2/${automation.id}`}><Pencil className="size-4" />Open in builder</Link></DropdownMenuItem>
-                                    <DropdownMenuItem onSelect={() => handlers.current.setActive(automation, !automation.isActive)}>
+                                    {automation.isActive || isAdmin ? <DropdownMenuItem onSelect={() => handlers.current.setActive(automation, !automation.isActive)}>
                                         <Power className="size-4" />{automation.isActive ? 'Turn off' : 'Turn on'}
-                                    </DropdownMenuItem>
+                                    </DropdownMenuItem> : null}
                                     {canManage(automation) ? <DropdownMenuSeparator /> : null}
                                     {canManage(automation) ? <DropdownMenuItem variant="destructive" onSelect={() => handlers.current.archiveActions.archive(automation)}>
                                         <Archive className="size-4" />Archive

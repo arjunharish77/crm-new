@@ -59,6 +59,12 @@ vi.mock("@/lib/db/query", () => ({
     return [];
   }),
   queryOne: vi.fn(async (sql: string, params: any[] = []) => {
+    if (sql.includes('select id from "CaseType" where "tenantId" = $1 and id = $2')) {
+      return state.caseTypes.find((t) => t.tenantId === params[0] && t.id === params[1] && t.isActive) ?? null;
+    }
+    if (sql.includes('select id from "CasePriority" where "tenantId" = $1 and id = $2')) {
+      return state.casePriorities.find((p) => p.tenantId === params[0] && p.id === params[1]) ?? null;
+    }
     if (sql.includes('select id from "CaseType" where "tenantId" = $1 limit 1')) {
       return state.caseTypes.find((t) => t.tenantId === params[0]) ?? null;
     }
@@ -168,6 +174,11 @@ vi.mock("@/lib/repositories/automations-postgres", () => ({
   runAutomationsForEvent: runAutomationsForEventMock,
 }));
 
+const leadLookup = vi.fn(async (..._args: any[]): Promise<any> => null);
+const opportunityLookup = vi.fn(async (..._args: any[]): Promise<any> => null);
+vi.mock("@/lib/repositories/leads-postgres", () => ({ getLeadForTenant: leadLookup }));
+vi.mock("@/lib/repositories/opportunities-postgres", () => ({ getOpportunityForTenant: opportunityLookup }));
+
 const createUserNotificationMock = vi.fn(async () => undefined);
 vi.mock("@/lib/server/notifications", () => ({
   createUserNotification: createUserNotificationMock,
@@ -207,6 +218,17 @@ describe("cases-postgres", () => {
     expect(runAutomationsForEventMock).toHaveBeenCalledWith(TENANT_USER, "CASE_CREATED", "CASE", created.id, expect.anything());
   });
 
+  it("stores the requester phone as E.164 when it parses, as typed when it doesn't", async () => {
+    seedBaseConfig();
+    const { createCaseForTenant } = await import("@/lib/repositories/cases-postgres");
+    const local = await createCaseForTenant(TENANT_USER, { subject: "a", requesterPhone: "98765 43210" });
+    const shortCode = await createCaseForTenant(TENANT_USER, { subject: "b", requesterPhone: " 56161 " });
+    const none = await createCaseForTenant(TENANT_USER, { subject: "c", requesterPhone: "" });
+    expect(local.requesterPhone).toBe("+919876543210");
+    expect(shortCode.requesterPhone).toBe("56161");
+    expect(none.requesterPhone).toBeNull();
+  });
+
   it("auto-assigns via queue round robin and fires CASE_ASSIGNED, alternating across members", async () => {
     seedBaseConfig();
     state.caseQueues.push({ id: "queue-1", tenantId: "tenant-1", roundRobinCursor: -1 });
@@ -233,6 +255,70 @@ describe("cases-postgres", () => {
 
     expect(created.ownerId).toBeNull();
     expect(runAutomationsForEventMock).not.toHaveBeenCalledWith(TENANT_USER, "CASE_ASSIGNED", "CASE", created.id, expect.anything());
+  });
+
+  it("refuses a type or priority that belongs to another workspace (C10)", async () => {
+    seedBaseConfig();
+    state.caseTypes.push({ id: "type-other", tenantId: "tenant-2", isActive: true, order: 0 });
+    state.casePriorities.push({ id: "pri-other", tenantId: "tenant-2", isDefault: false, level: 1 });
+    const { createCaseForTenant } = await import("@/lib/repositories/cases-postgres");
+    await expect(createCaseForTenant(TENANT_USER, { subject: "x", typeId: "type-other" })).rejects.toThrow("CASE_CONFIG_INVALID");
+    await expect(createCaseForTenant(TENANT_USER, { subject: "x", priorityId: "pri-other" })).rejects.toThrow("CASE_CONFIG_INVALID");
+    await expect(createCaseForTenant(TENANT_USER, { subject: "x", typeId: "type-1", priorityId: "pri-medium" })).resolves.toBeTruthy();
+  });
+
+  it("refuses an inactive case type given explicitly (C10)", async () => {
+    seedBaseConfig();
+    state.caseTypes.push({ id: "type-off", tenantId: "tenant-1", isActive: false, order: 5 });
+    const { createCaseForTenant } = await import("@/lib/repositories/cases-postgres");
+    await expect(createCaseForTenant(TENANT_USER, { subject: "x", typeId: "type-off" })).rejects.toThrow("CASE_CONFIG_INVALID");
+  });
+
+  it("fills the lead and requester from the opportunity's lead, and copies nothing when a name is given (C10)", async () => {
+    seedBaseConfig();
+    opportunityLookup.mockResolvedValue({ id: "opp-1", leadId: "lead-1" });
+    leadLookup.mockResolvedValue({ name: "Aarav Sharma", email: "aarav@x.example", phone: "+919812345678" });
+    const { createCaseForTenant } = await import("@/lib/repositories/cases-postgres");
+
+    const filled = await createCaseForTenant(TENANT_USER, { subject: "Fee", relatedOpportunityId: "opp-1" });
+    expect(filled.relatedLeadId).toBe("lead-1");
+    expect(filled.requesterName).toBe("Aarav Sharma");
+    expect(filled.requesterEmail).toBe("aarav@x.example");
+
+    const named = await createCaseForTenant(TENANT_USER, { subject: "Fee", relatedLeadId: "lead-1", requesterName: "Mr Sharma" });
+    expect(named.requesterName).toBe("Mr Sharma");
+    expect(named.requesterEmail).toBeNull();
+  });
+
+  it("keeps the given ids and creates the case when the lead or opportunity can't be read (C10)", async () => {
+    seedBaseConfig();
+    opportunityLookup.mockRejectedValue(new Error("boom"));
+    leadLookup.mockRejectedValue(new Error("boom"));
+    const { createCaseForTenant } = await import("@/lib/repositories/cases-postgres");
+    const created = await createCaseForTenant({ id: "system", tenantId: "tenant-1" }, { subject: "x", relatedOpportunityId: "opp-1", relatedLeadId: "lead-9" });
+    expect(created.relatedLeadId).toBe("lead-9");
+    expect(created.requesterName).toBeNull();
+  });
+
+  it("refuses a lead or opportunity the caller can't open, for user-initiated creates only", async () => {
+    seedBaseConfig();
+    leadLookup.mockResolvedValue(null);
+    opportunityLookup.mockResolvedValue(null);
+    const { assertCaseLinksVisible, createCaseForTenant } = await import("@/lib/repositories/cases-postgres");
+    await expect(assertCaseLinksVisible(TENANT_USER, { relatedLeadId: "lead-x" })).rejects.toThrow("CASE_LINK_NOT_ACCESSIBLE");
+    await expect(assertCaseLinksVisible(TENANT_USER, { relatedOpportunityId: "opp-x" })).rejects.toThrow("CASE_LINK_NOT_ACCESSIBLE");
+    leadLookup.mockRejectedValue(new Error("boom"));
+    await expect(assertCaseLinksVisible(TENANT_USER, { relatedLeadId: "lead-x" })).rejects.toThrow("CASE_LINK_NOT_ACCESSIBLE");
+
+    leadLookup.mockResolvedValue({ id: "lead-1" });
+    opportunityLookup.mockResolvedValue({ id: "opp-1" });
+    await expect(assertCaseLinksVisible(TENANT_USER, { relatedLeadId: "lead-1", relatedOpportunityId: "opp-1" })).resolves.toBeUndefined();
+    await expect(assertCaseLinksVisible(TENANT_USER, {})).resolves.toBeUndefined();
+
+    // System callers go straight to createCaseForTenant, which still creates the case.
+    leadLookup.mockResolvedValue(null);
+    const created = await createCaseForTenant({ id: "system", tenantId: "tenant-1" }, { subject: "Auto", relatedLeadId: "lead-x" });
+    expect(created.relatedLeadId).toBe("lead-x");
   });
 
   it("rejects case creation when the Service Desk module is disabled", async () => {

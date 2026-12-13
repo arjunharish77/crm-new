@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
+import type { LeadStatusOption } from "@/lib/lead-status-options";
 import {
     Select,
     SelectContent,
@@ -53,13 +55,7 @@ const RECORD_FIELDS = [
         key: "lead.status",
         label: "Lead Status",
         type: "select",
-        options: [
-            { value: "NEW", label: "New" },
-            { value: "QUALIFIED", label: "Qualified" },
-            { value: "CONTACTED", label: "Contacted" },
-            { value: "LOST", label: "Lost" },
-            { value: "CONVERTED", label: "Converted" },
-        ],
+        options: [] as Array<{ value: string; label: string }>,
     },
     { key: "lead.score", label: "Lead Score", type: "number" },
     { key: "opportunity.title", label: "Opportunity Title", type: "text" },
@@ -133,6 +129,7 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
     const [opportunityTypes, setOpportunityTypes] = useState<any[]>([]);
     const [activityTypes, setActivityTypes] = useState<any[]>([]);
     const [saving, setSaving] = useState(false);
+    const statusOptions = useLeadStatusOptions(config.placementRules);
     // This tab owns only the placement keys of the form config. It saves just those (when changed),
     // and takes in a newer saved version (for example from the builder) without dropping your
     // unsaved placement edits (UI/UX plan B5).
@@ -336,7 +333,7 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
                                         description="Match against lead, opportunity, or activity fields in the current CRM page context."
                                         logic={rule.conditionLogic}
                                         conditions={rule.conditions}
-                                        fields={recordFieldsForPlacement(placement.value, opportunityTypes, activityTypes)}
+                                        fields={recordFieldsForPlacement(placement.value, opportunityTypes, activityTypes, statusOptions)}
                                         fieldPlaceholder="status or lead.source"
                                         onLogicChange={(value) => updateRule(placement.value, { conditionLogic: value as "AND" | "OR" })}
                                         onAdd={() => addCondition(placement.value, "conditions")}
@@ -366,8 +363,9 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
     );
 }
 
-function recordFieldsForPlacement(placement: string, opportunityTypes: any[], activityTypes: any[]) {
+function recordFieldsForPlacement(placement: string, opportunityTypes: any[], activityTypes: any[], statusOptions: LeadStatusOption[]) {
     const dynamicRecordFields = RECORD_FIELDS.map((field) => {
+        if (field.key === "lead.status") return { ...field, options: statusOptions };
         if (field.key === "opportunity.opportunityTypeId") {
             return { ...field, type: "select", options: opportunityTypes.map((type) => ({ value: type.id, label: type.name })) };
         }

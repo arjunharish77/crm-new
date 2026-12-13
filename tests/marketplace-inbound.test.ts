@@ -49,6 +49,7 @@ function secretRow(overrides: Record<string, unknown> = {}) {
     secret: encryptSecretAtRest(secret as string),
     previousSecret: previousSecret !== null ? encryptSecretAtRest(previousSecret as string) : null,
     previousSecretExpiresAt: null,
+    tenantStatus: "ACTIVE",
     ...rest,
   };
 }
@@ -243,21 +244,30 @@ describe("buildAppScopedActor", () => {
     dbMocks.queryOne.mockReset();
   });
 
-  it("keeps id/tenantId as the app's own identity and sets no team/scope-actor for ALL scope", async () => {
+  it("looks the stand-in user up by the install owner first", async () => {
+    dbMocks.queryOne.mockImplementation(async (sql: string) => (String(sql).includes('"createdAt" asc') ? { id: "user-42" } : null));
+    const actor = await buildAppScopedActor({ appId: "app-1", tenantId: "tenant-a", recordAccess: "ALL", ownerUserId: "user-42", fieldPermissions: null });
+    expect(actor.id).toBe("user-42");
+    expect(dbMocks.queryOne).toHaveBeenCalledWith(expect.stringContaining('"tenantId" = $2'), ["user-42", "tenant-a"]);
+  });
+
+  it("acts as a real workspace user (the audit foreign key) and sets no team/scope-actor for ALL scope", async () => {
+    dbMocks.queryOne.mockImplementation(async (sql: string) => (String(sql).includes('"createdAt" asc') ? { id: "user-first" } : null));
     const actor = await buildAppScopedActor({ appId: "app-1", tenantId: "tenant-a", recordAccess: "ALL", ownerUserId: null, fieldPermissions: null });
-    expect(actor.id).toBe("app-1");
+    expect(actor.id).toBe("user-first");
+    expect((actor as any).changeSource.kind).toBe("APP");
     expect(actor.tenantId).toBe("tenant-a");
     expect(actor.teamId).toBeNull();
     expect(actor.recordScopeActorId).toBeUndefined();
     expect(actor.role.permissions.recordAccess).toBe("ALL");
-    expect(dbMocks.queryOne).not.toHaveBeenCalled(); // no need to look up a team for ALL scope
+    expect(dbMocks.queryOne.mock.calls.some((call) => String(call[0]).includes('"teamId"'))).toBe(false); // no need to look up a team for ALL scope
   });
 
   it("sets recordScopeActorId to the designated owner for OWN scope, without a team lookup", async () => {
     const actor = await buildAppScopedActor({ appId: "app-1", tenantId: "tenant-a", recordAccess: "OWN", ownerUserId: "user-42", fieldPermissions: null });
     expect(actor.recordScopeActorId).toBe("user-42");
     expect(actor.teamId).toBeNull();
-    expect(dbMocks.queryOne).not.toHaveBeenCalled();
+    expect(dbMocks.queryOne.mock.calls.some((call) => String(call[0]).includes('"teamId"'))).toBe(false);
   });
 
   it("looks up and sets the owner's own teamId for TEAM scope", async () => {

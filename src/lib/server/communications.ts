@@ -1,17 +1,29 @@
+import { formatPhone, phoneKey, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
+import { PHONE_TOKEN_ALIASES, escapeToken, renderTokens, withAliases, type TokenEscape } from "@/lib/phone-token-names";
+import { phoneTokenSet } from "@/lib/server/phone-tokens";
+import { getPhoneInputCountry } from "@/lib/server/phone";
 import { reserveMonthlyMessage } from "@/lib/server/usage-limits";
-import { randomUUID } from "crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
+import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
-import net from "net";
-import tls from "tls";
 import { query, queryOne, execute, jsonbParam, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { refreshNextBestActionsForRecord } from "@/lib/server/next-best-action";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
+import { openSecretJson, readStoredSecret, sealSecret, sealSecretJson, secretJsonKeys } from "@/lib/server/secret-encryption";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
-import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
+import { safeOutboundFetch } from "@/lib/server/safe-fetch";
+import { assertSafeSmtpDestination } from "@/lib/server/outbound-request-guard";
+import { isPermanentSendError, PermanentSendError, sendSmtpEmail } from "@/lib/server/smtp-sender";
+import { appBaseUrlString } from "@/lib/app-url";
 import { getTenantTimeZone, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { bestEffort } from "@/lib/db/transaction-safety";
+import { withUserManagementContext } from "@/lib/server/user-management-context";
+import { withTransaction } from "@/lib/db/transaction";
+import type { ChangeSource } from "@/lib/change-source";
+import { actorUserId, systemActor } from "@/lib/server/system-actor";
 
 type TenantUser = {
   id: string;
@@ -136,45 +148,73 @@ function normalizeAddress(channel: Channel, address: string) {
 }
 
 function redactProvider(row: any) {
-  const secretKeys = Object.keys(row.secretConfig ?? {});
-  return { ...row, secretConfig: secretKeys.length ? Object.fromEntries(secretKeys.map((key) => [key, "********"])) : {} };
+  // secretConfig is a sealed envelope; mask the real key names inside it.
+  const { webhookToken: _webhookToken, ...rest } = row;
+  const secretKeys = secretJsonKeys(rest.secretConfig);
+  return { ...rest, secretConfig: secretKeys.length ? Object.fromEntries(secretKeys.map((key) => [key, "********"])) : {} };
+}
+
+// The connector's own delivery-webhook address (admins paste it into the provider). Only returned
+// by the admin-only provider endpoints; never written to the audit log.
+// 64 hex chars, stored sealed; the webhook route finds the connector by id and compares this.
+function newWebhookToken() {
+  return sealSecret(randomBytes(32).toString("hex"));
+}
+
+function providerWebhookUrl(row: { id: string; webhookToken?: string | null }) {
+  const token = readStoredSecret(row.webhookToken);
+  if (!token) return null;
+  return `${appBaseUrlString()}/api/communications/webhooks/provider/${encodeURIComponent(row.id)}/${token}`;
+}
+
+function toAdminProvider(row: any) {
+  return { ...redactProvider(row), webhookUrl: providerWebhookUrl(row) };
+}
+
+// The only place provider credentials are opened: right before sending.
+export function withOpenProviderSecrets<T extends { secretConfig?: unknown }>(row: T | null): (T & { secretConfig: Record<string, any> }) | null {
+  if (!row) return null;
+  return { ...row, secretConfig: openSecretJson(row.secretConfig) };
 }
 
 function extractTokens(text: string) {
   return [...new Set([...text.matchAll(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g)].map((match) => match[1]))];
 }
 
-export function renderTemplate(text: string, tokens: Record<string, unknown> = {}, tokenDefaults: Record<string, unknown> = {}) {
-  return text.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, key) => {
-    const value = tokens[key];
-    if (value !== undefined && value !== null && value !== "") return String(value);
-    return String(tokenDefaults[key] ?? "");
-  });
+// Thin wrapper over the shared renderer: an empty or missing token falls back to its default.
+export function renderTemplate(text: string, tokens: Record<string, unknown> = {}, tokenDefaults: Record<string, unknown> = {}, escape: TokenEscape = "none") {
+  const merged: Record<string, unknown> = { ...tokenDefaults };
+  for (const [key, value] of Object.entries(tokens)) if (value !== undefined && value !== null && value !== "") merged[key] = value;
+  return renderTokens(text, merged, { escape });
 }
 
 export async function listCommunicationProvidersForTenant(user: TenantUser) {
   const tenantId = requireTenantId(user);
   const rows = await query<any>(
-    `select id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "createdAt", "updatedAt"
+    `select id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "webhookToken", "createdAt", "updatedAt"
      from "CommunicationProviderConfig"
      where "tenantId" = $1
      order by channel asc, name asc`,
     [tenantId],
   );
-  return rows.map(redactProvider);
+  return rows.map(toAdminProvider);
 }
 
 export async function upsertCommunicationProviderForTenant(user: TenantUser, input: ProviderInput) {
+  if (input.config?.phoneFormat !== undefined && !isPhoneFormat(input.config.phoneFormat)) throw new PhoneValidationError("Select a valid phone output format.");
   const tenantId = requireTenantId(user);
   const channel = normalizeChannel(input.channel);
   const providerType = input.providerType === "SMTP" ? "SMTP" : "GENERIC_HTTP";
   const name = String(input.name ?? "").trim();
   if (!name) throw new Error("PROVIDER_NAME_REQUIRED");
+  // Refuse an SMTP host/port the worker must never connect to when it is saved, not only when sending.
+  const smtpHost = String(input.config?.host ?? "").trim();
+  if (providerType === "SMTP" && smtpHost) await assertSafeSmtpDestination(smtpHost, Number(input.config?.port ?? 587));
   const now = new Date().toISOString();
   const row = await queryOne<any>(
     `insert into "CommunicationProviderConfig"
-      (id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "createdBy", "updatedBy", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $10)
+      (id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "createdBy", "updatedBy", "createdAt", "updatedAt", "webhookToken")
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $10, $11)
      on conflict ("tenantId", channel, name) do update set
        "providerType" = excluded."providerType",
        config = excluded.config,
@@ -185,7 +225,7 @@ export async function upsertCommunicationProviderForTenant(user: TenantUser, inp
        "isActive" = excluded."isActive",
        "updatedBy" = excluded."updatedBy",
        "updatedAt" = excluded."updatedAt"
-     returning id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "createdAt", "updatedAt"`,
+     returning id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "webhookToken", "createdAt", "updatedAt"`,
     [
       input.id || randomUUID(),
       tenantId,
@@ -193,15 +233,16 @@ export async function upsertCommunicationProviderForTenant(user: TenantUser, inp
       providerType,
       name,
       input.config ?? {},
-      input.secretConfig ?? {},
+      sealSecretJson(input.secretConfig ?? {}),
       input.isActive !== false,
       user.id,
       now,
+      newWebhookToken(),
     ],
   );
   if (!row) throw new Error("COMMUNICATION_PROVIDER_UPSERT_FAILED");
   await createAuditLog(user as any, "UPDATE", "COMMUNICATION_PROVIDER", row.id, null, redactProvider(row), { channel }).catch(() => undefined);
-  return redactProvider(row);
+  return toAdminProvider(row);
 }
 
 const TEMPLATE_COLUMNS = `id, "tenantId", channel, name, subject, body, tokens, metadata, version, locale, "approvalStatus",
@@ -249,23 +290,32 @@ export async function upsertSenderIdentityForTenant(user: TenantUser, input: Sen
   const address = normalizeAddress(channel, input.address);
   if (!name) throw new Error("SENDER_IDENTITY_NAME_REQUIRED");
   const now = new Date().toISOString();
-  const id = input.id || randomUUID();
-  if (input.isDefault !== false) {
-    await query(
-      `update "SenderIdentity"
-       set "isDefault" = false, "updatedAt" = $1
-       where "tenantId" = $2 and channel = $3`,
-      [now, tenantId, channel],
+  const row = await withTransaction({ id: user.id, tenantId }, async (tx) => {
+    // A failed save must also roll back its default reset. Lock only this tenant/channel so
+    // concurrent default/address changes cannot leave multiple defaults or duplicate senders.
+    await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`communication-senders:${tenantId}:${channel}`]);
+    if (input.providerConfigId) {
+      const provider = await queryOne<{ id: string }>(
+        `select id from "CommunicationProviderConfig" where "tenantId" = $1 and id = $2 and channel = $3`,
+        [tenantId, input.providerConfigId, channel], tx,
+      );
+      if (!provider) throw new Error("COMMUNICATION_PROVIDER_NOT_FOUND");
+    }
+    const existing = await queryOne<{ id: string }>(
+      `select id from "SenderIdentity"
+       where "tenantId" = $1 and channel = $2 and ${channel === "EMAIL" ? 'address = $3' : `regexp_replace(address, '[^0-9]', '', 'g') = regexp_replace($3, '[^0-9]', '', 'g')`}
+       limit 1`,
+      [tenantId, channel, address], tx,
     );
-  }
-  const existing = await queryOne<any>(
-    `select id
-     from "SenderIdentity"
-     where "tenantId" = $1 and channel = $2 and address = $3
-     limit 1`,
-    [tenantId, channel, address],
-  );
-  const row = await queryOne<any>(
+    if (input.id && existing && input.id !== existing.id) throw new Error("SENDER_IDENTITY_CONFLICT");
+    if (input.isDefault !== false) {
+      await query(
+        `update "SenderIdentity" set "isDefault" = false, "updatedAt" = $1
+         where "tenantId" = $2 and channel = $3`,
+        [now, tenantId, channel], tx,
+      );
+    }
+    const saved = await queryOne<any>(
     `insert into "SenderIdentity"
       (id, "tenantId", channel, name, address, "providerConfigId", "isDefault", "isVerified", metadata, "createdBy", "createdAt", "updatedAt")
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
@@ -277,9 +327,10 @@ export async function upsertSenderIdentityForTenant(user: TenantUser, input: Sen
        "isVerified" = excluded."isVerified",
        metadata = excluded.metadata,
        "updatedAt" = excluded."updatedAt"
+     where "SenderIdentity"."tenantId" = excluded."tenantId" and "SenderIdentity".channel = excluded.channel
      returning id, "tenantId", channel, name, address, "providerConfigId", "isDefault", "isVerified", metadata, "createdAt", "updatedAt"`,
     [
-      existing?.id ?? id,
+      input.id || existing?.id || randomUUID(),
       tenantId,
       channel,
       name,
@@ -290,9 +341,11 @@ export async function upsertSenderIdentityForTenant(user: TenantUser, input: Sen
       input.metadata ?? {},
       user.id,
       now,
-    ],
-  );
-  if (!row) throw new Error("SENDER_IDENTITY_UPSERT_FAILED");
+    ], tx,
+    );
+    if (!saved) throw new Error("SENDER_IDENTITY_NOT_FOUND");
+    return saved;
+  });
   await createAuditLog(user as any, "UPDATE", "SENDER_IDENTITY", row.id, null, row, { channel }).catch(() => undefined);
   return row;
 }
@@ -367,7 +420,7 @@ export async function listConsentHistoryForTenant(user: TenantUser, entityType: 
 export async function suppressCommunicationAddressForTenant(user: TenantUser, input: SuppressionInput) {
   const tenantId = requireTenantId(user);
   const channel = normalizeChannel(input.channel);
-  const address = normalizeAddress(channel, input.address);
+  const address = channel === "EMAIL" ? normalizeAddress(channel, input.address) : formatPhone(input.address, "E164", await getPhoneInputCountry(tenantId, input.address));
   const now = new Date().toISOString();
   const row = await queryOne<any>(
     `insert into "CommunicationSuppression" (id, "tenantId", channel, address, reason, "expiresAt", "createdAt")
@@ -606,9 +659,10 @@ export async function expandSnippetsForTenant(tenantId: string, text: string, cl
 }
 
 export async function isSuppressed(tenantId: string, channel: Channel, recipient: string, client?: Queryable) {
+  if (channel !== "EMAIL") recipient = formatPhone(recipient, "E164", await getPhoneInputCountry(tenantId, recipient, client));
   const row = await queryOne<any>(
     `select id from "CommunicationSuppression"
-     where "tenantId" = $1 and channel = $2 and address = $3
+     where "tenantId" = $1 and channel = $2 and ${channel === "EMAIL" ? 'address = $3' : `regexp_replace(address, '[^0-9]', '', 'g') = regexp_replace($3, '[^0-9]', '', 'g')`}
      limit 1`,
     [tenantId, channel, recipient],
     client,
@@ -755,9 +809,11 @@ export async function upsertFatigueSettingsForTenant(
 // the shared Channel-typed API at all -- narrow, telephony-specific entry points instead of
 // a broad type change with a real footgun.
 export async function isPhoneSuppressed(tenantId: string, phoneNumber: string, client?: Queryable) {
+  const normalized = phoneKey(phoneNumber, await getPhoneInputCountry(tenantId, phoneNumber, client));
+  if (!normalized) return true;
   const row = await queryOne<any>(
-    `select id from "CommunicationSuppression" where "tenantId" = $1 and channel = 'PHONE' and address = $2 limit 1`,
-    [tenantId, phoneNumber],
+    `select id from "CommunicationSuppression" where "tenantId" = $1 and channel = 'PHONE' and regexp_replace(address, '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g') limit 1`,
+    [tenantId, normalized],
     client,
   );
   return !!row;
@@ -775,7 +831,8 @@ export async function isPhoneOptedOut(tenantId: string, entityType?: string | nu
 
 export async function suppressPhoneNumberForTenant(user: TenantUser, phoneNumber: string, reason?: string | null) {
   const tenantId = requireTenantId(user);
-  const address = String(phoneNumber ?? "").trim().replace(/\s+/g, "");
+  if (!String(phoneNumber ?? "").trim()) throw new Error("RECIPIENT_REQUIRED");
+  const address = formatPhone(phoneNumber, "E164", await getPhoneInputCountry(tenantId, phoneNumber));
   if (!address) throw new Error("RECIPIENT_REQUIRED");
   const now = new Date().toISOString();
   const row = await queryOne<any>(
@@ -817,10 +874,23 @@ async function getTemplate(tenantId: string, templateId: string, client?: Querya
 // `client` lets a caller running inside its own transaction (the automation engine's
 // send_email/WhatsApp/SMS action node) queue through this exact same consent/suppression
 // path with the insert scoped to that transaction, instead of duplicating the checks.
-export async function queueCommunicationForTenant(user: TenantUser, input: OutboxInput, client?: Queryable) {
+export async function queueCommunicationForTenant(user: TenantUser, input: OutboxInput, client?: Queryable): Promise<any> {
+  if (client) return queueCommunicationOnClient(user, input, client);
+  return withUserManagementContext(requireTenantId(user), user, context => withTransaction(context, tx => queueCommunicationOnClient(user, input, tx)));
+}
+
+async function queueCommunicationOnClient(user: TenantUser, input: OutboxInput, client?: Queryable): Promise<any> {
   const tenantId = requireTenantId(user);
   const channel = normalizeChannel(input.channel);
-  const recipient = normalizeAddress(channel, input.recipient);
+  const recipient = channel === "EMAIL" ? normalizeAddress(channel, input.recipient) : formatPhone(input.recipient, "E164", await getPhoneInputCountry(tenantId, input.recipient, client));
+  // B16: a chosen provider/sender must be this workspace's and on this message's channel (IDs are
+  // global keys; the worker would otherwise silently fall back to the default at send time).
+  if (input.providerConfigId && !(await queryOne('select id from "CommunicationProviderConfig" where "tenantId" = $1 and id = $2 and channel = $3', [tenantId, input.providerConfigId, channel], client))) {
+    throw new Error("COMMUNICATION_PROVIDER_NOT_FOUND");
+  }
+  if (input.senderIdentityId && !(await queryOne('select id from "SenderIdentity" where "tenantId" = $1 and id = $2 and channel = $3', [tenantId, input.senderIdentityId, channel], client))) {
+    throw new Error("SENDER_IDENTITY_NOT_FOUND");
+  }
   const suppressed =
     (await isSuppressed(tenantId, channel, recipient, client)) ||
     (await isOptedOut(tenantId, channel, input.entityType, input.entityId, client));
@@ -842,8 +912,9 @@ export async function queueCommunicationForTenant(user: TenantUser, input: Outbo
     if (template.approvalStatus !== "APPROVED" && (await templateApprovalRequired(tenantId, client))) throw new Error("TEMPLATE_NOT_APPROVED");
     // Snippets expand in the template's own text before tokens are filled in (they used to expand
     // afterwards, so a token value such as a lead's name could pull in a snippet).
-    subject = template.subject ? renderTemplate(await substituteSnippets(tenantId, template.subject, client), input.tokens, template.tokenDefaults) : subject;
-    body = renderTemplate(await substituteSnippets(tenantId, template.body, client), input.tokens, template.tokenDefaults);
+    subject = template.subject ? renderTemplate(await substituteSnippets(tenantId, template.subject, client), input.tokens, template.tokenDefaults, channel === "EMAIL" ? "header" : "none") : subject;
+    // Email goes out as text/plain, so merged values are not HTML-escaped.
+    body = renderTemplate(await substituteSnippets(tenantId, template.body, client), input.tokens, template.tokenDefaults, "none");
     body = await applyTemplateGovernance(tenantId, template, body, client);
   } else if (input.expandSnippets) {
     if (subject) subject = await substituteSnippets(tenantId, subject, client);
@@ -888,7 +959,8 @@ export async function queueCommunicationForTenant(user: TenantUser, input: Outbo
       input.sourceId || null,
       input.entityType || null,
       input.entityId || null,
-      user.id,
+      // B17: system work (worker fallback, inbound acknowledgement, survey) has no User row.
+      actorUserId(user),
       now,
     ],
     client,
@@ -896,7 +968,8 @@ export async function queueCommunicationForTenant(user: TenantUser, input: Outbo
   if (!row) throw new Error("COMMUNICATION_OUTBOX_INSERT_FAILED");
   await logMessageActivity(client, (activities, tx) => activities.createMessageActivity({
     tenantId, outboxId: row.id, channel, entityType: row.entityType, entityId: row.entityId, recipient,
-    subject, body, status: row.status, sourceType: row.sourceType, createdBy: user.id,
+    subject, body, status: row.status, sourceType: row.sourceType, sourceId: row.sourceId, createdBy: actorUserId(user),
+    changeSource: (user as { changeSource?: ChangeSource | null }).changeSource ?? null,
   }, tx));
   if (blocked) {
     await recordDeliveryEvent(
@@ -912,21 +985,22 @@ export async function queueCommunicationForTenant(user: TenantUser, input: Outbo
     // Immediate fallback-on-block (item 8): a fallback send never carries its own `fallback`,
     // so this never chains further than one hop.
     if (input.fallback && input.fallback.immediate !== false) {
-      await queueCommunicationForTenant(
+      const fallback = input.fallback;
+      await bestEffort(client, "communication_fallback", (c) => queueCommunicationForTenant(
         user,
         {
-          channel: input.fallback.channel,
-          recipient: input.fallback.recipient,
-          subject: input.fallback.subject ?? null,
-          body: input.fallback.body,
+          channel: fallback.channel,
+          recipient: fallback.recipient,
+          subject: fallback.subject ?? null,
+          body: fallback.body,
           sourceType: input.sourceType,
           sourceId: input.sourceId,
           entityType: input.entityType,
           entityId: input.entityId,
           payload: { fallbackFromOutboxId: row.id, fallbackReason: fatigueReason || "SUPPRESSED" },
         },
-        client,
-      ).catch(() => undefined);
+        c,
+      ));
     }
   }
   return row;
@@ -965,22 +1039,22 @@ export async function listCommunicationEventsForTenant(user: TenantUser, input: 
 
 async function getProviderForMessage(message: any) {
   if (message.providerConfigId) {
-    return queryOne<any>(
-      `select id, channel, "providerType", name, config, "secretConfig"
+    return withOpenProviderSecrets(await queryOne<any>(
+      `select id, channel, "providerType", name, config, "secretConfig", "updatedAt"
        from "CommunicationProviderConfig"
        where "tenantId" = $1 and id = $2 and "isActive" = true
        limit 1`,
       [message.tenantId, message.providerConfigId],
-    );
+    ));
   }
-  return queryOne<any>(
-    `select id, channel, "providerType", name, config, "secretConfig"
+  return withOpenProviderSecrets(await queryOne<any>(
+    `select id, channel, "providerType", name, config, "secretConfig", "updatedAt"
      from "CommunicationProviderConfig"
      where "tenantId" = $1 and channel = $2 and "isActive" = true
      order by "updatedAt" desc
      limit 1`,
     [message.tenantId, message.channel],
-  );
+  ));
 }
 
 async function getSenderForMessage(message: any) {
@@ -1003,133 +1077,119 @@ async function getSenderForMessage(message: any) {
   );
 }
 
+// Marketing email carries a one-click unsubscribe (RFC 8058 header, handled by
+// POST /api/public/unsubscribe/<outboxId>, which accepts the form body mail providers send) and a
+// visible footer link to the unsubscribe page. Transactional mail (report schedules, case
+// replies, one-off sends) is left alone. The endpoint needs a record to opt out, so a message
+// with no linked record gets neither.
+const UNSUBSCRIBE_SOURCE_TYPES = new Set(["MARKETING_CAMPAIGN", "AUTOMATION"]);
+
+export function marketingUnsubscribe(message: { id: string; channel: string; sourceType?: string | null; entityType?: string | null; entityId?: string | null }) {
+  if (message.channel !== "EMAIL") return null;
+  if (!UNSUBSCRIBE_SOURCE_TYPES.has(String(message.sourceType ?? "").toUpperCase())) return null;
+  const entityType = String(message.entityType ?? "").toUpperCase();
+  if (!message.entityId || (entityType !== "LEAD" && entityType !== "OPPORTUNITY")) return null;
+  const base = appBaseUrlString();
+  const id = encodeURIComponent(String(message.id));
+  const pageUrl = `${base}/unsubscribe/${id}`;
+  return {
+    pageUrl,
+    headers: {
+      "List-Unsubscribe": `<${base}/api/public/unsubscribe/${id}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    },
+    footer: `\n\n-- \nDon't want these emails? Unsubscribe: ${pageUrl}`,
+  };
+}
+
 async function sendMessage(message: any) {
   const provider = await getProviderForMessage(message);
   if (!provider) throw new Error("COMMUNICATION_PROVIDER_NOT_CONFIGURED");
   if (provider.channel !== message.channel) throw new Error("COMMUNICATION_PROVIDER_CHANNEL_MISMATCH");
   const sender = await getSenderForMessage(message);
+  // Added at send time, not stored in the outbox body, so the record's message history shows
+  // what the person wrote.
+  const unsubscribe = marketingUnsubscribe(message);
+  const outgoing = unsubscribe
+    ? { ...message, body: `${message.body}${unsubscribe.footer}`, unsubscribeUrl: unsubscribe.pageUrl }
+    : message;
 
   if (provider.providerType === "SMTP") {
-    if (message.channel !== "EMAIL") throw new Error("SMTP_ONLY_SUPPORTS_EMAIL");
-    await sendSmtpEmail(provider, sender, message);
-    return { providerMessageId: null };
+    if (message.channel !== "EMAIL") throw new PermanentSendError("SMTP_ONLY_SUPPORTS_EMAIL");
+    const sent = await sendSmtpEmail(provider, sender, {
+      id: outgoing.id,
+      recipient: outgoing.recipient,
+      subject: outgoing.subject,
+      body: outgoing.body,
+      headers: unsubscribe?.headers,
+    });
+    return { providerMessageId: sent.messageId };
   }
 
-  const result = await sendGenericHttp(provider, sender, message);
-  return { providerMessageId: result.providerMessageId ?? null, providerPayload: result };
+  const result = await sendGenericHttp(provider, sender, outgoing);
+  // The shapes providers commonly return: messageId / message_id, Twilio's sid, WhatsApp Cloud API's messages[0].id.
+  const providerMessageId = result.providerMessageId ?? result.messageId ?? result.message_id ?? result.sid ?? result.messages?.[0]?.id ?? null;
+  return { providerMessageId: providerMessageId == null ? null : String(providerMessageId), providerPayload: result };
 }
 
-function replacePayloadTokens(value: unknown, message: any, sender: any): unknown {
+function replacePayloadTokens(value: unknown, message: any, sender: any, escape: TokenEscape = "none"): unknown {
   if (typeof value === "string") {
-    return renderTemplate(value, {
+    const rendered = renderTemplate(value, {
+      ...message.phoneTokens,
       recipient: message.recipient,
       subject: message.subject ?? "",
       body: message.body,
       sender: sender?.address ?? "",
-    });
+      // A stable per-message key, for providers that accept an idempotency key or client
+      // reference, so a retried send can't create a second message there.
+      outboxId: message.id ?? "",
+      unsubscribeUrl: message.unsubscribeUrl ?? "",
+    }, {}, escape);
+    // A header value never carries line breaks, whether they came from a token or the template.
+    return escape === "header" ? escapeToken(rendered, "header") : rendered;
   }
-  if (Array.isArray(value)) return value.map((item) => replacePayloadTokens(item, message, sender));
+  if (Array.isArray(value)) return value.map((item) => replacePayloadTokens(item, message, sender, escape));
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, replacePayloadTokens(nested, message, sender)]));
+    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, replacePayloadTokens(nested, message, sender, escape)]));
   }
   return value;
 }
 
+// The old call had no timeout of its own; this one bounds a stalled provider.
+const HTTP_CONNECTOR_TIMEOUT_MS = 30_000;
+const HTTP_CONNECTOR_MAX_RESPONSE_BYTES = 1024 * 1024;
+
 async function sendGenericHttp(provider: any, sender: any, message: any) {
+  if (message.channel !== "EMAIL") {
+    const country = await getPhoneInputCountry(message.tenantId, message.recipient);
+    const format = isPhoneFormat(provider.config?.phoneFormat) ? provider.config.phoneFormat : "E164";
+    const phoneTokens = withAliases(phoneTokenSet("recipient", message.recipient, { country, defaultFormat: format }), PHONE_TOKEN_ALIASES.messaging);
+    message = { ...message, phoneTokens, recipient: phoneTokens.recipient };
+  }
   const endpointUrl = String(provider.config?.endpointUrl ?? "");
   if (!endpointUrl) throw new Error("HTTP_CONNECTOR_ENDPOINT_REQUIRED");
-  const headers = replacePayloadTokens(provider.config?.headers ?? {}, message, sender) as Record<string, string>;
+  const headers = replacePayloadTokens(provider.config?.headers ?? {}, message, sender, "header") as Record<string, string>;
   const secretHeaders = provider.secretConfig?.headers && typeof provider.secretConfig.headers === "object" ? provider.secretConfig.headers : {};
   const bodyTemplate = provider.config?.bodyTemplate ?? {
     to: "{{recipient}}",
     from: "{{sender}}",
     body: "{{body}}",
   };
-  // F07 fix (WP06): a tenant-configured "generic HTTP connector" endpoint, same SSRF exposure as
-  // a webhook subscription -- this also sends real message content (recipient/body) to whatever
-  // it resolves to, and parses the response back, so it's a read oracle too.
-  await assertSafeOutboundUrl(endpointUrl);
-  const response = await fetch(endpointUrl, {
+  // A tenant-configured "generic HTTP connector" endpoint: message content goes out and the
+  // answer is parsed back, so the destination is checked, the connection pinned to the checked
+  // address, and redirects are not followed.
+  const response = await safeOutboundFetch(endpointUrl, {
     method: String(provider.config?.method ?? "POST"),
     headers: { "Content-Type": "application/json", ...headers, ...secretHeaders },
     body: JSON.stringify(replacePayloadTokens(bodyTemplate, message, sender)),
-    redirect: "manual",
-  });
-  const text = await response.text();
+  }, { timeoutMs: HTTP_CONNECTOR_TIMEOUT_MS, maxResponseBytes: HTTP_CONNECTOR_MAX_RESPONSE_BYTES });
+  const text = response.text;
   if (!response.ok) throw new Error(`HTTP_CONNECTOR_FAILED_${response.status}: ${text.slice(0, 500)}`);
   try {
     return JSON.parse(text || "{}");
   } catch {
     return { response: text };
   }
-}
-
-async function sendSmtpEmail(provider: any, sender: any, message: any) {
-  const host = String(provider.config?.host ?? "");
-  const port = Number(provider.config?.port ?? 587);
-  if (!host) throw new Error("SMTP_HOST_REQUIRED");
-  const secure = provider.config?.secure === true || port === 465;
-  const username = provider.secretConfig?.username ? String(provider.secretConfig.username) : "";
-  const password = provider.secretConfig?.password ? String(provider.secretConfig.password) : "";
-  const from = sender?.address || provider.config?.fromAddress;
-  if (!from) throw new Error("SMTP_FROM_REQUIRED");
-
-  await new Promise<void>((resolve, reject) => {
-    const socket = secure ? tls.connect(port, host) : net.connect(port, host);
-    let buffer = "";
-    let settled = false;
-    const finish = (error?: Error) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      error ? reject(error) : resolve();
-    };
-    const command = (line: string) => socket.write(`${line}\r\n`);
-    const waitFor = (code: string, next: () => void) => {
-      const check = () => {
-        if (buffer.includes(`\n${code}`) || buffer.startsWith(code)) {
-          buffer = "";
-          next();
-          return true;
-        }
-        return false;
-      };
-      if (check()) return;
-      socket.once("data", function onData(chunk) {
-        buffer += chunk.toString("utf8");
-        if (!check()) socket.once("data", onData);
-      });
-    };
-    socket.setTimeout(15000, () => finish(new Error("SMTP_TIMEOUT")));
-    socket.on("error", finish);
-    waitFor("220", () => {
-      command(`EHLO ${provider.config?.heloDomain || "crm.local"}`);
-      waitFor("250", () => {
-        const afterAuth = () => {
-          command(`MAIL FROM:<${from}>`);
-          waitFor("250", () => {
-            command(`RCPT TO:<${message.recipient}>`);
-            waitFor("250", () => {
-              command("DATA");
-              waitFor("354", () => {
-                command(`From: ${from}\r\nTo: ${message.recipient}\r\nSubject: ${message.subject || ""}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${message.body}\r\n.`);
-                waitFor("250", () => {
-                  command("QUIT");
-                  finish();
-                });
-              });
-            });
-          });
-        };
-        if (username && password) {
-          command(`AUTH PLAIN ${Buffer.from(`\0${username}\0${password}`).toString("base64")}`);
-          waitFor("235", afterAuth);
-        } else {
-          afterAuth();
-        }
-      });
-    });
-  });
 }
 
 // Sent messages are logged as activities (decision 24). Logging must never stop or undo the
@@ -1169,6 +1229,7 @@ async function recordDeliveryEvent(
   entityType?: string | null,
   entityId?: string | null,
   client?: Queryable,
+  deferEffects = false,
 ) {
   const event = await queryOne<any>(
     `insert into "CommunicationDeliveryEvent"
@@ -1189,12 +1250,21 @@ async function recordDeliveryEvent(
     ],
     client,
   );
+  if (deferEffects && !event) throw new Error("COMMUNICATION_EVENT_NOT_SAVED");
   // Only messages to a lead or opportunity have an activity; a provider's webhook may not say
   // which record it was, only the provider's message id.
   const eventEntityType = String(event?.entityType ?? "").toUpperCase();
   if (event && (eventEntityType === "LEAD" || eventEntityType === "OPPORTUNITY" || (!outboxId && event.providerMessageId))) {
     await logMessageActivity(client, (activities, tx) => activities.updateMessageActivityForEvent(tenantId, outboxId, event.providerMessageId ?? null, eventType, tx));
   }
+  if (!deferEffects) dispatchDeliveryEventEffects(event, channel, eventType, providerPayload);
+  return event;
+}
+
+// Worker callers invoke this only after the status/event transaction commits. Existing
+// best-effort automation/NBA/webhook behavior remains; this is not a durable effect queue.
+function dispatchDeliveryEventEffects(event: any, channel: Channel, eventType: string, providerPayload: Record<string, unknown>) {
+  const tenantId = event?.tenantId;
   if (event?.entityType && event.entityId) {
     const systemUser = { id: "system", tenantId, name: "System", email: "system@local" };
     runAutomationsForEvent(
@@ -1236,114 +1306,174 @@ async function recordDeliveryEvent(
       enqueueAppEvent(tenantId, busEventType, busPayload).catch(() => undefined);
     }
   }
-  return event;
 }
 
 // F14 fix (WP10): see the identical constant/reasoning in webhook-outbox.ts's own
 // processWebhookOutbox -- comfortably larger than sendMessage's own send timeouts (15s-class),
 // bounded enough that a genuine crash doesn't strand a message for long.
+// The lease is taken per message, when it is claimed, never from the tick start.
 const COMMUNICATION_LEASE_DURATION_MS = 5 * 60 * 1000;
 
-// WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job, no incoming
-// request/ambient tenant context; discovers due messages across every tenant at once. (The
-// per-message deferral/claim/final-status updates further down this function share the
-// identical disposition but were left on the ordinary query()/queryOne() path in this pass --
-// flagged as a bounded follow-up in 25_AUDIT_REMEDIATION_PLAN.md "## WP07 pre-auth/system path
-// inventory" rather than converted line-by-line here.)
-export async function processCommunicationOutbox(limit = 50, now = new Date()) {
-  await queuePendingReportEmailDeliveries(now);
-  const messages = await queryAsSystem<any>(
-    `select id, "tenantId", channel, "providerConfigId", "senderIdentityId", recipient, subject, body, payload,
-            attempts, "entityType", "entityId", "sourceType", "sourceId"
-     from "CommunicationOutbox"
-     where (status = 'QUEUED' and "nextAttemptAt" <= $1)
-        or (status = 'SENDING' and "leaseExpiresAt" is not null and "leaseExpiresAt" <= $1)
-     order by "nextAttemptAt" asc
-     limit $2`,
-    [now.toISOString(), limit],
+// The CRM worker/secret-protected cron discovers IDs through its existing system reader.
+// All content reads and mutations use the exact saved tenant, with no inherited user/role.
+// This does not grant a future communications service access to the CRM owner pool.
+function runCommunicationWorkerScope<T>(tenantId: string, work: () => Promise<T>) {
+  return runWithTenantContext({ tenantId, userId: null, roleId: null, requestId: getTenantContext()?.requestId }, work);
+}
+
+async function communicationWorkerTransaction<T>(tenantId: string, work: (tx: Queryable) => Promise<T>) {
+  return withTransaction({ id: "", tenantId, roleId: null }, async tx => {
+    // Also clear legacy pooled GUCs: withTransaction intentionally preserves its older
+    // optional-setting behavior when RLS is off. A worker never borrows a human actor.
+    await tx.query("select set_config('app.tenant_id', $1, true), set_config('app.user_id', '', true), set_config('app.role_id', '', true)", [tenantId]);
+    return work(tx);
+  });
+}
+
+async function activeCommunicationTenant(tenantId: string, client?: Queryable) {
+  return queryOne<{ id: string }>(
+    `/* communication worker target */ select id from "Tenant" where id = $1 and status = 'ACTIVE' for share`,
+    [tenantId], client,
   );
+}
 
-  const processed = [];
-  for (const message of messages) {
-    const deferral = await marketingDeliveryDeferral(message, now);
-    if (deferral) {
-      await query(
-        `update "CommunicationOutbox"
-         set "nextAttemptAt" = $1, "updatedAt" = $2
-         where id = $3`,
-        [deferral.nextAttemptAt, now.toISOString(), message.id],
-      );
-      processed.push({ id: message.id, status: "DEFERRED", reason: deferral.reason, nextAttemptAt: deferral.nextAttemptAt });
-      continue;
-    }
-    // F14 fix (WP10): atomic compare-and-swap claim -- previously this set status = 'SENDING'
-    // unconditionally by id with no status guard at all, so two overlapping drain ticks that both
-    // selected the same due row above could BOTH claim and send it (a real double-send, not just
-    // a post-crash recovery gap). The added "leaseExpiresAt" lets a LATER tick recover this same
-    // row if the worker crashes before the final status update below ever runs.
-    const claimTime = now.toISOString();
-    const leaseExpiresAt = new Date(now.getTime() + COMMUNICATION_LEASE_DURATION_MS).toISOString();
-    const claimed = await queryOne<{ id: string }>(
-      `update "CommunicationOutbox"
-       set status = 'SENDING', attempts = attempts + 1, "lastAttemptAt" = $1, "leaseExpiresAt" = $2, "updatedAt" = $1
-       where id = $3
-         and (status = 'QUEUED' or (status = 'SENDING' and "leaseExpiresAt" is not null and "leaseExpiresAt" <= $1))
-       returning id`,
-      [claimTime, leaseExpiresAt, message.id],
-    );
-    if (!claimed) continue;
-    try {
-      const result = await sendMessage(message);
-      await query('update "CommunicationOutbox" set status = $1, "sentAt" = $2, "updatedAt" = $2, "leaseExpiresAt" = null, error = null where id = $3', [
-        "SENT",
-        new Date().toISOString(),
-        message.id,
-      ]);
-      await recordDeliveryEvent(message.tenantId, message.id, message.channel, "SENT", result, message.entityType, message.entityId);
-      processed.push({ id: message.id, status: "SENT" });
-    } catch (error: any) {
+export async function processCommunicationOutbox(limit = 50, now = new Date()) {
+  if (!Number.isFinite(limit) || limit < 1 || !Number.isFinite(now.getTime())) throw new Error("INVALID_COMMUNICATION_BATCH");
+  const batchSize = Math.min(100, Math.floor(limit));
+  await queuePendingReportEmailDeliveries(now);
+  const messages = await queryAsSystem<{ id: string; tenantId: string }>(
+    `select o.id, o."tenantId"
+     from "CommunicationOutbox" o
+     join "Tenant" t on t.id = o."tenantId" and t.status = 'ACTIVE'
+     where (o.status = 'QUEUED' and o."nextAttemptAt" <= $1)
+        or (o.status = 'SENDING' and o."leaseExpiresAt" is not null and o."leaseExpiresAt" <= $1)
+     order by o."nextAttemptAt" asc, o.id asc
+     limit $2`,
+    [now.toISOString(), batchSize],
+  );
+  const processed: { id: string; status: string; reason?: string; nextAttemptAt?: string; error?: string }[] = [];
+  for (const candidate of messages) {
+    await runCommunicationWorkerScope(candidate.tenantId, async () => {
+      // Tenant first, then message: suspension and competing ticks cannot lend a stale
+      // discovery snapshot authority. Pass the same client to policy/timezone reads.
+      const prepared = await communicationWorkerTransaction(candidate.tenantId, async tx => {
+        if (!await activeCommunicationTenant(candidate.tenantId, tx)) return null;
+        const message = await queryOne<any>(
+          `/* communication worker message */
+           select o.id, o."tenantId", o.channel, o."providerConfigId", o."senderIdentityId", o.recipient, o.subject, o.body, o.payload,
+                  o.attempts, o."entityType", o."entityId", o."sourceType", o."sourceId"
+           from "CommunicationOutbox" o where o.id = $1 and o."tenantId" = $2
+             and ((o.status = 'QUEUED' and o."nextAttemptAt" <= $3)
+               or (o.status = 'SENDING' and o."leaseExpiresAt" is not null and o."leaseExpiresAt" <= $3))
+           for update skip locked`,
+          [candidate.id, candidate.tenantId, now.toISOString()], tx,
+        );
+        if (!message) return null;
+        const deferral = await marketingDeliveryDeferral(message, now, tx);
+        if (deferral) {
+          // Recovered expired leases must become QUEUED, otherwise the next tick would
+          // rediscover SENDING by its old lease and ignore the deferred nextAttemptAt.
+          const written = await query(
+            `update "CommunicationOutbox" set status = 'QUEUED', "leaseExpiresAt" = null, "nextAttemptAt" = $1, "updatedAt" = $2
+             where id = $3 and "tenantId" = $4 returning id`,
+            [deferral.nextAttemptAt, now.toISOString(), message.id, candidate.tenantId], tx,
+          );
+          if (!written.length) throw new Error("COMMUNICATION_DEFERRAL_NOT_SAVED");
+          return { kind: "deferred" as const, message, deferral };
+        }
+        const claimedAt = new Date();
+        const claimTime = claimedAt.toISOString();
+        const leaseExpiresAt = new Date(claimedAt.getTime() + COMMUNICATION_LEASE_DURATION_MS).toISOString();
+        const claimed = await queryOne<{ id: string }>(
+          `update "CommunicationOutbox"
+           set status = 'SENDING', attempts = attempts + 1, "lastAttemptAt" = $1, "leaseExpiresAt" = $2, "updatedAt" = $1
+           where id = $3 and "tenantId" = $4
+             and ((status = 'QUEUED' and "nextAttemptAt" <= $5)
+               or (status = 'SENDING' and "leaseExpiresAt" is not null and "leaseExpiresAt" <= $5)) returning id`,
+          [claimTime, leaseExpiresAt, message.id, candidate.tenantId, now.toISOString()], tx,
+        );
+        return claimed ? { kind: "claimed" as const, message, leaseExpiresAt } : null;
+      });
+      if (!prepared) return;
+      const { message } = prepared;
+      if (prepared.kind === "deferred") {
+        processed.push({ id: message.id, status: "DEFERRED", ...prepared.deferral });
+        return;
+      }
+      const { leaseExpiresAt } = prepared;
+      // No SQL transaction/checked-out connection spans a provider call. Recheck active
+      // state just before dispatch; already in-flight network work cannot be recalled.
+      let result: Record<string, any> | undefined;
+      let sendError: unknown;
+      let sent = false;
+      try {
+        if (!await activeCommunicationTenant(candidate.tenantId)) {
+          const released = await queryOne<{ id: string }>(
+            `update "CommunicationOutbox" set status = 'QUEUED', attempts = greatest(0, attempts - 1), "leaseExpiresAt" = null, "updatedAt" = $1
+             where id = $2 and "tenantId" = $3 and status = 'SENDING' and "leaseExpiresAt" = $4::timestamptz returning id`,
+            [new Date().toISOString(), message.id, candidate.tenantId, leaseExpiresAt],
+          );
+          processed.push({ id: message.id, status: released ? "PAUSED" : "LEASE_LOST" });
+          return;
+        }
+        result = await sendMessage(message);
+        sent = true;
+      } catch (error) { sendError = error; }
+      // Local persistence failures must not be reinterpreted as provider refusals.
+      // Status and delivery event commit together, fenced by this attempt's lease.
+      if (sent) {
+        const event = await communicationWorkerTransaction(candidate.tenantId, async tx => {
+          const sentAt = new Date().toISOString();
+          const written = await queryOne<{ id: string }>(
+            `update "CommunicationOutbox"
+             set status = 'SENT', "sentAt" = $1, "updatedAt" = $1, "leaseExpiresAt" = null, error = null, "providerMessageId" = $4
+             where id = $2 and status = 'SENDING' and "leaseExpiresAt" = $3::timestamptz and "tenantId" = $5 returning id`,
+            [sentAt, message.id, leaseExpiresAt, result?.providerMessageId ? String(result.providerMessageId).slice(0, 200) : null, candidate.tenantId], tx,
+          );
+          if (!written) return null;
+          return recordDeliveryEvent(message.tenantId, message.id, message.channel, "SENT", result ?? {}, message.entityType, message.entityId, tx, true);
+        });
+        if (!event) { processed.push({ id: message.id, status: "LEASE_LOST" }); return; }
+        dispatchDeliveryEventEffects(event, message.channel, "SENT", result ?? {});
+        processed.push({ id: message.id, status: "SENT" });
+        return;
+      }
       const attempts = Number(message.attempts ?? 0) + 1;
-      const failed = attempts >= 5;
+      const failed = isPermanentSendError(sendError) || attempts >= 5;
+      const errorText = sendError instanceof Error ? sendError.message : "Communication send failed";
       const nextAttemptAt = new Date(now.getTime() + Math.min(60, 2 ** attempts) * 60000).toISOString();
-      await query(
-        `update "CommunicationOutbox"
-         set status = $1, error = $2, "nextAttemptAt" = $3, "leaseExpiresAt" = null, "updatedAt" = $4
-         where id = $5`,
-        [failed ? "FAILED" : "QUEUED", error?.message ?? "Communication send failed", nextAttemptAt, new Date().toISOString(), message.id],
-      );
-      await recordDeliveryEvent(message.tenantId, message.id, message.channel, failed ? "FAILED" : "RETRY_SCHEDULED", {
-        error: error?.message ?? "Communication send failed",
-        attempts,
-      }, message.entityType, message.entityId);
-      processed.push({ id: message.id, status: failed ? "FAILED" : "QUEUED", error: error?.message ?? "Communication send failed" });
-
-      // Delayed fallback-on-final-failure (item 8): only fires once retries are exhausted, and
-      // never chains its own `fallback` further.
+      const eventType = failed ? "FAILED" : "RETRY_SCHEDULED";
+      const payload = { error: errorText, attempts };
+      const event = await communicationWorkerTransaction(candidate.tenantId, async tx => {
+        const written = await queryOne<{ id: string }>(
+          `update "CommunicationOutbox"
+           set status = $1, error = $2, "nextAttemptAt" = $3, "leaseExpiresAt" = null, "updatedAt" = $4
+           where id = $5 and status = 'SENDING' and "leaseExpiresAt" = $6::timestamptz and "tenantId" = $7 returning id`,
+          [failed ? "FAILED" : "QUEUED", errorText, nextAttemptAt, new Date().toISOString(), message.id, leaseExpiresAt, candidate.tenantId], tx,
+        );
+        if (!written) return null;
+        return recordDeliveryEvent(message.tenantId, message.id, message.channel, eventType, payload, message.entityType, message.entityId, tx, true);
+      });
+      if (!event) { processed.push({ id: message.id, status: "LEASE_LOST" }); return; }
+      dispatchDeliveryEventEffects(event, message.channel, eventType, payload);
+      processed.push({ id: message.id, status: failed ? "FAILED" : "QUEUED", error: errorText });
+      // Preserve the existing best-effort final-failure fallback, without chaining it.
       const fallback = failed ? message.payload?.fallback : null;
       if (fallback?.channel && fallback?.recipient && fallback?.body) {
         const delayMs = Math.max(0, Number(fallback.delayMinutes ?? 0)) * 60000;
-        await queueCommunicationForTenant(
-          { id: "system", tenantId: message.tenantId },
-          {
-            channel: fallback.channel,
-            recipient: fallback.recipient,
-            subject: fallback.subject ?? null,
-            body: fallback.body,
-            sourceType: message.sourceType,
-            sourceId: message.sourceId,
-            entityType: message.entityType,
-            entityId: message.entityId,
-            scheduledAt: new Date(now.getTime() + delayMs).toISOString(),
-            payload: { fallbackFromOutboxId: message.id, fallbackReason: "SEND_FAILED" },
-          },
-        ).catch(() => undefined);
+        await queueCommunicationForTenant(systemActor(message.tenantId), {
+          channel: fallback.channel, recipient: fallback.recipient, subject: fallback.subject ?? null, body: fallback.body,
+          sourceType: message.sourceType, sourceId: message.sourceId, entityType: message.entityType, entityId: message.entityId,
+          scheduledAt: new Date(now.getTime() + delayMs).toISOString(),
+          payload: { fallbackFromOutboxId: message.id, fallbackReason: "SEND_FAILED" },
+        }).catch(() => undefined);
       }
-    }
+    });
   }
   return { processed };
 }
 
-async function marketingDeliveryDeferral(message: any, now: Date) {
+async function marketingDeliveryDeferral(message: any, now: Date, client?: Queryable) {
   // Campaign-scoped controls are looked up from the MarketingCampaign row itself (the
   // original, pre-Module-8 path). Journey/automation sends (sourceType 'AUTOMATION') have no
   // single canonical config row to look up by sourceId, so the send_email automation node
@@ -1354,7 +1484,7 @@ async function marketingDeliveryDeferral(message: any, now: Date) {
   let throttleScope: { column: "sourceId" | "throttleKey"; value: string } | null = null;
 
   if (message.sourceType === "MARKETING_CAMPAIGN" && message.sourceId) {
-    controls = await getMarketingDeliveryControls(message.tenantId, message.sourceId);
+    controls = await getMarketingDeliveryControls(message.tenantId, message.sourceId, client);
     throttleScope = controls ? { column: "sourceId", value: message.sourceId } : null;
   } else if (message.payload?.deliveryControls) {
     const embedded = message.payload.deliveryControls as { throttlePerMinute?: number | null; quietHours?: Record<string, unknown> | null; throttleKey?: string | null };
@@ -1372,7 +1502,7 @@ async function marketingDeliveryDeferral(message: any, now: Date) {
   // campaign, so the common case (no quiet-hours policy configured) doesn't pay for an extra
   // query it has no use for.
   if (controls.quietHours?.enabled !== false) {
-    const timeZone = await getTenantTimeZone(message.tenantId);
+    const timeZone = await getTenantTimeZone(message.tenantId, client);
     const quietUntil = nextQuietHoursExit(now, controls.quietHours, timeZone);
     if (quietUntil) return { reason: "QUIET_HOURS", nextAttemptAt: quietUntil.toISOString() };
   }
@@ -1393,6 +1523,7 @@ async function marketingDeliveryDeferral(message: any, now: Date) {
            and payload->'deliveryControls'->>'throttleKey' = $2
            and "lastAttemptAt" >= $3`,
     [message.tenantId, throttleScope.value, new Date(now.getTime() - 60000).toISOString()],
+    client,
   );
   if ((sentInWindow?.count ?? 0) >= throttlePerMinute) {
     return { reason: "THROTTLE", nextAttemptAt: new Date(now.getTime() + 60000).toISOString() };
@@ -1400,13 +1531,14 @@ async function marketingDeliveryDeferral(message: any, now: Date) {
   return null;
 }
 
-async function getMarketingDeliveryControls(tenantId: string, campaignId: string): Promise<DeliveryControls | null> {
+async function getMarketingDeliveryControls(tenantId: string, campaignId: string, client?: Queryable): Promise<DeliveryControls | null> {
   return queryOne<DeliveryControls>(
     `select "throttlePerMinute", "quietHours"
      from "MarketingCampaign"
      where "tenantId" = $1 and id = $2
      limit 1`,
     [tenantId, campaignId],
+    client,
   );
 }
 
@@ -1444,40 +1576,167 @@ function parseTimeOfDay(value: unknown, fallback: string) {
 }
 
 async function queuePendingReportEmailDeliveries(now: Date) {
-  const deliveries = await query<any>(
-    `select id, "tenantId", "scheduleId", "reportKey", recipients, subject, body, format
-     from "ReportEmailDelivery"
-     where status = 'PENDING'
-     order by "createdAt" asc
-     limit 50`,
+  const candidates = await queryAsSystem<{ id: string; tenantId: string }>(
+    `select d.id, d."tenantId" from "ReportEmailDelivery" d
+     join "Tenant" t on t.id = d."tenantId" and t.status = 'ACTIVE'
+     where d.status = 'PENDING' order by d."createdAt" asc, d.id asc limit 50`,
   );
-  for (const delivery of deliveries) {
-    const body = typeof delivery.body === "string" ? delivery.body : JSON.stringify(delivery.body, null, 2);
-    for (const recipient of delivery.recipients ?? []) {
-      await query(
-        `insert into "CommunicationOutbox"
-          (id, "tenantId", channel, recipient, subject, body, payload, status, "nextAttemptAt",
-           "sourceType", "sourceId", "createdAt", "updatedAt")
-         values ($1, $2, 'EMAIL', $3, $4, $5, $6, 'QUEUED', $7, 'REPORT_EMAIL_DELIVERY', $8, $7, $7)`,
-        [randomUUID(), delivery.tenantId, normalizeAddress("EMAIL", recipient), delivery.subject, body, { reportKey: delivery.reportKey, format: delivery.format }, now.toISOString(), delivery.id],
+  for (const candidate of candidates) {
+    await runCommunicationWorkerScope(candidate.tenantId, () => communicationWorkerTransaction(candidate.tenantId, async tx => {
+      if (!await activeCommunicationTenant(candidate.tenantId, tx)) return;
+      const delivery = await queryOne<any>(
+        `/* communication worker report */ select id, "tenantId", "reportKey", recipients, subject, body, format
+         from "ReportEmailDelivery" where id = $1 and "tenantId" = $2 and status = 'PENDING' for update skip locked`,
+        [candidate.id, candidate.tenantId], tx,
       );
-    }
-    await query('update "ReportEmailDelivery" set status = $1, "sentAt" = $2 where id = $3', ["SENT", now.toISOString(), delivery.id]);
+      if (!delivery) return;
+      const body = typeof delivery.body === "string" ? delivery.body : JSON.stringify(delivery.body, null, 2);
+      for (const recipient of delivery.recipients ?? []) {
+        const inserted = await query(
+          `insert into "CommunicationOutbox"
+            (id, "tenantId", channel, recipient, subject, body, payload, status, "nextAttemptAt",
+             "sourceType", "sourceId", "createdAt", "updatedAt")
+           values ($1, $2, 'EMAIL', $3, $4, $5, $6, 'QUEUED', $7, 'REPORT_EMAIL_DELIVERY', $8, $7, $7) returning id`,
+          [randomUUID(), candidate.tenantId, normalizeAddress("EMAIL", recipient), delivery.subject, body, { reportKey: delivery.reportKey, format: delivery.format }, now.toISOString(), delivery.id], tx,
+        );
+        if (!inserted.length) throw new Error("REPORT_EMAIL_RECIPIENT_NOT_SAVED");
+      }
+      // Historical SENT here means enqueued, not accepted by an email provider.
+      const saved = await queryOne<{ id: string }>(
+        `update "ReportEmailDelivery" set status = $1, "sentAt" = $2 where id = $3 and "tenantId" = $4 and status = 'PENDING' returning id`,
+        ["SENT", now.toISOString(), delivery.id, candidate.tenantId], tx,
+      );
+      if (!saved) throw new Error("REPORT_EMAIL_QUEUE_NOT_SAVED");
+    }));
   }
 }
 
-export async function recordProviderWebhookEvent(input: {
-  tenantId: string;
-  channel: Channel;
-  providerMessageId?: string | null;
-  eventType: string;
-  payload: Record<string, unknown>;
-  entityType?: string | null;
-  entityId?: string | null;
-}) {
-  const channel = normalizeChannel(input.channel);
-  return recordDeliveryEvent(input.tenantId, null, channel, input.eventType, {
-    ...input.payload,
-    providerMessageId: input.providerMessageId ?? null,
-  }, input.entityType, input.entityId);
+// ------------------------------------------------------------------------------------------
+// Provider delivery webhooks. One random token per connector, in the URL path (most SMS /
+// WhatsApp providers can't set custom headers), compared in constant time. The workspace is the
+// connector's; the record is found from the provider's message id via our own outbox row --
+// tenantId/entityType/entityId in the request are ignored, so a webhook can't target another
+// workspace or pick which record's automations run.
+// ------------------------------------------------------------------------------------------
+
+const WEBHOOK_EVENT_TYPE = /^[A-Z][A-Z0-9_]{0,39}$/;
+
+export function normalizeWebhookEventType(value: unknown): string {
+  const text = String(value ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+  return WEBHOOK_EVENT_TYPE.test(text) ? text : "PROVIDER_EVENT";
+}
+
+function tokensMatch(expected: string, supplied: string) {
+  const a = Buffer.from(String(expected), "utf8");
+  const b = Buffer.from(String(supplied), "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+// Events after which the address must never be messaged again on that channel. A bounce counts
+// only when the provider says it is permanent; a soft bounce is retried by the provider.
+const SUPPRESSING_EVENTS = new Set(["STOP", "STOPPED", "UNSUBSCRIBE", "UNSUBSCRIBED", "OPTED_OUT", "OPT_OUT", "COMPLAINED", "COMPLAINT", "SPAM_COMPLAINT", "SPAM_REPORT", "HARD_BOUNCE", "HARD_BOUNCED"]);
+const INBOUND_EVENTS = new Set(["INBOUND", "REPLY", "REPLIED", "RECEIVED", "MESSAGE_RECEIVED", "INBOUND_MESSAGE", "PROVIDER_EVENT"]);
+const STOP_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"]);
+
+function providerEventSuppresses(eventType: string, body: Record<string, unknown>) {
+  if (SUPPRESSING_EVENTS.has(eventType)) return true;
+  if (eventType === "BOUNCED" || eventType === "BOUNCE") {
+    return /^(hard|permanent)$/i.test(String(body.bounceType ?? body.bounce_type ?? body.type ?? "").trim());
+  }
+  if (INBOUND_EVENTS.has(eventType)) {
+    return STOP_WORDS.has(String(body.Body ?? body.body ?? body.text ?? body.message ?? "").trim().toUpperCase());
+  }
+  return false;
+}
+
+// The address the event is about: our own outbox row's recipient when we can match it, else what
+// the provider names (the sender for a STOP reply, the recipient for a bounce or complaint).
+function providerEventAddress(eventType: string, body: Record<string, unknown>, outboxRecipient: string | null) {
+  if (outboxRecipient) return outboxRecipient;
+  const inbound = STOP_WORDS.has(eventType) || eventType.startsWith("STOP") || INBOUND_EVENTS.has(eventType);
+  const keys = inbound ? ["From", "from", "phone", "email", "recipient"] : ["recipient", "email", "to", "To", "phone"];
+  for (const key of keys) if (typeof body[key] === "string" && String(body[key]).trim()) return String(body[key]);
+  return null;
+}
+
+async function suppressForProviderEvent(tenantId: string, channel: Channel, reason: string, rawAddress: string | null) {
+  if (!rawAddress) return;
+  let address: string;
+  try {
+    address = channel === "EMAIL" ? normalizeAddress(channel, rawAddress) : formatPhone(rawAddress, "E164", await getPhoneInputCountry(tenantId, rawAddress));
+  } catch {
+    return;
+  }
+  if (!address) return;
+  await executeAsSystem(
+    `insert into "CommunicationSuppression" (id, "tenantId", channel, address, reason, "createdAt")
+     values ($1, $2, $3, $4, $5, $6)
+     on conflict ("tenantId", channel, address) do nothing`,
+    [randomUUID(), tenantId, channel, address, reason.slice(0, 80), new Date().toISOString()],
+  );
+}
+
+export type ProviderWebhookResult =
+  | { ok: true; eventId: string | null; duplicate: boolean }
+  | { ok: false; reason: "NOT_FOUND" | "INVALID_TOKEN" | "INACTIVE" };
+
+export async function recordProviderWebhookForConfig(input: { providerConfigId: string; token: string; payload: Record<string, unknown> }): Promise<ProviderWebhookResult> {
+  // Pre-tenant lookup: the connector id is what tells us the workspace.
+  const config = await queryOneAsSystem<{ id: string; tenantId: string; channel: Channel; isActive: boolean; webhookToken: string | null }>(
+    `select id, "tenantId", channel, "isActive", "webhookToken" from "CommunicationProviderConfig" where id = $1 limit 1`,
+    [String(input.providerConfigId ?? "")],
+  );
+  if (!config) return { ok: false, reason: "NOT_FOUND" };
+  const storedToken = readStoredSecret(config.webhookToken);
+  if (!storedToken || !tokensMatch(storedToken, String(input.token ?? ""))) return { ok: false, reason: "INVALID_TOKEN" };
+  if (!config.isActive) return { ok: false, reason: "INACTIVE" };
+
+  const body = input.payload ?? {};
+  const rawMessageId = body.providerMessageId ?? body.messageId ?? body.message_id ?? body.MessageSid ?? null;
+  const providerMessageId = rawMessageId == null || rawMessageId === "" ? null : String(rawMessageId).slice(0, 200);
+  const eventType = normalizeWebhookEventType(body.eventType ?? body.status ?? body.event ?? body.MessageStatus);
+
+  return runWithTenantContext({ tenantId: config.tenantId, userId: null, roleId: null }, async () => {
+    if (providerMessageId) {
+      const seen = await queryOneAsSystem<{ id: string }>(
+        `select id from "CommunicationDeliveryEvent" where "tenantId" = $1 and "providerMessageId" = $2 and "eventType" = $3 limit 1`,
+        [config.tenantId, providerMessageId, eventType],
+      );
+      if (seen) return { ok: true as const, eventId: seen.id, duplicate: true };
+    }
+    const outbox = providerMessageId
+      ? await queryOneAsSystem<{ id: string; entityType: string | null; entityId: string | null; recipient: string | null }>(
+          `select id, "entityType", "entityId", recipient from "CommunicationOutbox" where "tenantId" = $1 and "providerMessageId" = $2 limit 1`,
+          [config.tenantId, providerMessageId],
+        )
+      : null;
+    if (providerEventSuppresses(eventType, body)) {
+      await suppressForProviderEvent(config.tenantId, config.channel, `PROVIDER_${eventType}`, providerEventAddress(eventType, body, outbox?.recipient ?? null));
+    }
+    const event = await recordDeliveryEvent(
+      config.tenantId,
+      outbox?.id ?? null,
+      config.channel,
+      eventType,
+      { ...body, providerMessageId },
+      outbox?.entityType ?? null,
+      outbox?.entityId ?? null,
+    );
+    return { ok: true as const, eventId: event?.id ?? null, duplicate: false };
+  });
+}
+
+export async function rotateCommunicationProviderWebhookTokenForTenant(user: TenantUser, providerId: string) {
+  const tenantId = requireTenantId(user);
+  const row = await queryOne<any>(
+    `update "CommunicationProviderConfig"
+     set "webhookToken" = $4, "updatedBy" = $3, "updatedAt" = now()
+     where "tenantId" = $1 and id = $2
+     returning id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "webhookToken", "createdAt", "updatedAt"`,
+    [tenantId, providerId, user.id, newWebhookToken()],
+  );
+  if (!row) throw new Error("COMMUNICATION_PROVIDER_NOT_FOUND");
+  await createAuditLog(user as any, "UPDATE", "COMMUNICATION_PROVIDER", row.id, null, null, { webhookTokenRotated: true }).catch(() => undefined);
+  return toAdminProvider(row);
 }

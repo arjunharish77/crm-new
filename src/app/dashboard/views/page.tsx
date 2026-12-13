@@ -17,7 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/common/empty-state";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
-import { useFeature } from "@/components/auth/feature-gate";
+import { useFeature, useModuleEnabled } from "@/components/auth/feature-gate";
 import { SaveViewDialog } from "@/components/views/save-view-dialog";
 import { fieldLabel, getSmartViewFields, isSmartViewModuleEnabled, smartViewModuleDisabledReason, SMART_VIEW_MODULE_OPTIONS, type SmartViewReferenceOptions } from "@/components/views/smart-view-fields";
 import { applySmartViewFilters } from "@/components/views/smart-view-filtering";
@@ -30,6 +30,7 @@ import { fetchCached } from "@/lib/views-metadata-cache";
 import { cn } from "@/lib/utils";
 import { FilterConfig } from "@/types/filters";
 import { SmartViewModule, SmartViewTab } from "@/types/smart-views";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { Archive, ChevronLeft, ChevronRight, Copy, LayoutList, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, Star, Trash2, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { getFavoriteRecords, isFavoriteRecord, recordRecentView, toggleFavoriteRecord } from "@/lib/recent-records";
@@ -126,6 +127,7 @@ export default function ViewsPage() {
     const opportunityEnabled = useFeature("opportunityEnabled");
     const advancedReporting = useFeature("advancedReporting");
     const payoutsEnabled = useFeature("payoutsEnabled");
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const [views, setViews] = useState<ViewRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
@@ -527,9 +529,12 @@ export default function ViewsPage() {
     // Custom fields can be columns of lead and opportunity views.
     const leadCustomFields = useCustomFieldDefinitions("LEAD");
     const opportunityCustomFields = useCustomFieldDefinitions("OPPORTUNITY");
+    const statusOptions = useLeadStatusOptions(activeTab);
     const columns = useMemo(() => activeTab ? columnsForTab(activeTab, {
         customFields: { LEADS: customFieldFilterFields(leadCustomFields), OPPORTUNITIES: customFieldFilterFields(opportunityCustomFields) },
-    }) : [], [activeTab, leadCustomFields, opportunityCustomFields]);
+        leadStatuses: statusOptions,
+        modelScoringOn,
+    }) : [], [activeTab, leadCustomFields, opportunityCustomFields, statusOptions, modelScoringOn]);
     // Server-filtered: the page the server returned. In the browser: a page of the filtered rows.
     const tableRows = useMemo(
         () => activeIsServer ? serverRows : visibleRecords.slice(pageState.pageIndex * pageState.pageSize, (pageState.pageIndex + 1) * pageState.pageSize),

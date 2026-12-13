@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/providers/auth-provider";
@@ -8,19 +8,14 @@ import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/ui/data-table";
 import { ListToolbar } from "@/components/common/list-toolbar";
 import { ColumnDef } from "@tanstack/react-table";
-import { StandardDialog } from "@/components/common/standard-dialog";
 import { ErrorState } from "@/components/common/error-state";
-import { ApplicationSelect, applicationErrorMessage } from "@/components/applications/fields";
-import { useRetainedEditorDraft } from "@/providers/editor-draft-provider";
-import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
+import { applicationErrorMessage } from "@/components/applications/fields";
+import { CreateApplicationDialog } from "@/components/applications/create-application-dialog";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-const EMPTY = { leadId: "", programId: "", stageId: "", courseId: "", intakeId: "", opportunityId: "", requestKey: "" };
 export default function ApplicationsPage() {
     const { user, isLoading } = useAuth();
     const enabled = useModuleEnabled("PRODUCT_CATALOG");
@@ -34,41 +29,6 @@ export default function ApplicationsPage() {
         [error, setError] = useState(""),
         [attempt, setAttempt] = useState(0),
         [open, setOpen] = useState(false);
-    const { draft, update, current } = useRetainedEditorDraft("application:create");
-    const form: typeof EMPTY = draft.values?.form ?? EMPTY;
-    const setField = (key: keyof typeof EMPTY, value: string) =>
-        update({
-            values: {
-                form: {
-                    ...form,
-                    [key]: value,
-                    ...(key === "programId"
-                        ? { stageId: "", courseId: "", intakeId: "", opportunityId: "" }
-                        : key === "leadId"
-                          ? { opportunityId: "" }
-                          : {}),
-                },
-            },
-            dirty: true,
-        });
-    const canDismiss = useEditorDismissGuard(open && draft.dirty, open && draft.pending, () =>
-        update({ values: null, dirty: false, error: "" }),
-    );
-    const close = () => {
-        if (canDismiss()) setOpen(false);
-    };
-    const [leadSearch, setLeadSearch] = useState(""),
-        [options, setOptions] = useState<any>({ leads: [], programs: [], stages: [], courses: [], intakes: [], opportunities: [] }),
-        [optionError, setOptionError] = useState(""),
-        [optionsLoading, setOptionsLoading] = useState(false),
-        [optionAttempt, setOptionAttempt] = useState(0);
-    const alive = useRef(true);
-    useEffect(() => {
-        alive.current = true;
-        return () => {
-            alive.current = false;
-        };
-    }, []);
     useEffect(() => {
         if (!allowed) return;
         const controller = new AbortController();
@@ -96,57 +56,6 @@ export default function ApplicationsPage() {
             controller.abort();
         };
     }, [allowed, search, page, attempt]);
-    useEffect(() => {
-        if (!open || !allowed) return;
-        const controller = new AbortController();
-        setOptionsLoading(true);
-        setOptionError("");
-        const timer = setTimeout(
-            () =>
-                apiFetch<any>(
-                    `/applications/options?search=${encodeURIComponent(leadSearch)}&programId=${encodeURIComponent(form.programId)}&leadId=${encodeURIComponent(form.leadId)}`,
-                    { signal: controller.signal },
-                )
-                    .then((value) => {
-                        if (!controller.signal.aborted) setOptions(value);
-                    })
-                    .catch((error) => {
-                        if (!controller.signal.aborted) setOptionError(applicationErrorMessage(error));
-                    })
-                    .finally(() => {
-                        if (!controller.signal.aborted) setOptionsLoading(false);
-                    }),
-            200,
-        );
-        return () => {
-            clearTimeout(timer);
-            controller.abort();
-        };
-    }, [open, allowed, leadSearch, form.programId, form.leadId, optionAttempt]);
-    const create = async () => {
-        if (current().pending) return;
-        update({ pending: true, error: "" });
-        try {
-            const result = await apiFetch<any>("/applications", {
-                method: "POST",
-                body: JSON.stringify({
-                    ...form,
-                    courseId: form.courseId || null,
-                    intakeId: form.intakeId || null,
-                    opportunityId: form.opportunityId || null,
-                }),
-            });
-            update({ values: null, dirty: false, error: "" });
-            if (alive.current) {
-                setOpen(false);
-                router.push("/dashboard/applications/" + result.id);
-            }
-        } catch (error) {
-            update({ error: applicationErrorMessage(error) });
-        } finally {
-            update({ pending: false });
-        }
-    };
     const columns: ColumnDef<any, any>[] = [
         {
             accessorKey: "applicationNumber",
@@ -198,18 +107,7 @@ export default function ApplicationsPage() {
                             </Button>
                         )}
                         {canUseApplications(user, "create") && (
-                            <Button
-                                className="h-auto min-h-10 max-w-full whitespace-normal break-words"
-                                onClick={() => {
-                                    if (!current().values)
-                                        update({
-                                            values: { form: { ...EMPTY, requestKey: crypto.randomUUID() } },
-                                            dirty: false,
-                                            error: "",
-                                        });
-                                    setOpen(true);
-                                }}
-                            >
+                            <Button className="h-auto min-h-10 max-w-full whitespace-normal break-words" onClick={() => setOpen(true)}>
                                 New application
                             </Button>
                         )}
@@ -277,114 +175,7 @@ export default function ApplicationsPage() {
                           }
                 }
             />
-            <StandardDialog
-                open={open}
-                onClose={close}
-                title="New application"
-                subtitle="The application number is assigned when you save."
-                actions={
-                    <>
-                        <Button
-                            className="h-auto min-h-10 max-w-full whitespace-normal break-words"
-                            variant="outline"
-                            disabled={draft.pending}
-                            onClick={close}
-                        >
-                            Cancel
-                        </Button>
-                        <Button
-                            className="h-auto min-h-10 max-w-full whitespace-normal break-words"
-                            disabled={draft.pending || optionsLoading || !!optionError || !form.leadId || !form.programId || !form.stageId}
-                            onClick={create}
-                        >
-                            {draft.pending ? "Creating…" : "Create application"}
-                        </Button>
-                    </>
-                }
-            >
-                <fieldset disabled={draft.pending} className="min-w-0 space-y-4">
-                    {draft.dirty && (
-                        <p className="text-xs text-muted-foreground">
-                            This draft is kept during navigation. Refreshing or signing out clears it.
-                        </p>
-                    )}
-                    <div className="space-y-2">
-                        <Label htmlFor="applicant-search">Find applicant</Label>
-                        <Input
-                            id="applicant-search"
-                            value={leadSearch}
-                            onChange={(e) => setLeadSearch(e.target.value)}
-                            placeholder="Search Lead names"
-                        />
-                        <p className="text-xs text-muted-foreground">Showing up to 50 accessible Leads. Search to narrow the list.</p>
-                    </div>
-                    {optionError ? <ErrorState description={optionError} onRetry={() => setOptionAttempt((n) => n + 1)} /> : null}
-                    {optionsLoading && (
-                        <p role="status" className="text-sm">
-                            Loading available choices…
-                        </p>
-                    )}
-                    <ApplicationSelect
-                        id="application-lead"
-                        label="Applicant (Lead)"
-                        value={form.leadId}
-                        onChange={(v) => setField("leadId", v)}
-                        items={options.leads}
-                    />
-                    <ApplicationSelect
-                        id="application-program"
-                        label="Program"
-                        value={form.programId}
-                        onChange={(v) => setField("programId", v)}
-                        items={options.programs.map((p: any) => ({ id: p.id, name: p.universityName + " — " + p.name }))}
-                    />
-                    <ApplicationSelect
-                        id="application-stage"
-                        label="Initial stage"
-                        value={form.stageId}
-                        onChange={(v) => setField("stageId", v)}
-                        items={options.stages}
-                        disabled={!form.programId || optionsLoading}
-                    />
-                    <ApplicationSelect
-                        id="application-course"
-                        label="Course (optional)"
-                        value={form.courseId}
-                        onChange={(v) => setField("courseId", v)}
-                        items={options.courses}
-                        optional
-                        disabled={!form.programId || optionsLoading}
-                    />
-                    <ApplicationSelect
-                        id="application-intake"
-                        label="Intake (optional)"
-                        value={form.intakeId}
-                        onChange={(v) => setField("intakeId", v)}
-                        items={options.intakes}
-                        optional
-                        disabled={!form.programId || optionsLoading}
-                    />
-                    <ApplicationSelect
-                        id="application-opportunity"
-                        label="Linked opportunity (optional)"
-                        value={form.opportunityId}
-                        onChange={(v) => setField("opportunityId", v)}
-                        items={options.opportunities}
-                        optional
-                        disabled={!form.programId || !form.leadId || optionsLoading}
-                    />
-                    {form.programId && !optionsLoading && !options.stages.length && (
-                        <p role="alert" className="text-sm">
-                            No open application stages are configured for this program. Ask a catalog administrator to add one.
-                        </p>
-                    )}
-                    {draft.error && (
-                        <p role="alert" className="break-words text-sm text-destructive">
-                            {draft.error}
-                        </p>
-                    )}
-                </fieldset>
-            </StandardDialog>
+            <CreateApplicationDialog open={open} onClose={() => setOpen(false)} />
         </div>
     );
 }

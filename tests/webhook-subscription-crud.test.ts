@@ -37,7 +37,7 @@ describe("updateWebhookForTenant", () => {
 
     expect(updated.isActive).toBe(false);
     const updateCall = dbMocks.queryOne.mock.calls[1];
-    expect(updateCall[1]).toEqual(["https://example.com", JSON.stringify(["LEAD_CREATED"]), false, "s3cret", 60, expect.any(String), "wh-1", "tenant-a"]);
+    expect(updateCall[1]).toEqual(["https://example.com", JSON.stringify(["LEAD_CREATED"]), false, "s3cret", 60, expect.any(String), "wh-1", "tenant-a", "E164"]);
   });
 
   it("never returns the signing secret or writes it to the audit log (round-2 plan S2)", async () => {
@@ -110,5 +110,45 @@ describe("createWebhookForTenant", () => {
     dbMocks.queryOne.mockResolvedValueOnce({ id: "wh-2", name: "Partner", url: "https://8.8.8.8/hook", events: ["LEAD_CREATED"], isActive: true });
     const created = await createWebhookForTenant(user, { name: "Partner", url: "https://8.8.8.8/hook" });
     expect(created.id).toBe("wh-2");
+  });
+
+  it("stores E164 as the phone format when none is given, and keeps one that is", async () => {
+    dbMocks.queryOne.mockResolvedValue({ id: "wh-3" });
+    await createWebhookForTenant(user, { name: "A", url: "https://8.8.8.8/hook" });
+    expect(dbMocks.queryOne.mock.calls.at(-1)![1].at(-1)).toBe("E164");
+    await createWebhookForTenant(user, { name: "B", url: "https://8.8.8.8/hook", phoneFormat: "NATIONAL" });
+    expect(dbMocks.queryOne.mock.calls.at(-1)![1].at(-1)).toBe("NATIONAL");
+  });
+});
+
+describe("webhook signing secret at rest", () => {
+  beforeEach(() => {
+    dbMocks.query.mockReset();
+    dbMocks.queryOne.mockReset();
+    leadsRepoMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("stores a new subscription's secret sealed", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "wh-1" });
+    await createWebhookForTenant(user, { name: "n", url: "https://example.com/h", secret: "whsec_123" } as any);
+    const { isEncryptedSecret, readStoredSecret } = await import("@/lib/server/secret-encryption");
+    const stored = dbMocks.queryOne.mock.calls[0][1][4];
+    expect(isEncryptedSecret(stored)).toBe(true);
+    expect(readStoredSecret(stored)).toBe("whsec_123");
+  });
+
+  it("seals a replacement secret on update and keeps an unchanged one as stored", async () => {
+    const { isEncryptedSecret, sealSecret } = await import("@/lib/server/secret-encryption");
+    const sealed = sealSecret("old");
+    dbMocks.queryOne
+      .mockResolvedValueOnce({ id: "wh-1", url: "https://example.com", events: ["LEAD_CREATED"], isActive: true, secret: sealed, rateLimitPerMinute: 60 })
+      .mockResolvedValueOnce({ id: "wh-1" })
+      .mockResolvedValueOnce({ id: "wh-1", url: "https://example.com", events: ["LEAD_CREATED"], isActive: true, secret: sealed, rateLimitPerMinute: 60 })
+      .mockResolvedValueOnce({ id: "wh-1" });
+    await updateWebhookForTenant(user, "wh-1", { secret: "new-secret" });
+    expect(isEncryptedSecret(dbMocks.queryOne.mock.calls[1][1][3])).toBe(true);
+    expect(dbMocks.queryOne.mock.calls[1][1][3]).not.toBe(sealed);
+    await updateWebhookForTenant(user, "wh-1", { isActive: false });
+    expect(dbMocks.queryOne.mock.calls[3][1][3]).toBe(sealed);
   });
 });

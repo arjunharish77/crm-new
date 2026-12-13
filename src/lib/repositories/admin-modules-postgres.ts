@@ -1,5 +1,6 @@
+import { isPhoneCountry, isPhoneDisplayFormat, phoneCountry, PhoneValidationError, type CountryCode, type PhoneDisplayFormat } from "@/lib/phone";
 import { randomUUID } from "crypto";
-import { execute, query, queryOne, jsonbParam } from "@/lib/db/query";
+import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 
@@ -14,6 +15,8 @@ type GeneralSettings = {
   currency: string;
   language: string;
   dateFormat: string;
+  defaultPhoneCountry: CountryCode;
+  phoneDisplayFormat: PhoneDisplayFormat;
 };
 
 function asUuidOrNull(value: unknown) {
@@ -25,12 +28,13 @@ function cleanPatch(input: Record<string, unknown>) {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
 }
 
-async function insertReturning<T>(table: string, row: Record<string, unknown>, returning: string) {
+async function insertReturning<T>(table: string, row: Record<string, unknown>, returning: string, client?: Queryable) {
   const columns = Object.keys(row);
   const values = columns.map((column) => row[column]);
   const result = await queryOne<T & Record<string, unknown>>(
     `insert into "${table}" (${columns.map((column) => `"${column}"`).join(", ")}) values (${columns.map((_, index) => `$${index + 1}`).join(", ")}) returning ${returning}`,
     values,
+    client,
   );
   if (!result) throw new Error(`${table.toUpperCase()}_INSERT_FAILED`);
   return result as T;
@@ -42,6 +46,7 @@ async function updateReturning<T>(
   whereSql: string,
   whereValues: unknown[],
   returning: string,
+  client?: Queryable,
 ) {
   const cleaned = cleanPatch(patch);
   const columns = Object.keys(cleaned);
@@ -52,6 +57,7 @@ async function updateReturning<T>(
   const result = await queryOne<T & Record<string, unknown>>(
     `update "${table}" set ${assignments} ${shiftedWhere} returning ${returning}`,
     values.concat(whereValues),
+    client,
   );
   if (!result) throw new Error(`${table.toUpperCase()}_NOT_FOUND`);
   return result as T;
@@ -108,7 +114,7 @@ export async function getTeamForTenant(user: TenantUser, teamId: string) {
   return { ...team, members: teamMembers, memberCount: teamMembers.length, _count: { members: teamMembers.length } };
 }
 
-export async function createTeamForTenant(user: TenantUser, input: Record<string, unknown>) {
+export async function createTeamForTenant(user: TenantUser, input: Record<string, unknown>, client?: Queryable) {
   const tenantId = requireTenantId(user);
   const now = new Date().toISOString();
   const data = await insertReturning<any>("Team", {
@@ -125,11 +131,11 @@ export async function createTeamForTenant(user: TenantUser, input: Record<string
     defaultSalesGroupId: input.defaultSalesGroupId || null,
     createdAt: now,
     updatedAt: now,
-  }, 'id, name, description, "leadId", department, "workingHours", timezone, "isActive", "defaultRoleId", "defaultSalesGroupId", "createdAt", "updatedAt"');
+  }, 'id, name, description, "leadId", department, "workingHours", timezone, "isActive", "defaultRoleId", "defaultSalesGroupId", "createdAt", "updatedAt"', client);
   return { ...data, memberCount: 0, _count: { members: 0 }, members: [] };
 }
 
-export async function updateTeamForTenant(user: TenantUser, id: string, input: Record<string, unknown>) {
+export async function updateTeamForTenant(user: TenantUser, id: string, input: Record<string, unknown>, client?: Queryable) {
   const tenantId = requireTenantId(user);
   const payload: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   for (const key of ["name", "description", "leadId", "department", "workingHours", "timezone", "isActive", "defaultRoleId", "defaultSalesGroupId"]) {
@@ -142,26 +148,30 @@ export async function updateTeamForTenant(user: TenantUser, id: string, input: R
     'where "tenantId"::text = $1 and id::text = $2',
     [tenantId, id],
     'id, name, description, "leadId", department, "workingHours", timezone, "isActive", "defaultRoleId", "defaultSalesGroupId", "createdAt", "updatedAt"',
+    client,
   );
 }
 
-export async function deleteTeamForTenant(user: TenantUser, id: string) {
+export async function deleteTeamForTenant(user: TenantUser, id: string, client?: Queryable) {
   const tenantId = requireTenantId(user);
-  await withTransaction(user, async (tx) => {
+  const remove = async (tx: Queryable) => {
     await tx.query('delete from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = $2', [tenantId, id]);
-    await tx.query('delete from "Team" where "tenantId"::text = $1 and id::text = $2', [tenantId, id]);
-  });
+    const deleted = await tx.query('delete from "Team" where "tenantId"::text = $1 and id::text = $2', [tenantId, id]);
+    if (client && deleted.rowCount !== 1) throw new Error("TEAM_DELETE_NOT_PERSISTED");
+  };
+  if (client) await remove(client); else await withTransaction(user, remove);
 }
 
-export async function addTeamMemberForTenant(user: TenantUser, teamId: string, memberInput: { userId: string; role?: string }) {
+export async function addTeamMemberForTenant(user: TenantUser, teamId: string, memberInput: { userId: string; role?: string }, client?: Queryable) {
   const tenantId = requireTenantId(user);
   // Both the team and the person must belong to this workspace (foreign keys alone don't check
   // that), and someone already on the team is a clear error rather than a unique-index failure.
-  const [team, member, existing] = await Promise.all([
-    queryOne<{ id: string }>('select id from "Team" where "tenantId"::text = $1 and id::text = $2', [tenantId, teamId]),
-    queryOne<{ id: string }>('select id from "User" where "tenantId"::text = $1 and id::text = $2', [tenantId, memberInput.userId]),
-    queryOne<{ id: string }>('select id from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = $2 and "userId"::text = $3', [tenantId, teamId, memberInput.userId]),
-  ]);
+  const reads = [
+    () => queryOne<{ id: string }>('select id from "Team" where "tenantId"::text = $1 and id::text = $2', [tenantId, teamId], client),
+    () => queryOne<{ id: string }>('select id from "User" where "tenantId"::text = $1 and id::text = $2', [tenantId, memberInput.userId], client),
+    () => queryOne<{ id: string }>('select id from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = $2 and "userId"::text = $3', [tenantId, teamId, memberInput.userId], client),
+  ];
+  const [team, member, existing] = client ? [await reads[0](), await reads[1](), await reads[2]()] : await Promise.all(reads.map(read => read()));
   if (!team) throw new Error("TEAM_NOT_FOUND");
   if (!member) throw new Error("USER_NOT_FOUND");
   if (existing) throw new Error("ALREADY_TEAM_MEMBER");
@@ -173,12 +183,12 @@ export async function addTeamMemberForTenant(user: TenantUser, teamId: string, m
     userId: memberInput.userId,
     role: memberInput.role ?? "MEMBER",
     joinedAt: now,
-  }, 'id, "teamId", "userId", role, "joinedAt"');
+  }, 'id, "teamId", "userId", role, "joinedAt"', client);
 }
 
-export async function removeTeamMemberForTenant(user: TenantUser, teamId: string, userId: string) {
+export async function removeTeamMemberForTenant(user: TenantUser, teamId: string, userId: string, client?: Queryable) {
   const tenantId = requireTenantId(user);
-  await execute('delete from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = $2 and "userId"::text = $3', [tenantId, teamId, userId]);
+  await execute('delete from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = $2 and "userId"::text = $3', [tenantId, teamId, userId], client);
 }
 
 export async function listSalesGroupsForTenant(user: TenantUser) {
@@ -300,8 +310,11 @@ function getGeneralSettingsFromFeatureFlags(featureFlags: unknown): Omit<General
   return {
     timezone: typeof settings.timezone === "string" && settings.timezone.trim() ? settings.timezone : "Asia/Kolkata",
     currency: typeof settings.currency === "string" ? settings.currency : "INR",
-    language: typeof settings.language === "string" ? settings.language : "en",
+    // No translations exist yet; English only until they do.
+    language: "en",
     dateFormat: "dd/MM/yyyy",
+    defaultPhoneCountry: phoneCountry(settings.defaultPhoneCountry),
+    phoneDisplayFormat: isPhoneDisplayFormat(settings.phoneDisplayFormat) ? settings.phoneDisplayFormat : "DASHED",
   };
 }
 
@@ -326,11 +339,16 @@ export async function updateGeneralSettingsForTenant(user: TenantUser, input: Re
     existingConfig?.featureFlags && typeof existingConfig.featureFlags === "object" && !Array.isArray(existingConfig.featureFlags)
       ? { ...existingConfig.featureFlags }
       : {};
+  if (input.defaultPhoneCountry !== undefined && !isPhoneCountry(input.defaultPhoneCountry)) throw new PhoneValidationError("Select a valid default phone country.");
+  if (input.phoneDisplayFormat !== undefined && !isPhoneDisplayFormat(input.phoneDisplayFormat)) throw new PhoneValidationError("Select a valid phone display format.");
+  const previousGeneral = getGeneralSettingsFromFeatureFlags(featureFlags);
   featureFlags.generalSettings = {
     timezone: typeof input.timezone === "string" && input.timezone.trim() ? input.timezone : "Asia/Kolkata",
     currency: String(input.currency ?? "INR"),
-    language: String(input.language ?? "en"),
+    language: "en",
     dateFormat: "dd/MM/yyyy",
+    defaultPhoneCountry: input.defaultPhoneCountry ?? previousGeneral.defaultPhoneCountry,
+    phoneDisplayFormat: input.phoneDisplayFormat ?? previousGeneral.phoneDisplayFormat,
   };
 
   await withTransaction(user, async (tx) => {

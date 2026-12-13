@@ -1,24 +1,15 @@
+import { phoneKey } from "@/lib/phone";
+import { getPhoneInputCountry } from "@/lib/server/phone";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query } from "@/lib/db/query";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { applyRecordScopeClause } from "@/lib/server/record-scope";
+import { maskFieldsForUser } from "@/lib/server/field-permissions";
 
 type TenantUser = {
   id: string;
   tenantId: string | null;
 };
-
-// Same normalization precedent as inbuilt-reports.ts's duplicate-lead-detection report
-// (strip everything but digits) -- extended here to compare the last 10 digits rather than
-// requiring an exact string match, so a caller ID with a country-code prefix (e.g. "+91
-// 9999999999") still matches a Lead stored as "09999999999" or "9999999999". This is the
-// closest honest approximation of "mobile/alternate number" matching this codebase supports
-// today -- there is no separate mobile/alternate-number column on Lead (confirmed by audit),
-// only a single "phone" field, so "alternate numbers" means format-tolerant matching against
-// that one field, not matching across several distinct stored numbers.
-function normalizedLast10(value: unknown) {
-  const digits = typeof value === "string" ? value.replace(/\D/g, "") : "";
-  return digits.length >= 7 ? digits.slice(-10) : null;
-}
 
 export type InboundCallerContext = {
   phoneNumber: string;
@@ -38,7 +29,7 @@ export type InboundCallerContext = {
 export async function getInboundCallerContextForTenant(user: TenantUser, phoneNumber: string): Promise<InboundCallerContext> {
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
-  const normalized = normalizedLast10(phoneNumber);
+  const normalized = phoneKey(phoneNumber, await getPhoneInputCountry(tenantId, phoneNumber))?.replace(/\D/g, "");
 
   if (!normalized) {
     return { phoneNumber, leadMatches: [], opportunityMatches: [], partnerMatches: [], recentActivities: [], recentCalls: [] };
@@ -51,7 +42,7 @@ export async function getInboundCallerContextForTenant(user: TenantUser, phoneNu
     `select id, name, email, phone, company, status, source, "ownerId"
      from "Lead"
      where "tenantId" = $1 and "deletedAt" is null
-       and right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = $2
+       and regexp_replace(coalesce(phone, ''), '\\D', '', 'g') = $2
      order by "updatedAt" desc
      limit 5`,
     [tenantId, normalized],
@@ -77,7 +68,7 @@ export async function getInboundCallerContextForTenant(user: TenantUser, phoneNu
     `select pp.id, pp."legalBusinessName", pp.status, u.id as "userId", u.name as "userName", u.phone
      from "PartnerProfile" pp
      join "User" u on u.id = pp."userId"
-     where pp."tenantId" = $1 and right(regexp_replace(coalesce(u.phone, ''), '\\D', '', 'g'), 10) = $2
+     where pp."tenantId" = $1 and regexp_replace(coalesce(u.phone, ''), '\\D', '', 'g') = $2
      limit 3`,
     [tenantId, normalized],
   );
@@ -100,8 +91,8 @@ export async function getInboundCallerContextForTenant(user: TenantUser, phoneNu
      from "TelephonyCallLog"
      where "tenantId" = $1
        and (
-         right(regexp_replace(coalesce("fromNumber", ''), '\\D', '', 'g'), 10) = $2
-         or right(regexp_replace(coalesce("toNumber", ''), '\\D', '', 'g'), 10) = $2
+         regexp_replace(coalesce("fromNumber", ''), '\\D', '', 'g') = $2
+         or regexp_replace(coalesce("toNumber", ''), '\\D', '', 'g') = $2
        )
      order by "startedAt" desc
      limit 10`,
@@ -109,4 +100,45 @@ export async function getInboundCallerContextForTenant(user: TenantUser, phoneNu
   );
 
   return { phoneNumber, leadMatches, opportunityMatches, partnerMatches, recentActivities, recentCalls };
+}
+
+type PopupViewer = Parameters<typeof applyRecordScopeClause>[2] & { isTenantAdmin?: boolean; isPlatformAdmin?: boolean };
+
+// TR-I2: the popup goes to several people (mapped agent, team, lead owner, queue team or admins).
+// Each recipient gets only what they could open themselves: leads through the normal lead read
+// (record scope + field masking), opportunities through the same record scope + field masking,
+// activities and calls only for records they can see, partner profiles only for workspace admins.
+// The full context above is never sent to anyone as-is.
+export async function scopeInboundCallerContext(viewer: PopupViewer, context: InboundCallerContext): Promise<InboundCallerContext> {
+  await assertTenantModule(viewer, "TELEPHONY");
+  const { getLeadForTenant } = await import("@/lib/repositories/leads-postgres");
+  const tenantId = requireTenantId(viewer);
+  const leadMatches: any[] = [];
+  for (const lead of context.leadMatches) {
+    const visible: any = await getLeadForTenant(viewer as any, lead.id).catch(() => null);
+    if (visible) leadMatches.push({ id: visible.id, name: visible.name, email: visible.email ?? null, phone: visible.phone ?? null, company: visible.company ?? null, status: visible.status ?? null, source: visible.source ?? null, ownerId: visible.ownerId ?? null });
+  }
+  let opportunityMatches: any[] = [];
+  if (context.opportunityMatches.length) {
+    const clauses = ['"tenantId" = $1', 'id = any($2::text[])'];
+    const values: unknown[] = [tenantId, context.opportunityMatches.map((opportunity) => opportunity.id)];
+    applyRecordScopeClause(clauses, values, viewer, "OPPORTUNITY", 1);
+    const visibleIds = new Set((await query<{ id: string }>(`select id from "Opportunity" where ${clauses.join(" and ")}`, values)).map((row) => row.id));
+    opportunityMatches = context.opportunityMatches
+      .filter((opportunity) => visibleIds.has(opportunity.id))
+      .map((opportunity) => maskFieldsForUser(viewer as any, "opportunities", { ...opportunity }));
+  }
+  const leadIds = new Set(leadMatches.map((lead) => lead.id));
+  const opportunityIds = new Set(opportunityMatches.map((opportunity) => opportunity.id));
+  const visibleRecord = (row: { leadId?: string | null; opportunityId?: string | null }) =>
+    (!!row.leadId && leadIds.has(row.leadId)) || (!!row.opportunityId && opportunityIds.has(row.opportunityId));
+  return {
+    phoneNumber: context.phoneNumber,
+    leadMatches,
+    opportunityMatches,
+    partnerMatches: viewer.isTenantAdmin || viewer.isPlatformAdmin ? context.partnerMatches : [],
+    recentActivities: context.recentActivities.filter(visibleRecord),
+    // A call with no record says only "this number called"; one linked to a hidden record is dropped.
+    recentCalls: context.recentCalls.filter((call) => (!call.leadId && !call.opportunityId) || visibleRecord(call)),
+  };
 }

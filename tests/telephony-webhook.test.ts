@@ -1,3 +1,4 @@
+import { isEncryptedSecret, readStoredSecret, sealSecret } from "@/lib/server/secret-encryption";
 import { createHmac } from "crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,8 @@ const automationsMocks = vi.hoisted(() => ({ runAutomationsForEvent: vi.fn().moc
 const communicationsMocks = vi.hoisted(() => ({ isPhoneSuppressed: vi.fn().mockResolvedValue(false), isPhoneOptedOut: vi.fn().mockResolvedValue(false) }));
 const inboundCallerContextMocks = vi.hoisted(() => ({
   getInboundCallerContextForTenant: vi.fn().mockResolvedValue({ phoneNumber: "", leadMatches: [], opportunityMatches: [], partnerMatches: [], recentActivities: [], recentCalls: [] }),
+  // TR-I2: each recipient gets a context scoped to what they can open; identity here, asserted below.
+  scopeInboundCallerContext: vi.fn(async (_viewer: unknown, context: unknown) => context),
 }));
 const notificationsMocks = vi.hoisted(() => ({ createUserNotification: vi.fn().mockResolvedValue(undefined) }));
 const callQueuesMocks = vi.hoisted(() => ({ queueTelephonyCall: vi.fn().mockResolvedValue(undefined) }));
@@ -20,11 +23,14 @@ vi.mock("@/lib/server/crm", () => crmMocks);
 vi.mock("@/lib/repositories/automations-postgres", () => automationsMocks);
 vi.mock("@/lib/server/communications", () => communicationsMocks);
 vi.mock("@/lib/server/inbound-caller-context", () => inboundCallerContextMocks);
+const authAdminMocks = vi.hoisted(() => ({ getCurrentUserById: vi.fn(async (id: string) => ({ id, tenantId: "tenant-a" })) }));
+vi.mock("@/lib/repositories/auth-admin-postgres", () => authAdminMocks);
 vi.mock("@/lib/server/notifications", () => notificationsMocks);
 vi.mock("@/lib/server/call-queues", () => callQueuesMocks);
 
 import {
   checkTelephonyComplianceForCall,
+  isWithinQuietHours,
   listTelephonyWebhookEventsForTenant,
   recordTelephonyCallEvent,
   rotateTelephonyWebhookSecret,
@@ -69,8 +75,38 @@ describe("telephony webhook security", () => {
   describe("checkTelephonyComplianceForCall", () => {
     it("allows the call when nothing blocks it", async () => {
       dbMocks.queryOne.mockResolvedValueOnce({ id: "setting-1", config: {}, isActive: true });
-      const result = await checkTelephonyComplianceForCall(TENANT_ID, "+919999999999");
+      // 11:30 IST: outside the default 21:00-09:00 quiet hours.
+      const result = await checkTelephonyComplianceForCall(TENANT_ID, "+919999999999", {}, new Date("2026-12-03T06:00:00.000Z"));
       expect(result).toEqual({ allowed: true });
+    });
+
+    const IST_CONFIG = { featureFlags: { generalSettings: { timezone: "Asia/Kolkata" } } };
+    const quietSetting = { id: "setting-1", config: { callingQuietHours: { enabled: true, start: "21:00", end: "09:00" } }, isActive: true };
+
+    it("allows a 09:30 IST call that the old UTC check blocked (04:00 UTC)", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce(quietSetting).mockResolvedValueOnce(IST_CONFIG);
+      const result = await checkTelephonyComplianceForCall(TENANT_ID, "+919999999999", {}, new Date("2026-12-03T04:00:00.000Z"));
+      expect(result).toEqual({ allowed: true });
+    });
+
+    it("blocks a 21:30 IST call that the old UTC check allowed (16:00 UTC)", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce(quietSetting).mockResolvedValueOnce(IST_CONFIG);
+      const result = await checkTelephonyComplianceForCall(TENANT_ID, "+919999999999", {}, new Date("2026-12-03T16:00:00.000Z"));
+      expect(result).toEqual({ allowed: false, reason: "QUIET_HOURS" });
+    });
+
+    it("applies 21:00-09:00 quiet hours when the workspace never set them (default on)", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "setting-1", config: {}, isActive: true }).mockResolvedValueOnce(IST_CONFIG);
+      const result = await checkTelephonyComplianceForCall(TENANT_ID, "+919999999999", {}, new Date("2026-12-03T17:30:00.000Z")); // 23:00 IST
+      expect(result).toEqual({ allowed: false, reason: "QUIET_HOURS" });
+    });
+
+    it("isWithinQuietHours is pure and zone-aware", () => {
+      const window = { enabled: true, start: "21:00", end: "09:00" };
+      expect(isWithinQuietHours(new Date("2026-12-03T03:29:00.000Z"), window, "Asia/Kolkata")).toBe(true); // 08:59 IST
+      expect(isWithinQuietHours(new Date("2026-12-03T03:30:00.000Z"), window, "Asia/Kolkata")).toBe(false); // 09:00 IST
+      expect(isWithinQuietHours(new Date("2026-12-03T15:30:00.000Z"), window, "Asia/Kolkata")).toBe(true); // 21:00 IST
+      expect(isWithinQuietHours(new Date("2026-12-03T15:30:00.000Z"), { ...window, enabled: false }, "Asia/Kolkata")).toBe(false);
     });
 
     it("blocks when the number is on the do-not-call list", async () => {
@@ -115,6 +151,22 @@ describe("telephony webhook security", () => {
   });
 
   describe("verifyTelephonyWebhookRequest", () => {
+    it("accepts a signature made with a secret that is stored encrypted", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "setting-1", config: { webhookSecret: sealSecret(SECRET) }, isActive: true });
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      expect(await verifyTelephonyWebhookRequest(TENANT_ID, "{}", { timestamp, signature: sign(SECRET, timestamp, "{}") })).toEqual({ ok: true, mode: "hmac" });
+    });
+
+    it("accepts the encrypted previous secret within the grace window", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({
+        id: "setting-1",
+        config: { webhookSecret: sealSecret("new-secret"), previousWebhookSecret: sealSecret(SECRET), previousWebhookSecretExpiresAt: new Date(Date.now() + 60_000).toISOString() },
+        isActive: true,
+      });
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      expect(await verifyTelephonyWebhookRequest(TENANT_ID, "{}", { timestamp, signature: sign(SECRET, timestamp, "{}") })).toEqual({ ok: true, mode: "hmac" });
+    });
+
     it("no longer accepts the old server-wide shared secret (round-2 plan S1)", async () => {
       process.env.WEBHOOK_SIGNING_SECRET = "legacy-secret";
       const result = await verifyTelephonyWebhookRequest(TENANT_ID, "{}", { legacySecret: "legacy-secret" } as any);
@@ -181,8 +233,11 @@ describe("telephony webhook security", () => {
 
       expect(result.hasPreviousSecret).toBe(true);
       const updateCall = dbMocks.queryOne.mock.calls[1];
-      expect(updateCall[1][0].previousWebhookSecret).toBe(SECRET);
-      expect(updateCall[1][0].webhookSecret).not.toBe(SECRET);
+      expect(readStoredSecret(updateCall[1][0].previousWebhookSecret)).toBe(SECRET);
+      expect(isEncryptedSecret(updateCall[1][0].previousWebhookSecret)).toBe(true);
+      expect(isEncryptedSecret(updateCall[1][0].webhookSecret)).toBe(true);
+      expect(readStoredSecret(updateCall[1][0].webhookSecret)).toBe(result.webhookSecret);
+      expect(result.webhookSecret).toMatch(/^[0-9a-f]{32}$/);
     });
   });
 
@@ -496,15 +551,24 @@ describe("telephony webhook security", () => {
     });
 
     describe("inbound call popup notification", () => {
-      function mockNewInboundCallLog(overrides: Record<string, unknown> = {}) {
+      // Who the popup can go to: admins, a lead's owner, a queue team's members.
+      function mockNewInboundCallLog(overrides: Record<string, unknown> = {}, config: Record<string, unknown> = {}, people: { leadOwner?: string; queueMembers?: string[]; admins?: string[] } = {}) {
         dbMocks.queryOne.mockImplementation(async (sql: string) => {
           const text = String(sql);
-          if (text.includes("from \"IntegrationSetting\"")) return { id: "setting-1", config: {}, isActive: true };
+          if (text.includes("from \"IntegrationSetting\"")) return { id: "setting-1", config, isActive: true };
           if (text.includes('from "User" where "tenantId" = $1 order by "createdAt"')) return { id: "owner-1", tenantId: TENANT_ID };
+          if (text.includes('from "Lead"')) return { ownerId: people.leadOwner ?? null };
           if (text.includes('from "TelephonyCallLog" where "tenantId" = $1 and provider')) return null;
           if (text.includes('insert into "TelephonyCallLog"'))
             return { id: "log-1", direction: "INBOUND", fromNumber: "+919999999999", leadId: null, opportunityId: null, ...overrides };
           return null;
+        });
+        dbMocks.query.mockImplementation(async (sql: string, params: unknown[]) => {
+          const text = String(sql);
+          if (text.includes('join "Role"')) return (people.admins ?? ["owner-1"]).map((id) => ({ id }));
+          if (text.includes("any($2::text[])")) return (params[1] as string[]).map((id) => ({ id }));
+          if (text.includes('"TeamMember" tm where tm."userId" = u.id')) return (people.queueMembers ?? []).map((id) => ({ id }));
+          return [];
         });
       }
 
@@ -535,6 +599,63 @@ describe("telephony webhook security", () => {
 
         const call = notificationsMocks.createUserNotification.mock.calls[0][0];
         expect(call.message).toContain("Jane Doe");
+      });
+
+      it("notifies the matched lead's owner, not the oldest user", async () => {
+        mockNewInboundCallLog({ leadId: "lead-1" }, {}, { leadOwner: "rep-9" });
+
+        await recordTelephonyCallEvent(TENANT_ID, { provider: "twilio", callId: "call-in-5", direction: "INBOUND", fromNumber: "+919999999999", status: "ringing", leadId: "lead-1" });
+
+        expect(notificationsMocks.createUserNotification).toHaveBeenCalledTimes(1);
+        expect(notificationsMocks.createUserNotification.mock.calls[0][0]).toMatchObject({ userId: "rep-9", data: { routedBy: "lead-owner" } });
+      });
+
+      it("creates no popup when the popup is switched off, but still queues the call", async () => {
+        mockNewInboundCallLog({}, { enableAgentPopup: false, defaultCallQueueTeamId: "team-1" });
+
+        await recordTelephonyCallEvent(TENANT_ID, { provider: "twilio", callId: "call-in-6", direction: "INBOUND", fromNumber: "+919999999999", status: "ringing" });
+
+        expect(notificationsMocks.createUserNotification).not.toHaveBeenCalled();
+        expect(callQueuesMocks.queueTelephonyCall).toHaveBeenCalledWith(TENANT_ID, "log-1", { teamId: "team-1", queueType: "INBOUND" });
+      });
+
+      it("carries the popup options in the notification", async () => {
+        mockNewInboundCallLog({}, { hideAgentPopupClose: true, useExternalAgentPopupUrl: true, agentPopupUrl: "https://pop.example.com/?p={{phone}}", provider: "custom", customProviderName: "Exotel" });
+
+        await recordTelephonyCallEvent(TENANT_ID, { provider: "custom", callId: "call-in-7", direction: "INBOUND", fromNumber: "+919999999999", status: "ringing" });
+
+        expect(notificationsMocks.createUserNotification.mock.calls[0][0].data.popup).toEqual({ hideClose: true, externalUrl: "https://pop.example.com/?p=%2B919999999999", providerName: "Exotel" });
+      });
+
+      it("notifies every member of the default call-queue team", async () => {
+        mockNewInboundCallLog({}, { defaultCallQueueTeamId: "team-1" }, { queueMembers: ["q-1", "q-2"] });
+
+        await recordTelephonyCallEvent(TENANT_ID, { provider: "twilio", callId: "call-in-8", direction: "INBOUND", fromNumber: "+919999999999", status: "ringing" });
+
+        expect(notificationsMocks.createUserNotification.mock.calls.map(([input]) => input.userId)).toEqual(["q-1", "q-2"]);
+      });
+
+      // TR-I2: every recipient's popup carries a context scoped to that recipient, never the full one.
+      it("scopes the caller context separately for each recipient", async () => {
+        mockNewInboundCallLog({}, { defaultCallQueueTeamId: "team-1" }, { queueMembers: ["q-1", "q-2"] });
+        inboundCallerContextMocks.scopeInboundCallerContext.mockClear();
+        inboundCallerContextMocks.scopeInboundCallerContext.mockImplementation(async (viewer: any, context: any) => ({ ...context, leadMatches: [{ id: `lead-for-${viewer.id}`, name: `Lead ${viewer.id}` }] }));
+
+        await recordTelephonyCallEvent(TENANT_ID, { provider: "twilio", callId: "call-in-9", direction: "INBOUND", fromNumber: "+919999999999", status: "ringing" });
+
+        expect(inboundCallerContextMocks.scopeInboundCallerContext.mock.calls.map(([viewer]: any[]) => viewer.id)).toEqual(["q-1", "q-2"]);
+        const sent = notificationsMocks.createUserNotification.mock.calls.map(([input]) => [input.userId, input.data.context.leadMatches[0].id, input.message]);
+        expect(sent).toEqual([["q-1", "lead-for-q-1", "Lead q-1 · +919999999999"], ["q-2", "lead-for-q-2", "Lead q-2 · +919999999999"]]);
+        inboundCallerContextMocks.scopeInboundCallerContext.mockImplementation(async (_viewer: unknown, context: unknown) => context);
+      });
+
+      it("skips a recipient from another workspace", async () => {
+        mockNewInboundCallLog({}, { defaultCallQueueTeamId: "team-1" }, { queueMembers: ["q-1", "q-2"] });
+        authAdminMocks.getCurrentUserById.mockImplementationOnce(async (id: string) => ({ id, tenantId: "other-tenant" }));
+
+        await recordTelephonyCallEvent(TENANT_ID, { provider: "twilio", callId: "call-in-10", direction: "INBOUND", fromNumber: "+919999999999", status: "ringing" });
+
+        expect(notificationsMocks.createUserNotification.mock.calls.map(([input]) => input.userId)).toEqual(["q-2"]);
       });
 
       it("does not fire for an outbound call", async () => {

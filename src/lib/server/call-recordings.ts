@@ -1,3 +1,4 @@
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query, queryOne, execute, queryAsSystem, executeAsSystem } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
@@ -16,7 +17,7 @@ type TenantUser = {
 
 function hasRecordingAdminAccess(user: TenantUser) {
   const rolePermissions = typeof user.role === "object" && user.role ? (user.role as any).permissions : null;
-  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || rolePermissions?.modules?.admin === "full");
+  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || isTenantAdminPermissions(rolePermissions));
 }
 
 // Metadata only -- the raw recordingUrl is deliberately never included here. A caller who

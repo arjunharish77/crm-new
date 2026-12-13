@@ -1,7 +1,9 @@
+import { formatPhonePayload } from "@/lib/phone";
+import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { createHash, randomUUID } from "crypto";
 import { z } from "zod";
 import { withTransaction } from "@/lib/db/transaction";
-import { createLeadForTenant } from "@/lib/repositories/leads-postgres";
+import { createLeadForTenant, stripPhoneParts } from "@/lib/repositories/leads-postgres";
 import { createOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 const optionalText = z.string().trim().max(500).nullable().optional();
@@ -38,5 +40,6 @@ export async function createApiRecords(user:{id:string;tenantId:string|null;apiK
  // Durable webhook events committed with the records. Secondary processing must never
  // make a committed create appear to fail, which could cause unsafe client retries.
  for(const hook of afterCommit)await hook().catch(error=>console.error("Post-create processing failed",error));
- return result;
+ const output = kind === "combined" ? { ...result, lead: stripPhoneParts(result.lead) } : result;
+ return formatPhonePayload(output, "E164", await getTenantPhoneCountry(user.tenantId));
 }

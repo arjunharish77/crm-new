@@ -17,6 +17,8 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { PhoneText, usePhoneDisplayFormat } from "@/components/common/phone-text";
+import { displayPhone } from "@/lib/phone-client";
 
 type CallRow = {
     id: string; trigger: string; attempt: number; status: string; blockedReason: string | null; notBefore: string; phone: string;
@@ -132,7 +134,7 @@ export function CallsPanel({ botId, canManage, initialCallId = null }: { botId: 
                                     <TableRow key={call.id} className="cursor-pointer" onClick={() => setSelected(call.id)}>
                                         <TableCell className="max-w-0">
                                             <button type="button" className="block w-full min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={(event) => { event.stopPropagation(); setSelected(call.id); }}>
-                                                <span className="block truncate font-medium">{call.leadName ?? call.phone}</span>
+                                                <span className="block truncate font-medium">{call.leadName ?? <PhoneText value={call.phone} />}</span>
                                                 <span className="block truncate text-xs text-muted-foreground">{TRIGGER[call.trigger] ?? call.trigger}{call.attempt > 1 ? ` · attempt ${call.attempt}` : ""}{call.durationSeconds ? ` · ${Math.round(call.durationSeconds / 60 * 10) / 10} min` : ""}</span>
                                                 <span className="mt-1 block sm:hidden">{badge}</span>
                                                 {call.status === "BLOCKED" && call.blockedReason ? <span className="block text-xs text-destructive">{call.blockedReason}</span> : null}
@@ -160,6 +162,7 @@ export function CallsPanel({ botId, canManage, initialCallId = null }: { botId: 
 }
 
 function CallMyPhoneDialog({ botId, open, onClose, onStarted }: { botId: string; open: boolean; onClose: () => void; onStarted: () => Promise<void> }) {
+    const phoneFormat = usePhoneDisplayFormat();
     const [phone, setPhone] = useState("");
     const [starting, setStarting] = useState(false);
     useEffect(() => { if (open) setPhone(""); }, [open]);
@@ -167,7 +170,7 @@ function CallMyPhoneDialog({ botId, open, onClose, onStarted }: { botId: string;
         setStarting(true);
         try {
             const result = await apiFetch<{ phone: string }>(`/voice-bots/${botId}/test-phone`, { method: "POST", body: JSON.stringify({ phone }) });
-            toast.success(`The bot is calling ${result.phone}`);
+            toast.success(`The bot is calling ${displayPhone(result.phone, phoneFormat)}`);
             await onStarted();
         } catch (error: any) {
             toast.error(error?.message || "The call couldn't be started");
@@ -188,6 +191,7 @@ function CallMyPhoneDialog({ botId, open, onClose, onStarted }: { botId: string;
 }
 
 function CallSheet({ botId, callId, onClose }: { botId: string; callId: string | null; onClose: () => void }) {
+    const phoneFormat = usePhoneDisplayFormat();
     const [call, setCall] = useState<CallDetail | null>(null);
     useEffect(() => {
         setCall(null);
@@ -202,7 +206,7 @@ function CallSheet({ botId, callId, onClose }: { botId: string; callId: string |
     const replies = (call?.turns ?? []).map((turn) => turn.answerMs ?? turn.replyMs).sort((a, b) => a - b);
     const typical = replies.length ? replies[Math.floor((replies.length - 1) / 2)] : null;
     return (
-        <StandardSheet open={!!callId} onClose={onClose} title={call ? call.leadName ?? call.phone : "Call"} description={call ? `${TRIGGER[call.trigger] ?? call.trigger}${call.attempt > 1 ? ` · attempt ${call.attempt}` : ""} · ${formatWorkspaceRelativeTime(call.dialedAt ?? call.createdAt)}` : undefined}
+        <StandardSheet open={!!callId} onClose={onClose} title={call ? call.leadName ?? displayPhone(call.phone, phoneFormat) : "Call"} description={call ? `${TRIGGER[call.trigger] ?? call.trigger}${call.attempt > 1 ? ` · attempt ${call.attempt}` : ""} · ${formatWorkspaceRelativeTime(call.dialedAt ?? call.createdAt)}` : undefined}
             actions={<Button variant="outline" onClick={onClose}>Close</Button>}>
             {!call ? <p className="text-sm text-muted-foreground" role="status">Loading…</p> : (
                 <div className="space-y-5">

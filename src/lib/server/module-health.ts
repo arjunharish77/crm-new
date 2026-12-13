@@ -2,7 +2,9 @@ import { query, queryAsSystem, queryOne } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { requiredModules } from "@/lib/module-dependencies";
 import { getEffectiveModuleStates } from "@/lib/server/module-entitlements";
+import { platformModuleAvailability } from "@/lib/server/platform-modules";
 import { getTenantTimeZone, zonedWallClockParts } from "@/lib/server/date-format";
+import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 
 // Module health badges (Module 21; decisions confirmed 2026-09-29). Each module gets a derived
 // state beyond its entitlement status. Platform admins see every tenant; tenant admins see their
@@ -46,9 +48,6 @@ const GRACE = `interval '${BACKLOG_GRACE_MINUTES} minutes'`;
 export const FAILURE_MIN_COUNT = 3;
 export const FAILURE_MIN_RATE = 0.2;
 const FAILURE_WINDOW = `interval '24 hours'`;
-
-// Catalog entries with no workspace behind them yet.
-const NOT_BUILT = new Set(["QUALITY_MANAGEMENT", "COUNSELING", "DEVOPS_OPS"]);
 
 type Action = { label: string; href: string };
 type Check =
@@ -185,7 +184,7 @@ export const MODULE_HEALTH_CHECKS: Record<string, Check[]> = {
               or (status = 'SENDING' and "leaseExpiresAt" is not null and "leaseExpiresAt" <= now() - ${GRACE}))` },
     { kind: "FAILURE_RATE", noun: "webhook deliveries", action: { label: "Check webhooks", href: "/dashboard/settings/integrations" },
       sql: `select count(*) filter (where status = 'FAILED')::int as failed, count(*) filter (where status = 'DELIVERED')::int as succeeded
-            from "WebhookOutbox" where "tenantId" = $1 and status in ('FAILED', 'DELIVERED') and "updatedAt" > now() - ${FAILURE_WINDOW}` },
+            from "WebhookOutbox" where "tenantId" = $1 and "subscriptionId" is not null and status in ('FAILED', 'DELIVERED') and "updatedAt" > now() - ${FAILURE_WINDOW}` },
   ],
   MARKETPLACE: [
     { kind: "SETUP_INCOMPLETE", message: "No app installed yet.", action: { label: "Browse apps", href: "/dashboard/settings/integrations/marketplace" },
@@ -255,7 +254,7 @@ async function evaluate(tenantId: string): Promise<ModuleHealth[]> {
 
   return Promise.all(catalog.map(async ({ key, isCore }): Promise<ModuleHealth> => {
     if (isCore) return { ...base, moduleKey: key, state: "HEALTHY", checked: false };
-    if (NOT_BUILT.has(key)) return { ...base, moduleKey: key, state: "NOT_AVAILABLE" };
+    if (platformModuleAvailability(key) !== "AVAILABLE") return { ...base, moduleKey: key, state: "NOT_AVAILABLE" };
     const entitlement = byKey.get(key);
     if (entitlement?.status === "DISABLED") return { ...base, moduleKey: key, state: "DISABLED" };
     if (entitlement?.status === "SUSPENDED") {
@@ -333,7 +332,7 @@ async function notifyAdmins(tenantId: string, tenantName: string, title: string,
     query<{ id: string }>(
       `select u.id from "User" u join "Role" r on r.id = u."roleId"
        where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'
-         and (r.permissions -> 'modules' ->> 'admin' = 'full' or r.permissions ->> 'recordAccess' = 'ALL')`,
+         and ${TENANT_ADMIN_ROLE_SQL}`,
       [tenantId],
     ),
   ]);

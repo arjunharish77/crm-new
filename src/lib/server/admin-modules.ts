@@ -1,3 +1,4 @@
+import type { CountryCode, PhoneDisplayFormat } from "@/lib/phone";
 import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
@@ -7,6 +8,7 @@ import { execute, query, queryOne, jsonbParam, queryAsSystem, executeAsSystem, t
 import { withTransaction } from "@/lib/db/transaction";
 import * as pgAdminModules from "@/lib/repositories/admin-modules-postgres";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { ruleScoreForLead } from "@/lib/server/lead-rule-score";
 
 type TenantUser = {
   id: string;
@@ -22,6 +24,8 @@ type GeneralSettings = {
   currency: string;
   language: string;
   dateFormat: string;
+  defaultPhoneCountry: CountryCode;
+  phoneDisplayFormat: PhoneDisplayFormat;
 };
 
 
@@ -103,30 +107,6 @@ function getFieldOptions(type: string, options: unknown) {
   return Array.isArray(options) ? options.map((item) => String(item)) : [];
 }
 
-function evaluateRuleAgainstLead(rule: any, lead: any) {
-  const fieldValue = lead[rule.fieldKey];
-  const compareValue = rule.value;
-
-  switch (rule.operator) {
-    case "EQUALS":
-      return String(fieldValue ?? "") === String(compareValue ?? "");
-    case "NOT_EQUALS":
-      return String(fieldValue ?? "") !== String(compareValue ?? "");
-    case "CONTAINS":
-      return String(fieldValue ?? "").toLowerCase().includes(String(compareValue ?? "").toLowerCase());
-    case "GT":
-      return Number(fieldValue ?? 0) > Number(compareValue ?? 0);
-    case "LT":
-      return Number(fieldValue ?? 0) < Number(compareValue ?? 0);
-    case "IS_SET":
-      return fieldValue !== null && fieldValue !== undefined && String(fieldValue) !== "";
-    case "IS_NOT_SET":
-      return fieldValue === null || fieldValue === undefined || String(fieldValue) === "";
-    default:
-      return false;
-  }
-}
-
 export async function listSalesGroupsForTenant(user: TenantUser) {
   return pgAdminModules.listSalesGroupsForTenant(user);
 }
@@ -139,24 +119,24 @@ export async function getTeamForTenant(user: TenantUser, id: string) {
   return pgAdminModules.getTeamForTenant(user, id);
 }
 
-export async function createTeamForTenant(user: TenantUser, input: Record<string, unknown>) {
-  return pgAdminModules.createTeamForTenant(user, input);
+export async function createTeamForTenant(user: TenantUser, input: Record<string, unknown>, client?: Queryable) {
+  return pgAdminModules.createTeamForTenant(user, input, ...(client ? [client] as const : []));
 }
 
-export async function updateTeamForTenant(user: TenantUser, id: string, input: Record<string, unknown>) {
-  return pgAdminModules.updateTeamForTenant(user, id, input);
+export async function updateTeamForTenant(user: TenantUser, id: string, input: Record<string, unknown>, client?: Queryable) {
+  return pgAdminModules.updateTeamForTenant(user, id, input, ...(client ? [client] as const : []));
 }
 
-export async function deleteTeamForTenant(user: TenantUser, id: string) {
-  return pgAdminModules.deleteTeamForTenant(user, id);
+export async function deleteTeamForTenant(user: TenantUser, id: string, client?: Queryable) {
+  return pgAdminModules.deleteTeamForTenant(user, id, ...(client ? [client] as const : []));
 }
 
-export async function addTeamMemberForTenant(user: TenantUser, teamId: string, memberInput: { userId: string; role?: string }) {
-  return pgAdminModules.addTeamMemberForTenant(user, teamId, memberInput);
+export async function addTeamMemberForTenant(user: TenantUser, teamId: string, memberInput: { userId: string; role?: string }, client?: Queryable) {
+  return pgAdminModules.addTeamMemberForTenant(user, teamId, memberInput, ...(client ? [client] as const : []));
 }
 
-export async function removeTeamMemberForTenant(user: TenantUser, teamId: string, userId: string) {
-  return pgAdminModules.removeTeamMemberForTenant(user, teamId, userId);
+export async function removeTeamMemberForTenant(user: TenantUser, teamId: string, userId: string, client?: Queryable) {
+  return pgAdminModules.removeTeamMemberForTenant(user, teamId, userId, ...(client ? [client] as const : []));
 }
 
 export async function createSalesGroupForTenant(user: TenantUser, input: Record<string, unknown>) {
@@ -590,7 +570,6 @@ export async function recomputeLeadScoresForTenant(user: TenantUser) {
   const tenantId = requireTenantId(user);
   const rules = await listLeadScoringRulesForTenant(user);
   const activeRules = rules.filter((rule) => rule.isActive).sort((a, b) => a.order - b.order);
-  const now = new Date().toISOString();
 
   // Round-2 plan B5: it used to load every lead and fire one update per lead all at once, which
   // could use up the database connections. Leads are now read 1,000 at a time in id order, and
@@ -609,11 +588,7 @@ export async function recomputeLeadScoresForTenant(user: TenantUser) {
     const ids: string[] = [];
     const scores: number[] = [];
     for (const lead of leads) {
-      let score = 0;
-      for (const rule of activeRules) {
-        if (evaluateRuleAgainstLead(rule, lead)) score += Number(rule.scoreChange ?? 0);
-      }
-      const nextScore = Math.max(0, Math.min(100, score));
+      const nextScore = ruleScoreForLead(activeRules, lead);
       if (Number(lead.score) !== nextScore) {
         ids.push(lead.id);
         scores.push(nextScore);
@@ -621,11 +596,12 @@ export async function recomputeLeadScoresForTenant(user: TenantUser) {
     }
     if (ids.length) {
       changed += ids.length;
+      // A score is derived, not an edit: updatedAt is left alone so "Updated" sorting isn't disturbed.
       await executeAsSystem(
-        `update "Lead" l set score = v.score, "updatedAt" = $3
+        `update "Lead" l set score = v.score
          from unnest($1::text[], $2::int[]) as v(id, score)
-         where l."tenantId" = $4 and l.id = v.id`,
-        [ids, scores, now, tenantId],
+         where l."tenantId" = $3 and l.id = v.id`,
+        [ids, scores, tenantId],
       );
     }
     if (leads.length < 1000) break;

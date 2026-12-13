@@ -44,11 +44,11 @@ async function main() {
     const roleId = randomUUID();
     await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Smoke agent', $3, now())`, [roleId, tenantId, { recordAccess: "ALL" }]);
     const agentId = randomUUID();
-    await q(`insert into "User" (id, "tenantId", email, name, password, phone, "roleId", "updatedAt") values ($1, $2, $3, 'Smoke agent', 'x', '+919000000001', $4, now())`, [agentId, tenantId, `plivo.${agentId.slice(0, 8)}@smoke.invalid`, roleId]);
+    await q(`insert into "User" (id, "tenantId", email, name, password, phone, "phoneCountryCode", "phoneNational", "roleId", "updatedAt") values ($1, $2, $3, 'Smoke agent', 'x', '+919000000001', '91', '9000000001', $4, now())`, [agentId, tenantId, `plivo.${agentId.slice(0, 8)}@smoke.invalid`, roleId]);
     const objectId = randomUUID();
     await q(`insert into "ObjectDefinition" (id, "tenantId", name, label, "updatedAt") values ($1, $2, 'lead', 'Lead', now())`, [objectId, tenantId]);
     const leadId = randomUUID();
-    await q(`insert into "Lead" (id, "tenantId", "objectId", name, phone, "ownerId", "updatedAt") values ($1, $2, $3, 'Smoke caller', '9000000099', $4, now())`, [leadId, tenantId, objectId, agentId]);
+    await q(`insert into "Lead" (id, "tenantId", "objectId", name, phone, "phoneCountryCode", "phoneNational", "ownerId", "updatedAt") values ($1, $2, $3, 'Smoke caller', '+919000000099', '91', '9000000099', $4, now())`, [leadId, tenantId, objectId, agentId]);
     const config = {
       provider: "plivo", plivoAuthId: "MASMOKE", plivoAuthTokenEncrypted: encryptSecretAtRest(AUTH_TOKEN),
       outboundCallerId: "+918000000000", inboundNumber: "+918000000000", defaultAgentNumber: "+919000000002", defaultCallQueueTeamId: teamId,

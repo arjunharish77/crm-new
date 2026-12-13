@@ -78,6 +78,8 @@ export function useFeature(feature: string): boolean {
  */
 export function useModuleEnabled(moduleKey: string): boolean {
     const { user } = useAuth();
+    // Unbuilt and platform-off modules are off for everyone, platform admins included.
+    if ((user as any)?.moduleAvailability?.[moduleKey]) return false;
     if (user?.isPlatformAdmin) return true;
     const status = (user as any)?.moduleEntitlements?.[moduleKey];
     return status !== "DISABLED" && status !== "SUSPENDED";

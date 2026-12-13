@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { dependencyViolations } from '@/lib/module-dependencies';
+import { NOT_BUILT_MODULE_KEYS, isModuleOnByDefault, type ModuleAvailability } from '@/lib/module-availability';
 export const TENANT_FEATURE_LABELS = {
  opportunityEnabled:'Opportunities', automationEnabled:'Automations', salesGroupsEnabled:'Sales Groups',
  formBuilderEnabled:'Form Builder', advancedReporting:'Advanced Reporting', apiAccessEnabled:'API Access',
@@ -10,7 +11,7 @@ export const MODULE_FEATURE_KEYS: Record<string,TenantFeatureKey> = {
  OPPORTUNITIES:'opportunityEnabled', AUTOMATIONS:'automationEnabled', FORMS:'formBuilderEnabled',
  REPORTS:'advancedReporting', PAYOUTS:'payoutsEnabled', GAMIFICATION:'gamificationEnabled',
 };
-export type PlatformModuleOption = {key:string;name:string;description?:string;category:string;isCore:boolean};
+export type PlatformModuleOption = {key:string;name:string;description?:string;category:string;isCore:boolean;availability?:ModuleAvailability};
 const featureShape = Object.fromEntries(Object.keys(TENANT_FEATURE_LABELS).map(key=>[key,z.boolean().optional()])) as Record<TenantFeatureKey,z.ZodOptional<z.ZodBoolean>>;
 export const tenantProvisioningSchema=z.object({
  name:z.string().trim().min(1).max(200),plan:z.enum(['Basic','Pro','Enterprise','BASIC','PRO','ENTERPRISE']).optional(),
@@ -26,7 +27,9 @@ export function resolveTenantProvisioning(catalog:PlatformModuleOption[], input:
  const features:Record<TenantFeatureKey,boolean>={opportunityEnabled:input.opportunityEnabled??true,automationEnabled:true,salesGroupsEnabled:true,formBuilderEnabled:true,advancedReporting:true,apiAccessEnabled:false,payoutsEnabled:true,gamificationEnabled:true,...input.features};
  const modules=catalog.map(module=>{
   const feature=MODULE_FEATURE_KEYS[module.key];
-  const enabled=input.modules?.[module.key]??(feature?features[feature]:true);
+  // Unbuilt modules can't be chosen, and they and Voice bots start off (module-availability.ts).
+  if(input.modules?.[module.key]===true&&(NOT_BUILT_MODULE_KEYS as readonly string[]).includes(module.key))throw new Error('MODULE_NOT_AVAILABLE');
+  const enabled=input.modules?.[module.key]??(feature?features[feature]:isModuleOnByDefault(module.key));
   if(module.isCore&&!enabled)throw new Error('CORE_MODULE_CANNOT_BE_DISABLED');
   if(feature)features[feature]=enabled;
   return {moduleKey:module.key,status:enabled?'ENABLED' as const:'DISABLED' as const};
@@ -48,9 +51,6 @@ export function effectiveTenantFeatures(features:Record<string,boolean>, statuse
 /** Operator-facing limits: catalog membership is not proof of complete feature delivery. */
 export const MODULE_COVERAGE_NOTES:Record<string,string>={
  TELEPHONY:'Off: call center, campaigns, scripts, dispositions, recordings, click-to-call and telephony reports are blocked, and provider call events are refused. Existing call activities stay on lead timelines.',
- VOICE_BOT:'Off: voice bot settings, numbers, providers and bot calls are blocked. Bot activities already logged stay on lead timelines.',
+ VOICE_BOT:'Off: voice bot settings, numbers, providers and bot calls are blocked. Bot activities already logged stay on lead timelines. Not offered at launch: new workspaces start with it off.',
  DATA_PLATFORM:'Off: outbound webhooks (pending deliveries are cancelled), inbound lead capture, external push and the dedupe & merge center are blocked. Imports, exports, audit logs and GDPR requests stay available.',
- COUNSELING:'Catalog entry for counseling workflows; the full workspace is not yet available.',
- QUALITY_MANAGEMENT:'Catalog entry for quality workflows; the full workspace is not yet available.',
- DEVOPS_OPS:'Catalog entry for operations workflows; the full workspace is not yet available.',
 };

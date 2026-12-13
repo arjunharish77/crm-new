@@ -1,54 +1,51 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const dbMocks = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), execute: vi.fn() }));
-vi.mock("@/lib/db/query", () => dbMocks);
+const db = vi.hoisted(() => ({ execute: vi.fn(), executeAsSystem: vi.fn(), queryOneAsSystem: vi.fn() }));
+vi.mock("@/lib/db/query", () => db);
+import { createUserNotification, createUserNotificationForActor, createPlatformAdminNotification } from "@/lib/server/notifications";
+import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 
-import { createUserNotification } from "@/lib/server/notifications";
+const actor = { id: "u1", tenantId: "t1" };
+const input = { tenantId: "t1", userId: "u2", title: "Task due", message: "Check task", category: "TASKS" as const };
+const scope = <T>(tenantId: string | null, work: () => Promise<T>) => runWithTenantContext({ tenantId, userId: tenantId ? actor.id : null, roleId: null }, work);
+beforeEach(() => { vi.stubEnv("ENFORCE_TENANT_RLS", "true"); vi.clearAllMocks(); db.execute.mockResolvedValue(1); db.executeAsSystem.mockResolvedValue(1); });
+afterEach(() => vi.unstubAllEnvs());
 
-// Gap checklist Module 10's "user workspace personalization" item, "notification preferences"
-// sub-item -- a real category per notification, checked against the target user's own mute list
-// at CREATION time (not just filtered at display time).
-describe("createUserNotification", () => {
-  beforeEach(() => {
-    dbMocks.query.mockReset();
-    dbMocks.queryOne.mockReset();
-    dbMocks.execute.mockReset().mockResolvedValue(0);
+describe("notification execution contracts (preferences/ownership also tested on real PostgreSQL)", () => {
+  it("refuses unscoped restricted writes rather than trusting input tenant", async () => {
+    await expect(scope(null, () => createUserNotification(input))).rejects.toThrow("TENANT_CONTEXT_REQUIRED");
+    expect(db.execute).not.toHaveBeenCalled();
   });
-
-  it("inserts normally when no category is given (uncategorized, always delivered)", async () => {
-    await createUserNotification({ tenantId: "tenant-1", userId: "user-1", title: "Hi", message: "msg" });
-    expect(dbMocks.queryOne).not.toHaveBeenCalled();
-    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining('insert into "Notification"'), expect.arrayContaining(["tenant-1", "user-1", "Hi", "msg"]));
+  it("refuses foreign ambient tenant with either RLS setting", async () => {
+    for (const flag of ["true", "false"]) {
+      vi.stubEnv("ENFORCE_TENANT_RLS", flag);
+      await expect(scope("foreign", () => createUserNotification(input))).rejects.toThrow("FORBIDDEN");
+    }
+    expect(db.execute).not.toHaveBeenCalled();
   });
-
-  it("inserts with the category stored as a real column", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ preferences: {} });
-    await createUserNotification({ tenantId: "tenant-1", userId: "user-1", title: "Task due", message: "msg", category: "TASKS" });
-    const call = dbMocks.execute.mock.calls[0];
-    expect(call[1]).toContain("TASKS");
+  it("passes a caller's client without opening another connection", async () => {
+    const client = { query: vi.fn() };
+    await scope(null, () => createUserNotification(input, client));
+    expect(db.execute).toHaveBeenCalledWith(expect.any(String), expect.arrayContaining(["t1", "u2", "TASKS"]), client);
+    expect(db.executeAsSystem).not.toHaveBeenCalled();
   });
-
-  it("skips the insert entirely when the target user has muted this category", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ preferences: { notifications: { mutedCategories: ["TASKS"] } } });
-    await createUserNotification({ tenantId: "tenant-1", userId: "user-1", title: "Task due", message: "msg", category: "TASKS" });
-    expect(dbMocks.execute).not.toHaveBeenCalled();
+  it("establishes only the resolved actor's tenant and restores parent context", async () => {
+    await scope(null, async () => {
+      db.execute.mockImplementationOnce(async () => { expect(getTenantContext()?.tenantId).toBe("t1"); return 1; });
+      await createUserNotificationForActor(actor, input);
+      expect(getTenantContext()?.tenantId).toBeNull();
+      await expect(createUserNotificationForActor(actor, { ...input, tenantId: "foreign" })).rejects.toThrow("FORBIDDEN");
+    });
   });
-
-  it("still delivers a different, non-muted category", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ preferences: { notifications: { mutedCategories: ["TASKS"] } } });
-    await createUserNotification({ tenantId: "tenant-1", userId: "user-1", title: "Reassigned", message: "msg", category: "REASSIGNMENT" });
-    expect(dbMocks.execute).toHaveBeenCalled();
+  it("routes platform-only notices through the bounded platform destination", async () => {
+    await createPlatformAdminNotification({ ...input, userId: "platform" });
+    expect(db.executeAsSystem.mock.calls[0][1]).toEqual(expect.arrayContaining([null, "platform"]));
+    expect(db.execute).not.toHaveBeenCalled();
+    await expect(createUserNotificationForActor(actor, { ...input, tenantId: null })).rejects.toThrow("FORBIDDEN");
   });
-
-  it("never checks preferences (or gets muted) for SECURITY -- a hard floor, not a preference", async () => {
-    await createUserNotification({ tenantId: "tenant-1", userId: "user-1", title: "Suspicious login", message: "msg", category: "SECURITY" });
-    expect(dbMocks.queryOne).not.toHaveBeenCalled();
-    expect(dbMocks.execute).toHaveBeenCalled();
-  });
-
-  it("delivers normally when the user has no preferences row at all yet", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce(null);
-    await createUserNotification({ tenantId: "tenant-1", userId: "user-1", title: "Task due", message: "msg", category: "TASKS" });
-    expect(dbMocks.execute).toHaveBeenCalled();
+  it("preserves context-free legacy CLI writes only while enforcement is off", async () => {
+    vi.stubEnv("ENFORCE_TENANT_RLS", "false");
+    await scope(null, () => createUserNotification(input));
+    expect(db.execute).toHaveBeenCalledTimes(1);
   });
 });

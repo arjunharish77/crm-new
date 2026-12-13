@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { useRetainedEditorDraft } from '@/providers/editor-draft-provider';
 import { useEditorDismissGuard } from '@/hooks/use-editor-dismiss-guard';
 import { useRegisterShortcut } from '@/lib/keyboard-shortcuts';
+import { buildRecordSavePayload } from '@/components/common/record-save-payload';
 
 const RESOURCE_PATHS: Record<string, string> = {
     lead: '/leads',
@@ -163,21 +164,17 @@ export function DynamicFormRenderer({
             const url = saveUrl || (initialData?.id ? `${basePath}/${initialData.id}` : basePath);
             const method = initialData?.id ? 'PATCH' : 'POST';
 
-            // Split into core and hybrid data
-            const payload: any = {};
-            const hybridData: any = {};
-
-            metadata.fields.forEach((f: any) => {
-                if (f.isCustom) {
-                    hybridData[f.key] = values[f.key];
-                } else {
-                    payload[f.key] = values[f.key];
-                }
+            // Editing a lead or opportunity sends only what changed since the form loaded (or since
+            // its last save); creating, and other objects, send the whole form.
+            const payload: any = buildRecordSavePayload({
+                fields: metadata.fields,
+                values,
+                baseline: baseline.current,
+                objectName: name,
+                recordId: initialData?.id ?? null,
             });
-
-            if (Object.keys(hybridData).length > 0) {
-                payload.data = hybridData;
-            }
+            // An edit never re-sends an unchanged phone (it may be masked).
+            if (initialData?.id && values.phone === initialData.phone) delete payload.phone;
 
             const response = await apiFetch(url, {
                 method,

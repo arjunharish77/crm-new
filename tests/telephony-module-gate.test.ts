@@ -31,8 +31,8 @@ beforeEach(() => {
 describe("Telephony module gate", () => {
   it("guards every user-facing telephony function (source contract)", () => {
     // Deliberately not gated: pure scoring input, data-retention cleanup, and internal helpers
-    // only reachable through a gated entry point (webhook ingestion / click-to-call).
-    const notGated = new Set(["computeTelephonySignals", "expireCallRecordings", "queueTelephonyCall", "removeCallFromQueue", "checkTelephonyComplianceForCall", "verifyTelephonyWebhookRequest"]);
+    // only reachable through a gated entry point (pure time-window checks, webhook ingestion / click-to-call).
+    const notGated = new Set(["computeTelephonySignals", "expireCallRecordings", "queueTelephonyCall", "removeCallFromQueue", "checkTelephonyComplianceForCall", "verifyTelephonyWebhookRequest", "isWithinQuietHours", "isWithinWorkingHours"]);
     const files = ["agent-availability", "call-campaigns", "call-center", "call-queues", "call-recordings", "call-scripts", "dispositions", "inbound-caller-context", "telephony-webhook", "telephony-signals"];
     const ungated: string[] = [];
     for (const file of files) {
@@ -44,10 +44,11 @@ describe("Telephony module gate", () => {
         if (!/await (assertTenantModule\([^)]*"TELEPHONY"\)|assertModuleEnabled\([^)]*"TELEPHONY"\))/.test(body)) ungated.push(`${file}.${name}`);
       }
     }
-    const crm = fs.readFileSync("src/lib/server/crm.ts", "latin1");
+    // These moved out of crm.ts (which re-exports them) into the telephony modules.
+    const moved = fs.readFileSync("src/lib/server/telephony-settings.ts", "latin1") + fs.readFileSync("src/lib/server/telephony-click-to-call.ts", "latin1");
     for (const name of ["getTelephonySettingsForTenant", "saveTelephonySettingsForTenant", "listTelephonyCallLogsForTenant", "createTelephonyCallLogForTenant", "buildClickToCallPayloadForTenant", "getAgentPopupContextForTenant"]) {
-      const at = crm.indexOf(`export async function ${name}(`);
-      if (at < 0 || !crm.slice(at, at + 400).includes('assertTenantModule(user, "TELEPHONY")')) ungated.push(`crm.${name}`);
+      const at = moved.indexOf(`export async function ${name}(`);
+      if (at < 0 || !moved.slice(at, at + 400).includes('assertTenantModule(user, "TELEPHONY")')) ungated.push(`telephony.${name}`);
     }
     expect(ungated).toEqual([]);
   });

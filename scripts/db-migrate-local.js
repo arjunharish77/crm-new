@@ -175,6 +175,7 @@ async function main() {
       for (const file of files) {
         await applyMigration(client, file);
       }
+      await require("./normalize-phone-data").normalizePhoneData(client);
       await grantAppRolePrivileges(client, upgradeOnly);
       console.log(`Migration complete. Checked ${files.length} migration files.`);
     } finally {

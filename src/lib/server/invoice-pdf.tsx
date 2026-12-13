@@ -1,8 +1,25 @@
 import React from "react";
-import { Document, Page, View, Text, Image, StyleSheet, renderToBuffer } from "@react-pdf/renderer";
+import type { Styles } from "@react-pdf/renderer";
 import { formatTenantDate } from "@/lib/server/date-format";
 
-const styles = StyleSheet.create({
+// Load @react-pdf/renderer through a native dynamic import(), never a static import. Under `tsx scripts/worker.ts`
+// (CommonJS mode) a static import is compiled to require(), and Node then resolves @react-pdf/textkit's nested
+// import of "@react-pdf/hyphenate/en-us" with the require condition, which that package does not export
+// (ERR_PACKAGE_PATH_NOT_EXPORTED). A dynamic import() stays native ESM, so the whole graph resolves correctly.
+// Next's bundler handles the same import() as before.
+let pdfLib: typeof import("@react-pdf/renderer") | null = null;
+async function loadPdfLib() {
+  pdfLib ??= await import("@react-pdf/renderer");
+  return pdfLib;
+}
+function pdf() {
+  if (!pdfLib) throw new Error("@react-pdf/renderer is not loaded");
+  return pdfLib;
+}
+
+// Same role as StyleSheet.create, without needing the library loaded at module scope.
+const sheet = <K extends string>(styles: Record<K, Styles[string]>) => styles;
+const styles = sheet({
   page: { padding: 32, fontSize: 10, fontFamily: "Helvetica" },
   header: { flexDirection: "row", justifyContent: "space-between", marginBottom: 20 },
   logo: { width: 100, height: 40, objectFit: "contain" },
@@ -156,6 +173,7 @@ function renderFallbackPdf({ invoice, cycleLabel }: InvoicePdfProps) {
 }
 
 function InvoiceDocument({ invoice, cycleLabel, template }: InvoicePdfProps) {
+  const { Document, Page, View, Text, Image } = pdf();
   const { supplierSnapshot, recipientSnapshot } = invoice;
 
   return (
@@ -250,6 +268,7 @@ function InvoiceDocument({ invoice, cycleLabel, template }: InvoicePdfProps) {
 export async function renderPartnerInvoicePdf(props: InvoicePdfProps): Promise<Buffer> {
   const normalizedProps = normalizeInvoicePdfProps(props);
   try {
+    const { renderToBuffer } = await loadPdfLib();
     return await renderToBuffer(<InvoiceDocument {...normalizedProps} />);
   } catch (error) {
     console.error("PARTNER_INVOICE_REACT_PDF_FAILED", error);

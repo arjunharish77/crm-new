@@ -3,6 +3,7 @@ export interface Lead {
     name: string;
     email?: string | null;
     phone?: string | null;
+    phoneReviewReason?: string | null;
     company?: string | null;
     source?: string | null;
     status: string;

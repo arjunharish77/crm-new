@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 import { Search } from "lucide-react";
 import { VOICE_BOT_AI_OPTIONS, type VoiceBotConfig } from "@/lib/voice-bot-config";
 import { Section } from "@/components/common/section";
@@ -90,6 +91,10 @@ export function BasicsPanel({ name, onNameChange, nameError, config, update, pro
 
             <Section layout="split" id="basics-details" title="Caller details" description="The lead and opportunity fields this bot may see. Only these are sent to the AI, and only these can be used as {{placeholders}} (decision 31).">
                 <CallerDetailsPicker catalog={catalog} value={config.callerDetails} onChange={(callerDetails) => update({ callerDetails })} />
+                <div className="space-y-1.5">
+                    <p className="text-xs text-muted-foreground">A phone token works once the Phone detail above is ticked.</p>
+                    <PhoneTokenHelp context="voiceBot" />
+                </div>
             </Section>
 
             <Section layout="split" id="basics-opportunity" title="Opportunity on lead calls" description="Which opportunity's details a call started from a lead uses. A call started from an opportunity always uses that one.">

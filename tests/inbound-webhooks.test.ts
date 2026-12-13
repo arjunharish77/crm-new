@@ -1,7 +1,9 @@
 import { createHmac } from "crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
+import { decryptSecretAtRest } from "@/lib/server/secret-encryption";
 
-const dbMocks = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), execute: vi.fn(), jsonbParam: (v: unknown) => v }));
+const dbMocks = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), queryOneAsSystem: vi.fn(), execute: vi.fn(), jsonbParam: (v: unknown) => v }));
 const crmMocks = vi.hoisted(() => ({ createAuditLog: vi.fn().mockResolvedValue(undefined), createLeadForTenant: vi.fn() }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
@@ -13,6 +15,7 @@ import {
   rotateInboundWebhookSecret,
   validateInboundLeadPayload,
   verifyInboundWebhookRequest,
+  runVerifiedInboundWebhookRequest,
 } from "@/lib/server/inbound-webhooks";
 
 // Webhook/integration logic under test; the DATA_PLATFORM module gate itself is covered by
@@ -36,6 +39,7 @@ describe("inbound webhook governance", () => {
   beforeEach(() => {
     dbMocks.query.mockReset();
     dbMocks.queryOne.mockReset();
+  dbMocks.queryOneAsSystem.mockReset();
     dbMocks.execute.mockReset().mockResolvedValue(1);
     crmMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
     crmMocks.createLeadForTenant.mockReset();
@@ -48,11 +52,11 @@ describe("inbound webhook governance", () => {
       // Even a caller that still sends the old secret header gets no signature check bypass.
       const result = await verifyInboundWebhookRequest(TENANT_ID, "{}", { legacySecret: "legacy-secret" } as any);
       expect(result).toEqual({ ok: false, reason: "MISSING_SIGNATURE" });
-      expect(dbMocks.queryOne).not.toHaveBeenCalled();
+      expect(dbMocks.queryOneAsSystem).not.toHaveBeenCalled();
     });
 
     it("rejects a correctly signed request when the workspace turned the webhook off (S14)", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "setting-1", config: { currentSecret: SECRET }, isActive: false });
+      dbMocks.queryOneAsSystem.mockResolvedValueOnce({ id: "setting-1", tenantId: TENANT_ID, config: { currentSecret: SECRET }, isActive: false });
       const timestamp = String(Math.floor(Date.now() / 1000));
       const result = await verifyInboundWebhookRequest(TENANT_ID, "{}", { timestamp, signature: sign(SECRET, timestamp, "{}") });
       expect(result).toEqual({ ok: false, reason: "NOT_CONFIGURED" });
@@ -73,14 +77,14 @@ describe("inbound webhook governance", () => {
     });
 
     it("reports NOT_CONFIGURED when the tenant has no secret set up yet", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce(null);
+      dbMocks.queryOneAsSystem.mockResolvedValueOnce(null);
       const timestamp = String(Math.floor(Date.now() / 1000));
       const result = await verifyInboundWebhookRequest(TENANT_ID, "{}", { timestamp, signature: sign(SECRET, timestamp, "{}") });
       expect(result).toEqual({ ok: false, reason: "NOT_CONFIGURED" });
     });
 
     it("accepts a valid HMAC signature against the current secret", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "setting-1", config: { currentSecret: SECRET }, isActive: true });
+      dbMocks.queryOneAsSystem.mockResolvedValueOnce({ id: "setting-1", tenantId: TENANT_ID, config: { currentSecret: SECRET }, isActive: true });
       const timestamp = String(Math.floor(Date.now() / 1000));
       const rawBody = JSON.stringify({ name: "Test" });
       const result = await verifyInboundWebhookRequest(TENANT_ID, rawBody, { timestamp, signature: sign(SECRET, timestamp, rawBody) });
@@ -88,8 +92,8 @@ describe("inbound webhook governance", () => {
     });
 
     it("accepts a valid HMAC signature against the previous secret within the rotation grace window", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({
-        id: "setting-1",
+      dbMocks.queryOneAsSystem.mockResolvedValueOnce({
+        id: "setting-1", tenantId: TENANT_ID,
         config: { currentSecret: "new-secret", previousSecret: SECRET, previousSecretExpiresAt: new Date(Date.now() + 60_000).toISOString() },
         isActive: true,
       });
@@ -100,8 +104,8 @@ describe("inbound webhook governance", () => {
     });
 
     it("rejects a previous-secret signature once the rotation grace window has expired", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({
-        id: "setting-1",
+      dbMocks.queryOneAsSystem.mockResolvedValueOnce({
+        id: "setting-1", tenantId: TENANT_ID,
         config: { currentSecret: "new-secret", previousSecret: SECRET, previousSecretExpiresAt: new Date(Date.now() - 60_000).toISOString() },
         isActive: true,
       });
@@ -111,8 +115,39 @@ describe("inbound webhook governance", () => {
       expect(result).toEqual({ ok: false, reason: "INVALID_SIGNATURE" });
     });
 
+    it("rejects a valid hex digest with a non-hex suffix before credential lookup", async () => {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      expect(await verifyInboundWebhookRequest(TENANT_ID, "{}", { timestamp, signature: sign(SECRET, timestamp, "{}") + "junk" })).toEqual({ ok: false, reason: "INVALID_SIGNATURE" });
+      expect(dbMocks.queryOneAsSystem).not.toHaveBeenCalled();
+    });
+
+    it("refuses a mismatched saved tenant even if the secret would verify", async () => {
+      dbMocks.queryOneAsSystem.mockResolvedValue({ tenantId: "tenant-b", config: { currentSecret: SECRET }, isActive: true });
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      expect(await verifyInboundWebhookRequest(TENANT_ID, "{}", { timestamp, signature: sign(SECRET, timestamp, "{}") })).toEqual({ ok: false, reason: "NOT_CONFIGURED" });
+    });
+
+    it("enters only verified scope, clears user authority and restores the parent on exceptions", async () => {
+      dbMocks.queryOneAsSystem.mockResolvedValue({ tenantId: TENANT_ID, config: { currentSecret: SECRET }, isActive: true });
+      const timestamp = String(Math.floor(Date.now() / 1000)), rawBody = '{"tenantId":"tenant-b"}';
+      const headers = { timestamp, signature: sign(SECRET, timestamp, rawBody) };
+      await runWithTenantContext({ tenantId: "tenant-b", userId: "user-b", roleId: "role-b", requestId: "request-b" }, async () => {
+        const parent = getTenantContext();
+        await expect(runVerifiedInboundWebhookRequest(TENANT_ID, rawBody, headers, async () => {
+          expect(getTenantContext()).toEqual({ tenantId: TENANT_ID, userId: null, roleId: null, requestId: "request-b" });
+          throw new Error("downstream fault");
+        })).rejects.toThrow("downstream fault");
+        expect(getTenantContext()).toBe(parent);
+        const work = vi.fn();
+        expect(await runVerifiedInboundWebhookRequest(TENANT_ID, rawBody, { ...headers, signature: sign("wrong", timestamp, rawBody) }, work)).toEqual({ ok: false, reason: "INVALID_SIGNATURE" });
+        expect(work).not.toHaveBeenCalled();
+        expect(getTenantContext()).toBe(parent);
+      });
+      expect(dbMocks.queryOne).not.toHaveBeenCalled();
+    });
+
     it("rejects a signature computed with the wrong secret", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "setting-1", config: { currentSecret: SECRET }, isActive: true });
+      dbMocks.queryOneAsSystem.mockResolvedValueOnce({ id: "setting-1", tenantId: TENANT_ID, config: { currentSecret: SECRET }, isActive: true });
       const timestamp = String(Math.floor(Date.now() / 1000));
       const result = await verifyInboundWebhookRequest(TENANT_ID, "{}", { timestamp, signature: sign("wrong-secret", timestamp, "{}") });
       expect(result).toEqual({ ok: false, reason: "INVALID_SIGNATURE" });
@@ -191,8 +226,8 @@ describe("inbound webhook governance", () => {
 
       expect(rotated.hasPreviousSecret).toBe(true);
       const updateCall = dbMocks.queryOne.mock.calls[1];
-      expect(updateCall[1][0].previousSecret).toBe(SECRET);
-      expect(updateCall[1][0].currentSecret).not.toBe(SECRET);
+      expect(decryptSecretAtRest(updateCall[1][0].previousSecret)).toBe(SECRET);
+      expect(decryptSecretAtRest(updateCall[1][0].currentSecret)).not.toBe(SECRET);
     });
   });
 

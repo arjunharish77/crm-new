@@ -1,3 +1,4 @@
+import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import { randomUUID } from "crypto";
 import { executeAsSystem, queryAsSystem, queryOne, queryOneAsSystem, execute } from "@/lib/db/query";
 import { decryptSecretAtRest, encryptSecretAtRest } from "@/lib/server/secret-encryption";
@@ -366,7 +367,7 @@ async function tenantAdminIds(tenantId: string) {
     const rows = await queryAsSystem<{ id: string }>(
         `select u.id from "User" u join "Role" r on r.id = u."roleId"
          where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'
-           and r.permissions -> 'modules' ->> 'admin' = 'full'`,
+           and ${TENANT_ADMIN_ROLE_SQL}`,
         [tenantId],
     );
     return rows.map((row) => row.id);

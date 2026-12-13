@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAutomationForTenant, listAutomationsForTenant } from "@/lib/server/crm";
 import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
 import { requireInternalUser } from "@/lib/server/auth";
+import { automationRouteError, isAutomationValidationError } from "@/lib/server/automation-route-errors";
 
 export async function GET(request: Request) {
   try {
@@ -10,6 +11,7 @@ export async function GET(request: Request) {
     const automations = await listAutomationsForTenant(user, { archived: new URL(request.url).searchParams.get("archived") === "1" });
     return NextResponse.json(automations);
   } catch (error) {
+    if (isAutomationValidationError(error)) return automationRouteError(error, "Failed to save automation");
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     return serverError("Failed to fetch automations", error);
@@ -24,6 +26,7 @@ export async function POST(request: Request) {
     const automation = await createAutomationForTenant(user, body);
     return NextResponse.json(automation);
   } catch (error) {
+    if (isAutomationValidationError(error)) return automationRouteError(error, "Failed to create automation");
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {

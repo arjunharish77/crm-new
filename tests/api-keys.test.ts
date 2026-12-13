@@ -1,6 +1,8 @@
 import { createHmac } from "crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 import { DatabaseError } from "@/lib/db/errors";
+import { decryptSecretAtRest } from "@/lib/server/secret-encryption";
 
 const dbMocks = vi.hoisted(() => {
   const query = vi.fn();
@@ -17,6 +19,21 @@ const rateLimitMocks = vi.hoisted(() => ({
   clientIpFromRequest: vi.fn().mockReturnValue("203.0.113.10"),
 }));
 
+// Mapping/encryption units; native PG checks exercise the real authority/transaction boundary.
+vi.mock("@/lib/server/api-key-rotation-context", () => {
+  const administration = async (user: {tenantId:string|null;isImpersonating?:boolean}, _id: string|null, action: string, work: (tx: unknown) => Promise<unknown>) => {
+    if(user.isImpersonating)throw new Error(`IMPERSONATION_BLOCKED:${action}`);
+    if(!user.tenantId)throw new Error("TENANT_CONTEXT_REQUIRED");
+    await (await import("@/lib/server/entitlements")).assertFeatureEnabled(user.tenantId,"apiAccessEnabled");
+    return work({query:vi.fn()});
+  };
+  return {
+    withKeyAdministrationTransaction: administration,
+    withKeyRotationTransaction: (user: {tenantId:string|null;isImpersonating?:boolean}, id: string, work: (tx: unknown) => Promise<unknown>) => administration(user, id, "rotate_api_key", work),
+  };
+});
+vi.mock("@/lib/server/security-policy", () => ({getEffectiveSecurityPolicy:vi.fn(async()=>({privilegedActionApprovalRequired:false}))}));
+vi.mock("@/lib/server/crm", () => ({createAuditLog:vi.fn(async()=>"audit-id")}));
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/entitlements", () => entitlementsMocks);
 vi.mock("@/lib/server/rate-limit", () => rateLimitMocks);
@@ -28,6 +45,7 @@ import {
   revokeApiKeyForTenant,
   rotateApiKeyForTenant,
   authenticateApiKeyRequest,
+  runApiKeyRequest,
   hasApiKeyPermission,
   ApiKeyAuthenticationError,
 } from "@/lib/repositories/api-keys-postgres";
@@ -53,6 +71,7 @@ function apiKeyRow(overrides: Record<string, unknown> = {}) {
     createdBy: "user-1",
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
+    tenantStatus: "ACTIVE",
     ...overrides,
   };
 }
@@ -103,13 +122,28 @@ describe("api key CRUD", () => {
   });
 
   describe("updateApiKeyForTenant", () => {
+    it("refuses a revoked key", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce(apiKeyRow({ isActive: false }));
+      await expect(updateApiKeyForTenant(user, "key-1", { name: "New" })).rejects.toThrow("API_KEY_REVOKED");
+      expect(dbMocks.queryOne).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects invalid input before touching the database", async () => {
+      await expect(updateApiKeyForTenant(user, "key-1", { rateLimitPerMinute: "fast" })).rejects.toThrow("API_KEY_INPUT_INVALID:rateLimitPerMinute");
+      expect(dbMocks.queryOne).not.toHaveBeenCalled();
+    });
+
+    it("refuses while impersonating", async () => {
+      await expect(updateApiKeyForTenant({ ...user, isImpersonating: true }, "key-1", { name: "New" })).rejects.toThrow("IMPERSONATION_BLOCKED:update_api_key");
+    });
+
     it("throws API_KEY_NOT_FOUND when the row doesn't exist for this tenant", async () => {
       dbMocks.queryOne.mockResolvedValueOnce(null);
       await expect(updateApiKeyForTenant(user, "missing", { name: "New" })).rejects.toThrow("API_KEY_NOT_FOUND");
     });
 
     it("throws DUPLICATE_API_KEY_NAME on rename collision", async () => {
-      dbMocks.queryOne.mockRejectedValueOnce(new DatabaseError("duplicate", { code: "23505" }));
+      dbMocks.queryOne.mockResolvedValueOnce(apiKeyRow()).mockRejectedValueOnce(new DatabaseError("duplicate", { code: "23505" }));
       await expect(updateApiKeyForTenant(user, "key-1", { name: "Taken" })).rejects.toThrow("DUPLICATE_API_KEY_NAME");
     });
   });
@@ -121,14 +155,33 @@ describe("api key CRUD", () => {
     });
 
     it("sets isActive false and stamps revokedAt", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce(apiKeyRow({ isActive: false, revokedAt: "2026-01-02T00:00:00.000Z" }));
+      dbMocks.queryOne.mockResolvedValueOnce(apiKeyRow()).mockResolvedValueOnce(apiKeyRow({ isActive: false, revokedAt: "2026-01-02T00:00:00.000Z" }));
       const revoked = await revokeApiKeyForTenant(user, "key-1");
       expect(revoked.isActive).toBe(false);
       expect(revoked.revokedAt).toBe("2026-01-02T00:00:00.000Z");
+      expect(String(dbMocks.queryOne.mock.calls[1][0])).toMatch(/and "isActive" returning/);
+    });
+
+    it("is a no-op for an already revoked key: no write, original revokedAt kept", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce(apiKeyRow({ isActive: false, revokedAt: "2026-01-02T00:00:00.000Z" }));
+      const revoked = await revokeApiKeyForTenant(user, "key-1");
+      expect(revoked.revokedAt).toBe("2026-01-02T00:00:00.000Z");
+      expect(dbMocks.queryOne).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses while impersonating before any lookup", async () => {
+      await expect(revokeApiKeyForTenant({ ...user, isImpersonating: true }, "key-1")).rejects.toThrow("IMPERSONATION_BLOCKED:revoke_api_key");
+      expect(dbMocks.queryOne).not.toHaveBeenCalled();
     });
   });
 
   describe("rotateApiKeyForTenant", () => {
+    it("refuses a revoked key without changing its secret", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce(apiKeyRow({ isActive: false }));
+      await expect(rotateApiKeyForTenant(user, "key-1")).rejects.toThrow("API_KEY_REVOKED");
+      expect(dbMocks.queryOne).toHaveBeenCalledTimes(1);
+    });
+
     it("throws API_KEY_NOT_FOUND when the row doesn't exist", async () => {
       dbMocks.queryOne.mockResolvedValueOnce(null);
       await expect(rotateApiKeyForTenant(user, "missing")).rejects.toThrow("API_KEY_NOT_FOUND");
@@ -149,7 +202,7 @@ describe("api key CRUD", () => {
 
       expect(rotated.secret).not.toBe("old-secret");
       const updateCall = dbMocks.queryOne.mock.calls[1];
-      expect(updateCall[1]).toContain("old-secret"); // previousSecret param carries the outgoing secret
+      expect(decryptSecretAtRest(updateCall[1][1])).toBe("old-secret"); // previousSecret param carries the outgoing secret, encrypted
     });
   });
 });
@@ -182,6 +235,27 @@ describe("authenticateApiKeyRequest", () => {
   });
 
   const ctx = { method: "GET", path: "/api/v1/leads", rawBody: "" };
+
+  it("refuses every key of a suspended workspace (also covers SCIM, which authenticates the same way)", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce(apiKeyRow({ tenantStatus: "SUSPENDED" }));
+    const request = new Request("http://localhost/api/v1/leads", { headers: { authorization: "Bearer key-1.current-secret" } });
+    await expect(authenticateApiKeyRequest(request, ctx)).rejects.toMatchObject({ reason: "WORKSPACE_SUSPENDED" });
+    expect(rateLimitMocks.checkRateLimit).not.toHaveBeenCalled();
+  });
+
+  it("reads the workspace status in the same lookup as the key", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce(apiKeyRow());
+    const request = new Request("http://localhost/api/v1/leads", { headers: { authorization: "Bearer key-1.current-secret" } });
+    await authenticateApiKeyRequest(request, ctx);
+    expect(String(dbMocks.queryOne.mock.calls[0][0])).toContain('"tenantStatus"');
+  });
+
+  it("does not leak tenantStatus in the authenticated key", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce(apiKeyRow());
+    const request = new Request("http://localhost/api/v1/leads", { headers: { authorization: "Bearer key-1.current-secret" } });
+    const result = await authenticateApiKeyRequest(request, ctx);
+    expect(result.apiKey).not.toHaveProperty("tenantStatus");
+  });
 
   it("throws MISSING_CREDENTIALS when no auth headers are present at all", async () => {
     const request = new Request("http://localhost/api/v1/leads");
@@ -230,7 +304,7 @@ describe("authenticateApiKeyRequest", () => {
     const result = await authenticateApiKeyRequest(request, ctx);
     expect(result.mode).toBe("bearer");
     expect(result.tenantId).toBe("tenant-a");
-    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("lastUsedAt"), expect.arrayContaining(["203.0.113.10", "key-1"]));
+    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("lastUsedAt"), expect.arrayContaining(["203.0.113.10", "key-1", "tenant-a"]));
   });
 
   it("still accepts the previous secret within its rotation grace window", async () => {
@@ -303,5 +377,49 @@ describe("authenticateApiKeyRequest", () => {
     dbMocks.queryOne.mockResolvedValueOnce(null);
     const request = new Request("http://localhost/api/v1/leads", { headers: { authorization: "Bearer key-1.current-secret" } });
     await expect(authenticateApiKeyRequest(request, ctx)).rejects.toBeInstanceOf(ApiKeyAuthenticationError);
+  });
+});
+
+
+describe("delegated API scope and strict proof", () => {
+  const context = { method: "POST", path: "/api/v1/leads", rawBody: '{"name":"Generated"}' };
+  const request = () => new Request(`http://localhost${context.path}`, { headers: { authorization: "Bearer key-1.current-secret" } });
+  beforeEach(() => {
+    dbMocks.queryOne.mockReset().mockResolvedValue(apiKeyRow());
+    dbMocks.execute.mockReset().mockResolvedValue(1);
+    entitlementsMocks.isFeatureEnabledForTenant.mockReset().mockResolvedValue(true);
+    rateLimitMocks.checkRateLimit.mockReset().mockResolvedValue({ allowed: true });
+    rateLimitMocks.clientIpFromRequest.mockReset().mockReturnValue("203.0.113.10");
+  });
+  it.each(["zz", "00", "g"])("rejects a valid digest with suffix %s", async suffix => {
+    const timestamp = String(Math.floor(Date.now()/1000));
+    const signature = createHmac("sha256", "current-secret").update(`${timestamp}.${context.method}.${context.path}.${context.rawBody}`).digest("hex");
+    const signed = new Request(`http://localhost${context.path}`, { headers: { "x-api-key-id": "key-1", "x-api-timestamp": timestamp, "x-api-signature": signature+suffix } });
+    await expect(authenticateApiKeyRequest(signed, context)).rejects.toMatchObject({ reason: "INVALID_SIGNATURE" });
+    expect(entitlementsMocks.isFeatureEnabledForTenant).not.toHaveBeenCalled(); expect(dbMocks.execute).not.toHaveBeenCalled();
+  });
+  it("rejects wrong proof before ordinary tenant policy reads", async () => {
+    const bad = new Request(`http://localhost${context.path}`, { headers: { authorization: "Bearer key-1.wrong" } });
+    await expect(authenticateApiKeyRequest(bad, context)).rejects.toMatchObject({ reason: "INVALID_SECRET" });
+    expect(entitlementsMocks.isFeatureEnabledForTenant).not.toHaveBeenCalled();
+  });
+  it("scopes policy and handler work while preserving a foreign request store, including exceptions", async () => {
+    const parent = { tenantId: "tenant-b", userId: "user-b", roleId: "role-b", requestId: "request-b", requestScoped: true };
+    entitlementsMocks.isFeatureEnabledForTenant.mockImplementation(async () => {
+      expect(getTenantContext()).toMatchObject({ tenantId: "tenant-a", userId: null, roleId: null, requestId: "request-b" }); return true;
+    });
+    await runWithTenantContext(parent, async () => {
+      await authenticateApiKeyRequest(request(), context);
+      expect(getTenantContext()).toBe(parent); expect(parent.tenantId).toBe("tenant-b");
+      await expect(runApiKeyRequest(request(), context, async () => {
+        expect(getTenantContext()).toMatchObject({ tenantId: "tenant-a", userId: null, roleId: null }); throw new Error("handler failed");
+      })).rejects.toThrow("handler failed");
+      expect(getTenantContext()).toBe(parent); expect(parent.userId).toBe("user-b");
+    });
+  });
+  it("does not execute a callback for a disabled credential tenant", async () => {
+    entitlementsMocks.isFeatureEnabledForTenant.mockResolvedValue(false);
+    const work = vi.fn(); await expect(runApiKeyRequest(request(), context, work)).rejects.toMatchObject({ reason: "FEATURE_DISABLED" });
+    expect(work).not.toHaveBeenCalled();
   });
 });

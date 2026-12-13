@@ -8,6 +8,7 @@ import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant, listOpportunitiesForTenantByType } from "@/lib/repositories/opportunities-postgres";
 import { callClaude, providerKey, azureRegion } from "@/lib/server/voice-providers";
 import { decryptSecretAtRest } from "@/lib/server/secret-encryption";
+import { recordPhoneTokens } from "@/lib/server/phone-tokens";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { voiceBotServiceConfig, voiceBotServiceHealthy } from "@/lib/server/voice-bot-service";
 
@@ -343,11 +344,13 @@ export async function resolveCallerDetails(user: TenantUser, config: VoiceBotCon
         "opportunity.amount": opportunity?.amount, "opportunity.expectedCloseDate": opportunity?.expectedCloseDate,
         "owner.name": owner, "owner.firstName": firstName(owner),
     };
+    // Phone fields (lead, owner, custom) in the workspace display format, plus each variant.
+    Object.assign(all, await recordPhoneTokens(requireTenantId(user), { lead, opportunity }));
     for (const [key, value] of Object.entries(lead?.customFields ?? {})) if (!(`lead.${key}` in all)) all[`lead.${key}`] = value;
     for (const [key, value] of Object.entries(opportunity?.customFields ?? {})) if (!(`opportunity.${key}` in all)) all[`opportunity.${key}`] = value;
     const allowed = new Set(config.callerDetails);
     return {
-        values: Object.fromEntries(Object.entries(all).filter(([key, value]) => allowed.has(key) && value !== null && value !== undefined && value !== "")),
+        values: Object.fromEntries(Object.entries(all).filter(([key, value]) => (allowed.has(key) || allowed.has(key.split(".").slice(0, 2).join("."))) && value !== null && value !== undefined && value !== "")),
         record: { leadId: lead?.id ?? null, leadName: lead?.name ?? null, opportunityId: opportunity?.id ?? null, opportunityTitle: opportunity?.title ?? null },
     };
 }

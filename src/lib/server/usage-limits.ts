@@ -1,6 +1,11 @@
 import { query, queryOne, type Queryable } from "@/lib/db/query";
-import type { TransactionClient } from "@/lib/db/transaction";
+import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { getTenantTimeZone, zonedWallClockParts } from "@/lib/server/date-format";
+import { withUserManagementContext, type UserManagementActor } from "@/lib/server/user-management-context";
+import { randomUUID } from "node:crypto";
+import { enqueuePlatformAlert } from "@/lib/server/platform-alert-outbox";
+import { createUserNotification } from "@/lib/server/notifications";
+import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 
 // Per-tenant usage limits (Module 21; decisions confirmed 2026-09-29). A NULL limit is unlimited.
 // Tenant and platform admins are notified at 80% and 100%; at 100% only NEW usage is refused --
@@ -43,7 +48,7 @@ export async function getTenantUsageLimits(tenantId: string, client?: Queryable)
   return row ?? { maxActiveUsers: null, maxPartnerLogins: null, maxStorageMb: null, maxMonthlyMessages: null };
 }
 
-export async function setTenantUsageLimits(actor: { id: string }, tenantId: string, input: Partial<TenantUsageLimits>) {
+export async function setTenantUsageLimits(actor: { id: string; tenantId?: string | null; isPlatformAdmin?: boolean; roleId?: string | null }, tenantId: string, input: Partial<TenantUsageLimits>) {
   const clean = (value: unknown, min: number) => {
     if (value === null || value === undefined || value === "") return null;
     const number = Number(value);
@@ -56,19 +61,22 @@ export async function setTenantUsageLimits(actor: { id: string }, tenantId: stri
     maxStorageMb: clean(input.maxStorageMb, 1),
     maxMonthlyMessages: clean(input.maxMonthlyMessages, 0),
   };
-  await query(
-    `insert into "TenantUsageLimit" ("tenantId", "maxActiveUsers", "maxPartnerLogins", "maxStorageMb", "maxMonthlyMessages", "updatedBy", "updatedAt")
-     values ($1, $2, $3, $4, $5, $6, now())
-     on conflict ("tenantId") do update set "maxActiveUsers" = excluded."maxActiveUsers", "maxPartnerLogins" = excluded."maxPartnerLogins",
-       "maxStorageMb" = excluded."maxStorageMb", "maxMonthlyMessages" = excluded."maxMonthlyMessages", "updatedBy" = excluded."updatedBy", "updatedAt" = now()`,
-    [tenantId, next.maxActiveUsers, next.maxPartnerLogins, next.maxStorageMb, next.maxMonthlyMessages, actor.id],
-  );
-  // A lowered/raised limit may cross a threshold; re-arm warnings for seats/storage accordingly.
-  const usage = await getTenantUsage(tenantId);
-  for (const metric of ["ACTIVE_USERS", "PARTNER_LOGINS", "STORAGE"] as const) {
-    await evaluateThresholds(tenantId, metric, usage.used[metric], usageLimitFor(usage.limits, metric), "current");
-  }
-  return usage;
+  const resolved = actor.tenantId !== undefined ? actor as UserManagementActor : undefined;
+  return withUserManagementContext(tenantId, resolved, context => withTransaction(context, async client => {
+    await query(
+      `insert into "TenantUsageLimit" ("tenantId", "maxActiveUsers", "maxPartnerLogins", "maxStorageMb", "maxMonthlyMessages", "updatedBy", "updatedAt")
+       values ($1, $2, $3, $4, $5, $6, now())
+       on conflict ("tenantId") do update set "maxActiveUsers" = excluded."maxActiveUsers", "maxPartnerLogins" = excluded."maxPartnerLogins",
+         "maxStorageMb" = excluded."maxStorageMb", "maxMonthlyMessages" = excluded."maxMonthlyMessages", "updatedBy" = excluded."updatedBy", "updatedAt" = now()`,
+      [tenantId, next.maxActiveUsers, next.maxPartnerLogins, next.maxStorageMb, next.maxMonthlyMessages, actor.id], client,
+    );
+    // A lowered/raised limit may cross a threshold; re-arm warnings for seats/storage accordingly.
+    const usage = await getTenantUsage(tenantId, client);
+    for (const metric of ["ACTIVE_USERS", "PARTNER_LOGINS", "STORAGE"] as const) {
+      await evaluateThresholds(tenantId, metric, usage.used[metric], usageLimitFor(usage.limits, metric), "current", client);
+    }
+    return usage;
+  }));
 }
 
 function usageLimitFor(limits: TenantUsageLimits, metric: UsageMetric) {
@@ -78,8 +86,8 @@ function usageLimitFor(limits: TenantUsageLimits, metric: UsageMetric) {
   return limits.maxMonthlyMessages;
 }
 
-async function monthPeriod(tenantId: string) {
-  const { year, month } = zonedWallClockParts(new Date(), await getTenantTimeZone(tenantId));
+async function monthPeriod(tenantId: string, client?: Queryable) {
+  const { year, month } = zonedWallClockParts(new Date(), await getTenantTimeZone(tenantId, client));
   return `${year}-${String(month).padStart(2, "0")}`;
 }
 
@@ -95,15 +103,17 @@ async function countSeats(tenantId: string, client?: Queryable) {
   return { internal: row?.internal ?? 0, partner: row?.partner ?? 0 };
 }
 
-async function storageBytes(tenantId: string) {
-  const row = await queryOne<{ bytes: string | null }>(`select coalesce(sum("byteSize"), 0)::text as bytes from "FileObject" where "tenantId" = $1`, [tenantId]);
+async function storageBytes(tenantId: string, client?: Queryable) {
+  const row = await queryOne<{ bytes: string | null }>(`select coalesce(sum("byteSize"), 0)::text as bytes from "FileObject" where "tenantId" = $1`, [tenantId], client);
   return Number(row?.bytes ?? 0);
 }
 
 /** Current usage and limits for the platform-admin tenant page and the tenant's own Modules page. */
-export async function getTenantUsage(tenantId: string) {
-  const [limits, seats, bytes, period] = await Promise.all([getTenantUsageLimits(tenantId), countSeats(tenantId), storageBytes(tenantId), monthPeriod(tenantId)]);
-  const counter = await queryOne<{ count: number }>(`select count from "TenantUsageCounter" where "tenantId" = $1 and metric = 'MONTHLY_MESSAGES' and period = $2`, [tenantId, period]);
+export async function getTenantUsage(tenantId: string, client?: Queryable) {
+  const [limits, seats, bytes, period] = client
+    ? [await getTenantUsageLimits(tenantId, client), await countSeats(tenantId, client), await storageBytes(tenantId, client), await monthPeriod(tenantId, client)]
+    : await Promise.all([getTenantUsageLimits(tenantId), countSeats(tenantId), storageBytes(tenantId), monthPeriod(tenantId)]);
+  const counter = await queryOne<{ count: number }>(`select count from "TenantUsageCounter" where "tenantId" = $1 and metric = 'MONTHLY_MESSAGES' and period = $2`, [tenantId, period], client);
   return {
     limits,
     period,
@@ -139,23 +149,43 @@ export async function assertSeatAvailable(tx: TransactionClient, tenantId: strin
   const used = partner ? seats.partner : seats.internal;
   const metric: UsageMetric = partner ? "PARTNER_LOGINS" : "ACTIVE_USERS";
   if (used + 1 > limit) {
-    await evaluateThresholds(tenantId, metric, used, limit, "current");
     throw new UsageLimitError(metric, limit, `This workspace has reached its limit of ${limit} ${METRIC_LABEL[metric]}. Deactivate one, or ask your platform administrator to raise the limit.`);
   }
-  await evaluateThresholds(tenantId, metric, used + 1, limit, "current").catch(() => undefined);
+}
+
+// User management calls this only AFTER its transaction releases the seat lock/connection
+// (or after a seat-limit rejection rolls back). Nested warning queries inside the seat
+// transaction can exhaust a small pool under concurrent requests and advertise rolled-back
+// changes. Observe committed usage and keep the existing dedupe/rearm/notification mechanism.
+export async function evaluateSeatUsageThresholds(tenantId: string, actor?: UserManagementActor) {
+  // Existing callers already have a verified tenant scope after their seat transaction commits.
+  // A headless caller may pass its resolved real actor; input tenant alone is not authority.
+  // Reuse the existing context boundary and retain RLS-off CLI compatibility.
+  return withUserManagementContext(tenantId, actor, context => withTransaction(context, async client => {
+    const limits = await getTenantUsageLimits(tenantId, client);
+    const seats = await countSeats(tenantId, client);
+    await evaluateThresholds(tenantId, "ACTIVE_USERS", seats.internal, limits.maxActiveUsers, "current", client);
+    await evaluateThresholds(tenantId, "PARTNER_LOGINS", seats.partner, limits.maxPartnerLogins, "current", client);
+  }));
 }
 
 /** Refuses a new upload that would take stored files past the limit. */
 export async function assertStorageAvailable(tenantId: string, addBytes: number) {
-  const { maxStorageMb } = await getTenantUsageLimits(tenantId);
-  if (maxStorageMb === null) return;
-  const limitBytes = maxStorageMb * 1024 * 1024;
-  const used = await storageBytes(tenantId);
-  if (used + Math.max(0, addBytes) > limitBytes) {
-    await evaluateThresholds(tenantId, "STORAGE", used, limitBytes, "current");
-    throw new UsageLimitError("STORAGE", maxStorageMb, `This workspace has used its ${maxStorageMb} MB of file storage. Remove files, or ask your platform administrator to raise the limit.`);
-  }
-  await evaluateThresholds(tenantId, "STORAGE", used + addBytes, limitBytes, "current").catch(() => undefined);
+  const refusal = await inUsageTransaction(tenantId, undefined, async client => {
+    const { maxStorageMb } = await getTenantUsageLimits(tenantId, client);
+    if (maxStorageMb === null) return null;
+    const limitBytes = maxStorageMb * 1024 * 1024;
+    const used = await storageBytes(tenantId, client);
+    if (used + Math.max(0, addBytes) > limitBytes) {
+      await evaluateThresholds(tenantId, "STORAGE", used, limitBytes, "current", client);
+      return new UsageLimitError("STORAGE", maxStorageMb, `This workspace has used its ${maxStorageMb} MB of file storage. Remove files, or ask your platform administrator to raise the limit.`);
+    }
+    // Preserve existing projected-upload threshold behavior; this transaction is the alert
+    // unit, not an atomic reservation of the separately written file/storage bytes.
+    await evaluateThresholds(tenantId, "STORAGE", used + addBytes, limitBytes, "current", client);
+    return null;
+  });
+  if (refusal) throw refusal;
 }
 
 /**
@@ -166,39 +196,51 @@ export async function assertStorageAvailable(tenantId: string, addBytes: number)
  */
 export async function reserveMonthlyMessage(tenantId: string, sourceType: string | null | undefined, client?: Queryable) {
   if (sourceType && UNCOUNTED_MESSAGE_SOURCES.has(sourceType)) return true;
-  const [{ maxMonthlyMessages: limit }, period] = await Promise.all([getTenantUsageLimits(tenantId, client), monthPeriod(tenantId)]);
-  const row = limit === null
-    ? await queryOne<{ count: number }>(
-        `insert into "TenantUsageCounter" ("tenantId", metric, period, count) values ($1, 'MONTHLY_MESSAGES', $2, 1)
-         on conflict ("tenantId", metric, period) do update set count = "TenantUsageCounter".count + 1 returning count`,
-        [tenantId, period],
-        client,
-      )
-    : await queryOne<{ count: number }>(
-        `insert into "TenantUsageCounter" ("tenantId", metric, period, count) select $1, 'MONTHLY_MESSAGES', $2, 1 where $3::int > 0
-         on conflict ("tenantId", metric, period) do update set count = "TenantUsageCounter".count + 1 where "TenantUsageCounter".count < $3::int
-         returning count`,
-        [tenantId, period, limit],
-        client,
-      );
-  if (limit !== null) await evaluateThresholds(tenantId, "MONTHLY_MESSAGES", row ? row.count : limit, limit, period).catch(() => undefined);
-  return !!row;
+  return inUsageTransaction(tenantId, client, async tx => {
+    // Read sequentially on a supplied pg client. Its uncommitted timezone configuration and
+    // tenant context must be used, without checking out a second connection from a held pool.
+    const { maxMonthlyMessages: limit } = await getTenantUsageLimits(tenantId, tx);
+    const period = await monthPeriod(tenantId, tx);
+    const row = limit === null
+      ? await queryOne<{ count: number }>(
+          `insert into "TenantUsageCounter" ("tenantId", metric, period, count) values ($1, 'MONTHLY_MESSAGES', $2, 1)
+           on conflict ("tenantId", metric, period) do update set count = "TenantUsageCounter".count + 1 returning count`,
+          [tenantId, period],
+          tx,
+        )
+      : await queryOne<{ count: number }>(
+          `insert into "TenantUsageCounter" ("tenantId", metric, period, count) select $1, 'MONTHLY_MESSAGES', $2, 1 where $3::int > 0
+           on conflict ("tenantId", metric, period) do update set count = "TenantUsageCounter".count + 1 where "TenantUsageCounter".count < $3::int
+           returning count`,
+          [tenantId, period, limit],
+          tx,
+        );
+    if (limit !== null) await evaluateThresholds(tenantId, "MONTHLY_MESSAGES", row ? row.count : limit, limit, period, tx);
+    return !!row;
+  });
+}
+
+// A supplied client stays in its caller transaction. Standalone usage operations establish
+// verified tenant execution and commit their counter/marker/tenant notice/platform intent once.
+async function inUsageTransaction<T>(tenantId: string, client: Queryable | undefined, work: (tx: Queryable) => Promise<T>) {
+  if (client) return work(client);
+  return withUserManagementContext(tenantId, undefined, context => withTransaction(context, work));
 }
 
 // ---------------------------------------------------------------------------- notifications
 
 /** Sends each 80% / 100% notice once per period; re-arms seat/storage notices below the level. */
-async function evaluateThresholds(tenantId: string, metric: UsageMetric, used: number, limit: number | null, period: string) {
+async function evaluateThresholds(tenantId: string, metric: UsageMetric, used: number, limit: number | null, period: string, client: Queryable) {
   if (limit === null || limit <= 0) return;
   for (const level of [80, 100] as const) {
     const reached = used >= Math.ceil((limit * level) / 100);
     if (!reached) {
-      if (period === "current") await query(`delete from "TenantUsageAlert" where "tenantId" = $1 and metric = $2 and period = $3 and level = $4`, [tenantId, metric, period, level]);
+      if (period === "current") await query(`delete from "TenantUsageAlert" where "tenantId" = $1 and metric = $2 and period = $3 and level = $4`, [tenantId, metric, period, level], client);
       continue;
     }
     const inserted = await queryOne<{ level: number }>(
       `insert into "TenantUsageAlert" ("tenantId", metric, period, level) values ($1, $2, $3, $4) on conflict do nothing returning level`,
-      [tenantId, metric, period, level],
+      [tenantId, metric, period, level], client,
     );
     if (!inserted) continue;
     const shown = metric === "STORAGE" ? `${Math.round(limit / 1024 / 1024)} MB` : String(limit);
@@ -206,21 +248,20 @@ async function evaluateThresholds(tenantId: string, metric: UsageMetric, used: n
     const message = level === 100
       ? `This workspace has reached its limit (${shown} ${METRIC_LABEL[metric]}). New ${metric === "MONTHLY_MESSAGES" ? "messages are not sent" : metric === "STORAGE" ? "uploads are refused" : "activations are refused"} until the limit is raised${metric === "MONTHLY_MESSAGES" ? " or the month resets" : ""}. Existing data keeps working.`
       : `This workspace has used 80% of its limit of ${shown} ${METRIC_LABEL[metric]}.`;
-    await notifyAdmins(tenantId, title, message, { event: level === 100 ? "USAGE_LIMIT_REACHED" : "USAGE_LIMIT_WARNING", metric, level, limit });
+    await notifyAdmins(tenantId, title, message, { event: level === 100 ? "USAGE_LIMIT_REACHED" : "USAGE_LIMIT_WARNING", metric, level, limit }, { metric, period, level, occurrenceId: randomUUID() }, client);
   }
 }
 
-async function notifyAdmins(tenantId: string, title: string, message: string, data: Record<string, unknown>) {
-  const { createUserNotification } = await import("@/lib/server/notifications");
-  const [platformAdmins, tenantAdmins] = await Promise.all([
-    query<{ userId: string }>(`select "userId" from "PlatformAdmin" where "isActive" = true`, []),
-    query<{ id: string }>(
-      `select u.id from "User" u join "Role" r on r.id = u."roleId"
-       where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'
-         and (r.permissions -> 'modules' ->> 'admin' = 'full' or r.permissions ->> 'recordAccess' = 'ALL')`,
-      [tenantId],
-    ),
-  ]);
-  for (const { userId } of platformAdmins) await createUserNotification({ tenantId: null, userId, title, message, data: { ...data, tenantId } }).catch(() => undefined);
-  for (const { id } of tenantAdmins) await createUserNotification({ tenantId, userId: id, title, message, data }).catch(() => undefined);
+async function notifyAdmins(
+  tenantId: string, title: string, message: string,
+  data: { event: "USAGE_LIMIT_WARNING" | "USAGE_LIMIT_REACHED"; metric: UsageMetric; level: 80 | 100; limit: number },
+  source: { metric: UsageMetric; period: string; level: 80 | 100; occurrenceId: string }, client: Queryable,
+) {
+  const tenantAdmins = await query<{ id: string }>(
+    `select u.id from "User" u join "Role" r on r.id = u."roleId"
+     where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'
+       and ${TENANT_ADMIN_ROLE_SQL}`, [tenantId], client,
+  );
+  for (const { id } of tenantAdmins) await createUserNotification({ tenantId, userId: id, title, message, data }, client);
+  await enqueuePlatformAlert(tenantId, { kind: "USAGE_LIMIT", title, message, source, data }, client);
 }

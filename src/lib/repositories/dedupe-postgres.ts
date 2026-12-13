@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
+import { phonePartsOfStored } from "@/lib/phone";
+import { stripPhoneParts } from "@/lib/repositories/leads-postgres";
 
 type TenantUser = {
   id: string;
@@ -182,7 +184,7 @@ export async function runDedupeScanForTenant(user: TenantUser, entityType: Entit
       const groups = await query<{ ids: string[] }>(
         `select array_agg(id order by "createdAt" asc) as ids
          from "Lead"
-         where "tenantId" = $1 and "mergedIntoId" is null and phone is not null and length(regexp_replace(phone, '\\D', '', 'g')) >= 7
+         where "tenantId" = $1 and "mergedIntoId" is null and phone is not null and "phoneReviewReason" is null and length(regexp_replace(phone, '\\D', '', 'g')) >= 7
          group by regexp_replace(phone, '\\D', '', 'g')
          having count(*) > 1
          limit $2`,
@@ -446,6 +448,16 @@ function computeDefaultFieldChoices(survivor: Record<string, any>, loser: Record
 }
 
 const LEAD_MERGE_FIELDS = ["name", "email", "phone", "company", "source", "status", "ownerId", "tags"];
+// The parts follow whichever phone survives; they are written with it but never offered on the merge screen.
+const LEAD_MERGE_WRITE_FIELDS = [...LEAD_MERGE_FIELDS, "phoneCountryCode", "phoneNational"];
+
+// A phone that splits into parts is stored as E.164 so the three columns agree; a legacy value
+// that does not (flagged for review) keeps its text with both parts empty.
+function leadPhoneWriteFor(phone: unknown) {
+  const parts = phonePartsOfStored(phone);
+  if (!parts) return { phone, phoneCountryCode: null, phoneNational: null };
+  return { phone: `+${parts.phoneCountryCode}${parts.phoneNational}`, ...parts };
+}
 const OPPORTUNITY_MERGE_FIELDS = ["title", "amount", "expectedCloseDate", "priority", "ownerId", "stageId", "tags"];
 const CASE_MERGE_FIELDS = [
   "subject", "description", "typeId", "statusId", "priorityId", "queueId", "ownerId",
@@ -489,7 +501,7 @@ export async function mergeRecordsForTenant(
 
   const entityType: EntityType = match.entityType;
   const table = mergeTableForEntityType(entityType);
-  const columns = mergeFieldsForEntityType(entityType);
+  const columns = entityType === "LEAD" ? LEAD_MERGE_WRITE_FIELDS : mergeFieldsForEntityType(entityType);
 
   const survivor = await queryOne<any>(`select * from "${table}" where "tenantId" = $1 and id = $2 and "mergedIntoId" is null limit 1`, [user.tenantId, input.survivorId]);
   const loser = await queryOne<any>(`select * from "${table}" where "tenantId" = $1 and id = $2 and "mergedIntoId" is null limit 1`, [user.tenantId, loserId]);
@@ -499,6 +511,7 @@ export async function mergeRecordsForTenant(
   }
 
   const finalChoices = { ...computeDefaultFieldChoices(survivor, loser, columns), ...(input.fieldChoices ?? {}) };
+  if (entityType === "LEAD") Object.assign(finalChoices, leadPhoneWriteFor(finalChoices.phone));
   const now = new Date().toISOString();
 
   const assignments = columns.map((c, i) => `"${c}" = $${i + 1}`).join(", ");
@@ -535,7 +548,8 @@ export async function mergeRecordsForTenant(
     await runAutomationsForEvent(user, "CASE_MERGED", "CASE", input.survivorId, updatedSurvivor).catch(() => undefined);
   }
 
-  return { mergeAuditId, survivor: updatedSurvivor, repointed, deleted };
+  // The raw row went to the audit log above; the response never carries the phone parts.
+  return { mergeAuditId, survivor: entityType === "LEAD" ? stripPhoneParts(updatedSurvivor) : updatedSurvivor, repointed, deleted };
 }
 
 // "Unmerge where feasible": the loser row was never deleted (soft merge), so restoring it to
@@ -567,8 +581,11 @@ export async function unmergeForTenant(user: TenantUser, mergeAuditId: string) {
   ]);
 
   // Restore the survivor's pre-merge field values.
-  const columns = mergeFieldsForEntityType(audit.entityType);
-  const survivorBefore = audit.survivorSnapshotBefore;
+  const columns = audit.entityType === "LEAD" ? LEAD_MERGE_WRITE_FIELDS : mergeFieldsForEntityType(audit.entityType);
+  // Older snapshots have no parts, so they are recomputed from the restored phone.
+  const survivorBefore = audit.entityType === "LEAD"
+    ? { ...audit.survivorSnapshotBefore, ...leadPhoneWriteFor(audit.survivorSnapshotBefore?.phone) }
+    : audit.survivorSnapshotBefore;
   const assignments = columns.map((c, i) => `"${c}" = $${i + 1}`).join(", ");
   await execute(`update "${table}" set ${assignments}, "updatedAt" = $${columns.length + 1} where "tenantId" = $${columns.length + 2} and id = $${columns.length + 3}`, [
     ...columns.map((c) => survivorBefore[c]),

@@ -87,7 +87,9 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
             if (response.status === 401 && typeof window !== 'undefined') {
                 // Avoid redirect loop if already on login
                 if (!window.location.pathname.includes('/login')) {
-                    window.location.href = loginPathFromHere({ expired: 'true' });
+                    // A workspace limited to approved networks says so on the sign-in page.
+                    const networkRefused = response.headers.get('x-auth-reason') === 'network';
+                    window.location.href = loginPathFromHere(networkRefused ? { network: 'blocked' } : { expired: 'true' });
                 }
             }
 

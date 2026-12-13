@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { confirmMfaEnrollment } from "@/lib/server/mfa";
-import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, conflict, serverError, unauthorized } from "@/lib/server/http";
 
 // Step 2: proves the user actually scanned the QR code correctly before flipping mfaEnabled
 // to true. Returns the one-time-shown backup codes -- these are never retrievable again after
@@ -17,6 +17,7 @@ export async function POST(request: Request) {
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof Error && error.message === "MFA_ALREADY_ENABLED") return conflict("Two-factor is already on");
     if (error instanceof Error && error.message === "MFA_ENROLLMENT_NOT_STARTED") return badRequest("Start enrollment first");
     if (error instanceof Error && error.message === "INVALID_MFA_CODE") return badRequest("Invalid code -- check your authenticator app and try again");
     return serverError("Failed to confirm MFA enrollment", error);

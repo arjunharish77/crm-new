@@ -33,8 +33,6 @@ type ActionKey =
     | "reassign_task"
     | "reschedule_task";
 
-const LEAD_STATUS_OPTIONS = ["NEW", "CONTACTED", "QUALIFIED", "LOST"];
-
 // Detail pages only exist for Leads and Opportunities today (confirmed: Activities, Tasks,
 // Partners, and Payouts have no [id] route) -- "Open record" only appears where it resolves
 // to a real page rather than a dead link.
@@ -426,7 +424,7 @@ export function ViewRowActionsMenu({
                         <Button
                             disabled={submitting || !messageBody.trim() || !recipientEmail}
                             onClick={() => run(async () => {
-                                await apiFetch("/communications/outbox", {
+                                const outcome = await apiFetch<any>("/communications/outbox", {
                                     method: "POST",
                                     body: JSON.stringify({
                                         channel: "EMAIL",
@@ -436,7 +434,7 @@ export function ViewRowActionsMenu({
                                         entityId: record.id,
                                     }),
                                 });
-                                toast.success("Message queued");
+                                toast.success(outcome?.pendingApproval ? "Sent to an admin for approval" : "Message queued");
                             })}
                         >
                             {submitting ? "Sending..." : "Send"}
@@ -495,4 +493,3 @@ export function ViewRowActionsMenu({
     );
 }
 
-export { LEAD_STATUS_OPTIONS };

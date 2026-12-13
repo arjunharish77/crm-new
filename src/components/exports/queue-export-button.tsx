@@ -23,7 +23,7 @@ type ExportTemplate = {
 };
 
 type QueueExportButtonProps = {
-  moduleName: "LEADS" | "OPPORTUNITIES" | "ACTIVITIES" | "TASKS" | "PARTNERS" | "PAYOUTS" | "REPORTS" | "FORMS" | "AUDIT_LOGS";
+  moduleName: "LEADS" | "OPPORTUNITIES" | "ACTIVITIES" | "TASKS" | "PARTNERS" | "PAYOUTS" | "REPORTS" | "FORMS" | "AUDIT_LOGS" | "USERS";
   filters?: Record<string, unknown>;
   columns?: string[];
   selectedIds?: string[];

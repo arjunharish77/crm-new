@@ -1,87 +1,201 @@
-// F10 fix (WP05): the SSE route previously opened one dedicated PostgreSQL LISTEN connection
-// per browser stream (`getRealtimePool().connect()` inside the route itself), and the realtime
-// pool defaults to a maximum of 3 connections -- three sustained browser tabs/users could
-// occupy the entire pool, leaving every other stream to wait or fail. This module keeps exactly
-// ONE shared LISTEN connection per web process (bounded regardless of subscriber count) and
-// fans matched notifications out to every subscriber in-process.
 import { getRealtimePool } from "@/lib/db/pool";
+import { findNotificationRecipients, readNotificationBatch, type NotificationReaderScope } from "@/lib/server/notification-reader";
 import type { PoolClient } from "pg";
 
-export type NotificationSubscriber = {
-  userId: string;
-  tenantId: string | null;
+export type NotificationSubscriber = NotificationReaderScope & {
   send: (payload: unknown) => void;
+  // Close this SSE stream so EventSource reconnects through auth and its unread snapshot.
+  onResync: () => void;
 };
 
+const BATCH_SIZE = 100;
+const MAX_PENDING = 1000;
+const COALESCE_MS = 20;
+const RECENT_TTL_MS = 60_000;
+const subscribers = new Set<NotificationSubscriber>();
+const pendingIds = new Set<string>();
+const inFlightIds = new Set<string>();
+const recentIds = new Map<string, number>();
+const released = new WeakSet<PoolClient>();
 let sharedClient: PoolClient | null = null;
 let connecting: Promise<PoolClient> | null = null;
-const subscribers = new Set<NotificationSubscriber>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let flushing = false;
+let generation = 0;
+let reconnectDelay = 1000;
 
-function handleNotification(message: { channel: string; payload?: string }) {
-  if (message.channel !== "crm_notifications" || !message.payload) return;
-  let payload: any;
-  try {
-    payload = JSON.parse(message.payload);
-  } catch {
-    return; // Ignore malformed database notifications.
-  }
-  for (const subscriber of subscribers) {
-    if (payload.userId !== subscriber.userId) continue;
-    if ((payload.tenantId ?? null) !== (subscriber.tenantId ?? null)) continue;
-    subscriber.send({
-      id: payload.id,
-      type: payload.data?.type || "notification",
-      title: payload.title,
-      message: payload.message,
-      data: payload.data,
-      timestamp: payload.createdAt,
-    });
-  }
+function scopeKey(scope: NotificationReaderScope) {
+  return JSON.stringify([scope.tenantId, scope.userId, !!scope.isPlatformAdmin]);
 }
 
-function dropSharedClient() {
+function discard(client: PoolClient) {
+  client.removeListener("notification", handleNotification);
+  if (released.has(client)) return;
+  released.add(client);
+  client.release(true);
+}
+
+function stopIfIdle() {
+  if (subscribers.size) return;
+  generation++;
+  if (flushTimer) clearTimeout(flushTimer);
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  flushTimer = reconnectTimer = null;
+  pendingIds.clear();
+  recentIds.clear();
+  if (sharedClient) discard(sharedClient);
   sharedClient = null;
-  connecting = null;
+}
+
+function resyncSubscribers() {
+  for (const subscriber of [...subscribers]) {
+    try { subscriber.onResync(); } catch { subscribers.delete(subscriber); }
+  }
+  stopIfIdle();
+}
+
+function scheduleReconnect() {
+  if (!subscribers.size || reconnectTimer || sharedClient) return;
+  const delay = reconnectDelay;
+  reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    void ensureListening().catch(() => scheduleReconnect());
+  }, delay);
+  reconnectTimer.unref?.();
+}
+
+function connectionLost(client: PoolClient) {
+  if (sharedClient !== client) return;
+  sharedClient = null;
+  generation++;
+  pendingIds.clear();
+  discard(client);
+  resyncSubscribers();
+  scheduleReconnect();
 }
 
 async function ensureListening(): Promise<PoolClient> {
   if (sharedClient) return sharedClient;
   if (connecting) return connecting;
-
-  connecting = (async () => {
+  const version = generation;
+  const attempt = (async () => {
     const client = await getRealtimePool().connect();
     client.on("notification", handleNotification);
-    // If the one shared connection itself drops (network blip, server restart), the next
-    // subscribe call reconnects instead of silently listening on a dead client forever.
-    client.on("error", dropSharedClient);
-    client.on("end", dropSharedClient);
-    await client.query("listen crm_notifications");
-    sharedClient = client;
-    connecting = null;
-    return client;
+    client.on("error", () => connectionLost(client));
+    client.on("end", () => connectionLost(client));
+    try {
+      await client.query("listen crm_notifications");
+      if (version !== generation || !subscribers.size) throw new Error("NOTIFICATION_LISTENER_SUPERSEDED");
+      sharedClient = client;
+      reconnectDelay = 1000;
+      return client;
+    } catch (error) {
+      discard(client);
+      throw error;
+    }
   })();
+  connecting = attempt;
+  try { return await attempt; }
+  finally { if (connecting === attempt) connecting = null; }
+}
 
+function scheduleFlush() {
+  if (flushTimer || flushing || !pendingIds.size || !subscribers.size) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    void flushNotifications();
+  }, COALESCE_MS);
+  flushTimer.unref?.();
+}
+
+function handleNotification(message: { channel: string; payload?: string }) {
+  if (message.channel !== "crm_notifications" || !message.payload || !subscribers.size) return;
+  let id: unknown;
+  try { id = JSON.parse(message.payload)?.id; } catch { return; }
+  // Legacy full payloads and ID-only signals share this reader. No other field is trusted.
+  if (typeof id !== "string" || !id.length || id.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(id)) return;
+  const last = recentIds.get(id);
+  if (inFlightIds.has(id) || (last !== undefined && Date.now() - last < RECENT_TTL_MS)) return;
+  if (pendingIds.size >= MAX_PENDING && !pendingIds.has(id)) {
+    pendingIds.clear();
+    resyncSubscribers();
+    return;
+  }
+  pendingIds.add(id);
+  scheduleFlush();
+}
+
+async function flushNotifications() {
+  if (flushing || !subscribers.size) return;
+  flushing = true;
+  const version = generation;
+  const ids = [...pendingIds].slice(0, BATCH_SIZE);
+  ids.forEach(id => { pendingIds.delete(id); inFlightIds.add(id); });
   try {
-    return await connecting;
-  } catch (error) {
-    dropSharedClient();
-    throw error;
+    const recipients = await findNotificationRecipients(ids);
+    if (version !== generation || !subscribers.size) return;
+    const requested = new Set(ids);
+    const interested = new Map<string, NotificationSubscriber[]>();
+    for (const subscriber of subscribers) {
+      const recipientKey = JSON.stringify([subscriber.tenantId, subscriber.userId]);
+      const tabs = interested.get(recipientKey) ?? [];
+      tabs.push(subscriber);
+      interested.set(recipientKey, tabs);
+    }
+    const groups = new Map<string, { scope: NotificationReaderScope; ids: Set<string>; tabs: Set<NotificationSubscriber> }>();
+    for (const recipient of recipients) {
+      if (!requested.has(recipient.id)) continue;
+      for (const subscriber of interested.get(JSON.stringify([recipient.tenantId, recipient.userId])) ?? []) {
+        const key = scopeKey(subscriber);
+        const group = groups.get(key) ?? { scope: subscriber, ids: new Set<string>(), tabs: new Set<NotificationSubscriber>() };
+        group.ids.add(recipient.id);
+        group.tabs.add(subscriber);
+        groups.set(key, group);
+      }
+    }
+    const work = [...groups.entries()];
+    // Bound both batch size and concurrent authorized recipient reads. Tabs share each read.
+    for (let offset = 0; offset < work.length; offset += 4) {
+      await Promise.all(work.slice(offset, offset + 4).map(async ([key, group]) => {
+        const rows = await readNotificationBatch(group.scope, [...group.ids]);
+        if (version !== generation) return;
+        for (const row of rows) {
+          if (!group.ids.has(row.id) || row.userId !== group.scope.userId || row.tenantId !== group.scope.tenantId) continue;
+          for (const subscriber of group.tabs) {
+            if (!subscribers.has(subscriber) || scopeKey(subscriber) !== key) continue;
+            try {
+              subscriber.send({ id: row.id, type: row.data?.type || "notification", title: row.title, message: row.message, data: row.data, timestamp: row.createdAt });
+            } catch { subscribers.delete(subscriber); }
+          }
+        }
+      }));
+    }
+    // Do not negatively cache nonexistent IDs: a later real insert must still wake its reader.
+    for (const recipient of recipients) if (requested.has(recipient.id)) recentIds.set(recipient.id, Date.now());
+    while (recentIds.size > MAX_PENDING) recentIds.delete(recentIds.keys().next().value!);
+  } catch {
+    // The database is authoritative. Never fall back to content embedded in the broadcast.
+    pendingIds.clear();
+    resyncSubscribers();
+  } finally {
+    ids.forEach(id => inFlightIds.delete(id));
+    flushing = false;
+    stopIfIdle();
+    scheduleFlush();
   }
 }
 
-// Registers a subscriber against the shared connection (connecting it on first use) and returns
-// an unsubscribe function. Throws if the shared connection cannot be established at all -- the
-// caller (the SSE route) already has its own "realtime unavailable" fallback for that case.
 export async function subscribeToNotifications(subscriber: NotificationSubscriber): Promise<() => void> {
-  await ensureListening();
   subscribers.add(subscriber);
-  return () => {
+  try { await ensureListening(); }
+  catch (error) {
     subscribers.delete(subscriber);
-  };
+    stopIfIdle();
+    throw error;
+  }
+  return () => { subscribers.delete(subscriber); stopIfIdle(); };
 }
 
-// Exposed for observability/tests -- total active SSE subscribers this process is fanning out
-// to, which should stay bounded by real connected browsers, not by database connections used.
-export function realtimeSubscriberCount() {
-  return subscribers.size;
-}
+export function realtimeSubscriberCount() { return subscribers.size; }

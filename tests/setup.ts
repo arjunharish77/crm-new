@@ -21,4 +21,5 @@ delete process.env.REDIS_URL;
 // instead of crashing the whole file.
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: () => undefined, getAll: () => [] }),
+  headers: async () => new Headers(),
 }));

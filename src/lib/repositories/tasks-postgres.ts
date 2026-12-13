@@ -7,7 +7,7 @@ import { getActiveTaskSlaPolicyForPriority } from "@/lib/repositories/task-sla-p
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { applyTaskScopeClause } from "@/lib/server/record-scope";
-import { getTenantTodayRange } from "@/lib/server/date-format";
+import { formatTenantDateTime, getTenantTimeZone, getTenantTodayRange } from "@/lib/server/date-format";
 import { assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 
@@ -113,7 +113,7 @@ export type BulkTaskInput = {
   reminderAt?: string | null;
 };
 
-const TASK_COLUMNS =
+export const TASK_COLUMNS =
   'id, "tenantId", title, description, status, priority, "ownerId", "createdBy", "leadId", "opportunityId", "activityId", "dueAt", "reminderAt", "completedAt", "completedBy", metadata, "parentTaskId", "requireCompletionNote", "completionNote", "recurrenceRule", "seriesId", "escalateAfterMinutes", "escalateToUserId", "slaTarget", "firstActionAt", "firstActionSlaTarget", "slaStatus", "queueId", "queuedAt", "claimedBy", "claimedAt", "createdAt", "updatedAt"';
 
 async function getTeamForTenant(tenantId: string, teamId: string) {
@@ -953,6 +953,12 @@ export async function processDueTaskReminders(now = new Date()) {
     [now.toISOString()],
   );
   const processed = [];
+  // The due time in the owner's workspace zone (the worker runs in UTC); one lookup per workspace per run.
+  const zones = new Map<string, string>();
+  const zoneFor = async (tenantId: string) => {
+    if (!zones.has(tenantId)) zones.set(tenantId, await getTenantTimeZone(tenantId));
+    return zones.get(tenantId)!;
+  };
   for (const task of tasks) {
     // reminderFiredAt is kept (unlike overdue's own emitted-flag) because
     // processTaskReminderEscalations needs to know when the clock for escalation started.
@@ -968,7 +974,7 @@ export async function processDueTaskReminders(now = new Date()) {
         tenantId: task.tenantId,
         userId: task.ownerId,
         title: "Task reminder",
-        message: `Reminder: "${task.title}"${task.dueAt ? ` is due ${new Date(task.dueAt).toLocaleString()}` : ""}.`,
+        message: `Reminder: "${task.title}"${task.dueAt ? ` is due ${formatTenantDateTime(task.dueAt, await zoneFor(task.tenantId))}` : ""}.`,
         data: { taskId: task.id, leadId: task.leadId, opportunityId: task.opportunityId },
         category: "TASKS",
       }).catch(() => undefined);
@@ -1017,6 +1023,7 @@ export async function processOverdueTaskAutomations(now = new Date()) {
      where status not in ('COMPLETED', 'CANCELLED')
        and "dueAt" <= $1
        and coalesce(metadata->>'overdueAutomationEmittedAt', '') = ''
+       and "tenantId" in (select id from "Tenant" where status = 'ACTIVE')
      limit 100`,
     [now.toISOString()],
   );

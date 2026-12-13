@@ -2,8 +2,7 @@ import { timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import { bootstrapPlatformAdmin } from "@/lib/server/admin";
 import { badRequest, forbidden, serverError } from "@/lib/server/http";
-import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
-import { validatePasswordStrength } from "@/lib/server/password-policy";
+import { PasswordPolicyError } from "@/lib/server/password-policy";
 
 // Round-2 plan S10: creating the first platform admin needs the one-time BOOTSTRAP_TOKEN from the
 // server settings, so a fresh (or emptied) install can't be claimed by whoever reaches it first.
@@ -29,13 +28,10 @@ export async function POST(request: Request) {
       return badRequest("Name, email, and password are required");
     }
 
-    const policy = await getEffectiveSecurityPolicy(null);
-    const strengthErrors = validatePasswordStrength(body.password, policy);
-    if (strengthErrors.length) return badRequest(strengthErrors.join(", "));
-
     await bootstrapPlatformAdmin({ name: String(body.name), email: String(body.email), password: String(body.password) });
     return NextResponse.json({ success: true });
   } catch (error) {
+    if (error instanceof PasswordPolicyError) return badRequest(error.errors.join(", "));
     if (error instanceof Error && error.message === "BOOTSTRAP_ALREADY_COMPLETE") {
       return badRequest("Bootstrap already completed");
     }

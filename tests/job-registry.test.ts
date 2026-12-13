@@ -29,12 +29,14 @@ describe("JOB_REGISTRY", () => {
     );
   });
 
-  it("classifies the twenty-three operational-automation jobs", () => {
+  it("classifies the twenty-five operational-automation jobs", () => {
     expect(jobNamesForClass("operational").sort()).toEqual(
       [
         "voiceBots.refreshKnowledge",
+        "notifications.processPlatformAlerts",
         "applications.documentReminders",
         "automation.processDue",
+        "automation.processEventBacklog",
         "tasks.processOverdue",
         "journeys.processEnrollmentRefresh",
         "marketing.continueCampaignLaunches",
@@ -99,10 +101,10 @@ describe("JOB_REGISTRY", () => {
     expect(queueNames.size).toBe(4);
   });
 
-  it("totals 40 distinct job names across all four classes (36 recurring + 4 dynamic)", () => {
-    expect(Object.keys(JOB_REGISTRY)).toHaveLength(40);
+  it("totals 42 distinct job names across all four classes (38 recurring + 4 dynamic)", () => {
+    expect(Object.keys(JOB_REGISTRY)).toHaveLength(42);
     const recurringCount = Object.values(JOB_REGISTRY).filter((entry) => entry.isRecurring).length;
-    expect(recurringCount).toBe(36);
+    expect(recurringCount).toBe(38);
   });
 });
 

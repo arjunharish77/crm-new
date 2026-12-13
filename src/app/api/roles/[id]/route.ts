@@ -21,6 +21,7 @@ export async function PATCH(
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
+    if (error instanceof Error && error.message === "PARTNER_ROLE_CANNOT_BE_ADMIN") return badRequest("A partner role cannot have Admin & Settings access. Set Admin & Settings to None, or turn off Partner role.");
     if (error instanceof Error && error.message === "PERMISSION_TEMPLATE_NOT_FOUND_FOR_TENANT") return badRequest("Selected permission template was not found for this workspace");
     return serverError("Failed to update role", error);
   }

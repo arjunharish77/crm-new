@@ -42,12 +42,13 @@ export async function POST(request: Request) {
     const strengthErrors = validatePasswordStrength(body.password, policy);
     if (strengthErrors.length) return badRequest(strengthErrors.join(", "));
 
-    const created = await createTenantScopedUser(user.tenantId, body);
+    const created = await createTenantScopedUser(user.tenantId, body, user);
     return NextResponse.json(created);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     if (error instanceof Error && error.message === "ROLE_NOT_FOUND_FOR_TENANT") return badRequest("Selected role was not found for this workspace");
+    if (error instanceof Error && error.message === "INVALID_USER_STATUS") return badRequest("Select an active or inactive user status");
     if (error instanceof Error && error.message === "TEAM_NOT_FOUND_FOR_TENANT") return badRequest("Selected team was not found for this workspace");
     if (error instanceof Error && error.message === "MANAGER_NOT_FOUND_FOR_TENANT") return badRequest("Selected manager was not found for this workspace");
     if (error instanceof Error && error.message === "PERMISSION_TEMPLATE_NOT_FOUND_FOR_TENANT") return badRequest("Selected permission template was not found for this workspace");

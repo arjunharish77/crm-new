@@ -1,3 +1,5 @@
+/* Superseded for demos by `npm run demo:seed` (scripts/demo-workspace.ts; docs/phase-a/d-demo-prefill.md).
+ * Kept only as the CI data source of scripts/ci-seed.ts until CI moves to the new seed. Do not extend it. */
 /* eslint-disable no-console */
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");

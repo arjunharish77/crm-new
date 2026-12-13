@@ -1,4 +1,5 @@
-import { getTenantTodayRange } from "@/lib/server/date-format";
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
+import { getTenantTimeZone, getTenantTodayRange, zonedWallClockParts } from "@/lib/server/date-format";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/db/query";
@@ -17,23 +18,21 @@ const STATUSES = new Set(["ONLINE", "OFFLINE", "BREAK"]);
 
 function hasAvailabilityAdminAccess(user: TenantUser) {
   const rolePermissions = typeof user.role === "object" && user.role ? (user.role as any).permissions : null;
-  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || rolePermissions?.modules?.admin === "full");
+  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || isTenantAdminPermissions(rolePermissions));
 }
 
-// Same server-local-time comparison this session already used for telephony quiet hours
-// (telephony-webhook.ts) and, before that, marketing-campaign quiet hours (communications.ts)
-// -- duplicated again rather than shared, matching that established precedent, since each is a
-// small, self-contained check with no per-tenant timezone lookup in any of the three places.
+// Working hours are the workspace's local hours (the container's clock is UTC).
 function parseTimeOfDay(value: unknown, fallback: string) {
   const [hoursRaw, minutesRaw] = String(value || fallback).split(":");
   return { hours: Math.max(0, Math.min(23, Number(hoursRaw || 0))), minutes: Math.max(0, Math.min(59, Number(minutesRaw || 0))) };
 }
 
-function isWithinWorkingHours(now: Date, workingHours: { enabled?: boolean; start?: string; end?: string } | undefined) {
+export function isWithinWorkingHours(now: Date, workingHours: { enabled?: boolean; start?: string; end?: string } | undefined, timeZone: string) {
   if (!workingHours?.enabled) return true; // no configured hours -- treat as always available
   const start = parseTimeOfDay(workingHours.start, "09:00");
   const end = parseTimeOfDay(workingHours.end, "18:00");
-  const minutesNow = now.getHours() * 60 + now.getMinutes();
+  const parts = zonedWallClockParts(now, timeZone);
+  const minutesNow = parts.hour * 60 + parts.minute;
   const startMinutes = start.hours * 60 + start.minutes;
   const endMinutes = end.hours * 60 + end.minutes;
   const crossesMidnight = startMinutes > endMinutes;
@@ -94,6 +93,7 @@ export async function listAgentAvailabilityForTenant(user: TenantUser) {
 
   // Today's calls count from the workspace's midnight, not the server's.
   const startOfToday = new Date((await getTenantTodayRange(tenantId)).start);
+  const timeZone = await getTenantTimeZone(tenantId);
 
   const [users, availability, callCounts, taskCounts] = await Promise.all([
     query<any>(`select id, name, email, "managerId" from "User" where "tenantId" = $1 and "deletedAt" is null order by name asc`, [
@@ -132,7 +132,7 @@ export async function listAgentAvailabilityForTenant(user: TenantUser) {
       lastStatusChangeAt: availabilityRow.lastStatusChangeAt,
       callsToday,
       openTaskWorkload,
-      isWithinWorkingHours: isWithinWorkingHours(now, availabilityRow.workingHours),
+      isWithinWorkingHours: isWithinWorkingHours(now, availabilityRow.workingHours, timeZone),
       isOverCallCap: availabilityRow.dailyCallCap != null && callsToday >= availabilityRow.dailyCallCap,
       isOverAssignmentCap:
         availabilityRow.maxSimultaneousAssignments != null && openTaskWorkload >= availabilityRow.maxSimultaneousAssignments,
@@ -140,7 +140,7 @@ export async function listAgentAvailabilityForTenant(user: TenantUser) {
   });
 }
 
-// Supervisor override: a tenant/platform admin (or anyone with modules.admin === "full", the
+// Supervisor override: a tenant/platform admin (or anyone with an admin role, the
 // same admin-permission gate every other admin-config feature this session added uses), OR the
 // target user's own manager -- User.managerId is a real, pre-existing relationship, reused here
 // rather than inventing a parallel supervisor concept.

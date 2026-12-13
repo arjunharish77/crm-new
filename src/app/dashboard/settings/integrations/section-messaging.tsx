@@ -1,4 +1,6 @@
 "use client";
+import { PhoneFormatSelect } from "@/components/common/phone-format-select";
+import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 
 import { Info, MessageSquareText } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,13 +12,16 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
+import { apiFetch } from "@/lib/api";
+import { useConfirm } from "@/components/common/dialogs-provider";
 import { CHANNELS, FieldInput, FieldTextarea } from "./integrations-shared";
 import { TemplateApprovalCard } from "./template-approval-card";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 
 // The "messaging" section of Settings › Integrations, moved here from page.tsx unchanged.
 export function MessagingSection({ s }: { s: IntegrationsSettings }) {
-    const { communicationProviders, communicationTemplates, setCommunicationTemplates, communicationOutbox, communicationChannel, setCommunicationChannel, communicationProvider, setCommunicationProvider, communicationTemplate, setCommunicationTemplate, savingCommunication, loading, sectionState, fetchMessaging, selectCommunicationChannel, updateCommunicationJson, handleSaveCommunicationProvider, handleSaveCommunicationTemplate } = s;
+    const { communicationProviders, setCommunicationProviders, communicationTemplates, setCommunicationTemplates, communicationOutbox, communicationChannel, setCommunicationChannel, communicationProvider, setCommunicationProvider, communicationTemplate, setCommunicationTemplate, savingCommunication, loading, sectionState, fetchMessaging, selectCommunicationChannel, updateCommunicationJson, handleSaveCommunicationProvider, handleSaveCommunicationTemplate } = s;
+    const confirm = useConfirm();
     return (
         <div className="min-w-0 space-y-4">{sectionState.messaging === 'loading' ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading messaging…</p> : sectionState.messaging === 'error' ? <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load messaging. <Button variant="outline" size="sm" onClick={fetchMessaging}>Retry</Button></div> : <>
                     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -50,6 +55,8 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                 </CardDescription>
                             </CardHeader>
                             <CardContent className="space-y-4">
+                                {communicationChannel !== 'EMAIL' && <PhoneFormatSelect value={String(communicationProvider.publicConfig?.phoneFormat ?? 'E164')} onChange={phoneFormat => setCommunicationProvider({ ...communicationProvider, publicConfig: { ...communicationProvider.publicConfig, phoneFormat } })} />}
+                                {communicationChannel !== 'EMAIL' && <PhoneTokenHelp context="messaging" />}
                                 <div className="grid gap-3 md:grid-cols-2">
                                     <FieldInput
                                         label="Connector Name"
@@ -67,7 +74,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                             </SelectTrigger>
                                             <SelectContent>
                                                 {communicationChannel === 'EMAIL' && <SelectItem value="SMTP">SMTP</SelectItem>}
-                                                <SelectItem value="HTTP">Generic HTTP API</SelectItem>
+                                                <SelectItem value="GENERIC_HTTP">Generic HTTP API</SelectItem>
                                             </SelectContent>
                                         </Select>
                                     </div>
@@ -122,7 +129,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                         <Card>
                             <CardHeader>
                                 <CardTitle>Saved Connectors</CardTitle>
-                                <CardDescription>Active connectors are used by queues, workflows, and report schedules.</CardDescription>
+                                <CardDescription>Active connectors are used by queues, workflows, and report schedules. Paste a connector&apos;s delivery webhook into your provider so delivery, read and reply updates reach the right messages.</CardDescription>
                             </CardHeader>
                             <CardContent className="space-y-3">
                                 {communicationProviders.length === 0 ? (
@@ -135,29 +142,61 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                         const channel = CHANNELS.find((item) => item.value === provider.channel);
                                         const Icon = channel?.icon ?? MessageSquareText;
                                         return (
-                                            <button
-                                                key={provider.id ?? `${provider.channel}-${provider.name}`}
-                                                type="button"
-                                                onClick={() => {
-                                                    setCommunicationChannel(provider.channel);
-                                                    setCommunicationProvider({
-                                                        ...provider,
-                                                        secretConfig: {},
-                                                    });
-                                                }}
-                                                className="flex w-full items-center justify-between rounded-md border p-3 text-left transition-colors hover:bg-accent"
-                                            >
-                                                <div className="flex min-w-0 flex-wrap items-center gap-3">
-                                                    <Icon className="size-4 text-primary" />
-                                                    <div>
-                                                        <div className="font-medium">{provider.name}</div>
-                                                        <div className="text-xs text-muted-foreground">{provider.channel} / {provider.providerType}</div>
+                                            <div key={provider.id ?? `${provider.channel}-${provider.name}`} className="min-w-0 rounded-md border">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setCommunicationChannel(provider.channel);
+                                                        setCommunicationProvider({
+                                                            ...provider,
+                                                            secretConfig: {},
+                                                        });
+                                                    }}
+                                                    className="flex w-full items-center justify-between rounded-t-md p-3 text-left transition-colors hover:bg-accent"
+                                                >
+                                                    <div className="flex min-w-0 flex-wrap items-center gap-3">
+                                                        <Icon className="size-4 text-primary" />
+                                                        <div>
+                                                            <div className="font-medium">{provider.name}</div>
+                                                            <div className="text-xs text-muted-foreground">{provider.channel} / {provider.providerType}</div>
+                                                        </div>
                                                     </div>
-                                                </div>
-                                                <Badge variant={provider.isActive ? 'default' : 'outline'}>
-                                                    {provider.isActive ? 'Active' : 'Off'}
-                                                </Badge>
-                                            </button>
+                                                    <Badge variant={provider.isActive ? 'default' : 'outline'}>
+                                                        {provider.isActive ? 'Active' : 'Off'}
+                                                    </Badge>
+                                                </button>
+                                                {provider.webhookUrl && (
+                                                    <div className="flex min-w-0 flex-wrap items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+                                                        <span className="shrink-0">Delivery webhook</span>
+                                                        <code className="min-w-0 flex-1 truncate" title={provider.webhookUrl}>{provider.webhookUrl}</code>
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            onClick={() => navigator.clipboard.writeText(provider.webhookUrl ?? "").then(() => toast.success("Webhook URL copied"), () => toast.error("Couldn't copy"))}
+                                                        >
+                                                            Copy
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            onClick={async () => {
+                                                                if (!(await confirm({ title: "Make a new webhook URL?", description: "The current one stops working, so update it in your provider's dashboard.", confirmLabel: "Make new URL" }))) return;
+                                                                try {
+                                                                    const updated = await apiFetch<any>(`/communications/providers/${provider.id}/webhook-token`, { method: "POST" });
+                                                                    setCommunicationProviders((current) => current.map((item) => (item.id === updated.id ? { ...item, webhookUrl: updated.webhookUrl } : item)));
+                                                                    toast.success("New webhook URL ready. Paste it into your provider.");
+                                                                } catch {
+                                                                    toast.error("Couldn't make a new webhook URL");
+                                                                }
+                                                            }}
+                                                        >
+                                                            New URL
+                                                        </Button>
+                                                    </div>
+                                                )}
+                                            </div>
                                         );
                                     })
                                 )}
@@ -215,6 +254,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                     value={communicationTemplate.body}
                                     onChange={(value) => setCommunicationTemplate({ ...communicationTemplate, body: value })}
                                 />
+                                <PhoneTokenHelp context="messageTemplate" onInsert={(token) => setCommunicationTemplate({ ...communicationTemplate, body: `${communicationTemplate.body ?? ''}${token}` })} />
                                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
                                     <div className="flex flex-wrap gap-1">
                                         {(communicationTemplate.tokens ?? []).map((token) => (

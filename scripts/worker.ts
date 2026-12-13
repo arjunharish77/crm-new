@@ -12,6 +12,7 @@ import { recoverStaleTransfers } from "@/lib/server/transfer-recovery";
 import { recomputeLeadScoresForTenant } from "@/lib/server/admin-modules";
 import { processDueScheduledScoringRetraining, recomputeSelfLearningScoresForTenant } from "@/lib/server/self-learning-scoring";
 import { createUserNotification } from "@/lib/server/notifications";
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { processDueNextBestActionRefresh } from "@/lib/server/next-best-action";
 import { processDueJourneyEnrollmentRefresh, alertDegradedJourneys } from "@/lib/server/marketing-journeys";
 import { processDueCampaignLaunches } from "@/lib/server/marketing-communications";
@@ -23,10 +24,11 @@ import { expireCallRecordings } from "@/lib/server/call-recordings";
 import { processDueDataRetentionEnforcement } from "@/lib/server/retention";
 import { processDueSuppressionExpiry } from "@/lib/server/communications";
 import { processApplicationDocumentReminders } from "@/lib/repositories/applications-postgres";
-import { purgeArchivedAutomations } from "@/lib/repositories/automations-postgres";
+import { processAutomationEventBacklog, purgeArchivedAutomations } from "@/lib/repositories/automations-postgres";
 import { purgeArchivedForms } from "@/lib/repositories/forms-postgres";
 import { purgeArchivedItems } from "@/lib/server/archive-items";
 import { processCaseSlaEscalations, alertStaleUnassignedCases } from "@/lib/repositories/cases-postgres";
+import { processPlatformAlerts } from "@/lib/server/platform-alert-outbox";
 import { processModuleTrials } from "@/lib/server/module-entitlements";
 import { processModuleHealth } from "@/lib/server/module-health";
 import { computeDueMetricGrainSnapshots } from "@/lib/server/metrics";
@@ -83,8 +85,10 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "tasks.processSlaBreaches": () => processTaskSlaBreaches(),
   "nba.processScheduledRefresh": () => processDueNextBestActionRefresh(50),
   // operational
+  "notifications.processPlatformAlerts": () => processPlatformAlerts(25),
   "applications.documentReminders": () => processApplicationDocumentReminders(100),
   "automation.processDue": () => processDueAutomationJobs(50),
+  "automation.processEventBacklog": () => processAutomationEventBacklog({ maxEvents: 600 }),
   "tasks.processOverdue": () => processOverdueTaskAutomations(),
   "journeys.processEnrollmentRefresh": () => processDueJourneyEnrollmentRefresh(),
   "marketing.continueCampaignLaunches": () => processDueCampaignLaunches(),
@@ -243,6 +247,7 @@ async function processMlJob(job: Job) {
       targetModules?: string[];
       force?: boolean;
     };
+    if (!isModelScoringEnabled()) return { skipped: "MODEL_SCORING_OFF" };
     const user = { id: userId, tenantId };
     const result = await recomputeSelfLearningScoresForTenant(user, { targetModules: targetModules as any, force });
     await createUserNotification({

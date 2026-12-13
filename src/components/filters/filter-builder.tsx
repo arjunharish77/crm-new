@@ -11,6 +11,8 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { PhoneInput } from "@/components/common/phone-input";
+import { RecordMultiPicker } from "@/components/common/record-picker";
 import {
     Select,
     SelectContent,
@@ -94,6 +96,15 @@ export function FilterBuilder({ fields, value, onChange }: FilterBuilderProps) {
             return <div className="w-full sm:w-[190px]" />;
         }
 
+        if (fieldType === "record") {
+            const entity = getField(condition.field)?.entity === "opportunity" ? "opportunity" : "lead";
+            return (
+                <div className="w-full sm:w-[260px] sm:flex-none">
+                    <RecordMultiPicker entity={entity} value={valueArray(condition.value)} onChange={(ids) => updateCondition(condition.id, { value: ids })} placeholder={`Search ${entity}s`} />
+                </div>
+            );
+        }
+
         if (fieldType === "select" && fieldOptions.length > 0) {
             const values = valueArray(condition.value);
             return (
@@ -156,6 +167,10 @@ export function FilterBuilder({ fields, value, onChange }: FilterBuilderProps) {
                     className="w-full sm:w-[190px] sm:flex-none"
                 />
             );
+        }
+
+        if ((condition.field === "phone" || condition.field === "lead.phone") && ["equals", "not_equals", "eq", "neq"].includes(condition.operator)) {
+            return <div className="w-full sm:min-w-[260px] sm:flex-1"><PhoneInput value={String(condition.value ?? "")} onChange={value => updateCondition(condition.id, { value })} /></div>;
         }
 
         const placeholder = fieldType === "number"

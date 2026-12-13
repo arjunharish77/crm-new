@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/api";
 import { fetchCached } from "@/lib/views-metadata-cache";
 import { formatWorkspaceDate, formatWorkspaceDateTime } from "@/lib/date-format";
 import { formFieldType } from "@/lib/custom-field-types";
+import { PhoneText } from "@/components/common/phone-text";
 
 export type CustomFieldDefinition = { id: string; key: string; label: string; type?: string; fieldType?: string; entityTypeId?: string | null; isActive?: boolean; order?: number; options?: string[] };
 
@@ -27,10 +28,11 @@ export function useCustomFieldDefinitions(objectType: "LEAD" | "OPPORTUNITY") {
 
 export const customFieldColumnId = (key: string) => `customField:${key}`;
 
-export function formatCustomFieldValue(type: string | undefined, value: unknown) {
+export function formatCustomFieldValue(type: string | undefined, value: unknown): React.ReactNode {
     if (value === null || value === undefined || value === "") return null;
     const kind = formFieldType(type);
     if (kind === "BOOLEAN") return value === true || value === "true" ? "Yes" : "No";
+    if (String(type ?? "").toUpperCase() === "PHONE") return <PhoneText value={value} />;
     if (kind === "DATE") return formatWorkspaceDate(String(value));
     if (kind === "DATETIME") return formatWorkspaceDateTime(String(value));
     if (Array.isArray(value)) return value.join(", ");

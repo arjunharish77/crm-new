@@ -17,7 +17,7 @@ Use the platform admin UI: **Platform Admin → Tenants → (tenant) → Modules
 - **Status:** pick Enabled, Trial (needs an end date), Suspended or Disabled. A change saves straight away and is written to the module audit log.
 - **Impact preview:** disabling or suspending first lists what will stop. Live work (automations, scheduled campaigns and journeys, report schedules, assignment rules, forms, webhooks) is paused. It comes back when the module is enabled again. Data is never deleted.
 - **Dependencies:** a change that would break a dependency is refused with an explanation. For example, Payouts needs Partners. Journey Orchestration needs Automations and Marketing.
-- **Feature flags:** some modules also have an older flag in the Feature flags section. Both the flag and the module must be on.
+- **Feature flags:** some modules also have an older flag in the Feature flags section. The module entitlement is authoritative; overlapping legacy flags no longer control these modules (migration 0126).
 - **Health:** module health is shown on the same card ("Recheck health"). **Platform Admin → Module Health** lists problems across all tenants.
 
 Tenant admins see their modules on **Settings → Modules** and can request access. Requests appear on the tenant's Modules card.
@@ -49,7 +49,9 @@ It runs in a one-off worker container:
 EMERGENCY="$DC run --rm --no-deps worker npx tsx scripts/module-emergency.ts"
 ```
 
-`--actor` must be the email of an active platform admin. Every change is recorded under that person.
+`--actor` must be the email of an active, non-deleted platform admin with active membership. Every change is recorded under that saved person. The email is attribution, not a standalone credential: run only from the protected administrative environment.
+
+**Local B09-D implementation, not deployment confirmation:** [checked-operation contract](communications-phase-0/B09_EMERGENCY_CONTROL_CONTRACT.md). Updated commands serialize same-module suspension/addition/lift/close; finish old commands before a future approved rollout because old images do not share the lock protocol. A busy command releases its pool slot while waiting and can return `EMERGENCY_BUSY` after its wait budget; inspect status and retry with a dry run. Authority is rechecked after waits. Earlier tenants may already have committed when a later error stops a command; this is not one atomic all-tenant action. Notices remain best effort, not guaranteed durable delivery. No VPS action was performed while updating this runbook.
 
 ### 1. See what would change (always first)
 
@@ -121,7 +123,7 @@ Add `--tenant <id>` to lift for some tenants first. Lifting restores each tenant
 | Outcome | Meaning |
 | --- | --- |
 | `RESTORED` | Back to its previous status. |
-| `CHANGED_SINCE` | Someone changed the module during the emergency; their change is kept. |
+| `CHANGED_SINCE` | Someone changed the module, or the latest audit order is ambiguous; existing state is kept. |
 | `TRIAL_ENDED` | Its trial ended during the emergency; it stays suspended. Enable it or start a new trial in the UI if needed. |
 | `REQUIREMENT_OFF` | A module it needs is now off; it stays suspended. Fix the requirement, then enable it in the UI. |
 

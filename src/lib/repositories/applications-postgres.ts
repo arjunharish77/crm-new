@@ -6,6 +6,7 @@ import { assertModuleEnabled } from '@/lib/server/module-entitlements';
 import { assertStorageAvailable } from '@/lib/server/usage-limits';
 import { applyRecordScopeClause, recordAccessLevel } from '@/lib/server/record-scope';
 import { canUseApplications, type ApplicationActor } from '@/lib/application-access';
+import { pickApplicationOwner, type ApplicationImplied } from '@/lib/application-defaults';
 import { applicationRuleSchema, defaultApplicationRule, formatApplicationNumber } from '@/lib/application-numbering';
 
 export class ApplicationError extends Error {
@@ -26,14 +27,15 @@ function appScope(user: ApplicationActor, values: unknown[], clauses: string[]) 
         clauses.push(`(a."ownerId" = $${actor} or a."ownerId" in (select id from "User" where "tenantId"=$1 and "teamId"::text=$${values.length}))`);
     } else clauses.push(`a."ownerId"=$${actor}`);
 }
-const selectApplication = `select a.id, a."applicationNumber", a."leadId", a."opportunityId", a."programId", a."courseId", a."intakeId", a."stageId", a."ownerId", a."createdAt", l.name as "applicantName", p.name as "programName", u.name as "universityName", s.name as "stageName", c.name as "courseName", i.name as "intakeName", o.name as "ownerName"
+const selectApplication = `select a.id, a."applicationNumber", a."leadId", a."opportunityId", a."programId", a."courseId", a."intakeId", a."stageId", a."ownerId", a."createdAt", l.name as "applicantName", p.name as "programName", u.name as "universityName", s.name as "stageName", c.name as "courseName", i.name as "intakeName", o.name as "ownerName", opp.title as "opportunityTitle"
  from "Application" a join "Program" p on p.id=a."programId" and p."tenantId"=a."tenantId"
  join "University" u on u.id=p."universityId" and u."tenantId"=a."tenantId"
  join "ApplicationStage" s on s.id=a."stageId" and s."tenantId"=a."tenantId"
  left join "Lead" l on l.id=a."leadId" and l."tenantId"=a."tenantId"
  left join "Course" c on c.id=a."courseId" and c."tenantId"=a."tenantId"
  left join "Intake" i on i.id=a."intakeId" and i."tenantId"=a."tenantId"
- left join "User" o on o.id=a."ownerId" and o."tenantId"=a."tenantId"`;
+ left join "User" o on o.id=a."ownerId" and o."tenantId"=a."tenantId"
+ left join "Opportunity" opp on opp.id=a."opportunityId" and opp."tenantId"=a."tenantId"`;
 export async function getApplication(user: ApplicationActor, applicationId: string, tx?: Queryable) {
     await assertApplicationAccess(user, 'read');
     return findApplication(user, applicationId, tx);
@@ -57,7 +59,7 @@ export async function listApplications(user: ApplicationActor, search: string, p
     const data = await query(`${selectApplication} where ${where} order by a."createdAt" desc,a.id desc limit 25 offset $${values.length}`, values);
     return { data, total: Number(count?.total ?? 0), page, limit: 25 };
 }
-export async function applicationOptions(user: ApplicationActor, search: string, programId: string | null, leadId: string | null) {
+export async function applicationOptions(user: ApplicationActor, search: string, programId: string | null, leadId: string | null, opportunityId: string | null = null) {
     await assertApplicationAccess(user, 'read');
     const values: unknown[] = [user.tenantId, `%${search.slice(0, 100)}%`, leadId];
     const clauses = ['l."tenantId"=$1', '(l.name ilike $2 or l.id=$3)']; applyRecordScopeClause(clauses, values, user, 'LEAD', 1, 'l');
@@ -69,7 +71,19 @@ export async function applicationOptions(user: ApplicationActor, search: string,
     const ov: unknown[] = [user.tenantId, leadId, programId];
     const oc = ['o."tenantId"=$1', 'o."leadId"=$2', 't."programId"=$3']; applyRecordScopeClause(oc, ov, user, 'OPPORTUNITY', 1, 'o');
     const opportunities = leadId && programId ? await query(`select o.id,o.title as name from "Opportunity" o join "OpportunityType" t on t.id=o."opportunityTypeId" and t."tenantId"=o."tenantId" where ${oc.join(' and ')} order by o.title limit 100`, ov) : [];
-    return { leads, programs, stages, courses, intakes, opportunities };
+    // What a start from a lead or opportunity implies (only records this user may see).
+    let implied: ApplicationImplied = { leadId: null, opportunityId: null, programId: null };
+    if (opportunityId) {
+        const iv: unknown[] = [user.tenantId, opportunityId]; const ic = ['o."tenantId"=$1', 'o.id=$2']; applyRecordScopeClause(ic, iv, user, 'OPPORTUNITY', 1, 'o');
+        const row = await queryOne<{ leadId: string; programId: string | null }>(`select o."leadId", t."programId" from "Opportunity" o join "OpportunityType" t on t.id=o."opportunityTypeId" and t."tenantId"=o."tenantId" where ${ic.join(' and ')}`, iv);
+        if (row) implied = { leadId: row.leadId, opportunityId, programId: row.programId };
+    } else if (leadId) {
+        const iv: unknown[] = [user.tenantId, leadId]; const ic = ['o."tenantId"=$1', 'o."leadId"=$2', 't."programId" is not null', 'not coalesce(s."isClosed", false)']; applyRecordScopeClause(ic, iv, user, 'OPPORTUNITY', 1, 'o');
+        const rows = await query<{ id: string; programId: string }>(`select o.id, t."programId" from "Opportunity" o join "OpportunityType" t on t.id=o."opportunityTypeId" and t."tenantId"=o."tenantId" left join "StageDefinition" s on s.id=o."stageId" where ${ic.join(' and ')} limit 2`, iv);
+        if (rows.length === 1) implied = { leadId, opportunityId: rows[0].id, programId: rows[0].programId };
+        else implied = { leadId, opportunityId: null, programId: null };
+    }
+    return { leads, programs, stages, courses, intakes, opportunities, implied };
 }
 async function audit(user: ApplicationActor, type: string, entityId: string, after: unknown, tx: Queryable) {
     await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",after,"createdAt") values ($1,$2,$3,'CREATE',$4,$5,$6,now())`, [randomUUID(),user.tenantId,user.id,type,entityId,JSON.stringify(after)], tx);
@@ -88,19 +102,20 @@ export async function createApplication(user: ApplicationActor, raw: unknown) {
             return { record, replayed: true };
         }
         const lv: unknown[] = [user.tenantId,input.leadId]; const lc = ['l."tenantId"=$1','l.id=$2']; applyRecordScopeClause(lc,lv,user,'LEAD',1,'l');
-        if (!await queryOne(`select l.id from "Lead" l where ${lc.join(' and ')}`,lv,tx)) throw new ApplicationError(400,'Select an accessible applicant.');
+        const leadRow = await queryOne<{ ownerId: string | null }>(`select l."ownerId" from "Lead" l where ${lc.join(' and ')}`,lv,tx);
+        if (!leadRow) throw new ApplicationError(400,'Select an accessible applicant.');
         const program = await queryOne<{ universityId: string }>(`select p."universityId" from "Program" p join "University" u on u.id=p."universityId" and u."tenantId"=p."tenantId" where p.id=$1 and p."tenantId"=$2 and p."isActive" and u."isActive"`,[input.programId,user.tenantId],tx);
         if (!program) throw new ApplicationError(400,'Select an active program in this workspace.');
         if (!await queryOne(`select id from "ApplicationStage" where id=$1 and "tenantId"=$2 and "programId"=$3 and not "isClosed" and not "isWon" and not "requiresVerifiedDocuments" and not "requiresEligibility"`,[input.stageId,user.tenantId,input.programId],tx)) throw new ApplicationError(400,'Select an open initial stage without document or eligibility requirements for this program.');
         for (const [table, value] of [['Course',input.courseId],['Intake',input.intakeId]] as const) {
             if (value && !await queryOne(`select id from "${table}" where id=$1 and "tenantId"=$2 and "programId"=$3 and "isActive"`,[value,user.tenantId,input.programId],tx)) throw new ApplicationError(400,`Select an active ${table.toLowerCase()} for this program.`);
         }
-        let opportunityTypeId: string | null = null;
+        let opportunityTypeId: string | null = null; let opportunityOwnerId: string | null = null;
         if (input.opportunityId) {
             const ov: unknown[]=[user.tenantId,input.opportunityId,input.leadId,input.programId]; const oc=['o."tenantId"=$1','o.id=$2','o."leadId"=$3','t."programId"=$4']; applyRecordScopeClause(oc,ov,user,'OPPORTUNITY',1,'o');
-            const opportunity = await queryOne<{ opportunityTypeId: string }>(`select o."opportunityTypeId" from "Opportunity" o join "OpportunityType" t on t.id=o."opportunityTypeId" and t."tenantId"=o."tenantId" where ${oc.join(' and ')}`,ov,tx);
+            const opportunity = await queryOne<{ opportunityTypeId: string; ownerId: string | null }>(`select o."opportunityTypeId", o."ownerId" from "Opportunity" o join "OpportunityType" t on t.id=o."opportunityTypeId" and t."tenantId"=o."tenantId" where ${oc.join(' and ')}`,ov,tx);
             if (!opportunity) throw new ApplicationError(400,'Select an accessible opportunity linked to this applicant and program.');
-            opportunityTypeId=opportunity.opportunityTypeId;
+            opportunityTypeId=opportunity.opportunityTypeId; opportunityOwnerId=opportunity.ownerId;
         }
         const configured = await queryOne<any>(`select * from "ApplicationNumberRule" where "tenantId"=$1 and ("universityId" is null or "universityId"=$2) and ("opportunityTypeId" is null or "opportunityTypeId"=$3) and ("intakeId" is null or "intakeId"=$4) order by (("universityId" is not null)::int+("opportunityTypeId" is not null)::int+("intakeId" is not null)::int) desc,("intakeId" is not null) desc,("opportunityTypeId" is not null) desc,id limit 1`,[user.tenantId,program.universityId,opportunityTypeId,input.intakeId],tx);
         const rule = configured ? applicationRuleSchema.parse(configured) : defaultApplicationRule;
@@ -112,10 +127,18 @@ export async function createApplication(user: ApplicationActor, raw: unknown) {
             applicationNumber='';
         }
         if (!applicationNumber) throw new ApplicationError(409,'Numbering rules conflict with existing numbers. Ask an administrator to review them.');
+        // The record's owner owns the application (lead's owner, else the opportunity's), provided
+        // the creator can still see it; otherwise the creator.
+        const candidateIds = [leadRow.ownerId, opportunityOwnerId].filter((value): value is string => !!value);
+        const people = candidateIds.length ? await query<{ id: string; teamId: string | null; eligible: boolean }>(
+            `select u.id, u."teamId"::text as "teamId", (u.status = 'ACTIVE' and u."deletedAt" is null and coalesce(r.permissions->>'isPartnerRole','false') <> 'true') as eligible
+             from "User" u left join "Role" r on r.id = u."roleId" where u."tenantId" = $1 and u.id = any($2::text[])`, [user.tenantId, candidateIds], tx) : [];
+        const byId = new Map(people.map((person) => [person.id, person]));
+        const ownerId = pickApplicationOwner([leadRow.ownerId ? byId.get(leadRow.ownerId) ?? null : null, opportunityOwnerId ? byId.get(opportunityOwnerId) ?? null : null], { id: user.id, teamId: user.teamId ?? null, access: user.isTenantAdmin || user.isPlatformAdmin ? 'ALL' : recordAccessLevel(user) });
         const applicationId=randomUUID();
-        await execute(`insert into "Application" (id,"tenantId","applicationNumber","leadId","opportunityId","programId","courseId","intakeId","stageId","ownerId","createdBy","requestKey","requestHash") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12)`,[applicationId,user.tenantId,applicationNumber,input.leadId,input.opportunityId,input.programId,input.courseId,input.intakeId,input.stageId,user.id,input.requestKey,hash],tx);
+        await execute(`insert into "Application" (id,"tenantId","applicationNumber","leadId","opportunityId","programId","courseId","intakeId","stageId","ownerId","createdBy","requestKey","requestHash") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,[applicationId,user.tenantId,applicationNumber,input.leadId,input.opportunityId,input.programId,input.courseId,input.intakeId,input.stageId,ownerId,user.id,input.requestKey,hash],tx);
         await execute(`insert into "ApplicationStageHistory" (id,"tenantId","applicationId","toStageId","changedById",notes) values ($1,$2,$3,$4,$5,'Application created')`,[randomUUID(),user.tenantId,applicationId,input.stageId,user.id],tx);
-        await audit(user,'APPLICATION',applicationId,{applicationNumber,programId:input.programId},tx);
+        await audit(user,'APPLICATION',applicationId,{applicationNumber,programId:input.programId,ownerId},tx);
         return { record: await findApplication(user,applicationId,tx), replayed: false };
     });
 }

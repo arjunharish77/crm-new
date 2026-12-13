@@ -1,6 +1,8 @@
 import { promises as fs } from "fs";
 import crypto from "crypto";
+import os from "os";
 import path from "path";
+import { deleteS3Object, getS3Object, putS3Object } from "@/lib/storage/s3-storage";
 
 const DEFAULT_STORAGE_ROOT = path.join(process.cwd(), "storage");
 export type FileStorageDriver = "local" | "s3";
@@ -58,14 +60,15 @@ export async function writePrivateFile(
   options: { bucket?: string; contentType?: string | null } = {},
 ): Promise<PrivateFileWrite> {
   const driver = getFileStorageDriver();
-  if (driver === "s3") {
-    throw new Error("S3_STORAGE_DRIVER_NOT_CONFIGURED");
-  }
-
   const scan = await scanFileForThreats(data, relativePath);
   if (!scan.clean) throw new Error("FILE_FAILED_VIRUS_SCAN");
 
   const storageKey = normalizeStorageKey(relativePath);
+  if (driver === "s3") {
+    const digest = checksum(data);
+    await putS3Object(storageKey, data, digest, options.contentType);
+    return { storageKey, bucket: options.bucket || "private", driver, byteSize: data.length, checksum: digest, contentType: options.contentType ?? null };
+  }
   const absolute = resolveLocalStoragePath(storageKey);
   await fs.mkdir(path.dirname(absolute), { recursive: true });
   await fs.writeFile(absolute, data);
@@ -79,23 +82,30 @@ export async function writePrivateFile(
   };
 }
 
-// Stream large private files to a temporary file in the same directory, then rename it
-// atomically. This avoids holding long call recordings in the web process's memory.
+// Stream large private files to a temporary file, checking size and hashing as it goes, so long call
+// recordings are never held in memory. Local: the temp file sits beside the target and is renamed
+// into place atomically. S3: the temp file is uploaded (S3 verifies the SHA-256), then removed.
 export async function writePrivateFileStream(
   relativePath: string,
   source: ReadableStream<Uint8Array>,
   options: { maxBytes: number; bucket?: string; contentType?: string | null },
 ): Promise<PrivateFileWrite & { prefix: Buffer }> {
   const driver = getFileStorageDriver();
-  if (driver === "s3") throw new Error("S3_STORAGE_DRIVER_NOT_CONFIGURED");
   const storageKey = normalizeStorageKey(relativePath);
-  const absolute = resolveLocalStoragePath(storageKey);
-  await fs.mkdir(path.dirname(absolute), { recursive: true });
-  const temp = `${absolute}.${crypto.randomUUID()}.tmp`;
+  let temp: string;
+  let absolute: string | null = null;
+  if (driver === "s3") {
+    temp = path.join(os.tmpdir(), `crm-upload-${crypto.randomUUID()}.tmp`);
+  } else {
+    absolute = resolveLocalStoragePath(storageKey);
+    await fs.mkdir(path.dirname(absolute), { recursive: true });
+    temp = `${absolute}.${crypto.randomUUID()}.tmp`;
+  }
   const file = await fs.open(temp, "wx", 0o600);
   const hash = crypto.createHash("sha256");
   let byteSize = 0;
   let prefix = Buffer.alloc(0);
+  let closed = false;
   const reader = source.getReader();
   try {
     while (true) {
@@ -116,31 +126,31 @@ export async function writePrivateFileStream(
     if (!byteSize) throw new Error("PRIVATE_FILE_EMPTY");
     await file.sync();
     await file.close();
-    await fs.rename(temp, absolute);
-    return { storageKey, bucket: options.bucket || "private", driver, byteSize, checksum: hash.digest("hex"), contentType: options.contentType ?? null, prefix };
+    closed = true;
+    const digest = hash.digest("hex");
+    if (absolute) await fs.rename(temp, absolute);
+    else await putS3Object(storageKey, { filePath: temp, byteSize }, digest, options.contentType);
+    return { storageKey, bucket: options.bucket || "private", driver, byteSize, checksum: digest, contentType: options.contentType ?? null, prefix };
   } catch (error) {
     await reader.cancel().catch(() => undefined);
-    await file.close().catch(() => undefined);
-    await fs.unlink(temp).catch(() => undefined);
     throw error;
   } finally {
+    if (!closed) await file.close().catch(() => undefined);
+    // Local success renamed the temp file away; every other path removes it.
+    await fs.unlink(temp).catch(() => undefined);
     reader.releaseLock();
   }
 }
 
 export async function readPrivateFile(relativePath: string) {
   const driver = getFileStorageDriver();
-  if (driver === "s3") {
-    throw new Error("S3_STORAGE_DRIVER_NOT_CONFIGURED");
-  }
+  if (driver === "s3") return getS3Object(normalizeStorageKey(relativePath));
   return fs.readFile(resolveLocalStoragePath(relativePath));
 }
 
 export async function deletePrivateFile(relativePath: string) {
   const driver = getFileStorageDriver();
-  if (driver === "s3") {
-    throw new Error("S3_STORAGE_DRIVER_NOT_CONFIGURED");
-  }
+  if (driver === "s3") return deleteS3Object(normalizeStorageKey(relativePath));
   try {
     await fs.unlink(resolveLocalStoragePath(relativePath));
   } catch (error) {

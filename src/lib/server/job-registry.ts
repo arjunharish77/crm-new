@@ -106,12 +106,26 @@ const realtimeEntries = makeRegistry({
 // path either -- automations, journeys, data quality, marketplace sync, telephony/retention
 // housekeeping, case SLA/analytics, metrics rollups. ---
 const operationalEntries = makeRegistry({
+  "notifications.processPlatformAlerts": {
+    name: "notifications.processPlatformAlerts", queueClass: "operational", isRecurring: true,
+    repeatMs: 5_000, isTenantScoped: false,
+    description: "Delivers bounded, committed CRM platform-admin notification intents from the domain outbox.",
+  },
   "automation.processDue": {
     name: "automation.processDue",
     queueClass: "operational",
     isRecurring: true,
     isTenantScoped: false,
     description: "Runs due workflow-automation jobs across all tenants.",
+  },
+  "automation.processEventBacklog": {
+    name: "automation.processEventBacklog",
+    queueClass: "operational",
+    isRecurring: true,
+    // A queued event waits at most about 15 s beyond its turn.
+    repeatMs: 15_000,
+    isTenantScoped: false,
+    description: "Runs automation events queued above a workspace's per-minute limit (processAutomationEventBacklog), in order, taking turns between tenants.",
   },
   "tasks.processOverdue": {
     name: "tasks.processOverdue",

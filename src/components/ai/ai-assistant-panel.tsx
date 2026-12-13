@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAiMessageDraft } from "@/providers/ai-message-draft-provider";
 import { Card } from "@/components/ui/card";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
 
 type EntityType = "LEAD" | "OPPORTUNITY";
 
@@ -52,6 +53,7 @@ export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientE
     recipientPhone?: string | null;
 }) {
     const confirmAction = useConfirm();
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const [open, setOpen] = useState(false);
     const [workflow, setWorkflow] = useState<AiRecordWorkflow>(AI_RECORD_WORKFLOWS[0].key);
     const [runningAction, setRunningAction] = useState<string | null>(null);
@@ -204,7 +206,7 @@ export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientE
 
                     <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4">
                         <div className="grid gap-2 sm:grid-cols-2">
-                            {ACTIONS.map(({ key, label, icon: Icon }) => (
+                            {ACTIONS.filter((action) => modelScoringOn || action.key !== "explain_predictive_score").map(({ key, label, icon: Icon }) => (
                                 <Button key={key} variant="outline" className="h-auto min-h-9 justify-start whitespace-normal text-left" disabled={!!runningAction} onClick={() => runAction(key)}>
                                     {runningAction === key ? <Loader2 className="size-4 animate-spin" /> : <Icon className="size-4" />}
                                     {label}

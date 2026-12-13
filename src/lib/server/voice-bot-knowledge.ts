@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "crypto";
 import { execute, executeAsSystem, query, queryAsSystem, queryOne, queryOneAsSystem } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
+import type { Queryable } from "@/lib/db/query";
 import { getEffectiveModuleStates } from "@/lib/server/module-entitlements";
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
 import { callVoiceBotService } from "@/lib/server/voice-bot-service";
@@ -128,7 +130,8 @@ export async function addWebsite(user: TenantUser, botId: string, input: { url?:
     await botExists(tenantId, botId);
     await sourceCount(tenantId, botId);
     const url = normalizeWebsiteUrl(input.url);
-    await assertSafeOutboundUrl(url).catch((error: Error) => { throw new Error(error.message.includes("resolved") ? "VOICE_BOT_KNOWLEDGE_URL_NOT_FOUND" : "VOICE_BOT_KNOWLEDGE_URL_UNSAFE"); });
+    // A site with no DNS answer is "not found"; every other refusal (private or local address) is "unsafe".
+    await assertSafeOutboundUrl(url).catch((error: Error & { reason?: string }) => { throw new Error(error.reason === "UNRESOLVED" ? "VOICE_BOT_KNOWLEDGE_URL_NOT_FOUND" : "VOICE_BOT_KNOWLEDGE_URL_UNSAFE"); });
     const id = randomUUID();
     await execute(
         `insert into "VoiceBotKnowledgeSource" (id, "tenantId", "botId", kind, title, status, url, "tidyWithClaude", "createdBy") values ($1, $2, $3, 'WEBSITE', $4, 'PROCESSING', $5, $6, $7)`,
@@ -332,6 +335,16 @@ async function tidyWithClaude(tenantId: string, botId: string, title: string, te
 
 // Reads, tidies and splits a source, then replaces its passages. Runs without a signed-in user
 // (after a request, or from the daily refresh); every failure is kept on the source in plain words.
+// B20: passages are written in the source's own tenant scope with no user (a request's after()
+// callback and the daily worker both end up here), never in a null-context transaction, so the
+// work also runs under restricted execution. The source is found by its exact tenant and id.
+function knowledgeTransaction<T>(tenantId: string, work: (tx: Queryable) => Promise<T>) {
+    return runWithTenantContext({ tenantId, userId: null, roleId: null }, () => withTransaction({ id: "", tenantId, roleId: null }, async (tx) => {
+        await tx.query("select set_config('app.tenant_id', $1, true), set_config('app.user_id', '', true), set_config('app.role_id', '', true)", [tenantId]);
+        return work(tx);
+    }));
+}
+
 export async function processKnowledgeSource(tenantId: string, sourceId: string) {
     const source = await queryOneAsSystem<any>(`select * from "VoiceBotKnowledgeSource" where "tenantId" = $1 and id = $2`, [tenantId, sourceId]);
     if (!source) return;
@@ -364,15 +377,20 @@ export async function processKnowledgeSource(tenantId: string, sourceId: string)
         }
         const hash = createHash("sha256").update(`${whole}|${text}`).digest("hex");
         if (hash === source.contentHash && source.status !== "FAILED") {
-            await executeAsSystem(`update "VoiceBotKnowledgeSource" set status = 'READY', error = null, title = $3, "refreshedAt" = now(), "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, sourceId, title]);
+            await knowledgeTransaction(tenantId, (tx) => tx.query(`update "VoiceBotKnowledgeSource" set status = 'READY', error = null, title = $3, "refreshedAt" = now(), "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, sourceId, title]));
             return;
         }
         const { passages } = await callVoiceBotService<{ passages: Array<{ text: string; language: string; embedding: string }> }>("/internal/knowledge/prepare", { text, whole }, 300_000);
-        const others = await queryOneAsSystem<{ count: number }>(`select count(*)::int as count from "VoiceBotKnowledgeChunk" where "tenantId" = $1 and "botId" = $2 and "sourceId" <> $3`, [tenantId, source.botId, sourceId]);
-        if ((others?.count ?? 0) + passages.length > KNOWLEDGE_LIMITS.passagesPerBot) {
-            throw Object.assign(new Error("VOICE_BOT_KNOWLEDGE_FULL"), { detail: `This would take the bot past ${KNOWLEDGE_LIMITS.passagesPerBot} passages. Remove some sources first.` });
-        }
-        await withTransaction(null, async (tx) => {
+        await knowledgeTransaction(tenantId, async (tx) => {
+            // One indexing run per bot at a time (the passage limit is per bot), and the source must
+            // still exist: overlapping runs (daily retry + a Refresh click) replace, never add to,
+            // each other's passages.
+            if (!(await tx.query(`select id from "VoiceBot" where "tenantId" = $1 and id = $2 for update`, [tenantId, source.botId])).rowCount) return;
+            if (!(await tx.query(`select id from "VoiceBotKnowledgeSource" where "tenantId" = $1 and id = $2 for update`, [tenantId, sourceId])).rowCount) return;
+            const others = (await tx.query(`select count(*)::int as count from "VoiceBotKnowledgeChunk" where "tenantId" = $1 and "botId" = $2 and "sourceId" <> $3`, [tenantId, source.botId, sourceId])).rows[0] as { count: number } | undefined;
+            if ((others?.count ?? 0) + passages.length > KNOWLEDGE_LIMITS.passagesPerBot) {
+                throw Object.assign(new Error("VOICE_BOT_KNOWLEDGE_FULL"), { detail: `This would take the bot past ${KNOWLEDGE_LIMITS.passagesPerBot} passages. Remove some sources first.` });
+            }
             await tx.query(`delete from "VoiceBotKnowledgeChunk" where "tenantId" = $1 and "sourceId" = $2`, [tenantId, sourceId]);
             for (const [position, passage] of passages.entries()) {
                 const vector = Array.from(new Float32Array(new Uint8Array(Buffer.from(passage.embedding, "base64")).buffer));
@@ -387,7 +405,8 @@ export async function processKnowledgeSource(tenantId: string, sourceId: string)
             );
         });
     } catch (error) {
-        await executeAsSystem(`update "VoiceBotKnowledgeSource" set status = 'FAILED', error = $3, "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, sourceId, knowledgeErrorMessage(error)]);
+        await knowledgeTransaction(tenantId, (tx) => tx.query(`update "VoiceBotKnowledgeSource" set status = 'FAILED', error = $3, "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, sourceId, knowledgeErrorMessage(error)]))
+            .catch(() => undefined);
     }
 }
 
@@ -477,7 +496,7 @@ export async function refreshDueKnowledge(limit = 50) {
         [limit],
     );
     for (const source of due) {
-        await executeAsSystem(`update "VoiceBotKnowledgeSource" set status = 'PROCESSING', "updatedAt" = now() where id = $1`, [source.id]);
+        await executeAsSystem(`update "VoiceBotKnowledgeSource" set status = 'PROCESSING', "updatedAt" = now() where "tenantId" = $1 and id = $2`, [source.tenantId, source.id]);
         await processKnowledgeSource(source.tenantId, source.id);
     }
     return { refreshed: due.length };

@@ -1,3 +1,4 @@
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { query, queryOne, execute } from "@/lib/db/query";
@@ -61,7 +62,7 @@ async function withdrawBotCampaignCalls(tenantId: string, campaignId: string) {
 
 function hasCallCampaignAdminAccess(user: TenantUser) {
   const rolePermissions = typeof user.role === "object" && user.role ? (user.role as any).permissions : null;
-  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || rolePermissions?.modules?.admin === "full");
+  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || isTenantAdminPermissions(rolePermissions));
 }
 
 async function getTeamForTenant(tenantId: string, teamId: string) {
@@ -333,7 +334,8 @@ export async function getNextCampaignCallForAgent(user: TenantUser, campaignId: 
   for (let attempt = 0; attempt < 5; attempt++) {
     const claimed = await queryOne<any>(
       `with candidate as (
-         select id from "CallCampaignMember"
+         select id, status as "prevStatus", "assignedTo" as "prevAssignedTo", "lastAttemptAt" as "prevLastAttemptAt", "nextEligibleAt" as "prevNextEligibleAt"
+         from "CallCampaignMember"
          where "tenantId" = $1 and "campaignId" = $2
            and (status = 'PENDING' or (status = 'QUEUED' and "nextEligibleAt" <= $3))
          order by attempts asc, "createdAt" asc
@@ -345,7 +347,7 @@ export async function getNextCampaignCallForAgent(user: TenantUser, campaignId: 
            "nextEligibleAt" = $3::timestamptz + ($5 || ' minutes')::interval, "updatedAt" = $3
        from candidate c
        where m.id = c.id
-       returning m.*`,
+       returning m.*, c."prevStatus", c."prevAssignedTo", c."prevLastAttemptAt", c."prevNextEligibleAt"`,
       [tenantId, campaignId, new Date().toISOString(), user.id, retryDelayMinutes],
     );
     if (!claimed) return null;
@@ -362,6 +364,16 @@ export async function getNextCampaignCallForAgent(user: TenantUser, campaignId: 
         entityType: claimed.leadId ? "LEAD" : "OPPORTUNITY",
         entityId: claimed.leadId ?? claimed.opportunityId,
       });
+      if (!compliance.allowed && compliance.reason === "QUIET_HOURS") {
+        // Not the member's fault and not permanent: undo the claim and report nothing to call now.
+        await execute(
+          `update "CallCampaignMember"
+           set status = $1, attempts = attempts - 1, "assignedTo" = $2, "lastAttemptAt" = $3, "nextEligibleAt" = $4, "updatedAt" = $5
+           where id = $6`,
+          [claimed.prevStatus ?? "PENDING", claimed.prevAssignedTo ?? null, claimed.prevLastAttemptAt ?? null, claimed.prevNextEligibleAt ?? null, new Date().toISOString(), claimed.id],
+        );
+        return null;
+      }
       if (!compliance.allowed) {
         await execute(`update "CallCampaignMember" set status = 'DO_NOT_CALL', "updatedAt" = $1 where id = $2`, [new Date().toISOString(), claimed.id]);
         continue;

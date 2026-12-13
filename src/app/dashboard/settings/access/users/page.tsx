@@ -1,5 +1,6 @@
 "use client";
 
+import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { PageHeader } from "@/components/layout/page-header";
 
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
@@ -21,6 +22,7 @@ import { BulkActionsToolbar } from "@/components/bulk-actions/bulk-toolbar";
 import { BulkAssignManagerDialog } from "./bulk-assign-manager-dialog";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { PhoneText } from "@/components/common/phone-text";
 
 export default function UsersPage() {
     const confirm = useConfirm();
@@ -187,7 +189,7 @@ export default function UsersPage() {
                         <div className="mt-1 block truncate text-xs text-muted-foreground opacity-80">
                             {row.original.email}
                         </div>
-                        {row.original.phone ? <div className="truncate text-xs text-muted-foreground">{row.original.phone}</div> : null}
+                        {row.original.phone ? <div className="truncate text-xs text-muted-foreground"><PhoneText value={row.original.phone} /></div> : null}
                     </div>
                 </div>
             ),
@@ -274,7 +276,10 @@ export default function UsersPage() {
     return (
         <div className="min-w-0">
             <PageHeader title="Users" description="Manage access, roles, and team assignments." actions={
-                <Button onClick={() => setDialogOpen(true)}><UserPlus className="size-4" />Invite User</Button>
+                <>
+                    <QueueExportButton moduleName="USERS" label="Export" variant="outline" selectedIds={selectedRows} totalItems={totalItems} />
+                    <Button onClick={() => setDialogOpen(true)}><UserPlus className="size-4" />Invite User</Button>
+                </>
             } />
             {loadError && <div role="alert" className="mb-4 rounded-lg border p-4 text-sm">Unable to load users. <Button variant="outline" size="sm" onClick={fetchUsers}>Retry</Button></div>}
 

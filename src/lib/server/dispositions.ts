@@ -9,6 +9,9 @@ import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres"
 import { removeCallFromQueue } from "@/lib/server/call-queues";
 import { recordCallCampaignAttemptOutcome } from "@/lib/server/call-campaigns";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { getCallLogForUser } from "@/lib/server/call-log-access";
+import { logEvent } from "@/lib/server/logger";
+import { mergeDispositionWithCall } from "@/lib/telephony-call-status";
 
 type TenantUser = {
   id: string;
@@ -286,7 +289,8 @@ export async function listCallDispositionsForTenant(
 // "callback date/time" field, rather than inventing a parallel scheduling concept -- matches
 // the checklist audit's own recommendation and gives callback tasks the SLA/reminder/
 // notification machinery Task already has for free.
-export async function logCallDispositionForTenant(user: TenantUser, input: LogCallDispositionInput) {
+export async function logCallDispositionForTenant(user: TenantUser, rawInput: LogCallDispositionInput) {
+  let input = rawInput;
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
   if (!input.dispositionOutcomeId) throw new Error("DISPOSITION_OUTCOME_REQUIRED");
@@ -304,6 +308,11 @@ export async function logCallDispositionForTenant(user: TenantUser, input: LogCa
       throw new Error(`DISPOSITION_FIELD_REQUIRED:${field}`);
     }
   }
+
+  // An outcome for a call belongs to that call's records, and the call must be one this user
+  // may see in this workspace.
+  const call = input.callLogId ? await getCallLogForUser(user as any, input.callLogId) : null;
+  if (call) input = mergeDispositionWithCall(input, call);
 
   // Record-access-scoped lookups (not raw tenant-only queries) so a disposition can't be
   // logged against a Lead/Opportunity the calling user isn't allowed to see -- same fix this
@@ -362,10 +371,25 @@ export async function logCallDispositionForTenant(user: TenantUser, input: LogCa
 
   await createAuditLog(user, "CREATE", "CALL_DISPOSITION", row!.id, null, row, null).catch(() => undefined);
 
+  // The workspace's dialler may want the outcome too; it is sent from the outbox, never here.
+  if (input.callLogId) {
+    const { enqueueDispositionPush } = await import("@/lib/server/telephony-disposition-push");
+    // Best effort: the disposition is saved either way. Failures inside the push code are logged and
+    // shown on the call there; this catch logs anything that fails before it gets that far.
+    await enqueueDispositionPush(tenantId, { dispositionId: row!.id, callLogId: input.callLogId }).catch((error) => {
+      logEvent("error", "TELEPHONY_DISPOSITION_PUSH_SKIPPED", { tenantId, callLogId: input.callLogId, dispositionId: row!.id, error: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200) });
+    });
+  }
+
   // A disposed call is resolved -- drop it out of the call-queue backlog rather than leaving
   // it sitting there indefinitely after the agent already handled it.
   if (input.callLogId) {
     await removeCallFromQueue(tenantId, input.callLogId).catch(() => undefined);
+  }
+
+  // An unmatched call logged against a lead becomes that lead's call.
+  if (call && !call.leadId && input.leadId) {
+    await execute(`update "TelephonyCallLog" set "leadId" = $1 where id::text = $2 and "tenantId" = $3 and "leadId" is null`, [input.leadId, call.id, tenantId]).catch(() => undefined);
   }
 
   // Logging a disposition against a campaign call finalizes that member's attempt -- COMPLETED,

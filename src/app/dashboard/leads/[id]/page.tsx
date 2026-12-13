@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { AudioLines, ClipboardList, LifeBuoy, ListPlus, Mail, MessageCircle, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Star, Users } from "lucide-react";
+import { AudioLines, ClipboardList, GraduationCap, LifeBuoy, ListPlus, Mail, MessageCircle, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Star, Users } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Lead } from "@/types/leads";
 import { Opportunity } from "@/types/opportunities";
@@ -27,6 +27,8 @@ import { CommunicationEventsPanel } from "@/components/communications/communicat
 import { ConsentCard } from "@/components/communications/consent-card";
 import { CreateCaseButton } from "@/components/cases/create-case-button";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { canUseApplications } from "@/lib/application-access";
+import { CreateApplicationDialog } from "@/components/applications/create-application-dialog";
 import { PredictiveScorePanel } from "@/components/scoring/predictive-score";
 import { NextBestActionPanel } from "@/components/next-best-action/nba-panel";
 import { CallScriptPanel } from "@/components/telephony/call-script-panel";
@@ -53,6 +55,9 @@ import { useRecordsChanged } from "@/lib/records-events";
 import { formatWorkspaceDate, formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { formatMoney } from "@/lib/display/format";
 import { statusDisplay } from "@/lib/display/status";
+import { leadScoreDisplay } from "@/lib/display/score";
+import { PhoneText } from "@/components/common/phone-text";
+import { telHref, whatsAppHref } from "@/lib/phone-client";
 
 const TABS = ["activity", "details", "opportunities", "tasks", "communications", "scoring", "history"] as const;
 type Tab = (typeof TABS)[number];
@@ -78,9 +83,12 @@ export default function LeadDetailPage() {
     const { user } = useAuth();
     const leadId = params.id as string;
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
+    const catalogEnabled = useModuleEnabled("PRODUCT_CATALOG");
     const telephonyEnabled = useModuleEnabled("TELEPHONY");
     const voiceBotCalling = useVoiceBotCalling();
     const dataPlatformEnabled = useModuleEnabled("DATA_PLATFORM");
+    // The Scoring tab only exists while model scoring is switched on.
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const { display, statuses } = useLeadStatuses();
 
     const [lead, setLead] = useState<Lead | null>(null);
@@ -89,7 +97,7 @@ export default function LeadDetailPage() {
     const [taskCount, setTaskCount] = useState(0);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [tab, setTab] = useUrlState<Tab>("tab", "activity", { allowed: TABS });
+    const [tab, setTab] = useUrlState<Tab>("tab", "activity", { allowed: modelScoringOn ? TABS : TABS.filter((name) => name !== "scoring") });
     const [feedKey, setFeedKey] = useState(0);
     const [tasksRefreshKey, setTasksRefreshKey] = useState(0);
     const [isFavorite, setIsFavorite] = useState(false);
@@ -99,6 +107,7 @@ export default function LeadDetailPage() {
     const [showActivityDialog, setShowActivityDialog] = useState(false);
     const [showOpportunityDialog, setShowOpportunityDialog] = useState(false);
     const [showCaseDialog, setShowCaseDialog] = useState(false);
+    const [showApplicationDialog, setShowApplicationDialog] = useState(false);
     const [showPushDialog, setShowPushDialog] = useState(false);
     const [pushRefreshKey, setPushRefreshKey] = useState(0);
     const [showLogOutcomeDialog, setShowLogOutcomeDialog] = useState(false);
@@ -134,8 +143,8 @@ export default function LeadDetailPage() {
 
     const { call: placeClickToCall } = useClickToCall();
     const handleClickToCall = useCallback(async () => {
-        if (!lead?.phone) return;
-        await placeClickToCall(lead.phone, { leadId: lead.id });
+        if (!lead?.phone || lead.phoneReviewReason) return;
+        await placeClickToCall(lead.phone, { leadId: lead.id, label: lead.name });
     }, [lead, placeClickToCall]);
 
     const openValue = useMemo(
@@ -213,9 +222,10 @@ export default function LeadDetailPage() {
     const menuItems: DetailMenuItem[] = [
         { label: "Edit lead", icon: <Pencil className="size-4" />, onSelect: () => setShowEditDialog(true) },
         { label: telephonyEnabled ? "Log other activity" : "Log call outcome", icon: <Plus className="size-4" />, onSelect: () => (telephonyEnabled ? setShowActivityDialog(true) : setShowLogOutcomeDialog(true)), hidden: !telephonyEnabled },
-        { label: "Call with voice bot", icon: <AudioLines className="size-4" />, onSelect: () => setShowVoiceBotDialog(true), hidden: !voiceBotCalling.canCall || !lead.phone },
+        { label: "Call with voice bot", icon: <AudioLines className="size-4" />, onSelect: () => setShowVoiceBotDialog(true), hidden: !voiceBotCalling.canCall || !lead.phone || !!lead.phoneReviewReason },
         { label: "Create opportunity", icon: <Plus className="size-4" />, onSelect: () => setShowOpportunityDialog(true) },
         { label: "Create case", icon: <LifeBuoy className="size-4" />, onSelect: () => setShowCaseDialog(true), hidden: !serviceDeskEnabled },
+        { label: "Start application", icon: <GraduationCap className="size-4" />, onSelect: () => setShowApplicationDialog(true), hidden: !catalogEnabled || !canUseApplications(user, "create") },
         { label: "Apply task playbook", icon: <ClipboardList className="size-4" />, onSelect: () => setShowPlaybookDialog(true) },
         { label: "Share", icon: <Users className="size-4" />, onSelect: () => setShowShareDialog(true), hidden: !canManageSharing(user, lead), separatorBefore: true },
         { label: "Push to external system", icon: <Share2 className="size-4" />, onSelect: () => setShowPushDialog(true), hidden: !(hasIntegrationsPermission(user) && dataPlatformEnabled) },
@@ -228,7 +238,10 @@ export default function LeadDetailPage() {
 
     const score = lead.predictiveScore;
     const scoreBand = score ? statusDisplay("scoreBand", score.scoreBand) : null;
-    const phoneDigits = lead.phone ? lead.phone.replace(/[^\d+]/g, "") : "";
+    const scoreShown = leadScoreDisplay(lead);
+    const scoreFact = scoreShown.kind === "NONE" ? null : scoreShown.kind === "RULE" ? `${scoreShown.value} (rules)` : `${scoreShown.value} · ${scoreBand?.label}`;
+    const phoneTel = lead.phone && !lead.phoneReviewReason ? telHref(lead.phone) : null;
+    const phoneWhatsApp = lead.phone && !lead.phoneReviewReason ? whatsAppHref(lead.phone) : null;
 
     return (
         <div className="mx-auto min-w-0 max-w-[1440px] pb-20 md:pb-0">
@@ -244,7 +257,7 @@ export default function LeadDetailPage() {
                     {logActivityButton}
                     <Button size="sm" variant="outline" onClick={() => focusComposer("note")}><NotebookPen className="size-4" />Add note</Button>
                     <Button size="sm" variant="outline" onClick={() => focusComposer("task")}><ListPlus className="size-4" />Add task</Button>
-                    <AiAssistantPanel entityType="LEAD" entityId={lead.id} entityLabel={lead.name} recipientEmail={lead.email} recipientPhone={lead.phone} />
+                    <AiAssistantPanel entityType="LEAD" entityId={lead.id} entityLabel={lead.name} recipientEmail={lead.email} recipientPhone={lead.phoneReviewReason ? undefined : lead.phone} />
                     <ContextualFormsPanel placement="LEAD_DETAIL" context={{ leadId }} entityData={lead} onSaved={loadData} />
                 </>}
                 menuItems={menuItems}
@@ -266,11 +279,11 @@ export default function LeadDetailPage() {
                                 </li>
                                 <li className="flex min-w-0 items-center gap-2">
                                     <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                                    {lead.phone ? (
+                                    {lead.phoneReviewReason ? <p role="status" className="text-sm text-status-warning-foreground">{lead.phone} — Needs review. Edit this lead to confirm its country and number.</p> : lead.phone ? (
                                         <>
-                                            <a href={`tel:${phoneDigits}`} className="tabular-nums hover:underline">{lead.phone}</a>
+                                            <a href={phoneTel ?? undefined} className="tabular-nums hover:underline"><PhoneText value={lead.phone} /></a>
                                             {telephonyEnabled ? <Button size="xs" variant="outline" className="ml-auto" onClick={handleClickToCall}>Call</Button> : null}
-                                            <a href={`https://wa.me/${phoneDigits.replace(/^\+/, "")}`} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp ${lead.name} (opens WhatsApp)`} className={telephonyEnabled ? "" : "ml-auto"}>
+                                            <a href={phoneWhatsApp ?? undefined} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp ${lead.name} (opens WhatsApp)`} className={telephonyEnabled ? "" : "ml-auto"}>
                                                 <MessageCircle className="size-4 text-muted-foreground hover:text-foreground" aria-hidden />
                                             </a>
                                         </>
@@ -281,7 +294,7 @@ export default function LeadDetailPage() {
                         <section aria-labelledby="lead-facts-heading" className="border-b px-4 pb-2 pt-4">
                             <h2 id="lead-facts-heading" className="text-sm font-semibold">Key facts</h2>
                             <DescriptionList compact items={[
-                                { label: "Score", value: score?.conversionProbability != null ? `${Math.round(score.conversionProbability)} · ${scoreBand?.label}` : lead.score ? String(lead.score) : null },
+                                { label: "Score", value: scoreFact },
                                 { label: "Last activity", value: lead.lastActivityAt ? formatWorkspaceRelativeTime(lead.lastActivityAt) : "None yet" },
                                 { label: "Open value", value: opportunities.length ? formatMoney(openValue) : null },
                                 { label: "Company", value: lead.company },
@@ -305,7 +318,7 @@ export default function LeadDetailPage() {
                                 { value: "opportunities", label: `Opportunities (${opportunities.length})` },
                                 { value: "tasks", label: `Tasks (${taskCount})` },
                                 { value: "communications", label: "Communications" },
-                                { value: "scoring", label: "Scoring" },
+                                ...(modelScoringOn ? [{ value: "scoring" as const, label: "Scoring" }] : []),
                                 { value: "history", label: "History" },
                             ]}
                         />
@@ -328,7 +341,7 @@ export default function LeadDetailPage() {
                                     ]} />
                                     <DescriptionList items={[
                                         { label: "Email", value: lead.email },
-                                        { label: "Phone", value: lead.phone },
+                                        { label: "Phone", value: lead.phone ? <PhoneText value={lead.phone} /> : null },
                                         { label: "Tags", value: lead.tags?.length ? lead.tags.join(", ") : null },
                                         { label: "Created", value: formatWorkspaceDateTime(lead.createdAt) },
                                         { label: "Updated", value: formatWorkspaceDateTime(lead.updatedAt) },
@@ -381,7 +394,7 @@ export default function LeadDetailPage() {
                                 </div>
                             )}
 
-                            {tab === "scoring" && <PredictiveScorePanel recordType="LEAD" recordId={lead.id} score={lead.predictiveScore} />}
+                            {tab === "scoring" && modelScoringOn && <PredictiveScorePanel recordType="LEAD" recordId={lead.id} score={lead.predictiveScore} />}
 
                             {tab === "history" && <RecordHistory entityType="LEAD" entityId={lead.id} />}
                         </div>
@@ -391,8 +404,8 @@ export default function LeadDetailPage() {
 
             {/* Phones (decision 10): a bottom action bar -- Call · Log · Note · More. */}
             <nav aria-label="Lead actions" className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t bg-card px-2 py-1.5 md:hidden">
-                {lead.phone ? (
-                    <a href={`tel:${phoneDigits}`} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</a>
+                {phoneTel ? (
+                    <a href={phoneTel} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</a>
                 ) : null}
                 <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Plus className="size-5" aria-hidden />Log</button>
                 <button type="button" onClick={() => focusComposer("note")} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button>
@@ -412,7 +425,8 @@ export default function LeadDetailPage() {
             <RecordAddDialog entityType="lead" entityId={lead.id} mode={addMode} onClose={() => setAddMode(null)} onCreated={(kind) => { setFeedKey((key) => key + 1); if (kind === "task") { setTasksRefreshKey((key) => key + 1); loadData(); } }} />
             <CreateActivityDialog open={showActivityDialog} onOpenChange={setShowActivityDialog} defaultLeadId={lead.id} trigger={<span hidden />} onSuccess={() => { setFeedKey((key) => key + 1); loadData(); }} />
             <CreateOpportunityDialog open={showOpportunityDialog} onOpenChange={setShowOpportunityDialog} defaultLeadId={lead.id} trigger={<span hidden />} onSuccess={afterOpportunityCreated} />
-            {serviceDeskEnabled ? <CreateCaseButton open={showCaseDialog} onOpenChange={setShowCaseDialog} relatedLeadId={lead.id} requesterName={lead.name} requesterEmail={lead.email} /> : null}
+            {showApplicationDialog ? <CreateApplicationDialog open onClose={() => setShowApplicationDialog(false)} defaults={{ leadId: lead.id }} /> : null}
+            {serviceDeskEnabled ? <CreateCaseButton open={showCaseDialog} onOpenChange={setShowCaseDialog} relatedLeadId={lead.id} requesterName={lead.name} requesterEmail={lead.email} requesterPhone={lead.phoneReviewReason ? null : lead.phone} /> : null}
             <ExternalPushDialog open={showPushDialog} onClose={() => setShowPushDialog(false)} leadId={leadId} linkedOpportunities={opportunities} onPushed={() => setPushRefreshKey((key) => key + 1)} />
             {telephonyEnabled && <LogCallOutcomeDialog open={showLogOutcomeDialog} onClose={() => setShowLogOutcomeDialog(false)} leadId={leadId} onLogged={() => { setFeedKey((key) => key + 1); loadData(); }} />}
             <CallWithVoiceBotDialog open={showVoiceBotDialog} onClose={() => setShowVoiceBotDialog(false)} count={1} noun={["lead", "leads"]} recordName={lead.name} resolveTargets={async () => [{ leadId: lead.id }]} />

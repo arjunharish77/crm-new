@@ -19,6 +19,8 @@ import { StandardDialog } from "@/components/common/standard-dialog";
 import { ConditionBuilder, type ConditionFieldOption, type CrmCondition } from "@/components/common/condition-builder";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { withoutModelScoreFields } from "@/lib/display/score";
 
 type ObjectionEntry = { objection: string; response: string };
 
@@ -192,6 +194,7 @@ function ScriptDialog({
     onClose: () => void;
     onSaved: (script: CallScript) => void;
 }) {
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const [name, setName] = useState(script.name ?? "");
     const [content, setContent] = useState(script.content ?? "");
     const [isActive, setIsActive] = useState(script.isActive ?? true);
@@ -264,7 +267,7 @@ function ScriptDialog({
                 <ConditionBuilder
                     title="Match Conditions"
                     description="Leave empty for a catch-all fallback script. A script matching more conditions wins over a more generic one."
-                    fields={CONDITION_FIELDS}
+                    fields={withoutModelScoreFields(CONDITION_FIELDS, modelScoringOn)}
                     conditions={conditions}
                     logic={logic}
                     onLogicChange={setLogic}

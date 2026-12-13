@@ -119,10 +119,18 @@ async function main() {
     // ---- Website form --------------------------------------------------------------------------
     const formId = randomUUID();
     const leadObject = (await q(`select id from "ObjectDefinition" where "tenantId" = $1 and name = 'lead'`, [tenantId])).rows[0].id;
-    await q(`insert into "Form" (id, "tenantId", "objectId", name, fields, "isActive", "spamProtection", "updatedAt") values ($1, $2, $3, 'Smoke form', '[]', true, false, now())`, [formId, tenantId, leadObject]);
-    await submitPublicForm(formId, { name: "Form submitter", email: "submitter@smoke.invalid", "lead.course_interest": "BBA", "lead.budget": "not a number" });
+    await q(`insert into "Form" (id, "tenantId", "objectId", name, fields, "isActive", "spamProtection", "updatedAt") values ($1, $2, $3, 'Smoke form', $4, true, false, now())`, [formId, tenantId, leadObject, JSON.stringify([
+      // The public submit only reads answers to the form's own fields.
+      { id: "name", type: "TEXT", label: "Name", mapping: "lead.name" },
+      { id: "email", type: "EMAIL", label: "Email", mapping: "lead.email" },
+      { id: "course", type: "TEXT", label: "Course interest", mapping: "lead.course_interest" },
+      { id: "budget", type: "NUMBER", label: "Budget", mapping: "lead.budget" },
+    ])]);
+    // A value of the wrong kind is refused with a message for that question; nothing is saved.
+    await assert.rejects(() => submitPublicForm(formId, { "lead.name": "Form submitter", "lead.email": "submitter@smoke.invalid", "lead.course_interest": "BBA", "lead.budget": "not a number" }), (error: any) => error?.fieldErrors?.budget === "Enter a number.");
+    await submitPublicForm(formId, { "lead.name": "Form submitter", "lead.email": "submitter@smoke.invalid", "lead.course_interest": "BBA" });
     const submitted = (await q(`select id from "Lead" where "tenantId" = $1 and email = 'submitter@smoke.invalid'`, [tenantId])).rows[0];
-    equal((await getLeadForTenant(user, submitted.id) as any).customFields, { course_interest: "BBA" }, "a website form saves mapped custom fields and skips a value of the wrong kind");
+    equal((await getLeadForTenant(user, submitted.id) as any).customFields, { course_interest: "BBA" }, "a website form saves mapped custom fields and refuses a value of the wrong kind");
 
     // ---- API v1 schema -------------------------------------------------------------------------
     check(apiLeadCreate.safeParse({ name: "Api lead", customFields: { budget: 100, course_interest: "MBA" } }).success, "the v1 API accepts customFields");

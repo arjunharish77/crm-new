@@ -19,21 +19,27 @@ vi.mock("@/lib/db/pool", () => ({
   getRuntimePool: () => poolMocks.runtimePool,
 }));
 
+function scopedResult(sql: string) {
+  return { rows: sql.includes("from pg_catalog.pg_roles") ? [{ superuser: false, bypass: false, createRole: false, createDatabase: false, ownsTables: false, ownsSchema: false, privilegedMembership: false, callableDefiner: false }] : [], rowCount: 0 };
+}
+
 const contextMocks = vi.hoisted(() => ({ getTenantContext: vi.fn() }));
 vi.mock("@/lib/db/tenant-context", () => ({ getTenantContext: contextMocks.getTenantContext }));
 
 describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
   beforeEach(() => {
     vi.resetModules();
-    poolMocks.scopedClient.query.mockReset().mockResolvedValue({ rows: [], rowCount: 0 });
+    poolMocks.scopedClient.query.mockReset().mockImplementation(async (sql: string) => scopedResult(sql));
     poolMocks.scopedClient.release.mockReset();
     poolMocks.legacyPool.query.mockReset().mockResolvedValue({ rows: [{ ok: true }], rowCount: 1 });
     poolMocks.runtimePool.connect.mockReset().mockResolvedValue(poolMocks.scopedClient);
     contextMocks.getTenantContext.mockReset().mockReturnValue({ tenantId: "tenant-a", userId: "user-1", roleId: "role-1" });
     delete process.env.ENFORCE_TENANT_RLS;
+    vi.stubEnv("TENANT_DATABASE_URL", "postgresql://restricted@localhost/isolated-test");
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     delete process.env.ENFORCE_TENANT_RLS;
   });
 
@@ -49,7 +55,7 @@ describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
     process.env.ENFORCE_TENANT_RLS = "true";
     poolMocks.scopedClient.query.mockImplementation((sql: string) => {
       if (sql === "select 1") return Promise.resolve({ rows: [{ n: 1 }], rowCount: 1 });
-      return Promise.resolve({ rows: [], rowCount: 0 });
+      return Promise.resolve(scopedResult(sql));
     });
 
     const { query } = await import("@/lib/db/query");
@@ -57,7 +63,7 @@ describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
 
     expect(rows).toEqual([{ n: 1 }]);
     expect(poolMocks.runtimePool.connect).toHaveBeenCalledTimes(1);
-    const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]);
+    const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]).filter(sql => !String(sql).includes("from pg_catalog.pg_roles"));
     expect(calls[0]).toBe("begin");
     expect(calls.slice(1, 4)).toEqual(Array(3).fill("select set_config($1, $2, true)"));
     expect(calls[1 + 3]).toBe("select 1");
@@ -73,26 +79,28 @@ describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
     ]);
   });
 
-  it("flag on, no ambient context (e.g. pre-auth path): still runs, but sets no config -- fails closed under RLS", async () => {
+  it("flag on, no ambient context (e.g. pre-auth path): clears stale context and fails closed under RLS", async () => {
     process.env.ENFORCE_TENANT_RLS = "true";
     contextMocks.getTenantContext.mockReturnValue(null);
 
     const { query } = await import("@/lib/db/query");
     await query("select 1");
 
-    const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]);
-    expect(calls).toEqual(["begin", "select 1", "commit"]);
+    const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]).filter(sql => !String(sql).includes("from pg_catalog.pg_roles"));
+    expect(calls).toEqual(["begin", ...Array(3).fill("select set_config($1, $2, true)"), "select 1", "commit"]);
+    expect(poolMocks.scopedClient.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([["app.tenant_id", ""], ["app.user_id", ""], ["app.role_id", ""]]);
   });
 
-  it("flag on, no ambient context, only a partial context (platform admin, tenantId null): skips only the null key", async () => {
+  it("flag on, no ambient context, only a partial context (platform admin, tenantId null): clears the missing tenant and role", async () => {
     process.env.ENFORCE_TENANT_RLS = "true";
     contextMocks.getTenantContext.mockReturnValue({ tenantId: null, userId: "admin-1", roleId: null });
 
     const { query } = await import("@/lib/db/query");
     await query("select 1");
 
-    const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]);
-    expect(calls).toEqual(["begin", "select set_config($1, $2, true)", "select 1", "commit"]);
+    const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]).filter(sql => !String(sql).includes("from pg_catalog.pg_roles"));
+    expect(calls).toEqual(["begin", ...Array(3).fill("select set_config($1, $2, true)"), "select 1", "commit"]);
+    expect(poolMocks.scopedClient.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([["app.tenant_id", ""], ["app.user_id", "admin-1"], ["app.role_id", ""]]);
   });
 
   it("flag on, but an explicit client is passed (already inside withTransaction): bypasses the wrapper entirely", async () => {
@@ -111,13 +119,13 @@ describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
     process.env.ENFORCE_TENANT_RLS = "true";
     poolMocks.scopedClient.query.mockImplementation((sql: string) => {
       if (sql === "select 1") return Promise.reject(new Error("boom"));
-      return Promise.resolve({ rows: [], rowCount: 0 });
+      return Promise.resolve(scopedResult(sql));
     });
 
     const { query } = await import("@/lib/db/query");
     await expect(query("select 1")).rejects.toThrow("boom");
 
-    const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]);
+    const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]).filter(sql => !String(sql).includes("from pg_catalog.pg_roles"));
     expect(calls[calls.length - 1]).toBe("rollback");
     expect(poolMocks.scopedClient.release).toHaveBeenCalledTimes(1);
   });
@@ -126,7 +134,7 @@ describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
     process.env.ENFORCE_TENANT_RLS = "true";
     poolMocks.scopedClient.query.mockImplementation((sql: string) => {
       if (sql.startsWith("update")) return Promise.resolve({ rows: [], rowCount: 4 });
-      return Promise.resolve({ rows: [], rowCount: 0 });
+      return Promise.resolve(scopedResult(sql));
     });
 
     const { execute } = await import("@/lib/db/query");
@@ -147,15 +155,17 @@ describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
 describe("query.ts *AsSystem escape hatch", () => {
   beforeEach(() => {
     vi.resetModules();
-    poolMocks.scopedClient.query.mockReset().mockResolvedValue({ rows: [], rowCount: 0 });
+    poolMocks.scopedClient.query.mockReset().mockImplementation(async (sql: string) => scopedResult(sql));
     poolMocks.scopedClient.release.mockReset();
     poolMocks.legacyPool.query.mockReset().mockResolvedValue({ rows: [{ ok: true }], rowCount: 1 });
     poolMocks.runtimePool.connect.mockReset().mockResolvedValue(poolMocks.scopedClient);
     contextMocks.getTenantContext.mockReset().mockReturnValue({ tenantId: "tenant-a", userId: "user-1", roleId: "role-1" });
     delete process.env.ENFORCE_TENANT_RLS;
+    vi.stubEnv("TENANT_DATABASE_URL", "postgresql://restricted@localhost/isolated-test");
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     delete process.env.ENFORCE_TENANT_RLS;
   });
 

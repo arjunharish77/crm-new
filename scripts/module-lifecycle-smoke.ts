@@ -29,7 +29,9 @@ async function main() {
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
   const rejectsWith = async (promise: Promise<unknown>, pattern: RegExp | (new (...args: any[]) => Error), label: string) => { await assert.rejects(promise, pattern as any, label); checks++; };
 
-  const actorRow = await one(`select u.id from "User" u join "PlatformAdmin" p on p."userId"::text = u.id and p."isActive" order by u."createdAt" limit 1`) ?? await one(`select id from "User" order by "createdAt" limit 1`);
+  const actorRow = await one(`select u.id from "User" u join "PlatformAdmin" p on p."userId"::text = u.id and p."isActive"
+    where u."deletedAt" is null and coalesce(u.status,'ACTIVE')='ACTIVE' order by u."createdAt" limit 1`);
+  assert.ok(actorRow, "An active local platform administrator is required as the audit actor");
   const actor = { id: actorRow.id as string, tenantId: null, isPlatformAdmin: true };
   const tenantAdmin = { id: tenantAdminId, tenantId: tenant, isPlatformAdmin: false };
 

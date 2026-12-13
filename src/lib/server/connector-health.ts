@@ -2,9 +2,11 @@ import { queryOne } from "@/lib/db/query";
 import { getQueueByClass } from "@/lib/server/job-queue";
 import { QUEUE_NAME_BY_CLASS, type JobQueueClass } from "@/lib/server/job-registry";
 import { getFileStorageDriver, storageRoot } from "@/lib/storage/file-storage";
+import { probeS3Bucket } from "@/lib/storage/s3-storage";
 import { listWebhooksForTenant, getTelephonySettingsForTenant } from "@/lib/server/crm";
 import { listCommunicationProvidersForTenant } from "@/lib/server/communications";
 import { promises as fs } from "fs";
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 
 type TenantUser = {
   id: string;
@@ -97,6 +99,7 @@ async function checkRedisAndQueue(): Promise<[ConnectorHealthCheck, ...Connector
 }
 
 async function checkMlService(): Promise<ConnectorHealthCheck> {
+  if (!isModelScoringEnabled()) return { key: "ml_service", label: "ML Service", status: "not_configured", detail: "Model scoring is switched off (MODEL_SCORING_ENABLED)" };
   const url = process.env.ML_SERVICE_URL;
   if (!url) return { key: "ml_service", label: "ML Service", status: "not_configured", detail: "ML_SERVICE_URL is not set" };
   const controller = new AbortController();
@@ -115,12 +118,17 @@ async function checkMlService(): Promise<ConnectorHealthCheck> {
   }
 }
 
-// Local driver gets a real write-access probe; S3 is reported as configured without a live
-// probe (no S3 client is wired up anywhere in this codebase to test against yet).
+// Local driver gets a real write-access probe; S3 gets a HeadBucket probe (bucket reachable with
+// these credentials; never lists or reads objects).
 async function checkStorage(): Promise<ConnectorHealthCheck> {
   const driver = getFileStorageDriver();
   if (driver === "s3") {
-    return { key: "storage", label: "File Storage", status: "ok", detail: "Driver: s3 (not live-probed)" };
+    try {
+      const { bucket, region } = await probeS3Bucket();
+      return { key: "storage", label: "File Storage", status: "ok", detail: `Driver: s3 (${bucket}, ${region})` };
+    } catch (error) {
+      return { key: "storage", label: "File Storage", status: "error", detail: `Driver: s3 — ${errorMessage(error)}` };
+    }
   }
   try {
     const root = storageRoot();

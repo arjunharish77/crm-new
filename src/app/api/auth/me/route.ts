@@ -3,7 +3,7 @@ import { getCurrentUser, requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
 import { queryOne } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
-import { userPhoneForStorage } from "@/lib/user-phone";
+import { tenantPhoneColumns } from "@/lib/server/phone";
 
 export async function GET(request: Request) {
   try {
@@ -28,11 +28,13 @@ export async function PATCH(request: Request) {
     const name = typeof body?.name === "string" ? body.name.trim().replace(/\s+/g, " ") : "";
     if (!name) return badRequest("Enter your name");
     if (name.length > 120) return badRequest("Use 120 characters or fewer");
-    const before = await queryOne<{ name: string | null; phone: string | null }>('select name, phone from "User" where id = $1', [user.id]);
-    const phone = Object.prototype.hasOwnProperty.call(body, "phone") ? userPhoneForStorage(body.phone) : before?.phone ?? null;
+    const before = await queryOne<{ name: string | null; phone: string | null; phoneCountryCode: string | null; phoneNational: string | null }>('select name, phone, "phoneCountryCode", "phoneNational" from "User" where id = $1', [user.id]);
+    const columns = Object.prototype.hasOwnProperty.call(body, "phone") ? await tenantPhoneColumns(user.tenantId, body.phone)
+      : { phone: before?.phone ?? null, phoneCountryCode: before?.phoneCountryCode ?? null, phoneNational: before?.phoneNational ?? null };
+    const phone = columns.phone;
     const updated = await queryOne<{ id: string; name: string; phone: string | null }>(
-      'update "User" set name = $1, phone = $2, "updatedAt" = now() where id = $3 returning id, name, phone',
-      [name, phone, user.id],
+      'update "User" set name = $1, phone = $2, "phoneCountryCode" = $3, "phoneNational" = $4, "updatedAt" = now() where id = $5 returning id, name, phone',
+      [name, columns.phone, columns.phoneCountryCode, columns.phoneNational, user.id],
     );
     if (!updated) return unauthorized();
     if ((before?.name ?? null) !== name || (before?.phone ?? null) !== phone) {

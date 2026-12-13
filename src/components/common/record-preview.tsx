@@ -14,23 +14,21 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { apiFetch } from '@/lib/api';
 import { toast } from 'sonner';
 import { Activity } from '@/types/activities';
+import type { Lead } from '@/types/leads';
 import { LeadContactCard } from '@/components/leads/lead-contact-card';
 import { Timeline } from '@/components/timeline/timeline';
 
+// The Leads list's quick preview. Lead only: the opportunity and activity variants it used to
+// offer were never built and nothing used them.
 interface RecordPreviewProps {
     isOpen: boolean;
     onClose: () => void;
-    entityType: 'lead' | 'opportunity' | 'activity';
     entityId: string | null;
+    // Opens the page's own Edit lead dialog. Without it there is no Edit button.
+    onEdit?: (lead: Lead) => void;
 }
 
-const RESOURCE_PATHS: Record<RecordPreviewProps["entityType"], string> = {
-    lead: "/dashboard/leads",
-    opportunity: "/dashboard/opportunities",
-    activity: "/dashboard/activities",
-};
-
-export function RecordPreview({ isOpen, onClose, entityType, entityId }: RecordPreviewProps) {
+export function RecordPreview({ isOpen, onClose, entityId, onEdit }: RecordPreviewProps) {
     const [data, setData] = useState<any>(null);
     const [loading, setLoading] = useState(false);
     const [activities, setActivities] = useState<Activity[]>([]);
@@ -48,13 +46,11 @@ export function RecordPreview({ isOpen, onClose, entityType, entityId }: RecordP
         if (!entityId) return;
         setLoading(true);
         try {
-            if (entityType === 'lead') {
-                const leadData = await apiFetch(`/leads/${entityId}`);
-                setData(leadData);
-                const filter = { logic: 'AND', conditions: [{ field: 'leadId', operator: 'equals', value: entityId }] };
-                const acts: any = await apiFetch(`/activities?filters=${JSON.stringify(filter)}&limit=100`);
-                setActivities(acts.data || []);
-            }
+            const leadData = await apiFetch(`/leads/${entityId}`);
+            setData(leadData);
+            const filter = { logic: 'AND', conditions: [{ field: 'leadId', operator: 'equals', value: entityId }] };
+            const acts: any = await apiFetch(`/activities?filters=${JSON.stringify(filter)}&limit=100`);
+            setActivities(acts.data || []);
         } catch (error) {
             toast.error("Failed to load details");
         } finally {
@@ -71,7 +67,7 @@ export function RecordPreview({ isOpen, onClose, entityType, entityId }: RecordP
                     </SheetTitle>
                     {data && (
                         <Button variant="ghost" size="icon-sm" asChild>
-                            <Link href={`${RESOURCE_PATHS[entityType]}/${data.id}`} title="Open Full View">
+                            <Link href={`/dashboard/leads/${data.id}`} title="Open Full View">
                                 <ExternalLink className="size-4" />
                             </Link>
                         </Button>
@@ -108,12 +104,14 @@ export function RecordPreview({ isOpen, onClose, entityType, entityId }: RecordP
                                 )}
 
                                 <div className="flex justify-end gap-2 border-t pt-4">
-                                    <Button variant="outline">
-                                        <Pencil className="size-4" />
-                                        Edit
-                                    </Button>
+                                    {onEdit ? (
+                                        <Button variant="outline" onClick={() => onEdit(data)}>
+                                            <Pencil className="size-4" />
+                                            Edit
+                                        </Button>
+                                    ) : null}
                                     <Button asChild>
-                                        <Link href={`${RESOURCE_PATHS[entityType]}/${data.id}`}>
+                                        <Link href={`/dashboard/leads/${data.id}`}>
                                             <ExternalLink className="size-4" />
                                             Full Details
                                         </Link>

@@ -3,7 +3,7 @@ import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/en
 import { randomUUID } from "crypto";
 import { createAuditLog, automationConditionMatches } from "@/lib/server/crm";
 import { getPayoutVisiblePartnerUserIds } from "@/lib/server/partner-access";
-import { execute, query, queryOne } from "@/lib/db/query";
+import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 
 type TenantUser = {
   id: string;
@@ -165,7 +165,8 @@ export async function deleteCommissionRuleForTenant(user: TenantUser, id: string
 export async function resolveCommissionRule(
   tenantId: string,
   params: { partnerId: string; opportunityTypeId?: string | null; record: Record<string, unknown> },
-  asOfDate: Date = new Date()
+  asOfDate: Date = new Date(),
+  client?: Queryable,
 ) {
   const rules = await query<any>(
     `select id, "tenantId", name, "partnerId", "opportunityTypeId", conditions, "ruleType", value, priority,
@@ -174,6 +175,7 @@ export async function resolveCommissionRule(
      where "tenantId" = $1 and "isActive" = true and "deletedAt" is null
      order by priority desc, "createdAt" desc`,
     [tenantId],
+    client,
   );
 
   for (const rule of rules) {
@@ -216,7 +218,7 @@ export type CommissionLedgerEntryInput = {
 // new CORRECTION_CREDIT/CORRECTION_DEBIT rows via correctsEntryId, never edits. A DB
 // trigger (migrations/0003_commission_ledger.sql) enforces this at the Postgres layer
 // too, since the service-role client bypasses RLS but not triggers.
-export async function writeCommissionLedgerEntry(user: TenantUser, input: CommissionLedgerEntryInput) {
+export async function writeCommissionLedgerEntry(user: TenantUser, input: CommissionLedgerEntryInput, client?: Queryable) {
   if (!user.tenantId) {
     throw new Error("TENANT_CONTEXT_REQUIRED");
   }
@@ -243,9 +245,10 @@ export async function writeCommissionLedgerEntry(user: TenantUser, input: Commis
       user.id,
       input.createdAt || new Date().toISOString(),
     ],
+    client,
   );
   if (!data) throw new Error("COMMISSION_LEDGER_INSERT_FAILED");
-  await createAuditLog(user as any, "CREATE", "COMMISSION_LEDGER", data.id, null, data, null);
+  await createAuditLog(user as any, "CREATE", "COMMISSION_LEDGER", data.id, null, data, null, client);
   return data;
 }
 
@@ -267,21 +270,25 @@ export async function listCommissionLedgerForPartner(user: TenantUser, partnerId
   );
 }
 
-// Core trigger-time flow, called from the "calculate_commission" automation action
-// node: resolve the opportunity's owning partner, resolve the matching CommissionRule,
-// calculate the amount, and write an EARNED ledger entry. A no-op (returns null) if the
-// owner isn't an active partner or no rule matches — the expected, common case for
-// opportunities owned by internal reps.
+// Core trigger-time flow, called from the "calculate_commission" automation step: resolve the
+// opportunity's owning partner, the matching CommissionRule, the amount, and write an EARNED
+// ledger entry. A no-op (returns null) if the owner isn't an active partner, no rule matches, or
+// the commission for this opportunity and partner is already recorded.
+//
+// Idempotent per (opportunity, partner): an automation can run again for the same deal (a retried
+// delayed step, the trigger matching again on a later stage change, re-enrolment) and must not pay
+// twice. Only when corrections have reversed the earlier commission (net <= 0) is it earned again.
+// With `client` (the automation run's transaction) everything happens in that transaction and an
+// advisory lock on the opportunity serialises two runs for the same deal.
 export async function calculateAndRecordCommissionForOpportunity(
   user: TenantUser,
   opportunity: Record<string, any>,
-  triggerEvent: string
+  triggerEvent: string,
+  options: { client?: Queryable } = {},
 ) {
   if (!user.tenantId || !opportunity?.ownerId) return null;
-  // Not yet wired into any live automation trigger (latent, exported defensively) --
-  // graceful no-op rather than a throw, matching runAutomationsForEvent/distributeRecord's
-  // convention for anything reachable from a fire-and-forget automation-action call site.
   if (!(await isFeatureEnabledForTenant(user.tenantId, "payoutsEnabled"))) return null;
+  const { client } = options;
 
   const partnerProfile = await queryOne<any>(
     `select id, "userId", status
@@ -289,14 +296,28 @@ export async function calculateAndRecordCommissionForOpportunity(
      where "tenantId" = $1 and "userId" = $2
      limit 1`,
     [user.tenantId, opportunity.ownerId],
+    client,
   );
   if (!partnerProfile || partnerProfile.status !== "ACTIVE") return null;
+
+  if (opportunity.id) {
+    if (client) await execute("select pg_advisory_xact_lock(hashtext($1))", [`commission:${user.tenantId}:${opportunity.id}`], client);
+    const existing = await queryOne<{ earned: number; net: number }>(
+      `select count(*) filter (where "entryType" = 'EARNED')::int as earned,
+              coalesce(sum(case when "entryType" = 'CORRECTION_DEBIT' then -"commissionAmount" else "commissionAmount" end), 0)::float8 as net
+         from "CommissionLedger"
+        where "tenantId" = $1 and "opportunityId" = $2 and "partnerId" = $3`,
+      [user.tenantId, opportunity.id, opportunity.ownerId],
+      client,
+    );
+    if (Number(existing?.earned ?? 0) > 0 && Number(existing?.net ?? 0) > 0) return null;
+  }
 
   const rule = await resolveCommissionRule(user.tenantId, {
     partnerId: opportunity.ownerId,
     opportunityTypeId: opportunity.opportunityTypeId ?? null,
     record: opportunity,
-  });
+  }, new Date(), client);
 
   if (!rule) return null;
 
@@ -312,5 +333,5 @@ export async function calculateAndRecordCommissionForOpportunity(
     commissionAmount,
     calculationSnapshot: { rule, baseAmount },
     triggerEvent,
-  });
+  }, client);
 }

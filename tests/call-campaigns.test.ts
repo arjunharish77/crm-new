@@ -290,6 +290,26 @@ describe("call campaigns", () => {
     });
   });
 
+  describe("quiet hours", () => {
+    it("puts the claim back and stops, never marking anyone DO_NOT_CALL", async () => {
+      dbMocks.queryOne
+        .mockResolvedValueOnce({ id: "camp-1", status: "ACTIVE", assignedTeamId: null, retryPolicy: { maxAttempts: 3, retryDelayMinutes: 60 } })
+        .mockResolvedValueOnce({ id: "member-1", leadId: "lead-1", opportunityId: null, attempts: 2, prevStatus: "PENDING", prevAssignedTo: null, prevLastAttemptAt: null, prevNextEligibleAt: null });
+      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", phone: "555-1111" });
+      telephonyWebhookMocks.checkTelephonyComplianceForCall.mockResolvedValue({ allowed: false, reason: "QUIET_HOURS" });
+
+      const result = await getNextCampaignCallForAgent(rep, "camp-1");
+
+      expect(result).toBeNull();
+      // One campaign read and one claim: it did not try further members.
+      expect(dbMocks.queryOne).toHaveBeenCalledTimes(2);
+      expect(dbMocks.execute.mock.calls.some(([sql]) => String(sql).includes("DO_NOT_CALL"))).toBe(false);
+      const release = dbMocks.execute.mock.calls.find(([sql]) => String(sql).includes("attempts = attempts - 1"));
+      expect(release).toBeTruthy();
+      expect(release![1]).toEqual(expect.arrayContaining(["member-1", "PENDING"]));
+    });
+  });
+
   describe("recordCallCampaignAttemptOutcome", () => {
     it("sets status to CALLBACK_SCHEDULED when a callback time is given", async () => {
       await recordCallCampaignAttemptOutcome(admin, "member-1", { callbackAt: "2026-06-01T00:00:00.000Z", disposed: true });

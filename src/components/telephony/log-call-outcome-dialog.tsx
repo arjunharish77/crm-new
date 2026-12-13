@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { pickDispositionGroup, suggestDispositionOutcome } from "@/lib/telephony-call-status";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -42,6 +43,7 @@ export function LogCallOutcomeDialog({
     callLogId,
     campaignMemberId,
     restrictToGroupId,
+    callStatus,
     onLogged,
 }: {
     open: boolean;
@@ -53,6 +55,7 @@ export function LogCallOutcomeDialog({
     // and the group selector is skipped -- the agent picks straight from that set's outcomes.
     campaignMemberId?: string | null;
     restrictToGroupId?: string | null;
+    callStatus?: string | null;
     onLogged?: () => void;
 }) {
     const [groups, setGroups] = useState<Group[]>([]);
@@ -71,7 +74,18 @@ export function LogCallOutcomeDialog({
         if (!open) return;
         setLoading(true);
         apiFetch<Group[]>("/disposition-groups")
-            .then((data) => setGroups((Array.isArray(data) ? data : []).filter((g) => g.isActive)))
+            .then((data) => {
+                const active = (Array.isArray(data) ? data : []).filter((g) => g.isActive);
+                setGroups(active);
+                // Start on the call's group (campaign's, or the only one) and, for unanswered
+                // calls, the matching outcome. The user can still change both.
+                const group = pickDispositionGroup(active, restrictToGroupId);
+                if (group) {
+                    setGroupId(group);
+                    const suggested = suggestDispositionOutcome(active.find((g) => g.id === group)?.outcomes ?? [], callStatus);
+                    if (suggested) setOutcomeId(suggested);
+                }
+            })
             .catch(() => toast.error("Failed to load call dispositions"))
             .finally(() => setLoading(false));
     }, [open]);
@@ -142,7 +156,7 @@ export function LogCallOutcomeDialog({
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Log Call Outcome"
+            title="Log call outcome"
             subtitle="Record what happened on this call"
             maxWidth="sm"
             actions={
@@ -151,7 +165,7 @@ export function LogCallOutcomeDialog({
                         Cancel
                     </Button>
                     <Button disabled={saving || loading || !effectiveOutcome} onClick={save}>
-                        {saving ? "Saving..." : "Log Outcome"}
+                        {saving ? "Saving…" : "Log outcome"}
                     </Button>
                 </>
             }
@@ -167,7 +181,7 @@ export function LogCallOutcomeDialog({
                     <>
                         {!restrictToGroupId && (
                             <div className="space-y-1.5">
-                                <Label>Disposition Group</Label>
+                                <Label htmlFor="log-outcome-group">Disposition Group</Label>
                                 <Select
                                     value={groupId}
                                     onValueChange={(value) => {
@@ -176,7 +190,7 @@ export function LogCallOutcomeDialog({
                                         setSubOutcomeId("");
                                     }}
                                 >
-                                    <SelectTrigger className="w-full">
+                                    <SelectTrigger id="log-outcome-group" className="w-full">
                                         <SelectValue placeholder="Select a group" />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -192,7 +206,7 @@ export function LogCallOutcomeDialog({
 
                         {groupId && (
                             <div className="space-y-1.5">
-                                <Label>Outcome</Label>
+                                <Label htmlFor="log-outcome-outcome">Outcome</Label>
                                 <Select
                                     value={outcomeId}
                                     onValueChange={(value) => {
@@ -200,7 +214,7 @@ export function LogCallOutcomeDialog({
                                         setSubOutcomeId("");
                                     }}
                                 >
-                                    <SelectTrigger className="w-full">
+                                    <SelectTrigger id="log-outcome-outcome" className="w-full">
                                         <SelectValue placeholder="Select an outcome" />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -216,9 +230,9 @@ export function LogCallOutcomeDialog({
 
                         {outcomeId && subOutcomes.length > 0 && (
                             <div className="space-y-1.5">
-                                <Label>Sub-Outcome</Label>
+                                <Label htmlFor="log-outcome-sub">Sub-Outcome</Label>
                                 <Select value={subOutcomeId} onValueChange={setSubOutcomeId}>
-                                    <SelectTrigger className="w-full">
+                                    <SelectTrigger id="log-outcome-sub" className="w-full">
                                         <SelectValue placeholder="Select a sub-outcome" />
                                     </SelectTrigger>
                                     <SelectContent>

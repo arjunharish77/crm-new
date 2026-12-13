@@ -1,5 +1,20 @@
 import React from "react";
-import { Document, Page, View, Text, StyleSheet, renderToBuffer } from "@react-pdf/renderer";
+import type { Styles } from "@react-pdf/renderer";
+
+// Load @react-pdf/renderer through a native dynamic import(), never a static import. Under `tsx scripts/worker.ts`
+// (CommonJS mode) a static import is compiled to require(), and Node then resolves @react-pdf/textkit's nested
+// import of "@react-pdf/hyphenate/en-us" with the require condition, which that package does not export
+// (ERR_PACKAGE_PATH_NOT_EXPORTED). A dynamic import() stays native ESM, so the whole graph resolves correctly.
+// Next's bundler handles the same import() as before.
+let pdfLib: typeof import("@react-pdf/renderer") | null = null;
+async function loadPdfLib() {
+  pdfLib ??= await import("@react-pdf/renderer");
+  return pdfLib;
+}
+function pdf() {
+  if (!pdfLib) throw new Error("@react-pdf/renderer is not loaded");
+  return pdfLib;
+}
 
 // Gap checklist Module 17, item 4/19: dashboard/report PDF rendering. Reuses the exact
 // @react-pdf/renderer + raw-PDF-fallback pattern already established in invoice-pdf.tsx --
@@ -11,7 +26,9 @@ import { Document, Page, View, Text, StyleSheet, renderToBuffer } from "@react-p
 const MAX_ROWS = 200;
 const MAX_COLUMNS = 8;
 
-const styles = StyleSheet.create({
+// Same role as StyleSheet.create, without needing the library loaded at module scope.
+const sheet = <K extends string>(styles: Record<K, Styles[string]>) => styles;
+const styles = sheet({
   page: { padding: 32, fontSize: 9, fontFamily: "Helvetica" },
   title: { fontSize: 16, fontWeight: 700, marginBottom: 4 },
   subtitle: { fontSize: 9, color: "#666", marginBottom: 16 },
@@ -29,6 +46,7 @@ function cellText(value: unknown): string {
 }
 
 function ReportTableDocument({ title, generatedAt, rows }: { title: string; generatedAt: string; rows: Record<string, unknown>[] }) {
+  const { Document, Page, View, Text } = pdf();
   const columns = rows.length ? Object.keys(rows[0]).slice(0, MAX_COLUMNS) : [];
   const visibleRows = rows.slice(0, MAX_ROWS);
 
@@ -122,6 +140,7 @@ function renderFallbackPdf(title: string, generatedAt: string, rows: Record<stri
 
 export async function renderReportTablePdf(props: { title: string; generatedAt: string; rows: Record<string, unknown>[] }): Promise<Buffer> {
   try {
+    const { renderToBuffer } = await loadPdfLib();
     return await renderToBuffer(<ReportTableDocument {...props} />);
   } catch (error) {
     console.error("REPORT_TABLE_REACT_PDF_FAILED", error);
@@ -142,6 +161,7 @@ function widgetRowsFrom(data: unknown): Record<string, unknown>[] | null {
 }
 
 function DashboardTabDocument({ tabName, generatedAt, widgets }: { tabName: string; generatedAt: string; widgets: DashboardPdfWidget[] }) {
+  const { Document, Page, View, Text } = pdf();
   return (
     <Document>
       {widgets.length === 0 ? (
@@ -246,6 +266,7 @@ function renderFallbackDashboardPdf(tabName: string, generatedAt: string, widget
 
 export async function renderDashboardTabPdf(props: { tabName: string; generatedAt: string; widgets: DashboardPdfWidget[] }): Promise<Buffer> {
   try {
+    const { renderToBuffer } = await loadPdfLib();
     return await renderToBuffer(<DashboardTabDocument {...props} />);
   } catch (error) {
     console.error("DASHBOARD_TAB_REACT_PDF_FAILED", error);

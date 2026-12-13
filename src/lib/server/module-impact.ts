@@ -25,7 +25,7 @@ const IMPACT_QUERIES: Record<string, { label: string; sql: string }[]> = {
   ],
   DATA_PLATFORM: [
     { label: "Active outbound webhook subscriptions", sql: `select count(*)::int as count from "WebhookSubscription" where "tenantId" = $1 and "isActive"` },
-    { label: "Webhook deliveries still pending (will be cancelled)", sql: `select count(*)::int as count from "WebhookOutbox" where "tenantId" = $1 and status in ('PENDING', 'SENDING')` },
+    { label: "Webhook deliveries still pending (will be cancelled)", sql: `select count(*)::int as count from "WebhookOutbox" where "tenantId" = $1 and "subscriptionId" is not null and status in ('PENDING', 'SENDING')` },
     { label: "Active external integrations", sql: `select count(*)::int as count from "ExternalIntegration" where "tenantId" = $1 and "isActive"` },
     { label: "Active dedupe rules", sql: `select count(*)::int as count from "DedupeMatchRule" where "tenantId" = $1 and "isActive"` },
   ],

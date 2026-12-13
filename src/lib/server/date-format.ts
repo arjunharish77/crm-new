@@ -1,4 +1,4 @@
-import { queryOne } from "@/lib/db/query";
+import { queryOne, type Queryable } from "@/lib/db/query";
 import { DEFAULT_SERVER_TIME_ZONE } from "@/lib/timezone";
 import { resolveRelativeDateRange } from "@/lib/query-filters";
 
@@ -88,11 +88,14 @@ export function timeZoneFromFeatureFlags(featureFlags: unknown) {
   return normalizeTenantTimeZone((generalSettings as Record<string, unknown>).timezone);
 }
 
-export async function getTenantTimeZone(tenantId: string | null | undefined) {
+// A reservation/import already holding a transaction must read its configuration on that
+// client, including uncommitted changes, rather than requesting another pooled connection.
+export async function getTenantTimeZone(tenantId: string | null | undefined, client?: Queryable) {
   if (!tenantId) return DEFAULT_SERVER_TIME_ZONE;
   const config = await queryOne<{ featureFlags: Record<string, unknown> | null }>(
     'select "featureFlags" from "TenantConfig" where "tenantId" = $1 limit 1',
     [tenantId],
+    client,
   );
   return timeZoneFromFeatureFlags(config?.featureFlags);
 }

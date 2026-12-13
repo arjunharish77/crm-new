@@ -20,14 +20,22 @@ export type PickedRecord = { id: string; label: string; detail?: string };
 
 const PAGE = 20;
 
-function toRecord(entity: PickableEntity, item: any): PickedRecord {
+export function toRecord(entity: PickableEntity, item: any): PickedRecord {
     if (entity === "user") return { id: item.id, label: item.name || item.email || "User", detail: item.name ? item.email : undefined };
     if (entity === "opportunity") return { id: item.id, label: item.title || "Opportunity", detail: item.lead?.name || undefined };
     return { id: item.id, label: item.name || item.email || item.company || "Lead", detail: [item.email, item.company].filter(Boolean).join(" · ") || undefined };
 }
 
-function listOf(response: any): any[] {
+export function listOf(response: any): any[] {
     return Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : [];
+}
+
+// The server search behind the picker (same filters the lead/opportunity lists accept).
+export function searchParamsFor(entity: "lead" | "opportunity", term: string, pageSize = PAGE): URLSearchParams {
+    const fields = entity === "lead" ? ["name", "email", "company"] : ["title"];
+    const params = new URLSearchParams({ page: "1", limit: String(pageSize) });
+    if (term) params.set("filters", JSON.stringify([{ logic: "OR", conditions: fields.map((field) => ({ field, operator: "contains", value: term })) }]));
+    return params;
 }
 
 async function search(entity: PickableEntity, term: string, signal: AbortSignal): Promise<PickedRecord[]> {
@@ -39,9 +47,7 @@ async function search(entity: PickableEntity, term: string, signal: AbortSignal)
             .slice(0, 50)
             .map((user) => toRecord(entity, user));
     }
-    const fields = entity === "lead" ? ["name", "email", "company"] : ["title"];
-    const params = new URLSearchParams({ page: "1", limit: String(PAGE) });
-    if (term) params.set("filters", JSON.stringify([{ logic: "OR", conditions: fields.map((field) => ({ field, operator: "contains", value: term })) }]));
+    const params = searchParamsFor(entity, term);
     const path = entity === "lead" ? "/leads" : "/opportunities";
     return listOf(await apiFetch(`${path}?${params.toString()}`, { signal })).map((item) => toRecord(entity, item));
 }
@@ -67,6 +73,7 @@ export function RecordPicker({
     invalid,
     describedBy,
     className,
+    keepSelection = true,
 }: {
     entity: PickableEntity;
     value: string | null | undefined;
@@ -78,6 +85,8 @@ export function RecordPicker({
     invalid?: boolean;
     describedBy?: string;
     className?: string;
+    // false: act as an "add" control that reports each pick and goes back to its placeholder.
+    keepSelection?: boolean;
 }) {
     const [open, setOpen] = React.useState(false);
     const [term, setTerm] = React.useState("");
@@ -112,7 +121,7 @@ export function RecordPicker({
 
     const noun = entity === "user" ? "user" : entity;
     const choose = (record: PickedRecord | null) => {
-        setSelected(record);
+        if (keepSelection) setSelected(record);
         onChange(record?.id ?? null, record);
         setOpen(false);
         setTerm("");
@@ -218,4 +227,60 @@ export function usePickRecordDialog(): [React.ReactNode, (request: PickRequest) 
     );
 
     return [element, ask];
+}
+
+export function togglePicked(ids: string[], id: string, picked: boolean): string[] {
+    if (picked) return ids.includes(id) ? ids : [...ids, id];
+    return ids.filter((existing) => existing !== id);
+}
+
+// Several leads or opportunities: chosen ones as removable chips, plus a search to add more.
+export function RecordMultiPicker({ entity, value, onChange, id, placeholder, max = 500 }: {
+    entity: "lead" | "opportunity";
+    value: string[];
+    onChange: (ids: string[]) => void;
+    id?: string;
+    placeholder?: string;
+    max?: number;
+}) {
+    const [labels, setLabels] = React.useState<Record<string, string>>({});
+    React.useEffect(() => {
+        const missing = value.filter((recordId) => !labels[recordId]);
+        if (!missing.length) return;
+        let cancelled = false;
+        Promise.all(missing.map((recordId) => fetchOne(entity, recordId))).then((records) => {
+            if (cancelled) return;
+            setLabels((current) => ({ ...current, ...Object.fromEntries(missing.map((recordId, index) => [recordId, records[index]?.label ?? "Record not available"])) }));
+        });
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [entity, value.join(",")]);
+    return (
+        <div className="min-w-0 space-y-2">
+            {value.length ? (
+                <ul className="flex flex-wrap gap-1.5" aria-label={`Chosen ${entity}s`}>
+                    {value.map((recordId) => (
+                        <li key={recordId} className="flex max-w-full items-center gap-1 rounded-md border bg-muted px-2 py-0.5 text-sm">
+                            <span className="truncate">{labels[recordId] ?? "Loading…"}</span>
+                            <button type="button" className="rounded p-0.5 hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Remove ${labels[recordId] ?? entity}`} onClick={() => onChange(togglePicked(value, recordId, false))}>×</button>
+                        </li>
+                    ))}
+                </ul>
+            ) : null}
+            <RecordPicker
+                id={id}
+                entity={entity}
+                value={null}
+                keepSelection={false}
+                allowClear={false}
+                disabled={value.length >= max}
+                placeholder={placeholder ?? `Add a ${entity}`}
+                onChange={(picked, record) => {
+                    if (!picked) return;
+                    if (record) setLabels((current) => ({ ...current, [picked]: record.label }));
+                    onChange(togglePicked(value, picked, true));
+                }}
+            />
+        </div>
+    );
 }

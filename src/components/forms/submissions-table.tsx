@@ -33,6 +33,7 @@ interface Submission {
     createdAt: string;
     status: "PROCESSED" | "SPAM" | "DUPLICATE" | "ERROR";
     spamScore: number;
+    isDuplicate?: boolean;
     lead?: {
         id: string;
         name: string;
@@ -104,9 +105,12 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
             header: "Status",
             size: 120,
             cell: ({ row }) => (
-                <Badge variant="outline" className={cn("font-bold text-xs", STATUS_BADGE_CLASSNAMES[row.original.status])}>
-                    {row.original.status}
-                </Badge>
+                <>
+                    <Badge variant="outline" className={cn("font-bold text-xs", STATUS_BADGE_CLASSNAMES[row.original.status])}>
+                        {row.original.status}
+                    </Badge>
+                    {row.original.isDuplicate ? <Badge variant="outline" className="ml-1 text-xs font-semibold">Duplicate</Badge> : null}
+                </>
             ),
         },
         {

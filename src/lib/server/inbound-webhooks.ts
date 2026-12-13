@@ -1,7 +1,9 @@
 import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID, randomBytes, createHmac, timingSafeEqual } from "crypto";
-import { query, queryOne, execute, jsonbParam } from "@/lib/db/query";
+import { query, queryOne, queryOneAsSystem, execute, jsonbParam } from "@/lib/db/query";
 import { createAuditLog, createLeadForTenant } from "@/lib/server/crm";
+import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
+import { readStoredSecret, sealSecret } from "@/lib/server/secret-encryption";
 
 type TenantUser = {
   id: string;
@@ -25,11 +27,23 @@ async function getInboundWebhookSetting(tenantId: string) {
   );
 }
 
+// Fixed pre-auth credential projection only. Ordinary admin settings reads stay scoped.
+// A path tenant is not authority: only successful raw-body HMAC verification may enter its scope.
+async function getInboundWebhookCredential(tenantId: string) {
+  return queryOneAsSystem<{ tenantId: string; isActive: boolean; config: InboundWebhookConfig }>(
+    `select s."tenantId", s."isActive", jsonb_build_object(
+       'currentSecret', s.config->'currentSecret', 'previousSecret', s.config->'previousSecret',
+       'previousSecretExpiresAt', s.config->'previousSecretExpiresAt') as config
+     from "IntegrationSetting" s join "Tenant" t on t.id=s."tenantId" and t.status='ACTIVE'
+     where s.type='INBOUND_WEBHOOK' and s."tenantId"=$1 limit 1`, [tenantId],
+  );
+}
+
 async function ensureInboundWebhookSetting(tenantId: string) {
   const existing = await getInboundWebhookSetting(tenantId);
   if (existing) return existing;
   const now = new Date().toISOString();
-  const config: InboundWebhookConfig = { currentSecret: randomBytes(24).toString("hex"), previousSecret: null, previousSecretExpiresAt: null };
+  const config: InboundWebhookConfig = { currentSecret: sealSecret(randomBytes(24).toString("hex")), previousSecret: null, previousSecretExpiresAt: null };
   const created = await queryOne<{ id: string; config: InboundWebhookConfig; isActive: boolean }>(
     `insert into "IntegrationSetting" (id, "tenantId", type, config, "isActive", "createdAt", "updatedAt")
      values ($1, $2, 'INBOUND_WEBHOOK', $3, true, $4, $4)
@@ -40,17 +54,14 @@ async function ensureInboundWebhookSetting(tenantId: string) {
   return created;
 }
 
-// Admin-facing read -- returns the live secret value, not just a masked indicator, so an
-// admin can copy it into whatever external form/tool needs to sign requests. Consistent
-// with this codebase's existing posture on integration secrets (plaintext at rest
-// everywhere, e.g. ExternalIntegration.secretConfig -- no encryption-at-rest exists
-// anywhere here today), not a new regression introduced by this feature.
+// Admin-facing read: returns the live secret so the admin can copy it into the sending tool.
+// Stored encrypted.
 export async function getInboundWebhookSettingsForTenant(user: TenantUser) {
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   await assertTenantModule(user, "DATA_PLATFORM");
   const setting = await ensureInboundWebhookSetting(user.tenantId);
   return {
-    currentSecret: setting.config.currentSecret,
+    currentSecret: readStoredSecret(setting.config.currentSecret),
     hasPreviousSecret: !!setting.config.previousSecret,
     previousSecretExpiresAt: setting.config.previousSecretExpiresAt ?? null,
     isActive: setting.isActive,
@@ -62,9 +73,10 @@ export async function rotateInboundWebhookSecret(user: TenantUser) {
   await assertTenantModule(user, "DATA_PLATFORM");
   const setting = await ensureInboundWebhookSetting(user.tenantId);
   const now = new Date();
+  const freshSecret = randomBytes(24).toString("hex");
   const nextConfig: InboundWebhookConfig = {
-    currentSecret: randomBytes(24).toString("hex"),
-    previousSecret: setting.config.currentSecret,
+    currentSecret: sealSecret(freshSecret),
+    previousSecret: setting.config.currentSecret ? sealSecret(setting.config.currentSecret) : null,
     previousSecretExpiresAt: new Date(now.getTime() + ROTATION_GRACE_MS).toISOString(),
   };
   const updated = await queryOne<{ id: string; config: InboundWebhookConfig; isActive: boolean }>(
@@ -73,7 +85,7 @@ export async function rotateInboundWebhookSecret(user: TenantUser) {
   );
   if (!updated) throw new Error("INBOUND_WEBHOOK_ROTATE_FAILED");
   await createAuditLog(user, "UPDATE", "INBOUND_WEBHOOK_SECRET", setting.id, null, null, { action: "rotate" });
-  return { currentSecret: nextConfig.currentSecret, hasPreviousSecret: true, previousSecretExpiresAt: nextConfig.previousSecretExpiresAt, isActive: updated.isActive };
+  return { currentSecret: freshSecret, hasPreviousSecret: true, previousSecretExpiresAt: nextConfig.previousSecretExpiresAt, isActive: updated.isActive };
 }
 
 function hmacHex(secret: string, payload: string) {
@@ -81,6 +93,7 @@ function hmacHex(secret: string, payload: string) {
 }
 
 function safeEqualHex(a: string, b: string) {
+  if (!/^[0-9a-f]{64}$/i.test(a) || !/^[0-9a-f]{64}$/i.test(b)) return false;
   const bufferA = Buffer.from(a, "hex");
   const bufferB = Buffer.from(b, "hex");
   if (bufferA.length !== bufferB.length) return false;
@@ -97,32 +110,53 @@ export type InboundWebhookAuthResult =
 // timestamp without the secret. The old server-wide shared secret (WEBHOOK_SIGNING_SECRET) is
 // no longer accepted: it let anyone holding it write into any workspace (round-2 plan S1).
 // A turned-off webhook rejects everything (S14).
-export async function verifyInboundWebhookRequest(
+async function resolveInboundWebhookRequest(
   tenantId: string,
   rawBody: string,
   headers: { signature?: string | null; timestamp?: string | null },
-): Promise<InboundWebhookAuthResult> {
+): Promise<Exclude<InboundWebhookAuthResult, { ok: true }> | { ok: true; mode: "hmac"; tenantId: string }> {
   if (!headers.signature || !headers.timestamp) return { ok: false, reason: "MISSING_SIGNATURE" };
   const timestampSeconds = Number(headers.timestamp);
   if (!Number.isFinite(timestampSeconds)) return { ok: false, reason: "STALE_TIMESTAMP" };
   const nowSeconds = Date.now() / 1000;
   if (Math.abs(nowSeconds - timestampSeconds) > REPLAY_WINDOW_SECONDS) return { ok: false, reason: "STALE_TIMESTAMP" };
 
-  const setting = await getInboundWebhookSetting(tenantId);
-  if (!setting?.isActive || !setting.config?.currentSecret) return { ok: false, reason: "NOT_CONFIGURED" };
+  if (!/^[0-9a-f]{64}$/i.test(headers.signature)) return { ok: false, reason: "INVALID_SIGNATURE" };
+  const setting = await getInboundWebhookCredential(tenantId);
+  if (!setting?.isActive || setting.tenantId !== tenantId) return { ok: false, reason: "NOT_CONFIGURED" };
+  const currentSecret = readStoredSecret(setting.config.currentSecret);
+  if (!currentSecret) return { ok: false, reason: "NOT_CONFIGURED" };
 
   const signedPayload = `${headers.timestamp}.${rawBody}`;
-  const expectedCurrent = hmacHex(setting.config.currentSecret, signedPayload);
-  if (safeEqualHex(expectedCurrent, headers.signature)) return { ok: true, mode: "hmac" };
+  const expectedCurrent = hmacHex(currentSecret, signedPayload);
+  if (safeEqualHex(expectedCurrent, headers.signature)) return { ok: true, mode: "hmac", tenantId: setting.tenantId };
 
-  const previousSecret = setting.config.previousSecret;
+  const previousSecret = readStoredSecret(setting.config.previousSecret);
   const previousExpiresAt = setting.config.previousSecretExpiresAt ? new Date(setting.config.previousSecretExpiresAt).getTime() : 0;
   if (previousSecret && previousExpiresAt > Date.now()) {
     const expectedPrevious = hmacHex(previousSecret, signedPayload);
-    if (safeEqualHex(expectedPrevious, headers.signature)) return { ok: true, mode: "hmac" };
+    if (safeEqualHex(expectedPrevious, headers.signature)) return { ok: true, mode: "hmac", tenantId: setting.tenantId };
   }
 
   return { ok: false, reason: "INVALID_SIGNATURE" };
+}
+
+// Compatibility verifier: a result alone does not mutate ambient context or mint a session.
+export async function verifyInboundWebhookRequest(tenantId: string, rawBody: string, headers: { signature?: string | null; timestamp?: string | null }): Promise<InboundWebhookAuthResult> {
+  const auth = await resolveInboundWebhookRequest(tenantId, rawBody, headers);
+  return auth.ok ? { ok: true, mode: "hmac" } : auth;
+}
+
+// Existing inbound credential only, not a new generic tenant-context API. Scope is derived from
+// the saved exact setting AFTER proof. No user/role impersonation; domain functions still gate
+// their own modules and resolve real attribution. This operation does not expose stored secrets.
+export async function runVerifiedInboundWebhookRequest<T>(
+  tenantId: string, rawBody: string, headers: { signature?: string | null; timestamp?: string | null }, work: () => Promise<T>,
+): Promise<Exclude<InboundWebhookAuthResult, { ok: true }> | { ok: true; value: T }> {
+  const auth = await resolveInboundWebhookRequest(tenantId, rawBody, headers);
+  if (!auth.ok) return auth;
+  const parent = getTenantContext();
+  return runWithTenantContext({ tenantId: auth.tenantId, userId: null, roleId: null, requestId: parent?.requestId ?? null }, async () => ({ ok: true as const, value: await work() }));
 }
 
 export function validateInboundLeadPayload(body: any): string | null {
@@ -187,7 +221,7 @@ export async function captureInboundLead(tenantId: string, body: any, idempotenc
   }
 
   try {
-    const lead = await createLeadForTenant(owner, { ...body, source: body.source ?? "Inbound Webhook" });
+    const lead = await createLeadForTenant({ ...owner, changeSource: { kind: "INBOUND_WEBHOOK", label: "Inbound webhook" } } as any, { ...body, source: body.source ?? "Inbound Webhook" });
     await recordInboundWebhookEvent({ tenantId, idempotencyKey, status: "ACCEPTED", payload: body, leadId: lead.id });
     return { duplicate: false, leadId: lead.id, lead };
   } catch (error) {
@@ -233,7 +267,9 @@ export async function sendTestInboundWebhookPayload(user: TenantUser, payload: R
   const setting = await ensureInboundWebhookSetting(user.tenantId);
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const rawBody = JSON.stringify(payload);
-  const signature = hmacHex(setting.config.currentSecret, `${timestamp}.${rawBody}`);
+  const secret = readStoredSecret(setting.config.currentSecret);
+  if (!secret) throw new Error("INBOUND_WEBHOOK_SECRET_MISSING");
+  const signature = hmacHex(secret, `${timestamp}.${rawBody}`);
 
   let result: Awaited<ReturnType<typeof captureInboundLead>> | null = null;
   let error: string | null = null;

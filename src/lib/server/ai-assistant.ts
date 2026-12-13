@@ -7,8 +7,11 @@ import { createAuditLog } from "@/lib/server/crm";
 import { queueCommunicationForTenant, renderTemplate } from "@/lib/server/communications";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { maskFieldsForUser } from "@/lib/server/field-permissions";
-import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
+import { OutboundTimeoutError, safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { getRecordContactAddresses, recipientMatchesRecord } from "@/lib/server/record-contacts";
+import { checkRateLimit } from "@/lib/server/rate-limit";
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { decryptSecretAtRest, encryptSecretAtRest } from "@/lib/server/secret-encryption";
 
 type Channel = "EMAIL" | "WHATSAPP" | "SMS";
@@ -101,6 +104,11 @@ async function getRawAiProviderSettings(tenantId: string) {
   return { ...row, secretConfig: config };
 }
 
+export const AI_MAX_TOKENS_PER_REQUEST = 4096;
+export const AI_MAX_TIMEOUT_MS = 60_000;
+export const AI_REQUESTS_PER_USER_PER_MINUTE = 20;
+export const AI_REQUESTS_PER_USER_PER_DAY = 200;
+
 export async function upsertAiProviderSettingsForTenant(user: TenantUser, input: Record<string, unknown>) {
   const tenantId = requireTenantId(user);
   await assertModuleEnabled(tenantId, "AI_COPILOT", { isPlatformAdmin: user.isPlatformAdmin });
@@ -126,8 +134,8 @@ export async function upsertAiProviderSettingsForTenant(user: TenantUser, input:
       input.endpointUrl ? String(input.endpointUrl) : null,
       input.model ? String(input.model) : null,
       encryptSecretConfig(input.secretConfig),
-      Number(input.maxTokensPerRequest) > 0 ? Number(input.maxTokensPerRequest) : 1024,
-      Number(input.timeoutMs) > 0 ? Number(input.timeoutMs) : 30000,
+      Number(input.maxTokensPerRequest) > 0 ? Math.min(AI_MAX_TOKENS_PER_REQUEST, Math.floor(Number(input.maxTokensPerRequest))) : 1024,
+      Number(input.timeoutMs) > 0 ? Math.min(AI_MAX_TIMEOUT_MS, Math.floor(Number(input.timeoutMs))) : 30000,
       input.dailySpendLimitUsd != null && input.dailySpendLimitUsd !== "" ? Number(input.dailySpendLimitUsd) : null,
       input.monthlySpendLimitUsd != null && input.monthlySpendLimitUsd !== "" ? Number(input.monthlySpendLimitUsd) : null,
       jsonbParam(Array.isArray(input.allowedModules) ? input.allowedModules : DEFAULT_SETTINGS.allowedModules),
@@ -168,29 +176,26 @@ function aiFailureLogMessage(error: unknown): string {
 
 type ChatCompletionResult = { text: string; tokensIn: number; tokensOut: number };
 
+const AI_RESPONSE_MAX_BYTES = 1024 * 1024;
+
 async function callChatCompletion(settings: any, messages: Array<{ role: string; content: string }>): Promise<ChatCompletionResult> {
   if (!settings.enabled || settings.providerMode === "DISABLED" || !settings.endpointUrl) {
     throw new AiProviderError("AI_NOT_CONFIGURED", "AI Assistant is not enabled/configured for this tenant.");
   }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), settings.timeoutMs || 30000);
   const apiKey = settings.secretConfig?.apiKey ? String(settings.secretConfig.apiKey) : null;
 
   try {
-    // F07 fix (WP06): the tenant-configured AI provider endpoint gets the request's Authorization
-    // header (the tenant's own provider API key) -- an SSRF here doesn't just probe internal
-    // services, it hands that credential to whatever the destination actually resolves to.
-    await assertSafeOutboundUrl(settings.endpointUrl);
+    // The tenant-configured AI provider endpoint gets the tenant's own provider API key, so the
+    // destination is checked and the connection pinned to the checked address (the key can't be
+    // handed to a host DNS swaps in afterwards), and redirects are not followed.
     // Groq GPT-OSS shares the completion budget between reasoning and visible text.
     // Keep the configured cap while reserving more of it for the CRM answer.
     // https://console.groq.com/docs/reasoning
     const groqReasoningModel = new URL(settings.endpointUrl).hostname === "api.groq.com"
       && ["openai/gpt-oss-20b", "openai/gpt-oss-120b"].includes(settings.model);
-    const response = await fetch(`${String(settings.endpointUrl).replace(/\/$/, "")}/chat/completions`, {
+    const response = await safeOutboundFetch(`${String(settings.endpointUrl).replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
-      // Never forward tenant credentials through an endpoint redirect.
-      redirect: "manual",
       headers: {
         "content-type": "application/json",
         ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
@@ -198,15 +203,14 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
       body: JSON.stringify({
         model: settings.model || "default",
         messages,
-        max_tokens: settings.maxTokensPerRequest || 1024,
+        max_tokens: Math.min(AI_MAX_TOKENS_PER_REQUEST, settings.maxTokensPerRequest || 1024),
         temperature: 0.4,
         ...(groqReasoningModel ? { reasoning_effort: "low" } : {}),
       }),
-      signal: controller.signal,
-    });
+    }, { timeoutMs: Math.min(AI_MAX_TIMEOUT_MS, settings.timeoutMs || 30000), maxResponseBytes: AI_RESPONSE_MAX_BYTES });
 
     if (!response.ok) {
-      const body = await response.text().catch(() => "");
+      const body = response.text;
       const safeBody = apiKey ? body.split(apiKey).join("[REDACTED]") : body;
       if (response.status === 429 && /insufficient_quota|credit_balance_exhausted/.test(safeBody)) {
         throw new AiProviderError("AI_PROVIDER_QUOTA_EXHAUSTED", "The AI provider has no API credits available. Add credits to that provider account or configure another provider, then test again.");
@@ -214,7 +218,7 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
       throw new AiProviderError("AI_PROVIDER_ERROR", `AI provider returned ${response.status}: ${safeBody.slice(0, 300)}`);
     }
 
-    const data = await response.json();
+    const data = JSON.parse(response.text);
     const text = data?.choices?.[0]?.message?.content;
     if (typeof text !== "string" || !text.trim()) {
       const choice = data?.choices?.[0];
@@ -237,12 +241,10 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
     };
   } catch (error) {
     if (error instanceof AiProviderError) throw error;
-    if (error instanceof Error && error.name === "AbortError") {
+    if (error instanceof OutboundTimeoutError) {
       throw new AiProviderError("AI_PROVIDER_TIMEOUT", "AI provider request timed out.");
     }
     throw new AiProviderError("AI_PROVIDER_UNREACHABLE", "Could not reach the configured AI provider.");
-  } finally {
-    clearTimeout(timeoutId);
   }
 }
 
@@ -258,21 +260,43 @@ export async function testAiProviderConnection(user: TenantUser) {
 }
 
 // ------------------------------------------------------------------------------------------
-// Cost estimation -- a small, editable per-model $/1K-token rate table. No live pricing API
-// exists to query for a self-hosted/arbitrary-model endpoint, so this is a configurable
-// approximation (defaults to 0 for unrecognized models, i.e. "unknown cost" rather than a
-// fabricated number) used only for the spend guardrail and usage dashboard, never billed.
+// Cost estimation. USD per 1M tokens, matched on the longest model-name prefix, so dated
+// or suffixed ids ("claude-sonnet-5-5", "anthropic/claude-sonnet-5-5") resolve. Anthropic rates
+// are first-party list prices; the OpenAI rows are the earlier table's. A model not listed here
+// (Groq, Gemini, self-hosted...) is priced at a deliberately HIGH rate and flagged as an estimate
+// -- it used to count as $0, so the workspace's spend caps never triggered. Used only for the
+// spend caps and the usage dashboard, never billed.
 // ------------------------------------------------------------------------------------------
 
-const DEFAULT_RATE_PER_1K_TOKENS_USD: Record<string, { in: number; out: number }> = {
-  "gpt-4o": { in: 0.005, out: 0.015 },
-  "gpt-4o-mini": { in: 0.00015, out: 0.0006 },
-  "gpt-3.5-turbo": { in: 0.0005, out: 0.0015 },
+const MODEL_PRICES_PER_MILLION_USD: Record<string, { in: number; out: number }> = {
+  "claude-fable-5": { in: 10, out: 50 },
+  "claude-opus-5-5": { in: 4, out: 20 },
+  "claude-opus-5": { in: 5, out: 25 },
+  "claude-opus-4": { in: 5, out: 25 },
+  "claude-sonnet-5": { in: 2, out: 10 },
+  "claude-sonnet-4-6": { in: 3, out: 15 },
+  "claude-haiku-5-5": { in: 0.1, out: 0.5 },
+  "claude-haiku-4-5": { in: 1, out: 5 },
+  "gpt-4o-mini": { in: 0.15, out: 0.6 },
+  "gpt-4o": { in: 5, out: 15 },
+  "gpt-3.5-turbo": { in: 0.5, out: 1.5 },
 };
+const UNKNOWN_MODEL_PRICE_PER_MILLION_USD = { in: 5, out: 25 };
+const PRICE_PREFIXES = Object.keys(MODEL_PRICES_PER_MILLION_USD).sort((a, b) => b.length - a.length);
+
+function priceForModel(model: string | null) {
+  const name = String(model ?? "").trim().toLowerCase().replace(/^.*\//, "").replace(/^(?:[a-z]{2}\.)?anthropic\./, "");
+  const prefix = name ? PRICE_PREFIXES.find((candidate) => name.startsWith(candidate)) : undefined;
+  return prefix ? { price: MODEL_PRICES_PER_MILLION_USD[prefix], estimated: false } : { price: UNKNOWN_MODEL_PRICE_PER_MILLION_USD, estimated: true };
+}
+
+export function estimateAiCostUsd(model: string | null, tokensIn: number, tokensOut: number) {
+  const { price, estimated } = priceForModel(model);
+  return { costUsd: (Math.max(0, tokensIn) / 1_000_000) * price.in + (Math.max(0, tokensOut) / 1_000_000) * price.out, estimated };
+}
 
 function estimateCostUsd(model: string | null, tokensIn: number, tokensOut: number) {
-  const rate = (model && DEFAULT_RATE_PER_1K_TOKENS_USD[model]) || { in: 0, out: 0 };
-  return (tokensIn / 1000) * rate.in + (tokensOut / 1000) * rate.out;
+  return estimateAiCostUsd(model, tokensIn, tokensOut).costUsd;
 }
 
 async function getSpendSinceUsd(tenantId: string, since: Date) {
@@ -351,6 +375,7 @@ export async function getAiUsageDashboard(user: TenantUser) {
     budget: {
       spendToday,
       spendThisMonth,
+      costIsEstimate: priceForModel(settings.model ?? null).estimated,
       dailySpendLimitUsd: settings.dailySpendLimitUsd,
       monthlySpendLimitUsd: settings.monthlySpendLimitUsd,
       dailyAlert: settings.dailySpendLimitUsd != null && spendToday >= Number(settings.dailySpendLimitUsd),
@@ -633,6 +658,18 @@ async function enforceAiRequestPolicy(user: TenantUser, settings: any, module: s
     throw new AiProviderError("AI_MODULE_NOT_ALLOWED", `AI actions are not allowed for ${normalizedEntityType} on this tenant.`);
   }
 
+  // A per-user ceiling (a rep scripting the endpoint could otherwise run up the workspace's
+  // provider bill). Checked before the spend caps so a blocked call costs nothing.
+  const perMinute = await checkRateLimit({ key: `ai:user:${user.id}:minute`, limit: AI_REQUESTS_PER_USER_PER_MINUTE, windowSeconds: 60 });
+  const perDay = perMinute.allowed
+    ? await checkRateLimit({ key: `ai:user:${user.id}:day`, limit: AI_REQUESTS_PER_USER_PER_DAY, windowSeconds: 86_400 })
+    : perMinute;
+  if (!perMinute.allowed || !perDay.allowed) {
+    await logUsage({ tenantId, userId: user.id, module, entityType: normalizedEntityType, entityId, status: "BLOCKED_GUARDRAIL", errorMessage: "AI_RATE_LIMITED" });
+    const minutes = Math.max(1, Math.ceil((perMinute.allowed ? perDay : perMinute).resetSeconds / 60));
+    throw new AiProviderError("AI_RATE_LIMITED", `You've reached your AI request limit. Try again in about ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+  }
+
   const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
   const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
   if (settings.dailySpendLimitUsd != null && (await getSpendSinceUsd(tenantId, dayStart)) >= Number(settings.dailySpendLimitUsd)) {
@@ -705,6 +742,7 @@ export async function suggestNextTask(user: TenantUser, entityType: string, enti
   return runBuiltInPrompt(user, "suggest_next_task", entityType, entityId);
 }
 export async function explainPredictiveScore(user: TenantUser, entityType: string, entityId: string) {
+  if (!isModelScoringEnabled()) throw new Error("MODULE_DISABLED:PREDICTIVE_SCORING");
   return runBuiltInPrompt(user, "explain_predictive_score", entityType, entityId);
 }
 export async function prepareManagerReview(user: TenantUser, entityType: string, entityId: string) {
@@ -773,6 +811,13 @@ export async function confirmAndSendAiDraft(
   const tenantId = await requireAiEnabled(user);
   const settings = await getRawAiProviderSettings(tenantId);
 
+  // Only about a record this user can open, and only to that record's own address. The
+  // approval request (below) then carries an already-checked recipient.
+  const contacts = await getRecordContactAddresses(user as any, input.entityType, input.entityId);
+  if (!recipientMatchesRecord(input.channel, input.recipient, contacts)) {
+    throw new AiProviderError("AI_RECIPIENT_NOT_ON_RECORD", "You can only send this to the record's own email address or phone number.");
+  }
+
   if (settings.approvalRequiredForExternalSends) {
     const { createPrivilegedActionRequest } = await import("@/lib/server/privileged-actions");
     const { id: requestId } = await createPrivilegedActionRequest(user, {
@@ -793,7 +838,7 @@ export async function confirmAndSendAiDraft(
 // a second admin approves it, exactly mirroring executeReassignment's role in distribution-engine.ts.
 export async function executeAiDraftSend(
   actor: TenantUser,
-  input: { entityType: string; entityId: string; channel: Channel; recipient: string; subject?: string; body: string },
+  input: { entityType: string; entityId: string; channel: Channel; recipient: string; subject?: string; body: string; source?: "MANUAL" | "AI" },
 ) {
   const tenantId = requireTenantId(actor);
   const outcome = await queueCommunicationForTenant(actor, {
@@ -801,12 +846,13 @@ export async function executeAiDraftSend(
     recipient: input.recipient,
     subject: input.subject ?? null,
     body: input.body,
-    sourceType: "AI_ASSISTANT",
+    sourceType: input.source === "MANUAL" ? "MANUAL" : "AI_ASSISTANT",
     sourceId: input.entityId,
     entityType: input.entityType,
     entityId: input.entityId,
+    ...(input.source === "MANUAL" ? { expandSnippets: true } : {}),
   });
-  await createAuditLog(actor, "SEND", "AI_DRAFT_COMMUNICATION", input.entityId, null, { channel: input.channel, recipient: input.recipient }, { tenantId }).catch(() => undefined);
+  await createAuditLog(actor, "SEND", input.source === "MANUAL" ? "MANUAL_COMMUNICATION" : "AI_DRAFT_COMMUNICATION", input.entityId, null, { channel: input.channel, recipient: input.recipient }, { tenantId }).catch(() => undefined);
   return outcome;
 }
 

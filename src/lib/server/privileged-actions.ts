@@ -3,7 +3,7 @@ import { query, queryOne, execute, queryOneAsSystem, executeAsSystem } from "@/l
 import { createAuditLog } from "@/lib/server/crm";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
 import { impersonateTenantUser, setTenantStatusForPlatformAdmin, updatePermissionTemplateForTenant } from "@/lib/server/admin";
-import { rotateApiKeyForTenant } from "@/lib/server/api-keys";
+import { decideApiKeyRotationRequest } from "@/lib/server/api-keys";
 
 export type PrivilegedActionType =
   | "TENANT_SUSPEND"
@@ -90,12 +90,16 @@ export async function createPrivilegedActionRequest(requestedBy: TenantUser, inp
   return { id };
 }
 
-export async function listPrivilegedActionRequests(scope: { tenantId: string | null }, status?: string) {
+export async function listPrivilegedActionRequests(scope: { tenantId: string | null }, status?: string, keyRotationRequester?: string) {
   const clauses = [scope.tenantId ? '"tenantId" = $1' : '"tenantId" is null'];
   const params: unknown[] = scope.tenantId ? [scope.tenantId] : [];
   if (status) {
     params.push(status);
     clauses.push(`status = $${params.length}`);
+  }
+  if (keyRotationRequester) {
+    params.push(keyRotationRequester);
+    clauses.push(`"requestedBy"=$${params.length}`, `"targetType"='API_KEY'`, `"actionType"='CONNECTOR_SECRET_UPDATE'`, `status in ('PENDING','APPROVED')`);
   }
   return query<PrivilegedActionRequestRow>(
     `select ${COLUMNS} from "PrivilegedActionRequest" where ${clauses.join(" and ")} order by "createdAt" desc`,
@@ -103,10 +107,9 @@ export async function listPrivilegedActionRequests(scope: { tenantId: string | n
   );
 }
 
-// The actual side effect, run at approval time for every action type except impersonation --
-// starting an impersonation session hands back a token that has to go to the ORIGINAL
-// requester's browser, not the approver's, so that one is deferred to claimApprovedImpersonation
-// below instead of executed here.
+// Immediate side effects for existing action types. Impersonation and API-key rotation
+// return credentials to the original requester, so those are approved first and completed
+// by that requester through their existing domain endpoints instead.
 async function executeApprovedAction(row: PrivilegedActionRequestRow, approver: TenantUser) {
   switch (row.actionType) {
     case "DISTRIBUTION_REASSIGNMENT": {
@@ -123,7 +126,7 @@ async function executeApprovedAction(row: PrivilegedActionRequestRow, approver: 
       // Same dynamic-import-to-avoid-circularity reasoning as DISTRIBUTION_REASSIGNMENT above --
       // ai-assistant.ts imports createPrivilegedActionRequest from this module.
       const { executeAiDraftSend } = await import("@/lib/server/ai-assistant");
-      const payload = row.payload as { entityType: string; entityId: string; channel: "EMAIL" | "WHATSAPP" | "SMS"; recipient: string; subject?: string; body: string };
+      const payload = row.payload as { entityType: string; entityId: string; channel: "EMAIL" | "WHATSAPP" | "SMS"; recipient: string; subject?: string; body: string; source?: "MANUAL" | "AI" };
       await executeAiDraftSend({ id: row.requestedBy, tenantId: row.tenantId }, payload);
       return;
     }
@@ -150,12 +153,7 @@ async function executeApprovedAction(row: PrivilegedActionRequestRow, approver: 
       if (row.targetId) await updatePermissionTemplateForTenant(row.tenantId as string, row.targetId, row.payload as any);
       return;
     case "CONNECTOR_SECRET_UPDATE":
-      // Scoped to API key rotation in this pass -- see the checklist writeup for the honest
-      // scope note on why CommunicationProviderConfig/ExternalIntegration secret changes
-      // aren't covered here too.
-      if (row.targetType === "API_KEY" && row.targetId) {
-        await rotateApiKeyForTenant({ id: row.requestedBy, tenantId: row.tenantId }, row.targetId);
-      }
+      // API-key approval is deliberately deferred to the original requester's rotation call.
       return;
     case "IMPERSONATION_START":
       return;
@@ -186,6 +184,9 @@ export async function approvePrivilegedActionRequest(approver: TenantUser, reque
   // workspace; only another platform admin may decide it (round-2 plan S6).
   if (!row.tenantId && !approver.isPlatformAdmin) throw new Error("FORBIDDEN");
 
+  if (row.actionType === "CONNECTOR_SECRET_UPDATE" && row.targetType === "API_KEY" && row.targetId) {
+    return decideApiKeyRotationRequest(approver,{id:requestId,targetId:row.targetId},"APPROVED");
+  }
   const now = new Date().toISOString();
   if (row.actionType === "IMPERSONATION_START") {
     await executeAsSystem(`update "PrivilegedActionRequest" set status = 'APPROVED', "decidedBy" = $1, "decidedAt" = $2 where id = $3`, [approver.id, now, requestId]);
@@ -216,6 +217,10 @@ export async function rejectPrivilegedActionRequest(approver: TenantUser, reques
   // workspace; only another platform admin may decide it (round-2 plan S6).
   if (!row.tenantId && !approver.isPlatformAdmin) throw new Error("FORBIDDEN");
 
+  if (row.actionType === "CONNECTOR_SECRET_UPDATE" && row.targetType === "API_KEY" && row.targetId) {
+    await decideApiKeyRotationRequest(approver,{id:requestId,targetId:row.targetId},"REJECTED",decisionNote);
+    return;
+  }
   await executeAsSystem(
     `update "PrivilegedActionRequest" set status = 'REJECTED', "decidedBy" = $1, "decidedAt" = $2, "decisionNote" = $3 where id = $4`,
     [approver.id, new Date().toISOString(), decisionNote ?? null, requestId],

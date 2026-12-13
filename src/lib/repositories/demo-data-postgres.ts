@@ -50,11 +50,11 @@ export async function getDemoDataStatusForTenant(tenantId: string): Promise<Demo
 export type SeedDemoDataResult = { leadsCreated: number; opportunitiesCreated: number; opportunitiesSkippedReason: string | null };
 
 export async function seedDemoDataForTenant(tenantId: string): Promise<SeedDemoDataResult> {
-  const user = await demoSeedContext(tenantId);
+  const seeder = { ...(await demoSeedContext(tenantId)), changeSource: { kind: "DEMO_DATA" as const } };
 
   const createdLeads: any[] = [];
   for (const demoLead of DEMO_LEADS) {
-    const lead = await createLeadForTenant({ ...user, bulkCreate: true }, demoLead);
+    const lead = await createLeadForTenant({ ...seeder, bulkCreate: true }, demoLead);
     await execute('update "Lead" set "isDemoData" = true where id = $1', [lead.id]);
     createdLeads.push(lead);
   }
@@ -62,7 +62,7 @@ export async function seedDemoDataForTenant(tenantId: string): Promise<SeedDemoD
   let opportunitiesCreated = 0;
   let opportunitiesSkippedReason: string | null = null;
   try {
-    const types = await listOpportunityTypesForTenant(user);
+    const types = await listOpportunityTypesForTenant(seeder);
     const firstType = types[0];
     if (!firstType || !firstType.stages?.length) {
       opportunitiesSkippedReason = "No pipeline (opportunity type) is configured yet -- set one up, then seed again to also get demo opportunities.";
@@ -73,7 +73,7 @@ export async function seedDemoDataForTenant(tenantId: string): Promise<SeedDemoD
         { title: "[DEMO] Palisade Finance -- Platform Renewal", amount: 76000 },
       ];
       for (let i = 0; i < DEMO_OPPORTUNITIES.length && i < createdLeads.length; i++) {
-        await createOpportunityForTenant(user, {
+        await createOpportunityForTenant(seeder, {
           leadId: createdLeads[i].id,
           opportunityTypeId: firstType.id,
           title: DEMO_OPPORTUNITIES[i].title,

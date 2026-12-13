@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { Sparkles, Check, Clock3, X, ThumbsDown } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { NBA_ACTION_LABELS, type NbaOutcome } from "@/lib/next-best-action-labels";
 
 type NbaRecommendation = {
     id: string;
@@ -25,19 +27,8 @@ type NbaPanelProps = {
     title?: string;
 };
 
-export const ACTION_LABELS: Record<string, string> = {
-    CREATE_TASK: "Create a follow-up task",
-    CALL_LEAD: "Call this lead",
-    SEND_EMAIL: "Send an email",
-    SEND_WHATSAPP: "Send a WhatsApp message",
-    SEND_SMS: "Send an SMS",
-    ASSIGN_OWNER: "Reassign owner",
-    ADD_TO_LIST: "Add to a list",
-    UPDATE_FIELD: "Update a field",
-    SCHEDULE_ACTIVITY: "Schedule an activity",
-    ESCALATE_TO_MANAGER: "Escalate to manager",
-    DO_NOTHING: "No action needed",
-};
+// Labels say what Accept really does (shared with the server's outcome text).
+export const ACTION_LABELS = NBA_ACTION_LABELS;
 
 // Self-fetching by (recordType, recordId), same convention as RelatedTasksPanel -- lets
 // this panel refresh independently of the parent Lead/Opportunity fetch (e.g. after an
@@ -47,6 +38,7 @@ export function NextBestActionPanel({ recordType, recordId, title = "Recommended
     const [recommendations, setRecommendations] = useState<NbaRecommendation[]>([]);
     const [loading, setLoading] = useState(true);
     const [respondingId, setRespondingId] = useState<string | null>(null);
+    const [lastOutcome, setLastOutcome] = useState<NbaOutcome | null>(null);
 
     const fetchRecommendations = useCallback(() => {
         setLoading(true);
@@ -67,17 +59,18 @@ export function NextBestActionPanel({ recordType, recordId, title = "Recommended
             // Snoozing needs a real wake-up time -- without one the recommendation would
             // just reappear on the very next fetch, making the button a no-op.
             const snoozedUntil = status === "SNOOZED" ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : undefined;
-            await apiFetch(`/next-best-action/recommendations/${id}/respond`, {
+            const updated = await apiFetch<{ outcome?: NbaOutcome }>(`/next-best-action/recommendations/${id}/respond`, {
                 method: "POST",
                 body: JSON.stringify({ status, snoozedUntil }),
             });
             const messages: Record<string, string> = {
-                ACCEPTED: "Action executed",
                 SNOOZED: "Recommendation snoozed",
                 DISMISSED: "Recommendation dismissed",
                 NOT_USEFUL: "Thanks, we'll factor that in",
             };
-            toast.success(messages[status]);
+            // After Accept, say what was created and keep a link to it on the panel.
+            setLastOutcome(status === "ACCEPTED" ? updated?.outcome ?? null : null);
+            toast.success(status === "ACCEPTED" ? updated?.outcome?.message ?? "Done" : messages[status]);
             await fetchRecommendations();
         } catch (error: any) {
             toast.error(error.message || "Failed to respond to recommendation");
@@ -86,7 +79,7 @@ export function NextBestActionPanel({ recordType, recordId, title = "Recommended
         }
     };
 
-    if (!moduleEnabled || loading || recommendations.length === 0) return null;
+    if (!moduleEnabled || loading || (recommendations.length === 0 && !lastOutcome)) return null;
 
     return (
         <Card className="rounded-xl p-3">
@@ -94,6 +87,12 @@ export function NextBestActionPanel({ recordType, recordId, title = "Recommended
                 <Sparkles className="size-4 text-primary" />
                 <span className="text-sm font-bold">{title}</span>
             </div>
+            {lastOutcome ? (
+                <p role="status" className="mb-2 rounded-md bg-muted px-2.5 py-1.5 text-xs">
+                    {lastOutcome.message}{" "}
+                    {lastOutcome.href ? <Link href={lastOutcome.href} className="font-semibold text-primary underline underline-offset-2">{lastOutcome.linkLabel}</Link> : null}
+                </p>
+            ) : null}
             <div className="space-y-2.5">
                 {recommendations.map((rec) => (
                     <div key={rec.id} className="rounded-lg border bg-surface-container-low p-2.5">

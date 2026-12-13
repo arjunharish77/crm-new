@@ -21,6 +21,7 @@ import { TestWorkflowDialog } from "@/components/automation/TestWorkflowDialog";
 import { EnrollRecordsDialog } from "@/components/automation/EnrollRecordsDialog";
 import { purgeDate } from "@/hooks/use-archive-actions";
 import { nodeTypes } from "./builder-shared";
+import { useAuth } from "@/providers/auth-provider";
 import { useAutomationBuilder } from "./use-automation-builder";
 import { BuilderSidebar } from "./builder-sidebar";
 import { StepSettingsDialog } from "./step-settings-dialog";
@@ -30,6 +31,9 @@ function AutomationBuilderContent() {
     // State and handlers live in useAutomationBuilder; the side panel and the step dialogs are
     // their own components.
     const s = useAutomationBuilder();
+    // Only workspace admins publish or switch on; everyone with access still builds drafts.
+    const { user: currentUser } = useAuth();
+    const canPublish = Boolean((currentUser as any)?.isTenantAdmin || (currentUser as any)?.isPlatformAdmin);
     const { activePanel, setActivePanel, automationId, isNew, nodes, onNodesChange, edges, onEdgesChange, loading, setLoading, saving, showTestDialog, setShowTestDialog, showEnrollDialog, setShowEnrollDialog, setReactFlowInstance, name, setName, description, isActive, archivedAt, publishedVersion, hasDraft, loadError, setLoadError, fetchAutomation, onConnect, onNodeClick, onNodesChangeWithoutKeyboardDelete, snapshot, savedSnapshot, nameError, setNameError, restoreArchived, saveState, publishOpen, setPublishOpen, publishNotes, setPublishNotes, publishing, openPublish, publish, changeSummary, discardChanges, versionsOpen, setVersionsOpen, versions, versionsError, openVersions, restoreVersion, toggleActive, historyCounts, undo, redo, flowNodes, isOpportunityScopedTrigger } = s;
     if (loadError) {
         return (
@@ -115,20 +119,28 @@ function AutomationBuilderContent() {
                             Enroll
                         </Button>
                     )}
-                    <div className="flex items-center gap-2" title={publishedVersion === 0 ? "Publish it before turning it on" : undefined}>
-                        <Switch id="automation-active" checked={isActive} disabled={isNew || publishedVersion === 0 || !!archivedAt} onCheckedChange={toggleActive} />
-                        <Label htmlFor="automation-active" className="text-sm font-normal">{isActive ? "On" : "Off"}</Label>
-                    </div>
-                    <Button
-                        size="sm"
-                        onClick={openPublish}
-                        isLoading={publishing || (saveState === 'saving' && publishOpen)}
-                        disabled={!!archivedAt || (publishedVersion > 0 && !hasDraft && snapshot === savedSnapshot)}
-                        title={archivedAt ? "Restore the automation to make changes" : "Make these changes live"}
-                    >
-                        <Rocket className="size-4" />
-                        Publish
-                    </Button>
+                    {canPublish ? (
+                        <>
+                            <div className="flex items-center gap-2" title={publishedVersion === 0 ? "Publish it before turning it on" : undefined}>
+                                <Switch id="automation-active" checked={isActive} disabled={isNew || publishedVersion === 0 || !!archivedAt} onCheckedChange={toggleActive} />
+                                <Label htmlFor="automation-active" className="text-sm font-normal">{isActive ? "On" : "Off"}</Label>
+                            </div>
+                            <Button
+                                size="sm"
+                                onClick={openPublish}
+                                isLoading={publishing || (saveState === 'saving' && publishOpen)}
+                                disabled={!!archivedAt || (publishedVersion > 0 && !hasDraft && snapshot === savedSnapshot)}
+                                title={archivedAt ? "Restore the automation to make changes" : "Make these changes live"}
+                            >
+                                <Rocket className="size-4" />
+                                Publish
+                            </Button>
+                        </>
+                    ) : (
+                        <span className="text-sm text-muted-foreground" title="Only workspace admins can publish or switch automations on">
+                            {isActive ? "On" : "Off"} · Your changes save as a draft; ask an admin to publish
+                        </span>
+                    )}
                 </div>
             </div>
 

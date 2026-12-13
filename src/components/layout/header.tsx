@@ -27,7 +27,12 @@ import { GlobalSearch } from '@/components/search/global-search';
 import { CreateLeadDialog } from '@/app/dashboard/leads/create-lead-dialog';
 import { CreateOpportunityDialog } from '@/app/dashboard/opportunities/create-opportunity-dialog';
 import { CreateActivityDialog } from '@/app/dashboard/activities/create-activity-dialog';
-import { contextualRecordDefaults } from '@/lib/contextual-defaults';
+import { useRecordContext } from '@/hooks/use-record-context';
+import { createMenuItems, taskCreateHref } from '@/lib/create-menu';
+import { CreateCaseButton } from '@/components/cases/create-case-button';
+import { CreateApplicationDialog } from '@/components/applications/create-application-dialog';
+import { useModuleEnabled } from '@/components/auth/feature-gate';
+import { canUseApplications } from '@/lib/application-access';
 import { useRegisterShortcut, useKeyboardShortcutsHelp } from '@/lib/keyboard-shortcuts';
 import { emitRecordsChanged } from '@/lib/records-events';
 import { useModuleAccess } from '@/hooks/use-module-access';
@@ -45,22 +50,26 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
     const [createLeadOpen, setCreateLeadOpen] = React.useState(false);
     const [createOpportunityOpen, setCreateOpportunityOpen] = React.useState(false);
     const [createActivityOpen, setCreateActivityOpen] = React.useState(false);
+    const [createCaseOpen, setCreateCaseOpen] = React.useState(false);
+    const [createApplicationOpen, setCreateApplicationOpen] = React.useState(false);
     const [searchOpen, setSearchOpen] = React.useState(false);
     const [createMenuOpen, setCreateMenuOpen] = React.useState(false);
 
-    const contextDefaults = contextualRecordDefaults(pathname);
+    // The record on screen (lead, opportunity, case or application) and what it implies.
+    const { defaults: contextDefaults } = useRecordContext(pathname);
+    const serviceDeskEnabled = useModuleEnabled('SERVICE_DESK');
+    const catalogEnabled = useModuleEnabled('PRODUCT_CATALOG');
 
     // Create needs "write" on the module -- the rule the server enforces (lib/module-access.ts).
     const can = useModuleAccess();
     const canAccessModule = (key: string) => can(key, 'write');
 
-    const contextQuery = (extra: Record<string, string | undefined> = {}) => {
-        const params = new URLSearchParams({ create: '1' });
-        for (const [key, value] of Object.entries(extra)) {
-            if (value) params.set(key, value);
-        }
-        return `?${params.toString()}`;
-    };
+    const menuItems = createMenuItems({
+        canWrite: canAccessModule,
+        opportunityEnabled: user?.features?.opportunityEnabled !== false,
+        serviceDeskEnabled,
+        applicationsAllowed: catalogEnabled && canUseApplications(user as any, 'create'),
+    });
 
     // Cmd/Ctrl+K opens global search / command palette from anywhere in the dashboard shell --
     // now registered through the shared keyboard-shortcut system (gap checklist Module 10) so it
@@ -130,18 +139,12 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                         <DropdownMenuContent align="end">
                             {/* Record creates only (UI/UX plan §11.6 M); lists, reports, campaigns and
                                 automations are created from their own pages. */}
-                            {canAccessModule('leads') && (
-                                <DropdownMenuItem onSelect={() => setCreateLeadOpen(true)}>Lead</DropdownMenuItem>
-                            )}
-                            {canAccessModule('opportunities') && user?.features?.opportunityEnabled !== false && (
-                                <DropdownMenuItem onSelect={() => setCreateOpportunityOpen(true)}>Opportunity</DropdownMenuItem>
-                            )}
-                            {canAccessModule('tasks') && (
-                                <DropdownMenuItem onSelect={() => router.push(`/dashboard/tasks${contextQuery(contextDefaults)}`)}>Task</DropdownMenuItem>
-                            )}
-                            {canAccessModule('activities') && (
-                                <DropdownMenuItem onSelect={() => setCreateActivityOpen(true)}>Activity</DropdownMenuItem>
-                            )}
+                            {menuItems.includes('lead') && <DropdownMenuItem onSelect={() => setCreateLeadOpen(true)}>Lead</DropdownMenuItem>}
+                            {menuItems.includes('opportunity') && <DropdownMenuItem onSelect={() => setCreateOpportunityOpen(true)}>Opportunity</DropdownMenuItem>}
+                            {menuItems.includes('task') && <DropdownMenuItem onSelect={() => router.push(taskCreateHref(contextDefaults))}>Task</DropdownMenuItem>}
+                            {menuItems.includes('activity') && <DropdownMenuItem onSelect={() => setCreateActivityOpen(true)}>Activity</DropdownMenuItem>}
+                            {menuItems.includes('case') && <DropdownMenuItem onSelect={() => setCreateCaseOpen(true)}>Case</DropdownMenuItem>}
+                            {menuItems.includes('application') && <DropdownMenuItem onSelect={() => setCreateApplicationOpen(true)}>Application</DropdownMenuItem>}
                         </DropdownMenuContent>
                     </DropdownMenu>
 
@@ -226,6 +229,7 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                     onCreateLead={() => setCreateLeadOpen(true)}
                     onCreateOpportunity={() => setCreateOpportunityOpen(true)}
                     onCreateActivity={() => setCreateActivityOpen(true)}
+                    recordDefaults={contextDefaults}
                 />
                 <CreateLeadDialog
                     open={createLeadOpen}
@@ -238,6 +242,7 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                     onOpenChange={setCreateOpportunityOpen}
                     onSuccess={() => emitRecordsChanged('opportunity')}
                     trigger={<span hidden />}
+                    defaultLeadId={contextDefaults.leadId}
                 />
                 <CreateActivityDialog
                     open={createActivityOpen}
@@ -247,6 +252,10 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                     defaultLeadId={contextDefaults.leadId}
                     defaultOpportunityId={contextDefaults.opportunityId}
                 />
+                {serviceDeskEnabled ? (
+                    <CreateCaseButton open={createCaseOpen} onOpenChange={setCreateCaseOpen} relatedLeadId={contextDefaults.leadId} relatedOpportunityId={contextDefaults.opportunityId} requesterName={contextDefaults.requesterName} requesterEmail={contextDefaults.requesterEmail} requesterPhone={contextDefaults.requesterPhone} />
+                ) : null}
+                {createApplicationOpen ? <CreateApplicationDialog open onClose={() => setCreateApplicationOpen(false)} defaults={{ leadId: contextDefaults.leadId, opportunityId: contextDefaults.opportunityId }} /> : null}
             </div>
         </header>
     );

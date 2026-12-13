@@ -6,7 +6,7 @@ const dbMocks = vi.hoisted(() => {
   const execute = vi.fn();
   return { query, queryOne, execute, queryAsSystem: query, queryOneAsSystem: queryOne, executeAsSystem: execute };
 });
-const policyMocks = vi.hoisted(() => ({ getEffectiveSecurityPolicy: vi.fn() }));
+const policyMocks = vi.hoisted(() => ({ getEffectiveSecurityPolicyForAuthUser: vi.fn() }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/security-policy", () => policyMocks);
@@ -46,7 +46,7 @@ beforeEach(() => {
   dbMocks.query.mockReset();
   dbMocks.queryOne.mockReset();
   dbMocks.execute.mockReset().mockResolvedValue(undefined);
-  policyMocks.getEffectiveSecurityPolicy.mockReset().mockResolvedValue({
+  policyMocks.getEffectiveSecurityPolicyForAuthUser.mockReset().mockResolvedValue({
     sessionTimeoutMinutes: 60,
     maxConcurrentSessions: 3,
     enforceSessionTimeout: true,
@@ -60,6 +60,13 @@ describe("createUserSession", () => {
     expect(result.expiresInSeconds).toBeGreaterThan(6 * 24 * 60 * 60);
     expect(result.expiresInSeconds).toBeLessThanOrEqual(7 * 24 * 60 * 60);
     expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining('insert into "UserSession"'), expect.any(Array));
+    expect(policyMocks.getEffectiveSecurityPolicyForAuthUser).toHaveBeenCalledWith({ id: "user-1", tenantId: "tenant-a" });
+  });
+
+  it("does not insert a session if its user/tenant policy subject is invalid", async () => {
+    policyMocks.getEffectiveSecurityPolicyForAuthUser.mockRejectedValueOnce(new Error("AUTH_POLICY_SUBJECT_NOT_FOUND"));
+    await expect(createUserSession({ userId: "user-1", tenantId: "other-tenant" })).rejects.toThrow("AUTH_POLICY_SUBJECT_NOT_FOUND");
+    expect(dbMocks.execute).not.toHaveBeenCalled();
   });
 
   it("creates an impersonation session with a short 4-hour absolute expiry, and skips concurrent-session enforcement", async () => {
@@ -72,7 +79,7 @@ describe("createUserSession", () => {
 
   it("evicts the least-recently-active sessions beyond maxConcurrentSessions, keeping the most recent", async () => {
     dbMocks.query.mockResolvedValueOnce([{ id: "s-newest" }, { id: "s-middle" }, { id: "s-oldest" }]);
-    policyMocks.getEffectiveSecurityPolicy.mockResolvedValueOnce({ sessionTimeoutMinutes: 60, maxConcurrentSessions: 2, enforceSessionTimeout: true });
+    policyMocks.getEffectiveSecurityPolicyForAuthUser.mockResolvedValueOnce({ sessionTimeoutMinutes: 60, maxConcurrentSessions: 2, enforceSessionTimeout: true });
 
     await createUserSession({ userId: "user-1", tenantId: "tenant-a" });
 
@@ -109,14 +116,14 @@ describe("validateSession", () => {
 
   it("reports IDLE_TIMEOUT when lastActiveAt is older than the policy's sessionTimeoutMinutes", async () => {
     dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ lastActiveAt: new Date(Date.now() - 61 * 60 * 1000).toISOString() }));
-    policyMocks.getEffectiveSecurityPolicy.mockResolvedValueOnce({ sessionTimeoutMinutes: 60, maxConcurrentSessions: 3, enforceSessionTimeout: true });
+    policyMocks.getEffectiveSecurityPolicyForAuthUser.mockResolvedValueOnce({ sessionTimeoutMinutes: 60, maxConcurrentSessions: 3, enforceSessionTimeout: true });
     const result = await validateSession("session-1");
     expect(result).toEqual({ valid: false, reason: "IDLE_TIMEOUT" });
   });
 
   it("does not apply idle timeout when enforceSessionTimeout is off, even if lastActiveAt is very stale", async () => {
     dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ lastActiveAt: new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString() }));
-    policyMocks.getEffectiveSecurityPolicy.mockResolvedValueOnce({ sessionTimeoutMinutes: 60, maxConcurrentSessions: 3, enforceSessionTimeout: false });
+    policyMocks.getEffectiveSecurityPolicyForAuthUser.mockResolvedValueOnce({ sessionTimeoutMinutes: 60, maxConcurrentSessions: 3, enforceSessionTimeout: false });
     const result = await validateSession("session-1");
     expect(result.valid).toBe(true);
   });
@@ -125,7 +132,7 @@ describe("validateSession", () => {
     dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ isImpersonation: true, lastActiveAt: new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString() }));
     const result = await validateSession("session-1");
     expect(result.valid).toBe(true);
-    expect(policyMocks.getEffectiveSecurityPolicy).not.toHaveBeenCalled();
+    expect(policyMocks.getEffectiveSecurityPolicyForAuthUser).not.toHaveBeenCalled();
   });
 });
 

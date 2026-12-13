@@ -36,14 +36,15 @@ printf '\n'
 ## 1. Create a Lead
 
 ```bash
-curl --fail-with-body -sS "$CRM_URL/api/v1/leads" -H "Authorization: Bearer $CRM_API_TOKEN" -H 'Content-Type: application/json' -H 'Idempotency-Key: website-enquiry-1001' --data '{"name":"Sample Applicant","email":"applicant@example.com","phone":"+919876543210","company":"Example Ltd","source":"Website","status":"NEW"}'
+curl --fail-with-body -sS "$CRM_URL/api/v1/leads" -H "Authorization: Bearer $CRM_API_TOKEN" -H 'Content-Type: application/json' -H 'Idempotency-Key: website-enquiry-1001' --data '{"name":"Sample Applicant","email":"applicant@example.com","phone":"+91-9876543210","company":"Example Ltd","source":"Website","status":"NEW"}'
 ```
 
 | Field | Required | Contract |
 | --- | --- | --- |
 | `name` | Yes | Nonblank text, maximum 250 characters; trimmed |
 | `email` | No | Valid email, empty string or null |
-| `phone`, `company`, `source` | No | Text up to 500 characters, or null; trimmed |
+| `phone` | No | Valid phone string or null. Existing formats normalize automatically. Local input uses the workspace default country (initially India). Responses use `+countrycode-number`, such as `+91-9876543210`. Invalid input returns 400. |
+| `company`, `source` | No | Text up to 500 characters, or null; trimmed |
 | `status` | No | `NEW`, `CONTACTED`, `QUALIFIED`, `LOST`, `CONVERTED`; default `NEW` |
 | `customFields` | No | Custom field values by field key, e.g. `{"course_interest":"MBA","budget":250000}`. Keys come from **Settings → Objects & fields**; a key that isn't a lead custom field is ignored, and a value of the wrong kind (text in a number field) is refused. |
 
@@ -91,7 +92,7 @@ Success: **201**, the Opportunity object directly, including `id`, `leadId`, typ
 Use this when both must be created as one operation. `Idempotency-Key` is **required**. Do not supply `opportunity.leadId`; the server links the new Lead automatically.
 
 ```bash
-curl --fail-with-body -sS "$CRM_URL/api/v1/leads-with-opportunity" -H "Authorization: Bearer $CRM_API_TOKEN" -H 'Content-Type: application/json' -H 'Idempotency-Key: admission-enquiry-1002' --data '{"lead":{"name":"Another Applicant","email":"another@example.com","phone":"+919876543211","source":"Website"},"opportunity":{"title":"Course enquiry","opportunityTypeId":"TYPE_ID","amount":0,"priority":"HIGH"}}'
+curl --fail-with-body -sS "$CRM_URL/api/v1/leads-with-opportunity" -H "Authorization: Bearer $CRM_API_TOKEN" -H 'Content-Type: application/json' -H 'Idempotency-Key: admission-enquiry-1002' --data '{"lead":{"name":"Another Applicant","email":"another@example.com","phone":"+91-9876543211","source":"Website"},"opportunity":{"title":"Course enquiry","opportunityTypeId":"TYPE_ID","amount":0,"priority":"HIGH"}}'
 ```
 
 Success: **201**:
@@ -147,12 +148,12 @@ Open **Settings → Duplicate rules**. Create/edit/disable rules with either **B
 - Lead fields: `name`, `email`, `phone`, `company`, `source`, `status`.
 - Opportunity fields: `title`, `leadId`, `opportunityTypeId`, `stageId`, `priority`.
 - Suggested starting rules: Lead email; Lead phone; Opportunity `leadId + opportunityTypeId`. Select block/warn according to your business policy.
-- Text is trimmed and case-insensitive. Phone punctuation is ignored; country codes are retained and are not inferred. `9876543210` and `+919876543210` differ.
+- Text is trimmed and case-insensitive. Lead phone input is normalized before saving. Under the Indian default, `9876543210`, `+919876543210`, and `+91-9876543210` identify the same number. Full country codes are retained, so numbers in different countries do not collide simply because their national digits match.
 - All fields must have nonempty values. Missing values skip that rule; a uniqueness rule is not a required-field rule.
 - Rules apply within one tenant, exclude merged-away and deleted records, and run on database inserts/updates, covering API, UI, imports and other writers. Restoring a deleted record re-checks it, so a blocking rule can prevent restoring a record that would now be a duplicate.
 - Existing duplicates are neither deleted nor merged. Unrelated edits on an existing duplicate are allowed; changing its matching values into another collision is blocked. Existing matches may appear as warnings even under a newly enabled blocking rule.
 - A maximum of 50 rules per workspace and five fields per rule is enforced by the settings API. Edits use version checks to prevent overwriting another administrator's changes.
-- Custom fields, fuzzy/similarity matching, phone country-code inference and automatic merging are outside this release. The field picker explicitly lists the supported fields.
+- Custom fields in duplicate rules, fuzzy/similarity matching in those rules, and automatic merging are outside this release. The field picker explicitly lists the supported fields.
 
 Rule configuration is stored in Postgres, not `.env`. No rules are enabled automatically during migration. A stored `duplicateWarnings` value describes the last save that changed a rule's matching values (or created the record), not a continuously recomputed duplicate report. Saves that change no matching value keep the stored warnings and skip the duplicate check entirely.
 
@@ -165,3 +166,7 @@ Instead of Bearer auth, send `x-api-key-id`, `x-api-timestamp` (Unix seconds), a
 ```
 
 The path is e.g. `/api/v1/leads` without the query string. GET uses an empty body. The allowed clock skew is five minutes. Signed requests still need the permissions and idempotency headers above.
+
+## Phone compatibility change
+
+Migration 0148 changes the returned `phone` field to `+countrycode-number`. Accepted legacy inputs continue working. Set a different default in Settings → Workspace. Imports reject invalid rows while processing valid rows. The combined lead + opportunity endpoint also rejects an invalid lead phone before committing the combined records. See [Phone number standard and rollout](PHONE_NUMBER_STANDARD.md) for provider formats, migration/review, and deployment steps.

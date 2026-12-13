@@ -34,11 +34,19 @@ type ApiKeyRow = {
     createdAt: string;
 };
 
+type RotationRequest = { id: string; targetId: string | null; status: "PENDING" | "APPROVED" };
+
 const SCOPED_MODULES = [
     { key: "leads", label: "Leads" },
     { key: "opportunities", label: "Opportunities" },
     { key: "users", label: "Users (SCIM provisioning)" },
 ] as const;
+
+// The key stops working at the start (UTC) of the chosen day, so the earliest choice is tomorrow.
+function minExpiryDate() {
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    return tomorrow.toISOString().slice(0, 10);
+}
 
 function scopeFor(permissions: ApiKeyRow["permissions"] | undefined, moduleKey: string): ModuleScope {
     const value = permissions?.[moduleKey];
@@ -63,6 +71,7 @@ function emptyScopes(): Record<string, ModuleScope> {
 export default function ApiKeysSettingsPage() {
     const apiAccessEnabled = useFeature("apiAccessEnabled");
     const [keys, setKeys] = useState<ApiKeyRow[]>([]);
+    const [rotationRequests, setRotationRequests] = useState<RotationRequest[]>([]);
     const [loadError, setLoadError] = useState(false);
     const [createError, setCreateError] = useState("");
     const [actionError, setActionError] = useState("");
@@ -85,8 +94,8 @@ export default function ApiKeysSettingsPage() {
         }
         setLoadError(false);
         setLoading(true);
-        apiFetch<ApiKeyRow[]>("/settings/api-keys")
-            .then((data) => setKeys(Array.isArray(data) ? data : []))
+        Promise.all([apiFetch<ApiKeyRow[]>("/settings/api-keys"), apiFetch<RotationRequest[]>("/privileged-action-requests?kind=api-key-rotation")])
+            .then(([data, requests]) => { setKeys(Array.isArray(data) ? data : []); setRotationRequests(Array.isArray(requests) ? requests : []); })
             .catch(() => setLoadError(true))
             .finally(() => setLoading(false));
     };
@@ -134,17 +143,18 @@ export default function ApiKeysSettingsPage() {
         }
     };
 
-    const handleRotate = async (key: ApiKeyRow) => {
+    const handleRotate = async (key: ApiKeyRow, approvalRequestId?: string) => {
         if (busy) return;
         setBusy(true);
         setActionError("");
         try {
-            const rotated = await apiFetch<(ApiKeyRow & { secret: string }) | { pendingApproval: true; requestId: string }>(`/settings/api-keys/${key.id}/rotate`, { method: "POST" });
+            const rotated = await apiFetch<(ApiKeyRow & { secret: string }) | { pendingApproval: true; requestId: string; approvalStatus?: string }>(`/settings/api-keys/${key.id}/rotate`, { method: "POST", ...(approvalRequestId ? { body: JSON.stringify({ approvalRequestId }) } : {}) });
             if ("pendingApproval" in rotated) {
-                toast.success("Rotation request submitted -- a different admin must approve it before the key is rotated.");
+                toast.success(rotated.approvalStatus === "APPROVED" ? "Already approved. Choose Complete rotation to copy the new secret." : "Rotation requested. After another admin approves, refresh this page and choose Complete rotation.");
+                load();
                 return;
             }
-            toast.success("API key rotated -- the previous secret keeps working for 24 hours");
+            toast.success("API key rotated. The outgoing secret works for up to 24 hours; another rotation replaces it.");
             setRevealedSecret({ keyId: rotated.id, secret: rotated.secret });
             load();
         } catch (error: any) {
@@ -184,8 +194,9 @@ export default function ApiKeysSettingsPage() {
     return (
         <div className="min-w-0 space-y-4">
             <PageHeader title="API keys" description="Manage scoped credentials for external systems, including access, rate limits and expiry." actions={
-                <Button disabled={loading || loadError || busy} onClick={() => { setCreateError(""); setIsCreating(true); }}><Plus className="size-4" />New API Key</Button>
+                <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={loading || busy} onClick={load}>Refresh</Button><Button disabled={loading || loadError || busy} onClick={() => { setCreateError(""); setIsCreating(true); }}><Plus className="size-4" />New API Key</Button></div>
             } />
+            {rotationRequests.length > 0 && <Alert variant="info"><AlertDescription>After another admin approves, choose Refresh, then Complete rotation. The new secret is shown once to you.</AlertDescription></Alert>}
             {actionError && !revokeTarget && <p role="alert" className="break-words text-sm text-destructive">{actionError}</p>}
 
             {loading ? (
@@ -195,7 +206,9 @@ export default function ApiKeysSettingsPage() {
             ) : (
                 <Card className="overflow-hidden py-0">
                     <div className="divide-y">
-                        {keys.map((key) => (
+                        {keys.map((key) => {
+                            const approval = rotationRequests.find(request => request.targetId === key.id);
+                            return (
                             <div key={key.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
                                 <div className="min-w-0 max-w-full flex-1 basis-48 break-all">
                                     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -223,11 +236,12 @@ export default function ApiKeysSettingsPage() {
                                     <div>{key.expiresAt ? `Expires ${formatWorkspaceDateTime(key.expiresAt)}` : "No expiry"}</div>
                                 </div>
 
-                                <div className="flex items-center gap-1.5">
-                                    <Button variant="outline" size="sm" onClick={() => handleRotate(key)} disabled={busy || !key.isActive}>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <Button variant="outline" size="sm" onClick={() => handleRotate(key, approval?.status === "APPROVED" ? approval.id : undefined)} disabled={busy || !key.isActive || approval?.status === "PENDING"}>
                                         <RotateCw className="size-3.5" />
-                                        Rotate
+                                        {approval?.status === "APPROVED" ? "Complete rotation" : approval?.status === "PENDING" ? "Awaiting approval" : "Rotate"}
                                     </Button>
+                                    {approval?.status === "APPROVED" && <Button variant="ghost" size="sm" disabled={busy || !key.isActive} onClick={() => handleRotate(key)}>New request</Button>}
                                     <Button
                                         variant="outline"
                                         size="sm"
@@ -240,7 +254,7 @@ export default function ApiKeysSettingsPage() {
                                     </Button>
                                 </div>
                             </div>
-                        ))}
+                        );})}
                     </div>
                 </Card>
             )}
@@ -301,7 +315,7 @@ export default function ApiKeysSettingsPage() {
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="key-expiry">Expires (optional)</Label>
-                            <Input id="key-expiry" disabled={saving} type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
+                            <Input id="key-expiry" disabled={saving} type="date" min={minExpiryDate()} value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
                         </div>
                     </div>
                 </div>

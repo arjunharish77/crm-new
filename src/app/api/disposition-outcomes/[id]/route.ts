@@ -1,3 +1,4 @@
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { updateDispositionOutcomeForTenant, deleteDispositionOutcomeForTenant } from "@/lib/server/dispositions";
@@ -5,7 +6,7 @@ import { forbidden, serverError, unauthorized } from "@/lib/server/http";
 
 function hasDispositionAdminAccess(user: any) {
   const rolePermissions = typeof user.role === "object" && user.role ? (user.role as any).permissions : null;
-  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || rolePermissions?.modules?.admin === "full");
+  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || isTenantAdminPermissions(rolePermissions));
 }
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {

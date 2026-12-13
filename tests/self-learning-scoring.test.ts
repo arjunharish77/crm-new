@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { FixtureDb } from "./helpers/supabase-mock";
 
 const fixture = vi.hoisted(() => ({ db: {} as FixtureDb }));
@@ -296,8 +296,12 @@ const TENANT = "tenant-a";
 const adminUser = { id: "admin-1", tenantId: TENANT, role: { permissions: { recordAccess: "ALL" } } };
 
 beforeEach(() => {
+  // These tests exercise the model code, which the platform switch otherwise turns off.
+  vi.stubEnv("MODEL_SCORING_ENABLED", "true");
   setFixtureDb({});
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("Predictive scoring", () => {
   it("creates default tenant settings on first read", async () => {

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "../providers/auth-provider";
 import { NotificationProvider } from "../providers/notification-provider";
+import { ActiveCallProvider } from "../providers/active-call-provider";
 import { InboundCallPopupProvider } from "../providers/inbound-call-popup-provider";
 import { GeneralSettingsProvider } from "../providers/general-settings-provider";
 import { ColorThemeProvider } from "../providers/color-theme-provider";
@@ -47,12 +48,14 @@ export default function RootLayout({
               <AuthProvider>
                 <GeneralSettingsProvider>
                   <NotificationProvider>
-                    <InboundCallPopupProvider>
-                      <DialogsProvider>
-                        {children}
-                      </DialogsProvider>
-                      <Toaster />
-                    </InboundCallPopupProvider>
+                    <ActiveCallProvider>
+                      <InboundCallPopupProvider>
+                        <DialogsProvider>
+                          {children}
+                        </DialogsProvider>
+                        <Toaster />
+                      </InboundCallPopupProvider>
+                    </ActiveCallProvider>
                   </NotificationProvider>
                 </GeneralSettingsProvider>
               </AuthProvider>

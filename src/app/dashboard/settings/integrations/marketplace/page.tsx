@@ -1,4 +1,7 @@
 "use client";
+import { PhoneFormatSelect } from "@/components/common/phone-format-select";
+import { MARKETPLACE_PHONE_FIELD_LABELS, PhoneTokenHelp } from "@/components/common/phone-token-help";
+import { PHONE_TOKEN_VARIANTS } from "@/lib/phone-token-names";
 
 import { PageHeader } from "@/components/layout/page-header";
 
@@ -110,6 +113,7 @@ type FieldMapping = {
     module: "leads" | "opportunities";
     crmField: string;
     appField: string;
+    phoneFormat?: string;
 };
 
 type SyncRun = {
@@ -122,7 +126,7 @@ type SyncRun = {
 
 const SYNC_MODULES = ["leads", "opportunities"] as const;
 const MAPPABLE_FIELDS_BY_MODULE: Record<string, string[]> = {
-    leads: ["name", "email", "phone", "company", "source", "status", "score", "tags", "ownerId"],
+    leads: ["name", "email", "phone", "company", "source", "status", "score", "tags", "ownerId", ...Object.keys(PHONE_TOKEN_VARIANTS).map((variant) => `phone.${variant}`)],
     opportunities: ["leadId", "opportunityTypeId", "stageId", "title", "amount", "expectedCloseDate", "priority", "tags", "ownerId"],
 };
 
@@ -288,7 +292,7 @@ export default function MarketplacePage() {
     const [loadingSync, setLoadingSync] = useState(false);
     const [savingSyncConfig, setSavingSyncConfig] = useState(false);
     const [mappingModule, setMappingModule] = useState<"leads" | "opportunities">("leads");
-    const [mappingDraft, setMappingDraft] = useState<Array<{ crmField: string; appField: string }>>([]);
+    const [mappingDraft, setMappingDraft] = useState<Array<{ crmField: string; appField: string; phoneFormat?: string }>>([]);
     const [savingMappings, setSavingMappings] = useState(false);
     const [runningSync, setRunningSync] = useState(false);
     const [dryRunResult, setDryRunResult] = useState<Record<string, unknown> | null>(null);
@@ -537,7 +541,7 @@ export default function MarketplacePage() {
             setSyncConfig(configData);
             setFieldMappings(Array.isArray(mappingsData) ? mappingsData : []);
             setSyncRuns(Array.isArray(runsData) ? runsData : []);
-            setMappingDraft((Array.isArray(mappingsData) ? mappingsData : []).filter((m) => m.module === "leads").map((m) => ({ crmField: m.crmField, appField: m.appField })));
+            setMappingDraft((Array.isArray(mappingsData) ? mappingsData : []).filter((m) => m.module === "leads").map((m) => ({ crmField: m.crmField, appField: m.appField, phoneFormat: m.phoneFormat })));
         } catch (error: any) {
             toast.error(error?.message || "Failed to load sync settings");
         } finally {
@@ -561,7 +565,7 @@ export default function MarketplacePage() {
 
     const switchMappingModule = (moduleKey: "leads" | "opportunities") => {
         setMappingModule(moduleKey);
-        setMappingDraft(fieldMappings.filter((m) => m.module === moduleKey).map((m) => ({ crmField: m.crmField, appField: m.appField })));
+        setMappingDraft(fieldMappings.filter((m) => m.module === moduleKey).map((m) => ({ crmField: m.crmField, appField: m.appField, phoneFormat: m.phoneFormat })));
     };
 
     const saveMappings = async () => {
@@ -1733,11 +1737,12 @@ export default function MarketplacePage() {
                                 {mappingDraft.map((mapping, index) => (
                                     <div key={index} className="flex min-w-0 flex-wrap items-center gap-2">
                                         <Select value={mapping.crmField} onValueChange={(v) => setMappingDraft((d) => d.map((m, i) => (i === index ? { ...m, crmField: v } : m)))}>
-                                            <SelectTrigger className="w-40"><SelectValue placeholder="CRM field" /></SelectTrigger>
+                                            <SelectTrigger className="w-full sm:w-64"><SelectValue placeholder="CRM field" /></SelectTrigger>
                                             <SelectContent>
-                                                {MAPPABLE_FIELDS_BY_MODULE[mappingModule].map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}
+                                                {MAPPABLE_FIELDS_BY_MODULE[mappingModule].map((f) => <SelectItem key={f} value={f}>{MARKETPLACE_PHONE_FIELD_LABELS[f] ?? f}</SelectItem>)}
                                             </SelectContent>
                                         </Select>
+                                        {mapping.crmField === "phone" && <div className="max-w-xs"><PhoneFormatSelect value={mapping.phoneFormat ?? "DASHED"} onChange={phoneFormat => setMappingDraft(d => d.map((m, i) => i === index ? { ...m, phoneFormat } : m))} /></div>}
                                         <span className="text-xs text-muted-foreground">maps to</span>
                                         <Input
                                             className="w-40"
@@ -1748,6 +1753,7 @@ export default function MarketplacePage() {
                                         <Button variant="ghost" size="sm" onClick={() => setMappingDraft((d) => d.filter((_, i) => i !== index))}>Remove</Button>
                                     </div>
                                 ))}
+                                {mappingModule === "leads" && <PhoneTokenHelp context="marketplaceMapping" />}
                                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                                     <Button variant="outline" size="sm" onClick={() => setMappingDraft((d) => [...d, { crmField: MAPPABLE_FIELDS_BY_MODULE[mappingModule][0], appField: "" }])}>
                                         <Plus className="size-3.5" />

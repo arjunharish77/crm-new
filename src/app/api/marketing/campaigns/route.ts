@@ -19,7 +19,9 @@ export async function POST(request: Request) {
     const user = await requireTenantAdmin(request);
     const body = await request.json().catch(() => null);
     if (!body?.name) return badRequest("Campaign name is required");
-    return NextResponse.json(await upsertMarketingCampaignForTenant(user, body));
+    // Create only: a new campaign always gets a server-chosen ID (edits use PUT /campaigns/:id).
+    const { id: _ignored, ...input } = body;
+    return NextResponse.json(await upsertMarketingCampaignForTenant(user, input));
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();

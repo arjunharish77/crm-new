@@ -13,7 +13,7 @@ const adminMocks = vi.hoisted(() => ({
   impersonateTenantUser: vi.fn().mockResolvedValue({ token: "impersonation-token", user: { id: "target-user" } }),
   updatePermissionTemplateForTenant: vi.fn().mockResolvedValue({ id: "template-1" }),
 }));
-const apiKeyMocks = vi.hoisted(() => ({ rotateApiKeyForTenant: vi.fn().mockResolvedValue({ id: "key-1", secret: "new-secret" }) }));
+const apiKeyMocks = vi.hoisted(() => ({ decideApiKeyRotationRequest: vi.fn().mockResolvedValue({status:"APPROVED"}), rotateApiKeyForTenant: vi.fn().mockResolvedValue({ id: "key-1", secret: "new-secret" }) }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/crm", () => crmMocks);
@@ -67,6 +67,7 @@ beforeEach(() => {
   adminMocks.impersonateTenantUser.mockClear();
   adminMocks.updatePermissionTemplateForTenant.mockClear();
   apiKeyMocks.rotateApiKeyForTenant.mockClear();
+  apiKeyMocks.decideApiKeyRotationRequest.mockClear();
 });
 
 describe("isPrivilegedActionApprovalRequired", () => {
@@ -175,10 +176,11 @@ describe("approvePrivilegedActionRequest", () => {
     expect(adminMocks.updatePermissionTemplateForTenant).toHaveBeenCalledWith("tenant-a", "template-1", { name: "Updated", permissions: {} });
   });
 
-  it("executes CONNECTOR_SECRET_UPDATE (API_KEY) via rotateApiKeyForTenant", async () => {
+  it("approves API-key rotation without generating or returning a secret", async () => {
     dbMocks.queryOne.mockResolvedValueOnce(pendingRow({ actionType: "CONNECTOR_SECRET_UPDATE", targetType: "API_KEY", targetId: "key-1" }));
-    await approvePrivilegedActionRequest(admin2, "request-1");
-    expect(apiKeyMocks.rotateApiKeyForTenant).toHaveBeenCalledWith({ id: "admin-1", tenantId: "tenant-a" }, "key-1");
+    await expect(approvePrivilegedActionRequest(admin2,"request-1")).resolves.toEqual({status:"APPROVED"});
+    expect(apiKeyMocks.decideApiKeyRotationRequest).toHaveBeenCalledWith(admin2,{id:"request-1",targetId:"key-1"},"APPROVED");
+    expect(apiKeyMocks.rotateApiKeyForTenant).not.toHaveBeenCalled();
   });
 
   it("does NOT execute impersonation immediately -- leaves it APPROVED for the requester to claim", async () => {

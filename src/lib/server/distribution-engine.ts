@@ -2,11 +2,17 @@ import { assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/modul
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
+import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { createUserNotification } from "@/lib/server/notifications";
 import { zonedWallClockParts } from "@/lib/server/date-format";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
+import { writeAuditRow } from "@/lib/server/audit-write";
+import type { ChangeSource } from "@/lib/change-source";
+import { normalizePhoneConditionValues } from "@/lib/phone-filters";
+import type { CountryCode } from "@/lib/phone";
+import { getTenantPhoneCountry } from "@/lib/server/phone";
 
 type TenantUser = {
   id: string;
@@ -139,8 +145,9 @@ function conditionMatches(actual: unknown, operator: string, expected: unknown):
   }
 }
 
-function ruleMatches(bundle: RuleBundle, record: Record<string, unknown>) {
-  return bundle.conditions.every((condition) => conditionMatches(valueAt(record, condition.field), condition.operator, condition.value));
+function ruleMatches(bundle: RuleBundle, record: Record<string, unknown>, phoneCountry: CountryCode) {
+  const conditions = normalizePhoneConditionValues(bundle.conditions, phoneCountry);
+  return conditions.every((condition) => conditionMatches(valueAt(record, condition.field), condition.operator, condition.value));
 }
 
 // Optional activation window (DistributionAvailability.activeFrom/activeUntil, plain dates) --
@@ -569,6 +576,9 @@ async function writeAssignmentLog(
     reason: string;
     assignedById?: string | null;
     actorId?: string | null;
+    previousOwnerId?: string | null;
+    // What assigned it (the rule); omitted when a person reassigned.
+    source?: ChangeSource | null;
     trace?: DistributionTrace[];
   },
   client?: Queryable,
@@ -584,21 +594,18 @@ async function writeAssignmentLog(
     client,
   );
 
-  await execute(
-    `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
-     values ($1, $2, $3, 'ASSIGN', $4, $5, $6, $7, $8, $9, $10)`,
-    [
-      randomUUID(),
-      input.tenantId,
-      input.actorId ?? input.assignedUserId,
-      input.entityType,
-      input.entityId,
-      null,
-      { ownerId: input.assignedUserId },
-      { ruleId: input.ruleId, strategy: input.strategy, reason: input.reason, assignedById: input.assignedById ?? null },
-      { source: input.ruleId ? "distribution_engine" : "manual_reassignment" },
-      now,
-    ],
+  // "userId" and diff stay as before: the distribution fairness report reads them
+  // (inbuilt-reports.ts). The record's history reads before.ownerId and metadata.source.
+  await writeAuditRow(
+    { id: input.actorId ?? input.assignedUserId, tenantId: input.tenantId, changeSource: input.source ?? null },
+    {
+      action: "ASSIGN",
+      entityType: input.entityType,
+      entityId: input.entityId,
+      before: { ownerId: input.previousOwnerId ?? null },
+      after: { ownerId: input.assignedUserId },
+      diff: { ruleId: input.ruleId, strategy: input.strategy, reason: input.reason, assignedById: input.assignedById ?? null },
+    },
     client,
   );
 }
@@ -690,10 +697,11 @@ async function resolveDistribution(
 
   const trace: DistributionTrace[] = [];
   const now = new Date();
+  const phoneCountry = await getTenantPhoneCountry(tenantId, client);
 
   for (const rule of rules) {
     const bundle = bundles.get(rule.id) ?? { conditions: [], targets: [], quota: null, availability: null };
-    if (!ruleMatches(bundle, record)) continue;
+    if (!ruleMatches(bundle, record, phoneCountry)) continue;
     // Same as a ruleMatches failure -- a rule outside its configured activation window is
     // treated as "doesn't match right now" and silently skipped, no trace entry.
     if (!isRuleCurrentlyActive(bundle, now)) continue;
@@ -764,35 +772,45 @@ async function resolveDistribution(
   };
 }
 
+// `unit`: run on the caller's open transaction instead of a new one. Used when the record was
+// inserted on that transaction and isn't committed yet (public form submissions) -- a second
+// connection can't see it, so the owner update would match no row while the round-robin cursor
+// still advanced. The `*_DISTRIBUTION_SUCCESS/FAILED` automation is pushed to `unit.afterCommit`
+// (automations open their own transactions and must see the committed record).
 export async function distributeRecord(
   user: TenantUser,
   entityTypeInput: string,
   entityId: string,
   record: Record<string, unknown>,
+  unit?: CreateUnitOfWork,
 ): Promise<DistributionResult> {
   const tenantId = tenantIdFor(user);
   const entityType = normalizeEntityType(entityTypeInput);
 
-  if (!(await isModuleEnabledForTenant(tenantId, "DISTRIBUTION"))) {
+  if (!(await isModuleEnabledForTenant(tenantId, "DISTRIBUTION", unit?.tx))) {
     return { assignedUserId: null, ruleId: null, strategy: null, reason: "Distribution module disabled for tenant" };
   }
 
-  let trace: DistributionTrace[] = [];
-  const result = await withTransaction(user, async (client) => {
+  const assign = async (client: TransactionClient) => {
+    // Lock the record before the rule lock taken in resolveDistribution: automation runs already
+    // hold the lead lock when they reach a rule, so both paths must take record then rule.
+    const table = entityType === "OPPORTUNITY" ? '"Opportunity"' : '"Lead"';
+    const previous = await queryOne<{ ownerId: string | null }>(`select "ownerId" from ${table} where "tenantId" = $1 and id = $2 for update`, [tenantId, entityId], client);
     const resolved = await resolveDistribution(tenantId, entityType, record, false, client);
-    trace = resolved.trace;
 
     if (resolved.result.assignedUserId) {
-      const table = entityType === "OPPORTUNITY" ? '"Opportunity"' : '"Lead"';
       await execute(
         `update ${table} set "ownerId" = $1, "updatedAt" = $2 where "tenantId" = $3 and id = $4`,
         [resolved.result.assignedUserId, new Date().toISOString(), tenantId, entityId],
         client,
       );
 
+      const ruleName = resolved.trace.find((step) => step.ruleId === resolved.result.ruleId)?.ruleName ?? null;
       await writeAssignmentLog(
         {
           tenantId,
+          previousOwnerId: previous?.ownerId ?? null,
+          source: { kind: "ASSIGNMENT_RULE", id: resolved.result.ruleId, label: ruleName },
           ruleId: resolved.result.ruleId,
           entityType,
           entityId,
@@ -806,10 +824,14 @@ export async function distributeRecord(
     }
 
     return resolved.result;
-  });
+  };
+  const result = unit ? await assign(unit.tx) : await withTransaction(user, assign);
 
   const eventSuffix = result.assignedUserId ? "DISTRIBUTION_SUCCESS" : "DISTRIBUTION_FAILED";
-  await runAutomationsForEvent(user, `${entityType}_${eventSuffix}`, entityType, entityId, { ...record, ...result }).catch(() => undefined);
+  const fireAutomation = () =>
+    runAutomationsForEvent(user, `${entityType}_${eventSuffix}`, entityType, entityId, { ...record, ...result }).catch(() => undefined);
+  if (unit) unit.afterCommit.push(fireAutomation);
+  else await fireAutomation();
 
   return result;
 }
@@ -904,6 +926,7 @@ export async function executeReassignment(
     reason,
     assignedById: actor.id,
     actorId: actor.id,
+    previousOwnerId,
   });
 
   if (previousOwnerId && previousOwnerId !== newOwner.id && previousOwnerId !== actor.id) {

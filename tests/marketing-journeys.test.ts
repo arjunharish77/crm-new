@@ -246,7 +246,7 @@ vi.mock("@/lib/repositories/opportunities-postgres", () => ({
 
 vi.mock("@/lib/repositories/auth-admin-postgres", () => ({ getCurrentUserById: vi.fn(async () => null) }));
 
-const TENANT_USER = { id: "admin-1", tenantId: "tenant-1" };
+const TENANT_USER = { id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true };
 
 describe("Marketing journey engine", () => {
   beforeEach(() => {
@@ -281,7 +281,7 @@ describe("Marketing journey engine", () => {
     const active = await transitionJourneyStatus(TENANT_USER, journey.id, "ACTIVE");
 
     expect(active).toMatchObject({ status: "ACTIVE" });
-    expect(updateAutomationForTenant).toHaveBeenCalledWith(TENANT_USER, "auto-1", { isActive: true });
+    expect(updateAutomationForTenant).toHaveBeenCalledWith(TENANT_USER, "auto-1", { isActive: true }, { publishChecked: true });
   });
 
   it("keeps the underlying automation active when a journey is paused, so in-flight steps aren't cancelled", async () => {
@@ -297,7 +297,7 @@ describe("Marketing journey engine", () => {
     // The automation engine's queue worker CANCELS a waiting step outright when
     // isActive=false -- pausing must not flip that, or every in-flight enrolled record
     // gets silently and irrecoverably dropped instead of just held.
-    expect(updateAutomationForTenant).toHaveBeenLastCalledWith(TENANT_USER, "auto-1", { isActive: true });
+    expect(updateAutomationForTenant).toHaveBeenLastCalledWith(TENANT_USER, "auto-1", { isActive: true }, { publishChecked: true });
   });
 
   it("blocks changing audience config on an ACTIVE journey (must pause first)", async () => {
@@ -637,7 +637,7 @@ describe("Marketing journey engine", () => {
       // version-2 rows must both still exist afterward, since restoring must never
       // collide with or delete prior history.
       expect(restored).toMatchObject({ currentVersion: 3 });
-      expect(updateAutomationForTenant).toHaveBeenLastCalledWith(TENANT_USER, "auto-1", { workflow: { nodes: [{ id: "v1-node" }], edges: [] } });
+      expect(updateAutomationForTenant).toHaveBeenLastCalledWith(TENANT_USER, "auto-1", { workflow: { nodes: [{ id: "v1-node" }], edges: [] } }, { publishChecked: true });
       const versions = await listJourneyVersions(TENANT_USER, journey.id);
       expect(versions.map((v: any) => v.version).sort()).toEqual([1, 2, 3]);
       expect(versions.find((v: any) => v.version === 3)).toMatchObject({ publishNotes: "Restored from version 1" });

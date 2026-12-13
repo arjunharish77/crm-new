@@ -7,6 +7,7 @@ import { Phone } from "lucide-react";
 import { useArchiveActions } from "@/hooks/use-archive-actions";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
+import { draftFromServer, draftToPayload, validateTelephonyDraft, type TelephonyDraft } from "./phone-system/telephony-draft";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { ACTIVE_IMPORT_STATUSES, CallLog, CommunicationChannel, CommunicationOutboxItem, CommunicationProvider, CommunicationTemplate, ConnectorHealthCheck, DEFAULT_EXTERNAL_INTEGRATION, ExternalIntegration, IMPORT_FIELDS, ImportJob, ImportPreview, ImportTemplate, InboundWebhookEvent, InboundWebhookSettings, Webhook, WebhookDelivery, parseCsv } from "./integrations-shared";
 
@@ -76,6 +77,7 @@ export function useIntegrationsSettings() {
     const [duplicateMode, setDuplicateMode] = useState<'SKIP' | 'UPDATE' | 'CREATE'>('SKIP');
     const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
     const [csvRows, setCsvRows] = useState<Record<string, string>[]>([]);
+    const [csvFileName, setCsvFileName] = useState('');
     const [mappings, setMappings] = useState<Record<string, string>>({});
     const [importing, setImporting] = useState(false);
     const [importTemplates, setImportTemplates] = useState<ImportTemplate[]>([]);
@@ -83,48 +85,12 @@ export function useIntegrationsSettings() {
     const [saveAsTemplateName, setSaveAsTemplateName] = useState('');
     const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
     const [previewing, setPreviewing] = useState(false);
-    const [telephony, setTelephony] = useState<any>({
-        provider: '',
-        plivoAuthId: '',
-        plivoAuthToken: '',
-        hasPlivoAuthToken: false,
-        plivoRecordingEnabled: false,
-        plivoDefaultCountryCode: '91',
-        plivoRingTimeoutSeconds: '30',
-        plivoUnavailableMessage: '',
-        agentPopupUrl: '',
-        clickToCallUrl: '',
-        clickToCallMethod: 'POST',
-        clickToCallRequestType: 'JSON',
-        clickToCallResponseKeyword: 'success',
-        clickToCallTemplate: '{ "agent": "@AgentNumberWithoutCC", "customer": "@leadPhone", "leadId": "@LeadId" }',
-        clickToCallMode: 'SERVER',
-        clickToCallHeaders: [],
-        webhookSecret: '',
-        previousWebhookSecret: '' as string | null,
-        previousWebhookSecretExpiresAt: null as string | null,
-        inboundNumber: '',
-        outboundCallerId: '',
-        defaultAgentNumber: '',
-        callDispositionUrl: '',
-        callDispositionTemplate: '{ "sessionId": "@callSessionId", "disposition": "@disposition" }',
-        agentPanelUrl: '',
-        agentPanelTitle: 'Phone',
-        agentPanelWidth: '420',
-        agentPanelHeight: '620',
-        agentPanelPermissions: 'microphone; autoplay',
-        enableAgentPopup: true,
-        hideAgentPopupClose: false,
-        useExternalAgentPopupUrl: false,
-        enableTeamAssignment: false,
-        userAgentMappings: [],
-        callStatusMappings: { answered: 'Answered', missed: 'Missed', failed: 'Failed' },
-        callingQuietHours: { enabled: false, start: '21:00', end: '09:00' },
-        recordingRetentionDays: '',
-        defaultCallQueueTeamId: '',
-        isActive: false,
-    });
-    const [telephonySection, setTelephonySection] = useState('plivo');
+    const [telephony, setTelephony] = useState<TelephonyDraft>(() => draftFromServer({}));
+    const [savedTelephony, setSavedTelephony] = useState<TelephonyDraft>(() => draftFromServer({}));
+    const [savingTelephony, setSavingTelephony] = useState(false);
+    const [telephonyProblems, setTelephonyProblems] = useState<string[]>([]);
+    const [workspaceUsers, setWorkspaceUsers] = useState<Array<{ id: string; name: string; email: string }>>([]);
+    const [workspaceUsersError, setWorkspaceUsersError] = useState(false);
     const [plivoCallbackUrls, setPlivoCallbackUrls] = useState<{ answer: string; hangup: string } | null>(null);
     const [plivoCallbackError, setPlivoCallbackError] = useState<string | null>(null);
     const [rotatingTelephonySecret, setRotatingTelephonySecret] = useState(false);
@@ -133,7 +99,6 @@ export function useIntegrationsSettings() {
     const [newDoNotCallNumber, setNewDoNotCallNumber] = useState('');
     const [showTelephonySecret, setShowTelephonySecret] = useState(false);
     const [callLogs, setCallLogs] = useState<CallLog[]>([]);
-    const [testCall, setTestCall] = useState({ phoneNumber: '', leadId: '' });
     const [externalIntegrations, setExternalIntegrations] = useState<ExternalIntegration[]>([]);
     const [externalIntegrationDraft, setExternalIntegrationDraft] = useState<ExternalIntegration>(DEFAULT_EXTERNAL_INTEGRATION);
     const [editingExternalIntegrationId, setEditingExternalIntegrationId] = useState<string | null>(null);
@@ -163,47 +128,7 @@ export function useIntegrationsSettings() {
     const fetchTelephony = () => {
         setSectionState(current => ({ ...current, telephony: 'loading' }));
         return apiFetch('/integrations/telephony')
-                .then((data) => { setPlivoCallbackUrls(data?.plivoCallbackUrls ?? null); setPlivoCallbackError(data?.plivoCallbackError ?? null); setTelephony({
-                    provider: data?.config?.provider ?? '',
-                    plivoAuthId: data?.config?.plivoAuthId ?? '',
-                    plivoAuthToken: '',
-                    hasPlivoAuthToken: Boolean(data?.config?.hasPlivoAuthToken),
-                    plivoRecordingEnabled: Boolean(data?.config?.plivoRecordingEnabled),
-                    plivoDefaultCountryCode: data?.config?.plivoDefaultCountryCode ?? '91',
-                    plivoRingTimeoutSeconds: String(data?.config?.plivoRingTimeoutSeconds ?? '30'),
-                    plivoUnavailableMessage: data?.config?.plivoUnavailableMessage ?? '',
-                    agentPopupUrl: data?.config?.agentPopupUrl ?? '',
-                    clickToCallUrl: data?.config?.clickToCallUrl ?? '',
-                    clickToCallMethod: data?.config?.clickToCallMethod ?? 'POST',
-                    clickToCallRequestType: data?.config?.clickToCallRequestType ?? 'JSON',
-                    clickToCallResponseKeyword: data?.config?.clickToCallResponseKeyword ?? 'success',
-                    clickToCallTemplate: data?.config?.clickToCallTemplate ?? '{ "agent": "@AgentNumberWithoutCC", "customer": "@leadPhone", "leadId": "@LeadId" }',
-                    clickToCallMode: data?.config?.clickToCallMode ?? 'SERVER',
-                    clickToCallHeaders: data?.config?.clickToCallHeaders ?? [],
-                    webhookSecret: data?.config?.webhookSecret ?? '',
-                    previousWebhookSecret: data?.config?.previousWebhookSecret ?? null,
-                    previousWebhookSecretExpiresAt: data?.config?.previousWebhookSecretExpiresAt ?? null,
-                    inboundNumber: data?.config?.inboundNumber ?? '',
-                    outboundCallerId: data?.config?.outboundCallerId ?? '',
-                    defaultAgentNumber: data?.config?.defaultAgentNumber ?? '',
-                    callDispositionUrl: data?.config?.callDispositionUrl ?? '',
-                    callDispositionTemplate: data?.config?.callDispositionTemplate ?? '{ "sessionId": "@callSessionId", "disposition": "@disposition" }',
-                    agentPanelUrl: data?.config?.agentPanelUrl ?? '',
-                    agentPanelTitle: data?.config?.agentPanelTitle ?? 'Phone',
-                    agentPanelWidth: data?.config?.agentPanelWidth ?? '420',
-                    agentPanelHeight: data?.config?.agentPanelHeight ?? '620',
-                    agentPanelPermissions: data?.config?.agentPanelPermissions ?? 'microphone; autoplay',
-                    enableAgentPopup: Boolean(data?.config?.enableAgentPopup ?? true),
-                    hideAgentPopupClose: Boolean(data?.config?.hideAgentPopupClose ?? false),
-                    useExternalAgentPopupUrl: Boolean(data?.config?.useExternalAgentPopupUrl ?? false),
-                    enableTeamAssignment: Boolean(data?.config?.enableTeamAssignment ?? false),
-                    userAgentMappings: data?.config?.userAgentMappings ?? [],
-                    callStatusMappings: data?.config?.callStatusMappings ?? { answered: 'Answered', missed: 'Missed', failed: 'Failed' },
-                    callingQuietHours: data?.config?.callingQuietHours ?? { enabled: false, start: '21:00', end: '09:00' },
-                    recordingRetentionDays: data?.config?.recordingRetentionDays != null ? String(data.config.recordingRetentionDays) : '',
-                    defaultCallQueueTeamId: data?.config?.defaultCallQueueTeamId ?? '',
-                    isActive: Boolean(data?.isActive)
-                }); })
+                .then((data) => { setPlivoCallbackUrls(data?.plivoCallbackUrls ?? null); setPlivoCallbackError(data?.plivoCallbackError ?? null); { const loaded = draftFromServer(data ?? {}); setTelephony(loaded); setSavedTelephony(loaded); } })
                 .then(() => setSectionState(current => ({ ...current, telephony: 'ready' })))
                 .catch(() => setSectionState(current => ({ ...current, telephony: 'error' })));
     };
@@ -216,7 +141,7 @@ export function useIntegrationsSettings() {
                 apiFetch('/communications/outbox'),
             ])
                 .then(([providers, templates, outbox]) => {
-                    setCommunicationProviders(Array.isArray(providers) ? providers : []);
+                    setCommunicationProviders(Array.isArray(providers) ? providers.map(provider => ({ ...provider, publicConfig: provider.config ?? provider.publicConfig ?? {} })) : []);
                     setCommunicationTemplates(Array.isArray(templates) ? templates : []);
                     setCommunicationOutbox(Array.isArray(outbox) ? outbox : []);
                 })
@@ -261,6 +186,11 @@ export function useIntegrationsSettings() {
             apiFetch('/teams')
                 .then((data) => setTeams(Array.isArray(data) ? data : []))
                 .catch(() => undefined);
+            if (telephonyEnabled) {
+                apiFetch('/users')
+                    .then((data) => { setWorkspaceUsers((Array.isArray(data) ? data : []).map((user: any) => ({ id: String(user.id), name: String(user.name ?? ''), email: String(user.email ?? '') }))); setWorkspaceUsersError(false); })
+                    .catch(() => setWorkspaceUsersError(true));
+            }
             fetchMessaging();
             if (dataPlatformEnabled) fetchExternal();
         } catch (err) {
@@ -435,6 +365,7 @@ export function useIntegrationsSettings() {
         );
         setCsvHeaders(parsed.headers);
         setCsvRows(parsed.rows);
+        setCsvFileName(file.name);
         setMappings(autoMappings);
     };
 
@@ -478,12 +409,13 @@ export function useIntegrationsSettings() {
             }
             const job = await apiFetch<ImportJob>('/integrations/csv/jobs', {
                 method: 'POST',
-                body: JSON.stringify({ module: importModule, duplicateMode, rows: csvRows, mappings: currentImportMappings() }),
+                body: JSON.stringify({ module: importModule, duplicateMode, rows: csvRows, mappings: currentImportMappings(), fileName: csvFileName }),
             });
             toast.success(job.status === 'PENDING_APPROVAL' ? 'Import queued -- awaiting approval (overwrites existing records)' : 'Import queued');
             setIsImportOpen(false);
             setCsvHeaders([]);
             setCsvRows([]);
+            setCsvFileName('');
             setMappings({});
             setImportPreview(null);
             setSaveAsTemplateName('');
@@ -557,44 +489,31 @@ export function useIntegrationsSettings() {
     };
 
     const handleSaveTelephony = async () => {
+        const problems = validateTelephonyDraft(telephony);
+        setTelephonyProblems(problems);
+        if (problems.length > 0) {
+            toast.error(problems[0]);
+            return;
+        }
+        setSavingTelephony(true);
         try {
-            if (telephony.provider === 'plivo' && telephony.isActive && (!telephony.plivoAuthId || (!telephony.plivoAuthToken && !telephony.hasPlivoAuthToken) || !telephony.defaultAgentNumber || (!telephony.outboundCallerId && !telephony.inboundNumber))) {
-                toast.error('Enter Plivo Auth ID, Auth Token, caller ID or inbound number, and default agent phone before enabling.');
-                return;
-            }
-            const lastTen = (value: unknown) => String(value ?? '').replace(/\D/g, '').slice(-10);
-            if (telephony.provider === 'plivo' && telephony.isActive && [telephony.inboundNumber, telephony.outboundCallerId].some((number) => number && lastTen(number) === lastTen(telephony.defaultAgentNumber))) {
-                toast.error('Default agent phone must differ from the Plivo number to avoid a call loop.');
-                return;
-            }
-            // webhookSecret/previousWebhookSecret* are managed exclusively via the dedicated
-            // rotate endpoint below -- excluded here so a general settings save (e.g. changing
-            // the Provider field) can never silently overwrite the live secret with whatever
-            // stale value happens to be sitting in this form's local state.
-            const { webhookSecret, previousWebhookSecret, previousWebhookSecretExpiresAt, hasPlivoAuthToken, ...rest } = telephony;
             const saved = await apiFetch<any>('/integrations/telephony', {
                 method: 'POST',
-                body: JSON.stringify(rest),
+                body: JSON.stringify(draftToPayload(telephony)),
             });
             setPlivoCallbackUrls(saved?.plivoCallbackUrls ?? null);
             setPlivoCallbackError(saved?.plivoCallbackError ?? null);
-            // The server saves Plivo numbers with their country code; show what it saved.
-            const savedConfig = saved?.config ?? {};
-            setTelephony((current: any) => ({
-                ...current,
-                plivoAuthToken: '',
-                hasPlivoAuthToken: Boolean(current.plivoAuthToken || current.hasPlivoAuthToken),
-                ...(current.provider === 'plivo' ? {
-                    inboundNumber: savedConfig.inboundNumber ?? current.inboundNumber,
-                    outboundCallerId: savedConfig.outboundCallerId ?? current.outboundCallerId,
-                    defaultAgentNumber: savedConfig.defaultAgentNumber ?? current.defaultAgentNumber,
-                    plivoDefaultCountryCode: savedConfig.plivoDefaultCountryCode ?? current.plivoDefaultCountryCode,
-                    plivoRingTimeoutSeconds: String(savedConfig.plivoRingTimeoutSeconds ?? current.plivoRingTimeoutSeconds),
-                } : {}),
-            }));
-            toast.success('Telephony settings saved');
+            // The server normalises numbers and fills defaults; show what it saved.
+            const reloaded = draftFromServer(saved ?? {});
+            setTelephony(reloaded);
+            setSavedTelephony(reloaded);
+            toast.success('Phone system saved');
         } catch (error: any) {
-            toast.error(error?.message || 'Failed to save telephony settings');
+            const message = error?.message || 'Failed to save the phone system';
+            setTelephonyProblems([message]);
+            toast.error(message);
+        } finally {
+            setSavingTelephony(false);
         }
     };
 
@@ -606,18 +525,30 @@ export function useIntegrationsSettings() {
                 '/integrations/telephony/webhook-secret/rotate',
                 { method: 'POST' },
             );
-            setTelephony({
-                ...telephony,
+            setTelephony((current) => ({
+                ...current,
                 webhookSecret: result.webhookSecret,
                 previousWebhookSecret: result.hasPreviousSecret ? 'set' : null,
                 previousWebhookSecretExpiresAt: result.previousWebhookSecretExpiresAt,
-            });
+            }));
             setShowTelephonySecret(true);
             toast.success('Webhook secret rotated');
         } catch {
             toast.error('Failed to rotate webhook secret -- save telephony settings once first if this is the first time');
         } finally {
             setRotatingTelephonySecret(false);
+        }
+    };
+
+    const handleRotateCallUpdateUrl = async () => {
+        if (!(await confirm({ title: "Get a new call-update URL?", description: "The old URL stops working at once. Update your dialler with the new one.", confirmLabel: "Get new URL" }))) return;
+        try {
+            const result = await apiFetch<{ callUpdateUrl: string }>('/integrations/telephony/call-update-token/rotate', { method: 'POST' });
+            setTelephony((current) => ({ ...current, callUpdateUrl: result.callUpdateUrl }));
+            setSavedTelephony((current) => ({ ...current, callUpdateUrl: result.callUpdateUrl }));
+            toast.success('New call-update URL ready');
+        } catch (error: any) {
+            toast.error(error?.message || 'Failed to get a new call-update URL');
         }
     };
 
@@ -648,19 +579,6 @@ export function useIntegrationsSettings() {
         }
     };
 
-    const handleTestClickToCall = async () => {
-        try {
-            const payload = await apiFetch('/integrations/telephony/click-to-call', {
-                method: 'POST',
-                body: JSON.stringify({ ...testCall, execute: false }),
-            });
-            toast.success('Click-to-call payload generated');
-            copyToClipboard(JSON.stringify(payload, null, 2));
-        } catch {
-            toast.error('Failed to generate click-to-call payload');
-        }
-    };
-
     const selectCommunicationChannel = (channel: CommunicationChannel) => {
         setCommunicationChannel(channel);
         const existingProvider = communicationProviders.find((provider) => provider.channel === channel);
@@ -668,13 +586,13 @@ export function useIntegrationsSettings() {
         setCommunicationProvider(existingProvider ?? {
             name: channel === 'EMAIL' ? 'Primary Email' : channel === 'WHATSAPP' ? 'Primary WhatsApp' : 'Primary SMS',
             channel,
-            providerType: channel === 'EMAIL' ? 'SMTP' : 'HTTP',
+            providerType: channel === 'EMAIL' ? 'SMTP' : 'GENERIC_HTTP',
             isActive: true,
             defaultFromName: '',
             defaultFromAddress: '',
             publicConfig: channel === 'EMAIL'
                 ? { host: '', port: 587, secure: false }
-                : { url: '', method: 'POST', headers: {}, bodyTemplate: '{ "to": "{{to}}", "message": "{{body}}" }' },
+                : { endpointUrl: '', method: 'POST', headers: {}, bodyTemplate: { to: '{{recipient}}', message: '{{body}}' } },
             secretConfig: channel === 'EMAIL' ? { username: '', password: '' } : { token: '' },
             rateLimitPerMinute: channel === 'EMAIL' ? 60 : 30,
         });
@@ -708,13 +626,13 @@ export function useIntegrationsSettings() {
         try {
             const saved = await apiFetch('/communications/providers', {
                 method: 'PUT',
-                body: JSON.stringify(communicationProvider),
+                body: JSON.stringify({ ...communicationProvider, config: communicationProvider.publicConfig }),
             });
             setCommunicationProviders((current) => [
-                saved,
+                { ...saved, publicConfig: saved.config ?? saved.publicConfig ?? {} },
                 ...current.filter((provider) => provider.id !== saved.id && !(provider.channel === saved.channel && provider.name === saved.name)),
             ]);
-            setCommunicationProvider(saved);
+            setCommunicationProvider({ ...saved, publicConfig: saved.config ?? saved.publicConfig ?? {} });
             toast.success('Messaging connector saved');
         } catch {
             toast.error('Failed to save messaging connector');
@@ -871,8 +789,12 @@ export function useIntegrationsSettings() {
         setPreviewing,
         telephony,
         setTelephony,
-        telephonySection,
-        setTelephonySection,
+        savedTelephony,
+        savingTelephony,
+        handleRotateCallUpdateUrl,
+        telephonyProblems,
+        workspaceUsers,
+        workspaceUsersError,
         plivoCallbackUrls,
         plivoCallbackError,
         rotatingTelephonySecret,
@@ -887,8 +809,6 @@ export function useIntegrationsSettings() {
         setShowTelephonySecret,
         callLogs,
         setCallLogs,
-        testCall,
-        setTestCall,
         externalIntegrations,
         setExternalIntegrations,
         externalIntegrationDraft,
@@ -947,7 +867,6 @@ export function useIntegrationsSettings() {
         handleRotateTelephonySecret,
         handleAddDoNotCallNumber,
         handleRemoveDoNotCallNumber,
-        handleTestClickToCall,
         selectCommunicationChannel,
         updateCommunicationJson,
         handleSaveCommunicationProvider,

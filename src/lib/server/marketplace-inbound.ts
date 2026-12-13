@@ -23,6 +23,7 @@ export type MarketplaceAppAuthReason =
   | "APP_SUSPENDED"
   | "APP_NOT_INSTALLED"
   | "INVALID_SECRET"
+  | "WORKSPACE_SUSPENDED"
   | "RATE_LIMITED";
 
 export class MarketplaceAppAuthenticationError extends Error {
@@ -98,8 +99,10 @@ export async function authenticateMarketplaceAppRequest(request: Request) {
   // this correctly blocks every installing tenant at once regardless of the rework above.
   if (!app.isActive) throw new MarketplaceAppAuthenticationError("APP_SUSPENDED");
 
-  const secretRowsEncrypted = await queryAsSystem<{ tenantId: string; secret: string; previousSecret: string | null; previousSecretExpiresAt: string | null }>(
-    `select "tenantId", secret, "previousSecret", "previousSecretExpiresAt" from "TenantAppSecret" where "appId" = $1`,
+  const secretRowsEncrypted = await queryAsSystem<{ tenantId: string; secret: string; previousSecret: string | null; previousSecretExpiresAt: string | null; tenantStatus: string | null }>(
+    `select "tenantId", secret, "previousSecret", "previousSecretExpiresAt",
+            (select t.status from "Tenant" t where t.id = "TenantAppSecret"."tenantId") as "tenantStatus"
+     from "TenantAppSecret" where "appId" = $1`,
     [appId],
   );
   const secretRows = secretRowsEncrypted.map((row) => ({
@@ -110,6 +113,8 @@ export async function authenticateMarketplaceAppRequest(request: Request) {
   const matchedSecretRow = secretRows.find((row) => matchesSecret(secret, row));
   if (!matchedSecretRow) throw new MarketplaceAppAuthenticationError("INVALID_SECRET");
   const tenantId = matchedSecretRow.tenantId;
+  // Same refusal as API keys: a suspended workspace's apps must stop reading and writing records.
+  if (matchedSecretRow.tenantStatus !== "ACTIVE") throw new MarketplaceAppAuthenticationError("WORKSPACE_SUSPENDED");
 
   // WP07 (F04): DELEGATED_API -- the installing tenant is now known (read off the matched
   // TenantAppSecret row), so ambient tenant context is entered here, before the (tenant-scoped)
@@ -184,8 +189,20 @@ export async function buildAppScopedActor(auth: {
     const owner = await queryOne<{ teamId: string | null }>(`select "teamId" from "User" where id = $1 and "tenantId" = $2`, [auth.ownerUserId, auth.tenantId]);
     ownerTeamId = owner?.teamId ?? null;
   }
+  const app = await queryOne<{ name: string | null }>(`select name from "MarketplaceApp" where id = $1 limit 1`, [auth.appId]);
+  // AuditLog."userId" is a foreign key to "User", so an app's own id can't be the actor. Same
+  // stand-in idea as API keys: the install's owner, else the workspace's first user; the APP
+  // change source below still says the app did it.
+  const standIn = await queryOne<{ id: string | null }>(
+    `select coalesce(
+       (select id from "User" where id = $1 and "tenantId" = $2),
+       (select id from "User" where "tenantId" = $2 and "deletedAt" is null order by "createdAt" asc limit 1)
+     ) as id`,
+    [auth.ownerUserId, auth.tenantId],
+  );
   return {
-    id: auth.appId,
+    id: standIn?.id ?? auth.appId,
+    changeSource: { kind: "APP" as const, id: auth.appId, label: app?.name ?? null },
     tenantId: auth.tenantId,
     teamId: ownerTeamId,
     recordScopeActorId: auth.recordAccess === "ALL" ? undefined : auth.ownerUserId,

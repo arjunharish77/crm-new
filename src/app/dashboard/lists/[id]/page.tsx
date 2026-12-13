@@ -28,6 +28,7 @@ import { formatWorkspaceDate } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { PhoneText } from "@/components/common/phone-text";
 
 type LeadRecord = {
     id: string;
@@ -200,7 +201,7 @@ export default function LeadListDetailPage() {
             accessorKey: "phone",
             header: "Phone",
             size: 150,
-            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.phone || "-"}</span>,
+            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.phone ? <PhoneText value={row.original.phone} /> : "-"}</span>,
         },
         {
             accessorKey: "company",

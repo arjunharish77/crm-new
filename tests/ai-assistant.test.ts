@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// These tests exercise model-scoring behaviour, which is off by default.
+beforeAll(() => { vi.stubEnv("MODEL_SCORING_ENABLED", "true"); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 const state = vi.hoisted(() => ({
   settings: null as any,
@@ -145,6 +149,7 @@ vi.mock("@/lib/server/communications", () => ({
 // real network/DNS behavior, consistent with everything else already mocked in this file.
 vi.mock("@/lib/server/outbound-request-guard", () => ({
   assertSafeOutboundUrl: vi.fn(async () => undefined),
+  resolveSafeOutboundDestination: vi.fn(async (raw: string) => ({ url: new URL(raw), hostname: new URL(raw).hostname, addresses: [{ address: "93.184.216.34", family: 4 as const }] })),
   UnsafeDestinationError: class extends Error {},
 }));
 
@@ -158,6 +163,16 @@ vi.mock("@/lib/server/reporting-query", () => ({
   getReportQueryCatalog: () => ({ lead: ["name", "source"] }),
   executeReportQueryForTenant: executeReportQueryForTenantMock,
 }));
+
+const getRecordContactAddressesMock = vi.fn(async () => ({ emails: ["alice@example.com"], phones: ["+919876543210"] }));
+vi.mock("@/lib/server/record-contacts", () => ({
+  getRecordContactAddresses: getRecordContactAddressesMock,
+  recipientMatchesRecord: (_channel: string, recipient: string, contacts: { emails: string[]; phones: string[] }) =>
+    contacts.emails.includes(recipient.trim().toLowerCase()) || contacts.phones.includes(recipient),
+}));
+
+const checkRateLimitMock = vi.fn(async (..._args: unknown[]) => ({ allowed: true, remaining: 10, resetSeconds: 60 }));
+vi.mock("@/lib/server/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
 
 const TENANT_USER = { id: "user-1", tenantId: "tenant-1" };
 
@@ -180,18 +195,15 @@ function enableProvider(overrides: Record<string, unknown> = {}) {
 }
 
 function mockFetchOnce(response: { ok: boolean; status?: number; json?: any; text?: string }) {
-  global.fetch = vi.fn().mockResolvedValueOnce({
-    ok: response.ok,
-    status: response.status ?? (response.ok ? 200 : 500),
-    json: async () => response.json,
-    text: async () => response.text ?? "",
-  }) as any;
+  const status = response.status ?? (response.ok ? 200 : 500);
+  global.fetch = vi.fn().mockResolvedValueOnce(new Response(response.json !== undefined ? JSON.stringify(response.json) : response.text ?? "", { status })) as any;
 }
 
 describe("AI Assistant module", () => {
   beforeEach(() => {
     resetState();
     vi.clearAllMocks();
+    checkRateLimitMock.mockResolvedValue({ allowed: true, remaining: 10, resetSeconds: 60 });
   });
 
   afterEach(() => {
@@ -545,6 +557,83 @@ describe("AI Assistant module", () => {
         expect.objectContaining({ actionType: "AI_EXTERNAL_SEND" }),
       );
       expect(queueCommunicationForTenantMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses to send about a record the user can't open, before any approval request or send", async () => {
+      enableProvider({ approvalRequiredForExternalSends: true });
+      getRecordContactAddressesMock.mockRejectedValueOnce(new Error("RECORD_NOT_FOUND"));
+      const { confirmAndSendAiDraft } = await import("@/lib/server/ai-assistant");
+      await expect(confirmAndSendAiDraft(TENANT_USER, { entityType: "LEAD", entityId: "lead-9", channel: "EMAIL", recipient: "alice@example.com", body: "Hi" }))
+        .rejects.toThrow("RECORD_NOT_FOUND");
+      expect(createPrivilegedActionRequestMock).not.toHaveBeenCalled();
+      expect(queueCommunicationForTenantMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses a recipient that isn't the record's own email or phone", async () => {
+      enableProvider({ approvalRequiredForExternalSends: false });
+      const { confirmAndSendAiDraft } = await import("@/lib/server/ai-assistant");
+      await expect(confirmAndSendAiDraft(TENANT_USER, { entityType: "LEAD", entityId: "lead-1", channel: "EMAIL", recipient: "stranger@example.com", body: "Hi" }))
+        .rejects.toMatchObject({ code: "AI_RECIPIENT_NOT_ON_RECORD" });
+      expect(queueCommunicationForTenantMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("spend estimation and request limits", () => {
+    it("prices current Claude models from the table", async () => {
+      const { estimateAiCostUsd } = await import("@/lib/server/ai-assistant");
+      expect(estimateAiCostUsd("claude-sonnet-5-5", 1_000_000, 1_000_000)).toEqual({ costUsd: 12, estimated: false });
+      expect(estimateAiCostUsd("claude-haiku-5-5", 1_000_000, 1_000_000).costUsd).toBeCloseTo(0.6, 10);
+      expect(estimateAiCostUsd("claude-opus-5-5", 1_000_000, 0).costUsd).toBe(4);
+      expect(estimateAiCostUsd("claude-opus-5", 1_000_000, 0).costUsd).toBe(5);
+      expect(estimateAiCostUsd("anthropic/claude-sonnet-5-5", 1_000_000, 0)).toEqual({ costUsd: 2, estimated: false });
+      expect(estimateAiCostUsd("gpt-4o-mini", 1000, 1000).costUsd).toBeCloseTo(0.00075, 10);
+    });
+
+    it("never prices an unknown model at $0: it uses a conservative rate and says so", async () => {
+      const { estimateAiCostUsd } = await import("@/lib/server/ai-assistant");
+      expect(estimateAiCostUsd("llama-3.3-70b-versatile", 1_000_000, 1_000_000)).toEqual({ costUsd: 30, estimated: true });
+      expect(estimateAiCostUsd(null, 1000, 0).costUsd).toBeGreaterThan(0);
+    });
+
+    it("logs a non-zero cost for a Claude call, so the daily cap can trigger", async () => {
+      enableProvider({ model: "claude-sonnet-5-5" });
+      state.leads.push({ tenantId: "tenant-1", id: "lead-1", ownerId: null, name: "Alice" });
+      mockFetchOnce({ ok: true, json: { choices: [{ message: { content: "Summary" } }], usage: { prompt_tokens: 1000, completion_tokens: 500 } } });
+      const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+      await summarizeRecord(TENANT_USER, "LEAD", "lead-1");
+      const success = state.usageLogs.find((log) => log.status === "SUCCESS");
+      expect(success.estimatedCostUsd).toBeCloseTo(0.007, 10);
+    });
+
+    it("stops a user over the per-user request limit before calling the provider", async () => {
+      enableProvider();
+      state.leads.push({ tenantId: "tenant-1", id: "lead-1", ownerId: null, name: "Alice" });
+      checkRateLimitMock.mockResolvedValueOnce({ allowed: false, remaining: 0, resetSeconds: 42 });
+      global.fetch = vi.fn();
+      const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+      await expect(summarizeRecord(TENANT_USER, "LEAD", "lead-1")).rejects.toMatchObject({ code: "AI_RATE_LIMITED" });
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(state.usageLogs.some((log) => log.status === "BLOCKED_GUARDRAIL")).toBe(true);
+      expect(checkRateLimitMock).toHaveBeenCalledWith({ key: "ai:user:user-1:minute", limit: 20, windowSeconds: 60 });
+    });
+
+    it("checks the daily per-user limit too", async () => {
+      enableProvider();
+      state.leads.push({ tenantId: "tenant-1", id: "lead-1", ownerId: null, name: "Alice" });
+      checkRateLimitMock
+        .mockResolvedValueOnce({ allowed: true, remaining: 19, resetSeconds: 60 })
+        .mockResolvedValueOnce({ allowed: false, remaining: 0, resetSeconds: 3600 });
+      global.fetch = vi.fn();
+      const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+      await expect(summarizeRecord(TENANT_USER, "LEAD", "lead-1")).rejects.toMatchObject({ code: "AI_RATE_LIMITED" });
+      expect(checkRateLimitMock).toHaveBeenLastCalledWith({ key: "ai:user:user-1:day", limit: 200, windowSeconds: 86_400 });
+    });
+
+    it("clamps admin-entered max tokens and timeout", async () => {
+      const { upsertAiProviderSettingsForTenant } = await import("@/lib/server/ai-assistant");
+      await upsertAiProviderSettingsForTenant(TENANT_USER, { enabled: true, providerMode: "EXTERNAL_API", endpointUrl: "https://ai.example.com/v1", maxTokensPerRequest: 100000, timeoutMs: 600000 });
+      expect(state.settings.maxTokensPerRequest).toBe(4096);
+      expect(state.settings.timeoutMs).toBe(60000);
     });
   });
 

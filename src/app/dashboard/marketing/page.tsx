@@ -151,8 +151,8 @@ export default function MarketingPage() {
     // The composer has its own page (UI/UX plan deferred item).
     const startNew = () => router.push("/dashboard/marketing/campaigns/new");
 
-    const updateStatus = async (status: string) => {
-        if (!selectedId) return;
+    const updateStatus = async (status: string): Promise<boolean> => {
+        if (!selectedId) return false;
         try {
             await apiFetch(`/marketing/campaigns/${selectedId}/status`, {
                 method: "PATCH",
@@ -160,8 +160,10 @@ export default function MarketingPage() {
             });
             toast.success("Campaign status updated");
             fetchAll();
+            return true;
         } catch {
             toast.error("Failed to update campaign status");
+            return false;
         }
     };
 
@@ -215,6 +217,15 @@ export default function MarketingPage() {
         } finally {
             setLaunching(false);
         }
+    };
+
+    // A paused campaign carries on from where it stopped; one that was scheduled and never
+    // started is launched (with the usual audience-count confirmation).
+    const resumeCampaign = async () => {
+        if (!selected) return;
+        const neverStarted = !selected.launchState?.startedAt;
+        if (!(await updateStatus("RUNNING"))) return;
+        if (neverStarted) await launchCampaign();
     };
 
     const sendTest = async () => {
@@ -394,6 +405,11 @@ export default function MarketingPage() {
                             ) : null}
                         </CardHeader>
                         <CardContent className="grid gap-3 md:grid-cols-2">
+                            {selected?.status === "PAUSED" && selected.launchState?.keptPausedAfterSuspension ? (
+                                <p role="status" className="rounded-lg bg-status-warning px-3 py-2 text-sm text-status-warning-foreground md:col-span-2">
+                                    Paused because this workspace was suspended for {selected.launchState.suspendedDays ? `${selected.launchState.suspendedDays} days` : "more than 7 days"}. Check it&apos;s still right to send, then press Resume.
+                                </p>
+                            ) : null}
                             <div className="rounded-lg border p-3">
                                 <Label htmlFor="campaign-field-1">Test recipient</Label>
                                 <div className="mt-2 flex min-w-0 flex-wrap gap-2">
@@ -414,6 +430,12 @@ export default function MarketingPage() {
                                         <Pause className="size-4" />
                                         Pause
                                     </Button>
+                                    {selected?.status === "PAUSED" ? (
+                                        <Button disabled={loading || loadError} variant="outline" onClick={resumeCampaign}>
+                                            <Play className="size-4" />
+                                            Resume
+                                        </Button>
+                                    ) : null}
                                 </div>
                             </div>
                         </CardContent>

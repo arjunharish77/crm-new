@@ -1,8 +1,14 @@
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
+import { csvQuotedCell } from "@/lib/csv-safe";
+import { sealSecret } from "@/lib/server/secret-encryption";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
+import { tenantPhoneColumns, getTenantPhoneCountry } from "@/lib/server/phone";
+import { phonePartsOfStored, phonePartExportText, phoneExportText, phoneForStorage, isPhoneCountry, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { randomUUID } from "crypto";
-import { execute, query, queryOne, jsonbParam, queryOneAsSystem } from "@/lib/db/query";
+import { execute, query, queryOne, jsonbParam, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import * as pgActivities from "@/lib/repositories/activities-postgres";
+import * as pgNotes from "@/lib/repositories/notes-postgres";
 import * as pgAutomations from "@/lib/repositories/automations-postgres";
 import * as pgForms from "@/lib/repositories/forms-postgres";
 import * as pgLeadLists from "@/lib/repositories/lead-lists-postgres";
@@ -21,10 +27,13 @@ import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
 import { createUserNotification } from "@/lib/server/notifications";
 import { DatabaseError } from "@/lib/db/errors";
 import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
-import { fieldPermissionMap, maskFieldsForUser } from "@/lib/server/field-permissions";
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
+import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { NO_REPORT_FILTERS, scopedRecordsSql, type ReportRecordKind } from "@/lib/server/report-scope";
+import { cleanSource, userIdForWrite, type ChangeSource } from "@/lib/change-source";
+import { withTransaction } from "@/lib/db/transaction";
 
-type TenantUser = {
+export type TenantUser = {
   id: string;
   tenantId: string | null;
   name?: string | null;
@@ -36,6 +45,9 @@ type TenantUser = {
   teamId?: string | null;
   // WP04 fix: see record-scope.ts's ScopedUser.
   recordScopeActorId?: string | null;
+  // What made a change when no person did (see change-source.ts), and the API key a call came in on.
+  changeSource?: ChangeSource | null;
+  apiKeyId?: string;
 };
 
 type ActivityFilterCondition = {
@@ -119,9 +131,11 @@ type ImportInput = {
   rows?: Record<string, unknown>[];
   mappings?: ImportMapping[];
   duplicateMode?: "SKIP" | "UPDATE" | "CREATE";
+  fileName?: string;
 };
 
 type WebhookInput = {
+  phoneFormat?: string;
   name?: string;
   url?: string;
   events?: string[];
@@ -169,11 +183,6 @@ const AUDIT_SKIP_FIELDS = new Set([
 
 function auditValuesEqual(before: unknown, after: unknown) {
   return JSON.stringify(before ?? null) === JSON.stringify(after ?? null);
-}
-
-function asUuidOrNull(value: unknown) {
-  const text = typeof value === "string" ? value : "";
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(text) ? text : null;
 }
 
 function buildFieldDiff(before: Record<string, any> | null, after: Record<string, any> | null) {
@@ -434,7 +443,15 @@ export async function getGovernanceHistoryForTenant(
   const stripHidden = (value: any) => {
     if (!hiddenFields.length || !value || typeof value !== "object" || Array.isArray(value)) return value;
     const copy = { ...value };
-    for (const field of hiddenFields) delete copy[field];
+    for (const field of hiddenFields) {
+      delete copy[field];
+      delete copy[`customFields.${field}`];
+    }
+    if (copy.customFields && typeof copy.customFields === "object" && !Array.isArray(copy.customFields)) {
+      const custom = { ...copy.customFields };
+      for (const field of hiddenFields) delete custom[field];
+      copy.customFields = custom;
+    }
     return copy;
   };
   const data = await query<any>(
@@ -624,7 +641,7 @@ export async function listNotesForTenant(
   // Notes are only for people who can open the record (any id in the tenant worked before).
   await assertRecordVisibleForUser(user, normalizedType, entityId);
   const data = await query<any>(
-    `select id, content, "authorId", "isPinned", "createdAt", "updatedAt"
+    `select ${pgNotes.NOTE_COLUMNS}
      from "Note"
      where "entityType" = $1 and "entityId" = $2 and ${user.tenantId ? '"tenantId" = $3' : '"tenantId" is null'}
      order by "isPinned" desc, "createdAt" desc`,
@@ -676,15 +693,7 @@ export async function createNoteForTenant(
 }
 
 export async function updateNoteForTenant(user: TenantUser, noteId: string, content: string) {
-  const data = await queryOne<any>(
-    `update "Note"
-     set content = $1, "updatedAt" = $2
-     where id = $3 and "authorId" = $4 and ${user.tenantId ? '"tenantId" = $5' : '"tenantId" is null'}
-     returning id, content, "authorId", "isPinned", "createdAt", "updatedAt"`,
-    user.tenantId ? [content, new Date().toISOString(), noteId, user.id, user.tenantId] : [content, new Date().toISOString(), noteId, user.id],
-  );
-  if (!data) throw new Error("NOTE_NOT_FOUND");
-
+  const data = await pgNotes.updateNoteContent(user, noteId, content);
   return {
     ...data,
     author: { id: user.id, name: user.name ?? "Unknown User", email: user.email ?? "" },
@@ -692,11 +701,7 @@ export async function updateNoteForTenant(user: TenantUser, noteId: string, cont
 }
 
 export async function deleteNoteForTenant(user: TenantUser, noteId: string) {
-  await execute(
-    `delete from "Note"
-     where id = $1 and "authorId" = $2 and ${user.tenantId ? '"tenantId" = $3' : '"tenantId" is null'}`,
-    user.tenantId ? [noteId, user.id, user.tenantId] : [noteId, user.id],
-  );
+  await pgNotes.deleteNote(user, noteId);
 }
 
 export async function toggleNotePinForTenant(user: TenantUser, noteId: string) {
@@ -714,14 +719,7 @@ export async function toggleNotePinForTenant(user: TenantUser, noteId: string) {
   } catch {
     throw new Error("NOTE_NOT_FOUND");
   }
-  const data = await queryOne<any>(
-    `update "Note"
-     set "isPinned" = $1, "updatedAt" = $2
-     where id = $3 and ${user.tenantId ? '"tenantId" = $4' : '"tenantId" is null'}
-     returning id, content, "authorId", "isPinned", "createdAt", "updatedAt"`,
-    user.tenantId ? [!existing.isPinned, new Date().toISOString(), noteId, user.tenantId] : [!existing.isPinned, new Date().toISOString(), noteId],
-  );
-  if (!data) throw new Error("NOTE_NOT_FOUND");
+  const data = await pgNotes.setNotePinned(user, noteId, !existing.isPinned);
 
   return {
     ...data,
@@ -1142,6 +1140,8 @@ async function visibleRecordScores(user: TenantUser, kind: "lead" | "opportunity
 }
 
 async function getPredictiveScoringWidgetData(user: TenantUser, widgetType: string, metric: string) {
+  // Model scoring is off: the widget renders empty (a number for STAT, no rows otherwise).
+  if (!isModelScoringEnabled()) return widgetType === "STAT" ? 0 : [];
   // Every visible record's score (it asked for 5,000 records and got 1,000 before wave 3).
   const [leadScores, opportunityScores] = await Promise.all([visibleRecordScores(user, "lead"), visibleRecordScores(user, "opportunity")]);
   const allScores = [...leadScores, ...opportunityScores];
@@ -1223,7 +1223,7 @@ function normalizeDashboardPersona(user: TenantUser, persona?: string | null) {
   if (["admin", "manager", "rep", "partner"].includes(requested)) return requested;
   const rolePermissions = typeof user.role === "object" && user.role ? (user.role as any).permissions : null;
   if ((user as any).isPartner || rolePermissions?.isPartnerRole) return "partner";
-  if ((user as any).isTenantAdmin || rolePermissions?.recordAccess === "ALL" || rolePermissions?.modules?.admin === "full") return "admin";
+  if ((user as any).isTenantAdmin || rolePermissions?.recordAccess === "ALL" || isTenantAdminPermissions(rolePermissions)) return "admin";
   if (rolePermissions?.recordAccess === "TEAM") return "manager";
   return "rep";
 }
@@ -1311,8 +1311,8 @@ export async function getPublicForm(identifier: string) {
   return pgForms.getPublicForm(identifier);
 }
 
-export async function submitPublicForm(identifier: string, payload: Record<string, unknown>) {
-  return pgForms.submitPublicForm(identifier, payload);
+export async function submitPublicForm(identifier: string, payload: Record<string, unknown>, meta: { ip?: string | null } = {}) {
+  return pgForms.submitPublicForm(identifier, payload, meta);
 }
 
 export async function recordFormProgressEvent(identifier: string, input: { sessionId: string; tabId: string; tabIndex: number }) {
@@ -1416,11 +1416,22 @@ export async function exportCustomReportForTenant(user: TenantUser, reportId: st
   if (queryDefinition?.root && Array.isArray(queryDefinition?.fields)) {
     const { executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
     const result = await executeReportQueryForTenant(user, queryDefinition);
-    const headers = result.columns.map((column) => column.label || column.key);
-    const keys = result.columns.map((column) => column.key);
+    // Phone columns carry their calling code and national number beside them; the report builder's
+    // own field list never offers those two.
+    const phoneColumns = new Set(["lead.phone", "telephonyCall.fromNumber", "telephonyCall.toNumber"]);
+    const output: Array<{ header: string; value: (row: Record<string, unknown>) => unknown }> = [];
+    for (const column of result.columns) {
+      const header = column.label || column.key;
+      const isPhone = phoneColumns.has(`${column.object}.${column.field}`);
+      output.push({ header, value: (row) => (isPhone ? phoneExportText(row[column.key]) : row[column.key]) });
+      if (isPhone) {
+        output.push({ header: `${header} Country Code`, value: (row) => phonePartExportText(phonePartsOfStored(row[column.key])?.phoneCountryCode) });
+        output.push({ header: `${header} National Number`, value: (row) => phonePartExportText(phonePartsOfStored(row[column.key])?.phoneNational) });
+      }
+    }
     return [
-      headers.map((header) => csvValue(header, timeZone)).join(","),
-      ...result.rows.map((row) => keys.map((key) => csvValue(row[key], timeZone)).join(",")),
+      output.map((item) => csvValue(item.header, timeZone)).join(","),
+      ...result.rows.map((row) => output.map((item) => csvValue(item.value(row), timeZone)).join(",")),
     ].join("\n");
   }
 
@@ -1450,7 +1461,7 @@ function csvValue(value: unknown, timeZone: string) {
   if (value === null || value === undefined) return "";
   const formattedValue = formatExportDateValue(value, timeZone);
   const normalized = Array.isArray(formattedValue) ? formattedValue.join("; ") : typeof formattedValue === "object" ? JSON.stringify(formattedValue) : String(formattedValue);
-  return `"${normalized.replace(/"/g, '""')}"`;
+  return csvQuotedCell(normalized);
 }
 
 export async function listSavedViewsForTenant(user: TenantUser, module: string) {
@@ -1571,7 +1582,7 @@ export async function ingestWebsiteVisitForTenant(input: Record<string, unknown>
   const title = input.title ? String(input.title) : "Website visit";
   const referrer = input.referrer ? `\nReferrer: ${input.referrer}` : "";
   const notes = `${title}${pageUrl ? `\n${pageUrl}` : ""}${referrer}`;
-  const activity = await createActivityForTenant(user, {
+  const activity = await createActivityForTenant({ ...user, changeSource: { kind: "WEBSITE_TRACKING" } }, {
     typeId,
     leadId: lead.id,
     outcome: "SUCCESS",
@@ -1667,10 +1678,15 @@ async function findDuplicateForImport(user: TenantUser, module: ImportModule, pa
 }
 
 async function updateImportedRecord(user: TenantUser, module: ImportModule, id: string, payload: Record<string, unknown>) {
+  if (module === "LEAD") {
+    // The parts only ever come from the phone, never from an imported column.
+    payload = pgLeads.stripPhoneParts(payload);
+    if (payload.phone !== undefined) payload = { ...payload, ...(await tenantPhoneColumns(user.tenantId, payload.phone)) };
+  }
   const table = module === "LEAD" ? "Lead" : module === "OPPORTUNITY" ? "Opportunity" : "Activity";
   const allowedFields = new Set(
     module === "LEAD"
-      ? ["name", "email", "phone", "company", "source", "status", "ownerId"]
+      ? ["name", "email", "phone", "phoneCountryCode", "phoneNational", "company", "source", "status", "ownerId"]
       : module === "OPPORTUNITY"
         ? ["title", "amount", "expectedCloseDate", "priority", "stageId", "ownerId"]
         : ["outcome", "notes", "dueAt", "completedAt", "opportunityId"]
@@ -1680,46 +1696,68 @@ async function updateImportedRecord(user: TenantUser, module: ImportModule, id: 
   );
   const customFields = payload.customFields && typeof payload.customFields === "object" ? payload.customFields as Record<string, unknown> : null;
   if (Object.keys(updatePayload).length === 0 && !customFields) return { id, updated: false };
-  if (Object.keys(updatePayload).length === 0) {
-    await saveImportedCustomFields(user, module, id, customFields);
-    await createAuditLog(user, "UPDATE", module, id, null, null, { customFields });
-    return { id, updated: true };
-  }
-
-  const values: unknown[] = [];
-  const assignments = Object.entries({ ...updatePayload, updatedAt: new Date().toISOString() }).map(([key, value]) => {
-    values.push(value);
-    return `"${key}" = $${values.length}`;
+  const object = module as "LEAD" | "OPPORTUNITY" | "ACTIVITY";
+  const tenantClause = (index: number) => (user.tenantId ? `"tenantId" = $${index}` : '"tenantId" is null');
+  const tenantValues = user.tenantId ? [user.tenantId] : [];
+  await withTransaction(user as any, async (client) => {
+    const before = await queryOne<any>(`select * from "${table}" where id = $1 and ${tenantClause(2)} for update`, [id, ...tenantValues], client);
+    if (!before) throw new Error("IMPORT_UPDATE_TARGET_NOT_FOUND");
+    const { loadCustomFieldValues } = await import("@/lib/repositories/custom-field-values-postgres");
+    const loadCustom = async (): Promise<Record<string, unknown>> =>
+      user.tenantId ? ((await loadCustomFieldValues(user.tenantId, object, [id], client)).get(id) as Record<string, unknown> | undefined) ?? {} : {};
+    const customBefore = await loadCustom();
+    let after = before;
+    if (Object.keys(updatePayload).length) {
+      const values: unknown[] = [];
+      const assignments = Object.entries({
+        ...updatePayload,
+        ...(module === "LEAD" && updatePayload.phone !== undefined ? { phoneReviewReason: null } : {}),
+        updatedAt: new Date().toISOString(),
+        ...(module === "ACTIVITY" ? { updatedBy: userIdForWrite(user), updatedSource: cleanSource(user.changeSource) } : {}),
+      }).map(([key, value]) => {
+        values.push(value);
+        return `"${key}" = $${values.length}`;
+      });
+      values.push(id, ...tenantValues);
+      after = await queryOne<any>(
+        `update "${table}" set ${assignments.join(", ")} where id = $${values.length - tenantValues.length} and ${tenantClause(values.length)} returning *`,
+        values,
+        client,
+      );
+      if (!after) throw new Error("IMPORT_UPDATE_TARGET_NOT_FOUND");
+    }
+    await saveImportedCustomFields(user, module, id, customFields, client);
+    const customAfter = await loadCustom();
+    const diff: Record<string, { before: unknown; after: unknown }> = {};
+    for (const key of Object.keys(updatePayload)) {
+      // The phone's parts follow the phone and are not shown in history.
+      if (key === "phoneCountryCode" || key === "phoneNational") continue;
+      const was = before[key] instanceof Date ? before[key].toISOString() : before[key] ?? null;
+      const now = after[key] instanceof Date ? after[key].toISOString() : after[key] ?? null;
+      if (JSON.stringify(was) !== JSON.stringify(now)) diff[key] = { before: was, after: now };
+    }
+    for (const key of new Set([...Object.keys(customBefore), ...Object.keys(customAfter)])) {
+      if (JSON.stringify(customBefore[key] ?? null) !== JSON.stringify(customAfter[key] ?? null)) diff[`customFields.${key}`] = { before: customBefore[key] ?? null, after: customAfter[key] ?? null };
+    }
+    if (Object.keys(diff).length) await createAuditLog(user, "UPDATE", module, id, before, after, diff, client);
   });
-  values.push(id);
-  const idIndex = values.length;
-  const tenantClause = user.tenantId ? (() => {
-    values.push(user.tenantId);
-    return `"tenantId" = $${values.length}`;
-  })() : '"tenantId" is null';
-  const data = await queryOne<{ id: string }>(
-    `update "${table}" set ${assignments.join(", ")} where id = $${idIndex} and ${tenantClause} returning id`,
-    values,
-  );
-  if (!data) throw new Error("IMPORT_UPDATE_TARGET_NOT_FOUND");
-  await saveImportedCustomFields(user, module, id, customFields);
-  await createAuditLog(user, "UPDATE", module, id, null, null, customFields ? { ...updatePayload, customFields } : updatePayload);
-  return { id: data.id, updated: true };
+  return { id, updated: true };
 }
 
 // An import that updates an existing record saves its custom field columns too (the record's own
 // type decides which type-specific fields apply). Hidden or read-only fields are skipped.
-async function saveImportedCustomFields(user: TenantUser, module: ImportModule, id: string, values: Record<string, unknown> | null) {
+async function saveImportedCustomFields(user: TenantUser, module: ImportModule, id: string, values: Record<string, unknown> | null, client?: Queryable) {
   if (!values || !user.tenantId) return;
   const { saveCustomFieldValues } = await import("@/lib/repositories/custom-field-values-postgres");
   const { sanitizeWritePayload } = await import("@/lib/server/field-permissions");
   const typeRow = module === "LEAD" ? null : await queryOne<{ typeId: string | null }>(
     module === "OPPORTUNITY" ? `select "opportunityTypeId" as "typeId" from "Opportunity" where id = $1 and "tenantId" = $2` : `select "typeId" from "Activity" where id = $1 and "tenantId" = $2`,
     [id, user.tenantId],
+    client,
   );
   const permissionModule = module === "LEAD" ? "leads" : module === "OPPORTUNITY" ? "opportunities" : "activities";
   const allowed = sanitizeWritePayload(user, permissionModule, values, typeRow?.typeId ?? null).sanitized;
-  await saveCustomFieldValues(user.tenantId, module, id, typeRow?.typeId ?? null, allowed);
+  await saveCustomFieldValues(user.tenantId, module, id, typeRow?.typeId ?? null, allowed, client);
 }
 
 async function createImportedRecord(user: TenantUser, module: ImportModule, payload: Record<string, unknown>) {
@@ -1753,10 +1791,12 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
   let wouldUpdate = 0;
   let wouldSkip = 0;
   const rowErrors: Array<{ row: number; message: string }> = [];
+  const defaultPhoneCountry = importModule === "LEAD" ? await getTenantPhoneCountry(user.tenantId) : "IN";
 
   for (const [index, row] of rows.entries()) {
     try {
       const payload = mapImportRow(row, input.mappings);
+      if (importModule === "LEAD" && payload.phone !== undefined) payload.phone = phoneForStorage(payload.phone, defaultPhoneCountry);
       const duplicateId = await findDuplicateForImport(user, importModule, payload);
       if (duplicateId && duplicateMode === "SKIP") wouldSkip += 1;
       else if (duplicateId && duplicateMode === "UPDATE") wouldUpdate += 1;
@@ -1777,6 +1817,13 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
   };
 }
 
+// The uploaded file's own name, for "Import: <file name>" on the records it touched. Only the
+// last path part, at most 200 characters.
+export function importFileLabel(name: unknown) {
+  const base = typeof name === "string" ? name.split(/[\\/]/).pop()!.trim() : "";
+  return base ? base.slice(0, 200) : "inline.csv";
+}
+
 // duplicateMode=UPDATE overwrites existing records in bulk -- the one genuinely destructive
 // shape an import can take (CREATE-only and SKIP-duplicates are purely additive) -- so it
 // starts life gated behind an explicit approval step instead of going straight to the queue.
@@ -1786,24 +1833,26 @@ export async function queueImportForTenant(user: TenantUser, input: ImportInput)
   const duplicateMode = input.duplicateMode === "UPDATE" || input.duplicateMode === "CREATE" ? input.duplicateMode : "SKIP";
   const now = new Date().toISOString();
   const jobId = randomUUID();
+  const defaultPhoneCountry = importModule === "LEAD" ? await getTenantPhoneCountry(user.tenantId) : undefined;
   const isDestructive = duplicateMode === "UPDATE";
   const initialStatus = isDestructive ? "PENDING_APPROVAL" : "QUEUED";
 
   await execute(
     `insert into "ImportJob" (
        id, "tenantId", "userId", module, "filePath", status, mapping, rows, stats, errors, "cancelRequested", "createdAt", "updatedAt"
-     ) values ($1, $2, $3, $4, null, $5, $6, $7, $8, $9, false, $10, $10)`,
+     ) values ($1, $2, $3, $4, $11, $5, $6, $7, $8, $9, false, $10, $10)`,
     [
       jobId,
       user.tenantId,
       user.id,
       importModule,
       initialStatus,
-      jsonbParam({ fields: input.mappings ?? [], duplicateMode }),
+      jsonbParam({ fields: input.mappings ?? [], duplicateMode, defaultPhoneCountry }),
       jsonbParam(rows),
       jsonbParam({ total: rows.length, processed: 0, created: 0, updated: 0, skipped: 0, failed: 0 }),
       jsonbParam([]),
       now,
+      importFileLabel(input.fileName),
     ],
   );
   await createAuditLog(user, "CREATE", "IMPORT_JOB", jobId, null, { module: importModule, duplicateMode, rowCount: rows.length, status: initialStatus }, null);
@@ -1882,7 +1931,7 @@ export async function processImportJob(importJobId: string) {
     `update "ImportJob"
      set status = 'PROCESSING', attempts = attempts + 1, "leaseExpiresAt" = now() + ($3 || ' milliseconds')::interval, "updatedAt" = $1
      where id = $2 and (status = 'QUEUED' or (status = 'PROCESSING' and "leaseExpiresAt" < now()))
-     returning id, "tenantId", "userId", module, mapping, rows, progress, attempts`,
+     returning id, "tenantId", "userId", module, "filePath", mapping, rows, progress, attempts`,
     [new Date().toISOString(), importJobId, String(TRANSFER_LEASE_MS)],
   );
   if (!claimed) return null;
@@ -1894,10 +1943,17 @@ export async function processImportJob(importJobId: string) {
 
   const requester = await getCurrentUserById(claimed.userId);
   const user: TenantUser = requester ? (requester as TenantUser) : { id: claimed.userId, tenantId: claimed.tenantId };
+  // Every record this import creates or updates says "Import: <file name>".
+  const writer: TenantUser = { ...user, changeSource: { kind: "IMPORT", id: importJobId, label: claimed.filePath ?? null } };
   const importModule = claimed.module as ImportModule;
   const rows: Record<string, unknown>[] = Array.isArray(claimed.rows) ? claimed.rows : [];
   const mappings: ImportMapping[] | undefined = claimed.mapping?.fields;
   const duplicateMode: "SKIP" | "UPDATE" | "CREATE" = claimed.mapping?.duplicateMode ?? "SKIP";
+
+  const defaultPhoneCountry = isPhoneCountry(claimed.mapping?.defaultPhoneCountry) ? claimed.mapping.defaultPhoneCountry : await getTenantPhoneCountry(user.tenantId);
+  if (importModule === "LEAD" && !isPhoneCountry(claimed.mapping?.defaultPhoneCountry)) {
+    await execute(`update "ImportJob" set mapping = coalesce(mapping, '{}'::jsonb) || $1::jsonb where id = $2 and attempts = $3`, [JSON.stringify({ defaultPhoneCountry }), importJobId, attempt]);
+  }
 
   // A resumed run continues from the saved row with the counts so far.
   const saved = claimed.progress && typeof claimed.progress === "object" ? claimed.progress : {};
@@ -1932,17 +1988,18 @@ export async function processImportJob(importJobId: string) {
     }
     try {
       const payload = mapImportRow(row, mappings);
-      const duplicateId = await findDuplicateForImport(user, importModule, payload);
+      if (importModule === "LEAD" && payload.phone !== undefined) payload.phone = phoneForStorage(payload.phone, defaultPhoneCountry);
+      const duplicateId = await findDuplicateForImport(writer, importModule, payload);
       if (duplicateId && duplicateMode === "SKIP") {
         skipped += 1;
         continue;
       }
       if (duplicateId && duplicateMode === "UPDATE") {
-        await updateImportedRecord(user, importModule, duplicateId, payload);
+        await updateImportedRecord(writer, importModule, duplicateId, payload);
         updated += 1;
         continue;
       }
-      await createImportedRecord(user, importModule, payload);
+      await createImportedRecord(writer, importModule, payload);
       created += 1;
     } catch (error) {
       rowErrors.push({ row: index + 1, message: error instanceof Error ? error.message : "Import failed" });
@@ -2044,6 +2101,7 @@ export async function listWebhooksForTenant(user: TenantUser) {
             "isActive",
             (secret is not null and secret <> '') as "hasSecret",
             "rateLimitPerMinute",
+            "phoneFormat",
             "createdAt",
             "updatedAt"
      from "WebhookSubscription"
@@ -2055,6 +2113,7 @@ export async function listWebhooksForTenant(user: TenantUser) {
 
 export async function createWebhookForTenant(user: TenantUser, input: WebhookInput) {
   await assertTenantModule(user, "DATA_PLATFORM");
+  if (input.phoneFormat !== undefined && !isPhoneFormat(input.phoneFormat)) throw new PhoneValidationError("Select a valid phone output format.");
   const name = String(input.name ?? "").trim();
   const url = String(input.url ?? "").trim();
   if (!name || !url) throw new Error("WEBHOOK_NAME_URL_REQUIRED");
@@ -2065,18 +2124,19 @@ export async function createWebhookForTenant(user: TenantUser, input: WebhookInp
   const rateLimitPerMinute = Number.isFinite(input.rateLimitPerMinute) && Number(input.rateLimitPerMinute) > 0 ? Math.round(Number(input.rateLimitPerMinute)) : 60;
   const webhook = await queryOne<any>(
     `insert into "WebhookSubscription" (
-       id, "tenantId", url, events, secret, "isActive", "rateLimitPerMinute", "createdAt", "updatedAt"
-     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $8)
-     returning id, coalesce(nullif(url, ''), 'Webhook') as name, url, events, "isActive", (secret is not null and secret <> '') as "hasSecret", "rateLimitPerMinute", "createdAt", "updatedAt"`,
+       id, "tenantId", url, events, secret, "isActive", "rateLimitPerMinute", "createdAt", "updatedAt", "phoneFormat"
+     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)
+     returning id, coalesce(nullif(url, ''), 'Webhook') as name, url, events, "isActive", (secret is not null and secret <> '') as "hasSecret", "rateLimitPerMinute", "phoneFormat", "createdAt", "updatedAt"`,
     [
       randomUUID(),
       user.tenantId,
       url,
       JSON.stringify(Array.isArray(input.events) && input.events.length > 0 ? input.events : ["LEAD_CREATED"]),
-      input.secret ? String(input.secret) : null,
+      input.secret ? sealSecret(String(input.secret)) : null,
       input.isActive !== false,
       rateLimitPerMinute,
       now,
+      input.phoneFormat ?? "E164",
     ],
   );
   if (!webhook) throw new Error("WEBHOOK_CREATE_FAILED");
@@ -2088,9 +2148,10 @@ export async function createWebhookForTenant(user: TenantUser, input: WebhookInp
 // previously no update path at all for a WebhookSubscription (create/delete only), so a
 // subscription's events could never actually be changed once created.
 export async function updateWebhookForTenant(user: TenantUser, id: string, input: Partial<WebhookInput>) {
+  if (input.phoneFormat !== undefined && !isPhoneFormat(input.phoneFormat)) throw new PhoneValidationError("Select a valid phone output format.");
   await assertTenantModule(user, "DATA_PLATFORM");
   const existing = await queryOne<any>(
-    `select id, url, events, "isActive", secret, "rateLimitPerMinute" from "WebhookSubscription" where id = $1 and ${user.tenantId ? '"tenantId" = $2' : '"tenantId" is null'}`,
+    `select id, url, events, "isActive", secret, "rateLimitPerMinute", "phoneFormat" from "WebhookSubscription" where id = $1 and ${user.tenantId ? '"tenantId" = $2' : '"tenantId" is null'}`,
     user.tenantId ? [id, user.tenantId] : [id],
   );
   if (!existing) throw new Error("WEBHOOK_NOT_FOUND");
@@ -2102,17 +2163,17 @@ export async function updateWebhookForTenant(user: TenantUser, id: string, input
   if (input.url !== undefined) await assertSafeOutboundUrl(nextUrl);
   const nextEvents = Array.isArray(input.events) && input.events.length > 0 ? input.events : existing.events;
   const nextIsActive = input.isActive !== undefined ? Boolean(input.isActive) : existing.isActive;
-  const nextSecret = input.secret !== undefined ? (input.secret ? String(input.secret) : null) : existing.secret;
+  const nextSecret = input.secret !== undefined ? (input.secret ? sealSecret(String(input.secret)) : null) : existing.secret;
   const nextRateLimit = Number.isFinite(input.rateLimitPerMinute) && Number(input.rateLimitPerMinute) > 0 ? Math.round(Number(input.rateLimitPerMinute)) : existing.rateLimitPerMinute;
 
   const webhook = await queryOne<any>(
     `update "WebhookSubscription"
-     set url = $1, events = $2, "isActive" = $3, secret = $4, "rateLimitPerMinute" = $5, "updatedAt" = $6
+     set url = $1, events = $2, "isActive" = $3, secret = $4, "rateLimitPerMinute" = $5, "updatedAt" = $6, "phoneFormat" = ${user.tenantId ? '$9' : '$8'}
      where id = $7 and ${user.tenantId ? '"tenantId" = $8' : '"tenantId" is null'}
-     returning id, coalesce(nullif(url, ''), 'Webhook') as name, url, events, "isActive", (secret is not null and secret <> '') as "hasSecret", "rateLimitPerMinute", "createdAt", "updatedAt"`,
+     returning id, coalesce(nullif(url, ''), 'Webhook') as name, url, events, "isActive", (secret is not null and secret <> '') as "hasSecret", "rateLimitPerMinute", "phoneFormat", "createdAt", "updatedAt"`,
     user.tenantId
-      ? [nextUrl, JSON.stringify(nextEvents), nextIsActive, nextSecret, nextRateLimit, new Date().toISOString(), id, user.tenantId]
-      : [nextUrl, JSON.stringify(nextEvents), nextIsActive, nextSecret, nextRateLimit, new Date().toISOString(), id],
+      ? [nextUrl, JSON.stringify(nextEvents), nextIsActive, nextSecret, nextRateLimit, new Date().toISOString(), id, user.tenantId, input.phoneFormat ?? existing.phoneFormat ?? "E164"]
+      : [nextUrl, JSON.stringify(nextEvents), nextIsActive, nextSecret, nextRateLimit, new Date().toISOString(), id, input.phoneFormat ?? existing.phoneFormat ?? "E164"],
   );
   if (!webhook) throw new Error("WEBHOOK_UPDATE_FAILED");
   // The signing secret is never returned or written to the audit log (round-2 plan S2).
@@ -2131,358 +2192,8 @@ export async function deleteWebhookForTenant(user: TenantUser, id: string) {
   await createAuditLog(user, "DELETE", "WEBHOOK", id, null, null, null);
 }
 
-export async function getTelephonySettingsForTenant(user: TenantUser) {
-  await assertTenantModule(user, "TELEPHONY");
-  const data = await queryOne<any>(
-    `select id, type, config, "isActive", "updatedAt"
-     from "IntegrationSetting"
-     where type = 'TELEPHONY' and ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'}
-     limit 1`,
-    user.tenantId ? [user.tenantId] : [],
-  );
-  return data ?? { type: "TELEPHONY", config: { provider: "", agentPopupUrl: "", clickToCallUrl: "" }, isActive: false };
-}
-
-export async function saveTelephonySettingsForTenant(user: TenantUser, config: Record<string, unknown>) {
-  await assertTenantModule(user, "TELEPHONY");
-  const now = new Date().toISOString();
-  const existing = await getTelephonySettingsForTenant(user) as { id?: string; config?: Record<string, unknown> };
-  // The webhook secret (and its rotation-grace-window fields) are managed exclusively via
-  // rotateTelephonyWebhookSecret -- always preserved here regardless of what the client sends,
-  // so a general settings save (e.g. changing the Provider field) can never blow away the
-  // live secret with a stale or absent value.
-  const { plivoAuthToken, plivoAuthTokenEncrypted: _clientCiphertext, hasPlivoAuthToken: _clientFlag, ...safeConfig } = config;
-  const { encryptSecretAtRest } = await import("@/lib/server/secret-encryption");
-  const encryptedToken = typeof plivoAuthToken === "string" && plivoAuthToken.trim()
-    ? encryptSecretAtRest(plivoAuthToken.trim())
-    : existing.config?.plivoAuthTokenEncrypted ?? null;
-  if (String(safeConfig.provider ?? "").toLowerCase() === "plivo") {
-    // Plivo numbers are saved in E.164 (+91...), so what the settings show is what Plivo dials.
-    const { normalizePhone, plivoCountryCode } = await import("@/lib/server/plivo");
-    const countryCodeInput = String(safeConfig.plivoDefaultCountryCode ?? "").trim();
-    if (countryCodeInput && !/^\+?\d{1,3}$/.test(countryCodeInput)) throw new Error("PLIVO_COUNTRY_CODE_INVALID");
-    safeConfig.plivoDefaultCountryCode = plivoCountryCode({ plivoDefaultCountryCode: countryCodeInput });
-    const countryCode = String(safeConfig.plivoDefaultCountryCode);
-    for (const key of ["inboundNumber", "outboundCallerId", "defaultAgentNumber"] as const) {
-      const value = String(safeConfig[key] ?? "").trim();
-      if (!value) { safeConfig[key] = ""; continue; }
-      const normalized = normalizePhone(value, countryCode);
-      if (!normalized) throw new Error("PLIVO_PHONE_INVALID");
-      safeConfig[key] = normalized;
-    }
-    const ringTimeout = String(safeConfig.plivoRingTimeoutSeconds ?? "").trim();
-    if (ringTimeout && !(Number.isInteger(Number(ringTimeout)) && Number(ringTimeout) >= 10 && Number(ringTimeout) <= 120)) throw new Error("PLIVO_RING_TIMEOUT_INVALID");
-    safeConfig.plivoRingTimeoutSeconds = ringTimeout ? Number(ringTimeout) : 30;
-    safeConfig.plivoUnavailableMessage = String(safeConfig.plivoUnavailableMessage ?? "").trim().slice(0, 500);
-    if (Boolean(config.isActive)) {
-      if (!safeConfig.plivoAuthId || !encryptedToken) throw new Error("PLIVO_CREDENTIALS_MISSING");
-      if (!safeConfig.outboundCallerId && !safeConfig.inboundNumber) throw new Error("PLIVO_CALLER_ID_MISSING");
-      if (!safeConfig.defaultAgentNumber) throw new Error("PLIVO_DEFAULT_AGENT_MISSING");
-      if ([safeConfig.inboundNumber, safeConfig.outboundCallerId].includes(safeConfig.defaultAgentNumber)) throw new Error("PLIVO_AGENT_NUMBER_CANNOT_BE_PLIVO_NUMBER");
-    }
-  }
-  const mergedConfig: Record<string, unknown> = {
-    ...safeConfig,
-    plivoAuthTokenEncrypted: encryptedToken,
-    webhookSecret: existing.config?.webhookSecret ?? null,
-    previousWebhookSecret: existing.config?.previousWebhookSecret ?? null,
-    previousWebhookSecretExpiresAt: existing.config?.previousWebhookSecretExpiresAt ?? null,
-  };
-  const data = existing.id
-    ? await queryOne<any>(
-        `update "IntegrationSetting"
-         set config = $1, "isActive" = $2, "updatedBy" = $3, "updatedAt" = $4
-         where id = $5 and ${user.tenantId ? '"tenantId" = $6' : '"tenantId" is null'}
-         returning id, type, config, "isActive", "updatedAt"`,
-        user.tenantId
-          ? [mergedConfig, Boolean(config.isActive), asUuidOrNull(user.id), now, existing.id, user.tenantId]
-          : [mergedConfig, Boolean(config.isActive), asUuidOrNull(user.id), now, existing.id],
-      )
-    : await queryOne<any>(
-        `insert into "IntegrationSetting" (
-           id, "tenantId", type, config, "isActive", "updatedBy", "createdAt", "updatedAt"
-         ) values ($1, $2, 'TELEPHONY', $3, $4, $5, $6, $6)
-         returning id, type, config, "isActive", "updatedAt"`,
-        [randomUUID(), user.tenantId, mergedConfig, Boolean(config.isActive), asUuidOrNull(user.id), now],
-      );
-  if (!data) throw new Error("TELEPHONY_SETTINGS_SAVE_FAILED");
-  await createAuditLog(user, "UPDATE", "INTEGRATION_SETTING", data.id, null, { id: data.id, type: "TELEPHONY", isActive: data.isActive, provider: mergedConfig.provider }, { type: "TELEPHONY" });
-  return data;
-}
-
-export async function listTelephonyCallLogsForTenant(user: TenantUser, limit = 100) {
-  await assertTenantModule(user, "TELEPHONY");
-  const currentLimit = Math.min(500, Math.max(1, Number.isFinite(limit) ? limit : 100));
-  return query(
-    `select id, provider, "callId", direction, "fromNumber", "toNumber", status, duration,
-            "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
-            "startedAt", "endedAt", "createdAt"
-     from "TelephonyCallLog"
-     where ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'}
-     order by "startedAt" desc
-     limit ${currentLimit}`,
-    user.tenantId ? [user.tenantId] : [],
-  );
-}
-
-export async function createTelephonyCallLogForTenant(user: TenantUser, input: Record<string, unknown>) {
-  await assertTenantModule(user, "TELEPHONY");
-  const now = new Date().toISOString();
-  const callTypeId = await ensureSystemActivityType(user, "CALL");
-  let activityId: string | null = null;
-
-  if (input.leadId || input.opportunityId) {
-    const activity = await createActivityForTenant(user, {
-      typeId: callTypeId,
-      leadId: input.leadId,
-      opportunityId: input.opportunityId,
-      outcome: input.status === "completed" ? "SUCCESS" : input.status ?? null,
-      notes: [
-        input.direction ? `Direction: ${input.direction}` : null,
-        input.fromNumber ? `From: ${input.fromNumber}` : null,
-        input.toNumber ? `To: ${input.toNumber}` : null,
-        input.duration ? `Duration: ${input.duration}s` : null,
-        input.recordingUrl ? `Recording: ${input.recordingUrl}` : null,
-      ].filter(Boolean).join("\n"),
-    }, { system: true });
-    activityId = activity.id;
-  }
-
-  const data = await queryOne<any>(
-    `insert into "TelephonyCallLog" (
-       id, "tenantId", provider, "callId", direction, "fromNumber", "toNumber", status, duration,
-       "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata, "startedAt", "endedAt", "createdAt"
-     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-     returning id, provider, "callId", direction, "fromNumber", "toNumber", status, duration,
-               "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
-               "startedAt", "endedAt", "createdAt"`,
-    [
-      randomUUID(),
-      user.tenantId,
-      input.provider ? String(input.provider) : "manual",
-      input.callId ? String(input.callId) : randomUUID(),
-      input.direction ? String(input.direction) : "OUTBOUND",
-      input.fromNumber ? String(input.fromNumber) : null,
-      input.toNumber ? String(input.toNumber) : null,
-      input.status ? String(input.status) : "completed",
-      input.duration == null ? null : Number(input.duration),
-      input.recordingUrl ? String(input.recordingUrl) : null,
-      input.agentId ? String(input.agentId) : user.id,
-      asUuidOrNull(input.leadId),
-      asUuidOrNull(input.opportunityId),
-      asUuidOrNull(activityId),
-      input.metadata ?? {},
-      input.startedAt ? String(input.startedAt) : now,
-      input.endedAt ? String(input.endedAt) : null,
-      now,
-    ],
-  );
-  if (!data) throw new Error("TELEPHONY_CALL_LOG_CREATE_FAILED");
-  await createAuditLog(user, "CREATE", "TELEPHONY_CALL_LOG", data.id, null, data, null).catch(() => undefined);
-  return data;
-}
-
-export async function buildClickToCallPayloadForTenant(user: TenantUser, input: Record<string, unknown>) {
-  await assertTenantModule(user, "TELEPHONY");
-  const settings = await getTelephonySettingsForTenant(user);
-  const config = (settings as any)?.config ?? {};
-  const phoneNumber = String(input.phoneNumber ?? input.toNumber ?? "");
-  if (!phoneNumber) throw new Error("PHONE_NUMBER_REQUIRED");
-  const leadId = input.leadId ? String(input.leadId) : null;
-  const opportunityId = input.opportunityId ? String(input.opportunityId) : null;
-  // Reuses the same record-access-scoped lookups every other surface uses (OWN-scoped reps
-  // only see their own records) -- the previous raw tenant-only query let a rep click-to-call
-  // any lead in the tenant regardless of ownership, bypassing the access model everywhere
-  // else in the app enforces.
-  let lead: any = null;
-  if (leadId) lead = await getLeadForTenant(user, leadId);
-  if (!lead && opportunityId) {
-    const opportunity = await getOpportunityForTenant(user, opportunityId);
-    if (opportunity?.lead) lead = opportunity.lead;
-  }
-  const replacements: Record<string, string> = {
-    "@leadPhone": phoneNumber,
-    "@LeadPhone": phoneNumber,
-    "@phoneNumber": phoneNumber,
-    "@AgentNumberWithoutCC": String((user as any).phone ?? config.defaultAgentNumber ?? config.outboundCallerId ?? ""),
-    "@agentPhone": String((user as any).phone ?? config.defaultAgentNumber ?? config.outboundCallerId ?? ""),
-    "@AgentEmail": user.email ?? "",
-    "@agentEmail": user.email ?? "",
-    "@LeadId": leadId ?? "",
-    "@leadId": leadId ?? "",
-    "@LeadName": lead?.name ?? "",
-    "@leadName": lead?.name ?? "",
-  };
-  const merge = (value: unknown) => {
-    let text = String(value ?? "");
-    for (const [token, replacement] of Object.entries(replacements)) {
-      text = text.split(token).join(replacement);
-    }
-    return text;
-  };
-  const method = String(config.clickToCallMethod ?? "POST").toUpperCase();
-  const requestType = String(config.clickToCallRequestType ?? "JSON").toUpperCase();
-  const url = merge(config.clickToCallUrl ?? "");
-  const headers = {
-    ...(requestType === "JSON" ? { "Content-Type": "application/json" } : {}),
-    ...((Array.isArray(config.clickToCallHeaders) ? config.clickToCallHeaders : []) as any[]).reduce((acc, header) => {
-      if (header?.key) acc[String(header.key)] = merge(header.value);
-      return acc;
-    }, {} as Record<string, string>),
-  };
-  const rawBody = config.clickToCallTemplate
-    ? merge(config.clickToCallTemplate)
-    : JSON.stringify({ phoneNumber, leadId, agentId: input.agentId ?? user.id });
-  const body = method === "GET" ? undefined : rawBody;
-  let providerResponse: Record<string, unknown> | null = null;
-  let executed = false;
-  let success = false;
-  let providerCallId: string | null = null;
-  let callLogId: string | null = null;
-
-  // Compliance gate: DND suppression, per-record consent opt-out, and tenant-configured
-  // quiet hours -- checked immediately before dialing, never after, so a blocked number never
-  // reaches the provider at all. Reuses the same CommunicationSuppression/CommunicationConsent
-  // tables the EMAIL/WHATSAPP/SMS channels already use (their channel CHECK constraint was
-  // widened to accept PHONE for exactly this reuse) rather than a parallel do-not-call list.
-  let complianceBlockReason: "SUPPRESSED" | "OPTED_OUT" | "QUIET_HOURS" | null = null;
-  if (user.tenantId) {
-    const { checkTelephonyComplianceForCall } = await import("@/lib/server/telephony-webhook");
-    const compliance = await checkTelephonyComplianceForCall(user.tenantId, phoneNumber, {
-      entityType: leadId ? "LEAD" : opportunityId ? "OPPORTUNITY" : undefined,
-      entityId: leadId ?? opportunityId,
-    });
-    if (!compliance.allowed) complianceBlockReason = compliance.reason;
-  }
-
-  if (complianceBlockReason) {
-    providerResponse = { blocked: true, reason: complianceBlockReason };
-  } else if (String(config.provider).toLowerCase() === "plivo" && input.execute !== false) {
-    executed = true;
-    try {
-      if (!user.tenantId || !(settings as any)?.isActive) throw new Error("PLIVO_NOT_ACTIVE");
-      const tenantId = user.tenantId;
-      const plivo = await import("@/lib/server/plivo");
-      const { recordTelephonyCallEvent } = await import("@/lib/server/telephony-webhook");
-      const countryCode = plivo.plivoCountryCode(config);
-      // The caller's own phone (their User-Agent Mapping entry, else their profile phone), else
-      // the default agent phone.
-      const agentNumber = plivo.plivoAgentPhoneForUser(config, user.id, (user as any).phone) ?? plivo.plivoDefaultAgentTarget(config);
-      if (!agentNumber) throw new Error("PLIVO_AGENT_NUMBER_MISSING");
-      const customerNumber = plivo.normalizePhone(phoneNumber, countryCode);
-      if (!customerNumber) throw new Error("PLIVO_PHONE_INVALID");
-      // Logged before Plivo is asked to dial, so the callbacks (which can arrive within a
-      // second) always find the call. Plivo's URLs carry this ID, never the phone numbers.
-      const callId = randomUUID();
-      const log = await recordTelephonyCallEvent(tenantId, {
-        provider: "plivo", callId, direction: "OUTBOUND",
-        fromNumber: plivo.normalizePhone(config.outboundCallerId || config.inboundNumber, countryCode),
-        toNumber: customerNumber, status: "dialing", leadId, opportunityId, agentId: user.id,
-        metadata: { source: "click-to-call", triggeredBy: user.id, agentPhone: agentNumber },
-      }, user);
-      callLogId = log?.id ?? null;
-      try {
-        const result = await plivo.startPlivoCall(tenantId, config, agentNumber, customerNumber, callId);
-        providerCallId = result.requestUuid;
-        if (callLogId) await execute(`update "TelephonyCallLog" set metadata = coalesce(metadata, '{}'::jsonb) || $1::jsonb where id = $2 and "tenantId" = $3`, [{ requestUuid: result.requestUuid }, callLogId, tenantId]);
-      } catch (error: any) {
-        await recordTelephonyCallEvent(tenantId, {
-          provider: "plivo", callId, status: "failed", endedAt: new Date().toISOString(),
-          metadata: { outcomeReason: "PLIVO_REQUEST_FAILED", error: String(error?.message ?? "Plivo call failed").slice(0, 200) },
-        }, user).catch(() => undefined);
-        throw error;
-      }
-      providerResponse = { requestUuid: providerCallId };
-      success = true;
-    } catch (error: any) {
-      providerResponse = { error: error?.message ?? "Plivo call failed" };
-    }
-  } else if (url && input.execute !== false) {
-    executed = true;
-    try {
-      const response = await fetch(url, { method, headers, body });
-      const responseText = await response.text();
-      const responseKeyword = String(config.clickToCallResponseKeyword ?? "success").toLowerCase();
-      success = response.ok && (!responseKeyword || responseText.toLowerCase().includes(responseKeyword));
-      providerResponse = { status: response.status, ok: response.ok, body: responseText.slice(0, 2000) };
-    } catch (error: any) {
-      providerResponse = { error: error?.message ?? "Provider request failed" };
-    }
-  }
-
-  // Call-attempt audit log: previously a click-to-call dial left zero record of the call ever
-  // happening -- no TelephonyCallLog row, no Activity -- unless the provider's own webhook
-  // later fired (and given how weak that webhook's auth was before this pass, a
-  // misconfigured/absent webhook silently lost that history entirely). Every click-to-call
-  // actual invocation now logs a real attempt row immediately, regardless of whether the provider
-  // request itself succeeded, so "a rep tried to call this number at this time" is always
-  // answerable. A later webhook event for the same callId (if the provider sends one) updates
-  // this same row via recordTelephonyCallEvent's upsert instead of creating a second one.
-  // A Plivo call has already logged its own row above.
-  if (input.execute !== false && !callLogId) try {
-    if (!user.tenantId) throw new Error("TENANT_REQUIRED");
-    const { recordTelephonyCallEvent } = await import("@/lib/server/telephony-webhook");
-    const log = await recordTelephonyCallEvent(
-      user.tenantId,
-      {
-        provider: config.provider || "click-to-call",
-        callId: providerCallId ?? `manual-${randomUUID()}`,
-        direction: "OUTBOUND",
-        toNumber: phoneNumber,
-        status: complianceBlockReason ? "blocked" : executed && success ? "dialing" : executed ? "failed" : "not-attempted",
-        leadId,
-        opportunityId,
-        agentId: user.id,
-        metadata: { source: "click-to-call", triggeredBy: user.id, requestUuid: providerCallId, agentPhone: (user as any).phone ?? config.defaultAgentNumber ?? null },
-      },
-      user,
-    );
-    callLogId = log?.id ?? null;
-  } catch {
-    // Never let audit-log failure block the actual call attempt from reaching the provider.
-  }
-
-  return {
-    provider: config.provider ?? "",
-    clickToCallUrl: String(config.provider).toLowerCase() === "plivo" ? "" : url,
-    agentPopupUrl: config.agentPopupUrl ?? "",
-    executed,
-    success,
-    blocked: !!complianceBlockReason,
-    blockReason: complianceBlockReason,
-    providerResponse,
-    callLogId,
-    request: String(config.provider).toLowerCase() === "plivo" ? { method: "POST", headers: {}, body: undefined } : { method, headers, body },
-    payload: {
-      agentId: input.agentId ?? user.id,
-      phoneNumber,
-      leadId,
-      opportunityId,
-      metadata: input.metadata ?? {},
-    },
-  };
-}
-
-export async function getAgentPopupContextForTenant(user: TenantUser, input: Record<string, unknown>) {
-  await assertTenantModule(user, "TELEPHONY");
-  const phone = String(input.phoneNumber ?? input.fromNumber ?? input.toNumber ?? "");
-  let lead: any = null;
-  if (phone) {
-    lead = await queryOne<any>(
-      `select id, name, email, phone, company, status, source, "ownerId"
-       from "Lead"
-       where phone = $1 and ${user.tenantId ? '"tenantId" = $2' : '"tenantId" is null'}
-       limit 1`,
-      user.tenantId ? [phone, user.tenantId] : [phone],
-    );
-  }
-  const opportunities = lead?.id ? await listOpportunitiesForTenant(user, 50) : { data: [] };
-  return {
-    lead: lead ? maskFieldsForUser(user, "leads", lead) : null,
-    opportunities: (opportunities.data ?? []).filter((opportunity: any) => opportunity.leadId === lead?.id),
-    recentCalls: phone ? (await listTelephonyCallLogsForTenant(user, 20)).filter((call: any) => call.fromNumber === phone || call.toNumber === phone) : [],
-  };
-}
+export { getTelephonySettingsForTenant, saveTelephonySettingsForTenant, listTelephonyCallLogsForTenant, createTelephonyCallLogForTenant, getAgentPopupContextForTenant } from "@/lib/server/telephony-settings";
+export { buildClickToCallPayloadForTenant } from "@/lib/server/telephony-click-to-call";
 
 export async function searchTenantData(user: TenantUser, term: string): Promise<GlobalSearchResults> {
   const normalized = term.trim();

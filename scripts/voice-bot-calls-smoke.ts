@@ -135,6 +135,8 @@ async function main() {
         await q(`insert into "AgentAvailability" (id, "tenantId", "userId", status) values ($1, $2, $3, 'ONLINE')`, [randomUUID(), tenantId, agentId]);
         await q(`insert into "IntegrationSetting" (id, "tenantId", type, config, "isActive", "updatedAt") values ($1, $2, 'TELEPHONY', $3, true, now())`, [randomUUID(), tenantId, {
             provider: "plivo", plivoAuthId: "MASMOKE", plivoAuthTokenEncrypted: encryptSecretAtRest(AUTH_TOKEN), outboundCallerId: "+918000000000", inboundNumber: "+918000000000",
+            // Calling quiet hours (on by default) would hold every call when this runs at night.
+            callingQuietHours: { enabled: false },
         }]);
         await saveVoiceProviderSettings(tenantId, ownerId, { groqKey: "gsk-calls-smoke", googleKey: "AIza-calls-smoke", claudeKey: "sk-ant-calls-smoke" });
 
@@ -275,9 +277,27 @@ async function main() {
         await endVoiceBotSession(dncClaim!.sessionId, { outcome: "do_not_call", transcript: [{ role: "caller", text: "Mujhe call mat karo", language: "hi", at: 2 }], events: [{ type: "stop_bot_calls", at: 3, detail: {} }] });
         await send("event", { callId: dncCall, source: "hangup" }, { CallUUID: "uuid-3", CallStatus: "completed", Duration: "12" });
         await until(async () => !!(await q(`select outcome from "VoiceBotCall" where id = $1`, [dncCall])).rows[0].outcome, "stop-list processing");
-        check((await q(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and "phoneDigits" = '9123456780'`, [tenantId])).rowCount === 1, "the number goes on the bot stop list");
+        check((await q(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and "phoneDigits" = '919123456780'`, [tenantId])).rowCount === 1, "the number goes on the bot stop list");
         const blocked = await queueVoiceBotCalls(owner, bot.id, { targets: [{ leadId: dnc.id }] });
         equal(blocked.blocked[0]?.reason, "This number asked for no bot calls.", "and no bot calls it again");
+
+        // A legacy stop-list row the phone normaliser could not convert keeps its raw national digits; it must still block.
+        const legacy: any = await owned({ name: "Legacy Stop", phone: "9123456781" });
+        await q(`insert into "VoiceBotStopList" (id, "tenantId", "phoneDigits", phone) values ($1, $2, '9123456781', '9123456781')`, [randomUUID(), tenantId]);
+        const legacyBlocked = await queueVoiceBotCalls(owner, bot.id, { targets: [{ leadId: legacy.id }] });
+        equal(legacyBlocked.blocked[0]?.reason, "This number asked for no bot calls.", "a legacy raw-digit stop-list row still blocks the +91 number");
+        // A queued call whose phone is a raw 10-digit number is cancelled by a new stop-list entry for the same person.
+        const stopper: any = await owned({ name: "Stopper", phone: "9123456782" });
+        const stopCall = (await queueVoiceBotCalls(owner, bot.id, { targets: [{ leadId: stopper.id }] })).callIds[0];
+        const rawQueued = randomUUID(); // not yet due, so dispatch leaves it queued
+        await q(`insert into "VoiceBotCall" (id, "tenantId", "botId", "firstAttemptId", attempt, trigger, priority, status, phone, "notBefore") values ($1, $2, $3, $1, 1, 'MANUAL', 1, 'QUEUED', '9123456782', now() + interval '1 day')`, [rawQueued, tenantId, bot.id]);
+        await dispatchVoiceBotCalls({ tenantId });
+        const stopAnswer = await (await send("answer", { callId: stopCall, flow: "bot" }, { CallUUID: "uuid-3b" })).text();
+        const stopClaim = await claimVoiceBotSession(/<Stream[^>]*>(wss:\/\/[^<]+)<\/Stream>/.exec(stopAnswer)![1].split("/").pop()!);
+        await endVoiceBotSession(stopClaim!.sessionId, { outcome: "do_not_call", transcript: [{ role: "caller", text: "stop", language: "en", at: 2 }], events: [{ type: "stop_bot_calls", at: 3, detail: {} }] });
+        await send("event", { callId: stopCall, source: "hangup" }, { CallUUID: "uuid-3b", CallStatus: "completed", Duration: "9" });
+        await until(async () => (await q(`select status from "VoiceBotCall" where id = $1`, [rawQueued])).rows[0].status === "CANCELLED", "raw queued call cancelled");
+        equal((await q(`select "blockedReason" from "VoiceBotCall" where id = $1`, [rawQueued])).rows[0].blockedReason, "STOP_LIST", "a queued raw 10-digit call is cancelled by the stop-list entry");
 
         // ---- Call my phone --------------------------------------------------------------------------------------------
         await q(`update "VoiceBot" set status = 'DRAFT' where id = $1`, [bot.id]);

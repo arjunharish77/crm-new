@@ -3,10 +3,14 @@
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useActiveCall } from "@/providers/active-call-provider";
 
 type ClickToCallInput = {
     leadId?: string | null;
     opportunityId?: string | null;
+    label?: string | null;
+    // Screens that run their own outcome flow (campaign queue) opt out of the shared tracker.
+    track?: boolean;
 };
 
 // Shared across every click-to-call surface (Lead detail, Opportunity detail, and any future
@@ -14,6 +18,7 @@ type ClickToCallInput = {
 // (buildClickToCallPayloadForTenant) backs all of them -- no surface reimplements the fetch.
 export function useClickToCall() {
     const [calling, setCalling] = useState(false);
+    const { trackCall } = useActiveCall();
 
     const call = useCallback(async (phoneNumber: string | null | undefined, context: ClickToCallInput = {}) => {
         if (!phoneNumber) {
@@ -22,12 +27,14 @@ export function useClickToCall() {
         }
         setCalling(true);
         try {
-            const result = await apiFetch<{ success: boolean; executed: boolean; blocked?: boolean; blockReason?: string | null }>(
+            const result = await apiFetch<{ success: boolean; executed: boolean; blocked?: boolean; blockReason?: string | null; callLogId?: string | null }>(
                 "/integrations/telephony/click-to-call",
                 { method: "POST", body: JSON.stringify({ phoneNumber, leadId: context.leadId, opportunityId: context.opportunityId, execute: true }) },
             );
             if (result?.blocked) {
-                const reasonLabel = result.blockReason === "SUPPRESSED"
+                const reasonLabel = result.blockReason === "TELEPHONY_NOT_ACTIVE"
+                    ? "phone calling is switched off in Phone system settings"
+                    : result.blockReason === "SUPPRESSED"
                     ? "this number is on the do-not-call list"
                     : result.blockReason === "OPTED_OUT"
                         ? "this contact has opted out of phone contact"
@@ -37,6 +44,8 @@ export function useClickToCall() {
                 toast.error(`Call blocked -- ${reasonLabel}`);
             } else {
                 toast.success(result?.success ? "Call request sent" : "Click-to-call request created");
+                // Watch this call and ask for its outcome when it ends.
+                if (context.track !== false && result?.callLogId && result.executed) trackCall({ callLogId: result.callLogId, leadId: context.leadId ?? null, opportunityId: context.opportunityId ?? null, label: context.label ?? null });
             }
             return result;
         } catch (error: any) {
@@ -44,7 +53,7 @@ export function useClickToCall() {
         } finally {
             setCalling(false);
         }
-    }, []);
+    }, [trackCall]);
 
     return { call, calling };
 }

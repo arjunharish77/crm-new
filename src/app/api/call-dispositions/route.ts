@@ -32,6 +32,8 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "DISPOSITION_OUTCOME_REQUIRED") return badRequest("dispositionOutcomeId is required");
     if (error instanceof Error && error.message === "DISPOSITION_OUTCOME_NOT_FOUND") return badRequest("Disposition outcome not found");
+    if (error instanceof Error && error.message === "CALL_LOG_NOT_FOUND") return badRequest("Call not found");
+    if (error instanceof Error && error.message === "FORBIDDEN") return forbidden("You can't log an outcome for this call");
     if (error instanceof Error && error.message === "LEAD_NOT_FOUND") return badRequest("Lead not found or not accessible");
     if (error instanceof Error && error.message === "OPPORTUNITY_NOT_FOUND") return badRequest("Opportunity not found or not accessible");
     if (error instanceof Error && error.message.startsWith("DISPOSITION_FIELD_REQUIRED:")) {

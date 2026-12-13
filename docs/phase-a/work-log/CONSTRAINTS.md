@@ -1,0 +1,38 @@
+# Phase A — global constraints (read before working; these bind every task)
+
+- **Repo:** /Users/arjunh/Documents/crm/crm, a multi-tenant SaaS CRM.
+  - Next.js 16.4 App Router. It has breaking changes versus older Next, so read node_modules/next/dist/docs before touching Next APIs.
+  - React 19, Postgres via `pg` (src/lib/db), and a Redis/BullMQ worker (scripts/worker.ts).
+  - Out of scope: apps/unnatividya and anything outside crm/.
+- **NO GIT WRITES.**
+  - Never run git add / commit / stash / checkout / reset / restore / mv / rm, and never create branches or worktrees. The owner commits everything at the very end.
+  - Read-only git (status/diff/log) is allowed.
+  - Use plain `mv`/`rm`.
+  - Report "Commits created: none (owner commits at the end)".
+- **Uncommitted work.** The working tree contains a lot of uncommitted work from earlier tasks. Do not revert or reformat anything you weren't asked to change.
+- **Stale line numbers.** Line numbers in your brief may be stale. Locate code by function name and read the current file before editing. If the code no longer matches the brief's assumptions in a way that changes the design, stop and report NEEDS_CONTEXT.
+- **Migrations.**
+  - Use exactly the file name your brief gives. Apply locally with `npm run db:migrate:local`.
+  - The runner checksums applied files and refuses an applied file whose content changed, so get it right before applying.
+  - Applied so far: 0148–0167 (0165–0167 are from the Communications P0 work). Telephony uses 0168 next.
+- **Tests.**
+  - Unit tests: `npx vitest run tests/<file>.test.ts`; follow the neighbouring mocking style.
+  - Real-DB smoke: `npx tsx scripts/<name>-smoke.ts`, against the LOCAL Postgres only (localhost:5432; scripts refuse other hosts). Smoke scripts create temporary tenants and must clean up after themselves.
+  - NEVER run scripts/demo-seed-smoke.ts. The coordinator runs it centrally, because it uses a fixed workspace id and parallel runs collide.
+- **Full gate before reporting DONE.**
+  - `npx tsc --noEmit -p . --incremental false`. Do NOT let tsc update tsconfig.tsbuildinfo.
+  - `npx eslint <changed files>`, then `npm run lint:crm` once at the end of your task.
+  - The full `npx vitest run`. The current baseline is about 314 files / 3,736 tests, all passing. Any newly failing existing test must be explained and fixed.
+  - The smoke scripts your brief names.
+- **Node.** Node is v23 locally; there is no Node 24. If a test truly needs Node 24, guard it with `it.skipIf(Number(process.versions.node.split(".")[0]) < 24)` and say so.
+- **Dependencies.** Never run plain `npm install` in crm/, because it rewrites the outer workspace lockfile. Edit package.json, then run `npm run lockfile:update`.
+- **Shell.** Use `/usr/bin/grep` for searching; the shell `grep` is a ugrep wrapper that silently skips some files. macOS has no `timeout`.
+- **UI.**
+  - Follow 27_UI_DESIGN_STANDARD.md at the repo root.
+  - Use accessible selects via the builder/select-field.tsx pattern.
+  - Check 1440px and 390px, light and dark. No browser is available, so describe what you checked.
+- **Comments.** Short "why" comments only. No plan, wave, task or decision references in code comments or test names.
+- **Owner decisions are binding.** They are recorded in docs/PHASE_A_STOP_SHIP_PLAN.md §5 and in each plan's "Owner decisions" section. "Amended after owner decision" and "Coordinator note" blocks in your brief override the original task text below them.
+- **No live data.** The owner says there are no live customer tenants yet, so plan no legacy-data transitions, grace periods or customer communications.
+- **Client safety.** Client components must not import src/lib/phone.ts or anything under src/lib/server/*. tests/client-phone-bundle.test.ts enforces this.
+- **Outbound calls.** All server calls to workspace-configured addresses go through `safeOutboundFetch` (src/lib/server/safe-fetch.ts). tests/no-bare-fetch.test.ts enforces this.

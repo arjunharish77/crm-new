@@ -21,6 +21,8 @@
     "db:check-migrations": "node scripts/check-migrations-applied.js",
     "db:import:local-data": "node scripts/db-import-local-data.js",
     "db:seed:local": "node scripts/db-seed-local.js",
+    "demo:seed": "tsx scripts/demo-workspace.ts",
+    "demo:reset": "tsx scripts/demo-workspace.ts --reset",
     "api:smoke": "node scripts/api-regression-smoke.js",
     "db:backfill:invoice-files": "node scripts/db-backfill-invoice-file-objects.js",
     "unnatividya:dev": "npm --prefix apps/unnatividya run dev",
@@ -47,6 +49,7 @@
     "lint:crm": "eslint src tests scripts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1179.0",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
@@ -84,11 +87,12 @@
     "js-cookie": "^3.0.8",
     "jsonwebtoken": "^9.0.3",
     "jwt-decode": "^4.0.0",
+    "libphonenumber-js": "^1.13.18",
     "lucide-react": "^0.563.0",
     "nanoid": "^3.3.11",
     "next": "16.4.6",
     "next-themes": "^0.4.6",
-    "nodemailer": "^10.0.13",
+    "nodemailer": "^10.6.3",
     "pg": "^8.22.0",
     "qrcode": "^1.5.4",
     "radix-ui": "^1.4.3",
@@ -102,6 +106,7 @@
     "recharts": "^3.7.0",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.4.0",
+    "undici": "7.30.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -126,7 +131,7 @@
     "vite-tsconfig-paths": "^6.1.1",
     "vitest": "^4.1.12"
   },
-  "packageManager": "npm@10.8.2",
+  "packageManager": "npm@11.21.3",
   "overrides": {
     "exceljs": {
       "uuid": "^11.1.1"

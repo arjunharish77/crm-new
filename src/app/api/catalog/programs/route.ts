@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { requireCurrentUser } from "@/lib/server/auth";
+import { requireCurrentUser, requireTenantAdmin } from "@/lib/server/auth";
 import { createCatalogEntityForTenant, listCatalogEntitiesForTenant, listProgramsForTenant } from "@/lib/repositories/catalog-postgres";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
 
 // Priority Module 12's "product catalog" -- GET with no `parentId` uses the specific
 // `listProgramsForTenant` (its own real caller: the Opportunity Types settings page's Program
@@ -31,15 +31,18 @@ export async function GET(request: Request) {
   }
 }
 
+// Phase A, A6-1: catalog changes (universities, programs, fee plans, eligibility rules…) are
+// workspace configuration -- admins only. They were open to any signed-in user, partners included.
 export async function POST(request: Request) {
   try {
-    const user = await requireCurrentUser(request);
+    const user = await requireTenantAdmin(request);
     if (!user.tenantId) return forbidden("Tenant context required");
     const body = await request.json().catch(() => ({}));
     const created = await createCatalogEntityForTenant(user, "programs", body);
     return NextResponse.json(created);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof Error && error.message === "FORBIDDEN") return userMessage("Only workspace admins can change the catalog.", 403);
     if (error instanceof Error && error.message === "NAME_REQUIRED") return badRequest("Name is required");
     if (error instanceof Error && error.message === "PARENT_ID_REQUIRED") return badRequest("A university must be selected");
     if (error instanceof Error && error.message === "CATALOG_PARENT_NOT_FOUND") return badRequest("Selected university was not found for this workspace");

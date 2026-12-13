@@ -58,10 +58,16 @@ describe("private file storage", () => {
     await expect(writePrivateFile("../outside.pdf", Buffer.from("x"))).rejects.toThrow("INVALID_STORAGE_PATH");
   });
 
-  it("fails explicitly when S3 driver is selected without an implementation", async () => {
+  it("fails explicitly (never falls back to local disk) when S3 is selected without a bucket", async () => {
     process.env.FILE_STORAGE_DRIVER = "s3";
-    const { writePrivateFile } = await import("@/lib/storage/file-storage");
-    await expect(writePrivateFile("invoice.pdf", Buffer.from("x"))).rejects.toThrow("S3_STORAGE_DRIVER_NOT_CONFIGURED");
+    const bucket = process.env.FILE_STORAGE_S3_BUCKET;
+    delete process.env.FILE_STORAGE_S3_BUCKET;
+    try {
+      const { writePrivateFile } = await import("@/lib/storage/file-storage");
+      await expect(writePrivateFile("invoice.pdf", Buffer.from("x"))).rejects.toThrow("S3_STORAGE_NOT_CONFIGURED:FILE_STORAGE_S3_BUCKET");
+    } finally {
+      if (bucket !== undefined) process.env.FILE_STORAGE_S3_BUCKET = bucket;
+    }
   });
 
   it("runs every write through the virus-scan hook, currently always reporting clean", async () => {

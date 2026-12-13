@@ -1,3 +1,4 @@
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { query, queryOne, execute, jsonbParam } from "@/lib/db/query";
@@ -17,7 +18,7 @@ type TenantUser = {
 
 function hasCallScriptAdminAccess(user: TenantUser) {
   const rolePermissions = typeof user.role === "object" && user.role ? (user.role as any).permissions : null;
-  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || rolePermissions?.modules?.admin === "full");
+  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || isTenantAdminPermissions(rolePermissions));
 }
 
 const SCRIPT_COLUMNS = `id, name, "matchConditions", content, "objectionHandling", "complianceLines", "isActive", "order", version, "createdAt", "updatedAt"`;

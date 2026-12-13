@@ -1,5 +1,6 @@
 "use client";
 
+import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
 import { ErrorState } from "@/components/common/error-state";
 
@@ -73,7 +74,9 @@ const EXPORT_HISTORY_LIMIT = 100;
 
 type ShareLink = { url: string; expiresAt: number };
 
-const EXPORT_MODULE_OPTIONS = ["LEADS", "OPPORTUNITIES", "ACTIVITIES", "TASKS", "PARTNERS", "PAYOUTS", "REPORTS", "FORMS"];
+const EXPORT_MODULE_OPTIONS = ["LEADS", "OPPORTUNITIES", "ACTIVITIES", "TASKS", "PARTNERS", "PAYOUTS", "REPORTS", "FORMS", "USERS"];
+
+const MODULE_LABELS: Record<string, string> = { LEADS: "Leads", OPPORTUNITIES: "Opportunities", ACTIVITIES: "Activities", TASKS: "Tasks", PARTNERS: "Partners", PAYOUTS: "Payouts", REPORTS: "Reports", FORMS: "Form submissions", AUDIT_LOGS: "Audit log", USERS: "Users" };
 
 function requestMetadata(request: ExportRequest): ExportRequestMetadata {
   if (!request.metadata) return {};
@@ -218,7 +221,10 @@ export default function ExportRequestsPage() {
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-5">
       <PageHeader title="Your exports" description="Exports you've asked for. Files can be downloaded until they expire." secondaryActions={
-        <Button variant="outline" onClick={fetchRequests} isLoading={loading}><RefreshCcw className="size-4" />Refresh</Button>
+        <>
+          {isAdmin ? <QueueExportButton moduleName="USERS" label="Export users" variant="outline" /> : null}
+          <Button variant="outline" onClick={fetchRequests} isLoading={loading}><RefreshCcw className="size-4" />Refresh</Button>
+        </>
       } />
 
       <Card className="overflow-hidden">
@@ -259,7 +265,7 @@ export default function ExportRequestsPage() {
                   const metadata = requestMetadata(request);
                   return (
                   <TableRow key={request.id}>
-                    <TableCell className="font-medium">{request.moduleName}</TableCell>
+                    <TableCell className="font-medium">{MODULE_LABELS[request.moduleName] ?? request.moduleName}</TableCell>
                     <TableCell>
                       <Badge tone={STATUS_DISPLAY[request.status]?.tone ?? "neutral"}>
                         {STATUS_DISPLAY[request.status]?.label ?? request.status}

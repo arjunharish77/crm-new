@@ -14,6 +14,9 @@ vi.mock("@/lib/repositories/opportunities-postgres", () => ({
   listOpportunityTypesForTenant: vi.fn(async () => []),
 }));
 
+// Activity updates run in a transaction; the stand-in client is ignored by the query mocks.
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: (_user: unknown, fn: (client: unknown) => unknown) => fn({}) }));
+
 describe("direct Postgres activities repository", () => {
   beforeEach(() => {
     queryMock.mockReset();

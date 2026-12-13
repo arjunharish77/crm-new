@@ -9,6 +9,7 @@ import * as z from "zod";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PhoneInput } from "@/components/common/phone-input";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -297,8 +298,8 @@ export function EditUserDialog({
                     control={control}
                     render={({ field }) => (
                         <Field htmlFor="edit-phone" label="Agent phone (optional)" error={errors.phone?.message}>
-                            <Input id="edit-phone" {...field} type="tel" inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" aria-invalid={!!errors.phone} />
-                            <p className="text-xs text-muted-foreground">Plivo rings this number for the user’s calls. A User-Agent Mapping overrides it; a number without a country code uses the phone system’s default country code.</p>
+                            <PhoneInput id="edit-phone" value={field.value} onChange={field.onChange} onBlur={field.onBlur} aria-invalid={!!errors.phone} />
+                            <p className="text-xs text-muted-foreground">Plivo rings this number for the user’s calls. A User-Agent Mapping overrides it; a number without a country code uses the workspace’s default country.</p>
                         </Field>
                     )}
                 />

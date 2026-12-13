@@ -3,9 +3,11 @@ import { getActivePlatformAdminByUserId, getLoginUserById, isTenantSuspended } f
 import { verifyMfaPendingToken, signPasswordChangeToken } from "@/lib/server/auth";
 import { issueSessionForUser } from "@/lib/server/login-flow";
 import { verifyMfaLoginCode, createTrustedDevice } from "@/lib/server/mfa";
-import { badRequest, tooManyRequests, unauthorized } from "@/lib/server/http";
+import { badRequest, tooManyRequests, unauthorized, userMessage } from "@/lib/server/http";
+import { isNetworkAllowedForWorkspace } from "@/lib/server/workspace-networks";
+import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
-import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
+import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { isPasswordExpired, passwordRuleForForms } from "@/lib/server/password-policy";
 
 const TRUSTED_DEVICE_COOKIE = "mfa_trusted_device";
@@ -42,19 +44,24 @@ export async function POST(request: Request) {
     return unauthorized("This account has been deactivated. Contact your administrator.");
   }
 
+  // Same network rule as the password step (the address can change between the two steps).
+  const ip = clientIpFromRequest(request);
+  if (!platformAdmin && user.tenantId && !(await isNetworkAllowedForWorkspace(user.tenantId, ip, user))) {
+    return userMessage(NETWORK_NOT_ALLOWED_MESSAGE, 403);
+  }
+
   const verification = await verifyMfaLoginCode(user, String(code));
   if (!verification.valid) return unauthorized("Invalid or expired code");
 
   // Same password-expiry gate as the plain login path (auth/login/route.ts) -- placed after
   // MFA is verified here too, so an expired password never lets a real session issue without
   // the second factor also having been proven first.
-  const policy = await getEffectiveSecurityPolicy(user.tenantId);
+  const policy = await getEffectiveSecurityPolicyForAuthUser(user);
   if (isPasswordExpired(user.passwordChangedAt, policy)) {
     const passwordChangeToken = await signPasswordChangeToken(user.id);
     return NextResponse.json({ passwordExpired: true, passwordChangeToken, passwordRule: passwordRuleForForms(policy) });
   }
 
-  const ip = clientIpFromRequest(request);
   const { accessToken, expiresInSeconds } = await issueSessionForUser(user, {
     isPlatformAdmin: !!platformAdmin,
     platformAdminId: platformAdmin?.id ?? null,

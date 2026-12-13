@@ -6,6 +6,7 @@ import { trainViaMlService, scoreViaMlService } from "@/lib/server/ml-service-cl
 import { refreshNextBestActionsForRecord } from "@/lib/server/next-best-action";
 import { computeTelephonySignals, type TelephonyCallSignal, type TelephonyDispositionSignal } from "@/lib/server/telephony-signals";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 
 type TenantUser = {
   id: string;
@@ -1395,6 +1396,7 @@ function nextRetrainDate(cadence: ScoringSettings["retrainCadence"], from = new 
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job, discovers due
 // retraining settings across every tenant at once.
 export async function processDueScheduledScoringRetraining(limit = 10) {
+  if (!isModelScoringEnabled()) return { processed: 0, results: [] as Array<Record<string, unknown>>, skipped: "MODEL_SCORING_OFF" as const };
   const due = await pgQueryAsSystem<any>(
     `select id, "tenantId", "targetModules", "retrainCadence", "nextRetrainAt", "updatedBy"
      from "ScoringSettings"
@@ -1477,6 +1479,7 @@ async function getModelVersionMetrics(tenantId: string, modelVersionId: string) 
 }
 
 export async function recomputeSelfLearningScoresForTenant(user: TenantUser, input: { targetModules?: RecordType[]; force?: boolean; triggeredBy?: "MANUAL" | "SCHEDULED" | "QUALITY_DRIFT" | "API" } = {}) {
+  if (!isModelScoringEnabled()) throw new Error("MODULE_DISABLED:PREDICTIVE_SCORING");
   const tenantId = requireTenantId(user);
   await assertModuleEnabled(tenantId, "PREDICTIVE_SCORING", { isPlatformAdmin: user.isPlatformAdmin });
   const settings = await getScoringSettingsForTenant(user);

@@ -1,10 +1,14 @@
 import { randomUUID } from "crypto";
 import type { QueryResultRow } from "pg";
-import { query, queryOne } from "@/lib/db/query";
+import { query, queryOne, queryAsSystem, type Queryable } from "@/lib/db/query";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { dependencyViolations, dependentModules, moduleChangeBlockedReason, type ModuleStates } from "@/lib/module-dependencies";
 import { MODULE_FEATURE_KEYS, type TenantFeatureKey } from "@/lib/tenant-provisioning";
+import { platformModuleAvailability } from "@/lib/server/platform-modules";
 import { pauseModuleWork, restoreModuleWork } from "@/lib/server/module-lifecycle";
+import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
+import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
+import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
 
 type TenantUser = {
   id: string;
@@ -16,16 +20,18 @@ export type ModuleStatus = "ENABLED" | "DISABLED" | "SUSPENDED" | "TRIAL";
 
 const MODULE_COLUMNS = `id, "tenantId", "moduleKey", status, reason, "effectiveAt", "updatedBy", "createdAt", "updatedAt", "trialEndsAt"`;
 
-export async function getModuleCatalog() {
-  return query<any>(`select "key", name, description, category, "isCore" from "PlatformModule" order by category, name`, []);
+export async function getModuleCatalog(client?: Queryable) {
+  return query<any>(`select "key", name, description, category, "isCore" from "PlatformModule" order by category, name`, [], client);
 }
 
-export async function getTenantModuleEntitlements(tenantId: string) {
-  const [catalog, entitlements, paused] = await Promise.all([
-    getModuleCatalog(),
-    query<any>(`select ${MODULE_COLUMNS} from "TenantModuleEntitlement" where "tenantId" = $1`, [tenantId]),
-    query<{ moduleKey: string; count: number }>(`select "moduleKey", count(*)::int as count from "ModulePausedItem" where "tenantId" = $1 and "restoredAt" is null group by "moduleKey"`, [tenantId]),
-  ]);
+export async function getTenantModuleEntitlements(tenantId: string, client?: Queryable) {
+  const reads = [
+    () => getModuleCatalog(client),
+    () => query<any>(`select ${MODULE_COLUMNS} from "TenantModuleEntitlement" where "tenantId" = $1`, [tenantId], client),
+    () => query<{ moduleKey: string; count: number }>(`select "moduleKey", count(*)::int as count from "ModulePausedItem" where "tenantId" = $1 and "restoredAt" is null group by "moduleKey"`, [tenantId], client),
+  ] as const;
+  const [catalog, entitlements, paused] = client
+    ? [await reads[0](), await reads[1](), await reads[2]()] : await Promise.all(reads.map(read => read()));
   const pausedByKey = new Map(paused.map((row) => [row.moduleKey, row.count]));
   const entitlementByKey = new Map(entitlements.map((row) => [row.moduleKey, row]));
   // A module with no explicit row defaults to ENABLED -- matches the same "missing ->
@@ -33,6 +39,7 @@ export async function getTenantModuleEntitlements(tenantId: string) {
   // so introducing a new module never silently locks out existing tenants.
   return catalog.map((catalogEntry) => ({
     ...catalogEntry,
+    availability: platformModuleAvailability(catalogEntry.key),
     status: (entitlementByKey.get(catalogEntry.key)?.status as ModuleStatus) ?? "ENABLED",
     reason: entitlementByKey.get(catalogEntry.key)?.reason ?? null,
     trialEndsAt: entitlementByKey.get(catalogEntry.key)?.trialEndsAt ?? null,
@@ -42,11 +49,15 @@ export async function getTenantModuleEntitlements(tenantId: string) {
   }));
 }
 
-export async function isModuleEnabledForTenant(tenantId: string | null | undefined, moduleKey: string): Promise<boolean> {
+// `client`: read on the caller's transaction (e.g. a public form submission, which has no request
+// tenant context for RLS and must not take a second pooled connection while it holds one).
+export async function isModuleEnabledForTenant(tenantId: string | null | undefined, moduleKey: string, client?: Queryable): Promise<boolean> {
   if (!tenantId) return false;
+  if (platformModuleAvailability(moduleKey) !== "AVAILABLE") return false;
   const row = await queryOne<{ status: ModuleStatus }>(
     `select status from "TenantModuleEntitlement" where "tenantId" = $1 and "moduleKey" = $2 limit 1`,
     [tenantId, moduleKey],
+    client,
   );
   if (!row?.status) return true; // no explicit row (or no status) -> defaults enabled
   return row.status === "ENABLED" || row.status === "TRIAL";
@@ -62,6 +73,8 @@ export async function assertModuleEnabled(
   moduleKey: string,
   opts: { isPlatformAdmin?: boolean } = {}
 ) {
+  // Unbuilt and platform-off modules refuse everyone, platform admins included.
+  if (platformModuleAvailability(moduleKey) !== "AVAILABLE") throw new Error(`MODULE_DISABLED:${moduleKey}`);
   if (opts.isPlatformAdmin) return;
   if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   if (!(await isModuleEnabledForTenant(tenantId, moduleKey))) throw new Error(`MODULE_DISABLED:${moduleKey}`);
@@ -98,12 +111,12 @@ export async function getEffectiveModuleStates(tenantId: string, tx?: Transactio
   for (const entry of catalog) {
     names[entry.key] = entry.name;
     const status = statusByKey.get(entry.key);
-    states[entry.key] = status === undefined || ENABLED_STATUSES.has(status);
+    states[entry.key] = platformModuleAvailability(entry.key) === "AVAILABLE" && (status === undefined || ENABLED_STATUSES.has(status));
   }
   return {
     states,
     names,
-    entitled: (key: string) => { const status = statusByKey.get(key); return status === undefined || ENABLED_STATUSES.has(status); },
+    entitled: (key: string) => { const status = statusByKey.get(key); return platformModuleAvailability(key) === "AVAILABLE" && (status === undefined || ENABLED_STATUSES.has(status)); },
     // Kept for callers written when a feature flag could also switch a module off; always on now.
     flagOn: (_key: string) => true,
   };
@@ -121,6 +134,28 @@ export async function lockTenantModules(tx: TransactionClient, tenantId: string)
   await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`tenant-modules:${tenantId}`]);
 }
 
+/** Checked CRM module operation; callback uses the target's ordinary tenant transaction. */
+export async function withPlatformModuleTransaction<T>(
+  actor: { id: string }, tenantId: string, work: (tx: TransactionClient) => Promise<T>,
+): Promise<T> {
+  if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  const saved = await requireSavedPlatformAdmin(actor);
+  const context = { id: saved.id, tenantId, roleId: saved.roleId };
+  const parent = getTenantContext();
+  return runWithTenantContext({ tenantId, userId: saved.id, roleId: saved.roleId, requestId: parent?.requestId ?? null }, () =>
+    withTransaction(context, async tx => {
+      await lockTenantModules(tx, tenantId);
+      // A queued operation must not proceed on authority revoked while it waited.
+      // Legacy owner transactions already have permission for this fixed read; reuse their
+      // client, otherwise two simultaneous changes could exhaust the owner pool here.
+      await requireSavedPlatformAdmin(actor, process.env.ENFORCE_TENANT_RLS === "true" ? undefined : tx);
+      const tenant = await tx.query('select id from "Tenant" where id = $1', [tenantId]);
+      if (!tenant.rows.length) throw new Error("TENANT_NOT_FOUND");
+      return work(tx);
+    }),
+  );
+}
+
 // Platform-admin only -- a tenant admin cannot self-enable/disable a module (matches the
 // checklist's "tenant users cannot self-enable paid/restricted modules" requirement).
 export async function setTenantModuleStatus(
@@ -131,6 +166,16 @@ export async function setTenantModuleStatus(
   reason?: string | null,
   options: { trialEndsAt?: string | null } = {},
 ) {
+  return withPlatformModuleTransaction(platformAdminUser, tenantId, tx =>
+    applyTenantModuleStatus(tx, platformAdminUser.id, tenantId, moduleKey, status, reason, options));
+}
+
+/** Internal same-client primitive, like writeEntitlement; caller holds the checked module transaction. */
+export async function applyTenantModuleStatus(
+  tx: TransactionClient, actorId: string, tenantId: string, moduleKey: string, status: ModuleStatus,
+  reason?: string | null, options: { trialEndsAt?: string | null } = {},
+) {
+  if (!["ENABLED", "DISABLED", "SUSPENDED", "TRIAL"].includes(status)) throw new Error("INVALID_MODULE_STATUS");
   // A trial must end: TRIAL requires a future end date; any other status clears it.
   let trialEndsAt: string | null = null;
   if (status === "TRIAL") {
@@ -138,21 +183,19 @@ export async function setTenantModuleStatus(
     if (!end || Number.isNaN(end.getTime()) || end.getTime() <= Date.now()) throw new Error("TRIAL_END_DATE_REQUIRED");
     trialEndsAt = end.toISOString();
   }
-  return withTransaction(null, async (tx) => {
-    await lockTenantModules(tx, tenantId);
-    const catalogEntry = (await tx.query<{ key: string; isCore: boolean }>(`select "key", "isCore" from "PlatformModule" where "key" = $1 limit 1`, [moduleKey])).rows[0];
-    if (!catalogEntry) throw new Error("MODULE_NOT_FOUND");
-    if (catalogEntry.isCore && status !== "ENABLED") throw new Error("CORE_MODULE_CANNOT_BE_DISABLED");
+  const catalogEntry = (await tx.query<{ key: string; isCore: boolean }>(`select "key", "isCore" from "PlatformModule" where "key" = $1 limit 1`, [moduleKey])).rows[0];
+  if (!catalogEntry) throw new Error("MODULE_NOT_FOUND");
+  if (platformModuleAvailability(moduleKey) === "NOT_BUILT" && ENABLED_STATUSES.has(status)) throw new Error("MODULE_NOT_AVAILABLE");
+  if (catalogEntry.isCore && status !== "ENABLED") throw new Error("CORE_MODULE_CANNOT_BE_DISABLED");
 
-    const { states, names, flagOn } = await getEffectiveModuleStates(tenantId, tx);
-    const blocked = moduleChangeBlockedReason(states, moduleKey, ENABLED_STATUSES.has(status), (key) => names[key] ?? key);
-    if (blocked) throw new ModuleDependencyError(blocked);
+  const { states, names, flagOn } = await getEffectiveModuleStates(tenantId, tx);
+  const blocked = moduleChangeBlockedReason(states, moduleKey, ENABLED_STATUSES.has(status), (key) => names[key] ?? key);
+  if (blocked) throw new ModuleDependencyError(blocked);
 
-    const auditAction = status === "ENABLED" ? "ENABLED" : status === "DISABLED" ? "DISABLED" : status === "SUSPENDED" ? "SUSPENDED" : "TRIAL_STARTED";
-    await writeEntitlement(tx, tenantId, moduleKey, status, reason ?? null, platformAdminUser.id, auditAction, trialEndsAt);
-    const lifecycle = await applyLifecycle(tx, tenantId, moduleKey, states[moduleKey], ENABLED_STATUSES.has(status) && flagOn(moduleKey));
-    return { moduleKey, status, trialEndsAt, ...lifecycle };
-  });
+  const auditAction = status === "ENABLED" ? "ENABLED" : status === "DISABLED" ? "DISABLED" : status === "SUSPENDED" ? "SUSPENDED" : "TRIAL_STARTED";
+  await writeEntitlement(tx, tenantId, moduleKey, status, reason ?? null, actorId, auditAction, trialEndsAt);
+  const lifecycle = await applyLifecycle(tx, tenantId, moduleKey, states[moduleKey], ENABLED_STATUSES.has(status) && flagOn(moduleKey));
+  return { moduleKey, status, trialEndsAt, ...lifecycle };
 }
 
 /** Also used by module-emergency.ts; callers must hold lockTenantModules. */
@@ -217,43 +260,57 @@ const TRIAL_WARNING_DAYS = 7;
 const possessive = (name: string) => (name.endsWith("s") ? `${name}'` : `${name}'s`);
 
 async function recipientsForTenant(tx: TransactionClient, tenantId: string) {
-  const platformAdmins = (await tx.query<{ userId: string }>(`select "userId" from "PlatformAdmin" where "isActive" = true`, [])).rows.map((row) => row.userId);
   const tenantAdmins = (await tx.query<{ id: string }>(
     `select u.id from "User" u join "Role" r on r.id = u."roleId"
      where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'
-       and (r.permissions -> 'modules' ->> 'admin' = 'full' or r.permissions ->> 'recordAccess' = 'ALL')`,
+       and ${TENANT_ADMIN_ROLE_SQL}`,
     [tenantId],
   )).rows.map((row) => row.id);
-  return { platformAdmins, tenantAdmins };
+  return { tenantAdmins };
 }
 
-async function notifyAll(userIds: { platformAdmins: string[]; tenantAdmins: string[] }, tenantId: string, title: string, message: string, data: Record<string, unknown>) {
+async function notifyAll(userIds: { tenantAdmins: string[] }, tenantId: string, title: string, message: string,
+  data: { moduleKey: string; dependents: string[]; event: "MODULE_TRIAL_ENDING" | "MODULE_TRIAL_EXPIRED"; trialEndsAt?: string }, tx: TransactionClient) {
   const { createUserNotification } = await import("@/lib/server/notifications");
-  for (const userId of userIds.platformAdmins) await createUserNotification({ tenantId: null, userId, title, message, data }).catch(() => undefined);
-  for (const userId of userIds.tenantAdmins) await createUserNotification({ tenantId, userId, title, message, data }).catch(() => undefined);
+  const { enqueuePlatformAlert } = await import("@/lib/server/platform-alert-outbox");
+  for (const userId of userIds.tenantAdmins) await createUserNotification({ tenantId, userId, title, message, data }, tx);
+  await enqueuePlatformAlert(tenantId, { kind: "MODULE_TRIAL", title, message, data,
+    source: { moduleKey: data.moduleKey, event: data.event, occurrenceId: randomUUID() } }, tx);
 }
 
 /** Worker job: send due trial warnings, then expire trials past their end date. */
 export async function processModuleTrials(now = new Date()) {
   const warnBefore = new Date(now.getTime() + TRIAL_WARNING_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  const due = await query<{ tenantId: string; moduleKey: string; trialEndsAt: string; trialWarningSentAt: string | null }>(
-    `select "tenantId", "moduleKey", "trialEndsAt", "trialWarningSentAt" from "TenantModuleEntitlement"
-     where status = 'TRIAL' and "trialEndsAt" is not null
-       and ("trialEndsAt" <= $1 or ("trialEndsAt" <= $2 and "trialWarningSentAt" is null))
-     order by "trialEndsAt" limit 200`,
+  // Fixed CRM worker discovery only: saved IDs select the tenant for execution below. No
+  // content, arbitrary tenant input or cross-tenant write uses the owner connection. An
+  // ordinary scoped query would hide all due rows in a headless restricted worker (B05).
+  const due = await queryAsSystem<{ id: string; tenantId: string; moduleKey: string }>(
+    `select e.id, e."tenantId", e."moduleKey" from "TenantModuleEntitlement" e
+     join "PlatformModule" m on m.key = e."moduleKey" and m."isCore" = false
+     where e.status = 'TRIAL' and e."trialEndsAt" is not null
+       and (e."trialEndsAt" <= $1 or (e."trialEndsAt" <= $2 and e."trialWarningSentAt" is null))
+     order by e."trialEndsAt", e.id limit 200`,
     [now.toISOString(), warnBefore],
   );
   let warned = 0;
   let expired = 0;
   for (const row of due) {
-    const outcome = await withTransaction(null, async (tx) => {
+    // The saved discovery row, not request body, selects this job's tenant. Discovery has
+    // released its owner connection; all effects use this explicit tenant transaction.
+    const outcome = await withTransaction({ id: "", tenantId: row.tenantId }, async (tx) => {
       await lockTenantModules(tx, row.tenantId);
       // Re-read under the lock: an admin may have converted or extended the trial meanwhile.
       const current = (await tx.query<{ status: string; trialEndsAt: string | null; trialWarningSentAt: string | null }>(
-        `select status, "trialEndsAt", "trialWarningSentAt" from "TenantModuleEntitlement" where "tenantId" = $1 and "moduleKey" = $2 for update`,
-        [row.tenantId, row.moduleKey],
+        `select e.status, e."trialEndsAt", e."trialWarningSentAt" from "TenantModuleEntitlement" e
+         join "PlatformModule" m on m.key = e."moduleKey" and m."isCore" = false
+         where e."tenantId" = $1 and e."moduleKey" = $2 and e.id = $3 for update of e`,
+        [row.tenantId, row.moduleKey, row.id],
       )).rows[0];
       if (!current || current.status !== "TRIAL" || !current.trialEndsAt) return null;
+      // A selected trial may have been extended beyond the warning window while this tick
+      // waited for the lock. Do not publish an obsolete warning from the discovery snapshot.
+      const endTime = new Date(current.trialEndsAt).getTime();
+      if (endTime > now.getTime() && (current.trialWarningSentAt || endTime > new Date(warnBefore).getTime())) return null;
       const { states, names } = await getEffectiveModuleStates(row.tenantId, tx);
       const name = (key: string) => names[key] ?? key;
       const dependents = dependentsToCascade(row.moduleKey, states);
@@ -268,13 +325,13 @@ export async function processModuleTrials(now = new Date()) {
           await applyLifecycle(tx, row.tenantId, dependent, states[dependent], false);
         }
         const also = dependents.length ? ` ${dependents.map(name).join(" and ")} ${dependents.length > 1 ? "were" : "was"} suspended with it because ${dependents.length > 1 ? "they depend" : "it depends"} on it.` : "";
-        await notifyAll(recipients, row.tenantId, `${name(row.moduleKey)} trial ended`, `The ${name(row.moduleKey)} trial has ended and the module is suspended. Data is kept and scheduled work is paused until it is enabled.${also}`, { moduleKey: row.moduleKey, dependents, event: "MODULE_TRIAL_EXPIRED" });
+        await notifyAll(recipients, row.tenantId, `${name(row.moduleKey)} trial ended`, `The ${name(row.moduleKey)} trial has ended and the module is suspended. Data is kept and scheduled work is paused until it is enabled.${also}`, { moduleKey: row.moduleKey, dependents, event: "MODULE_TRIAL_EXPIRED" }, tx);
         return "expired";
       }
       if (!current.trialWarningSentAt) {
         const endsOn = new Date(current.trialEndsAt).toISOString().slice(0, 10);
         const also = dependents.length ? ` ${dependents.map(name).join(" and ")} will be suspended with it because ${dependents.length > 1 ? "they depend" : "it depends"} on it.` : "";
-        await notifyAll(recipients, row.tenantId, `${name(row.moduleKey)} trial ends ${endsOn}`, `The ${name(row.moduleKey)} trial ends on ${endsOn}. After that the module is suspended (data kept, scheduled work paused) unless a platform admin enables it.${also}`, { moduleKey: row.moduleKey, dependents, trialEndsAt: current.trialEndsAt, event: "MODULE_TRIAL_ENDING" });
+        await notifyAll(recipients, row.tenantId, `${name(row.moduleKey)} trial ends ${endsOn}`, `The ${name(row.moduleKey)} trial ends on ${endsOn}. After that the module is suspended (data kept, scheduled work paused) unless a platform admin enables it.${also}`, { moduleKey: row.moduleKey, dependents, trialEndsAt: new Date(current.trialEndsAt).toISOString(), event: "MODULE_TRIAL_ENDING" }, tx);
         await tx.query(`update "TenantModuleEntitlement" set "trialWarningSentAt" = now() where "tenantId" = $1 and "moduleKey" = $2`, [row.tenantId, row.moduleKey]);
         return "warned";
       }

@@ -2,6 +2,7 @@
 
 import { customFieldFilterFields } from "@/components/common/custom-field-columns";
 import { useEffect, useRef, useState } from "react";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { FilterBuilder } from "@/components/filters/filter-builder";
-import { useFeature } from "@/components/auth/feature-gate";
+import { useFeature, useModuleEnabled } from "@/components/auth/feature-gate";
 import { fieldLabel, getSmartViewFields, getSmartViewQuickActions, isSmartViewModuleEnabled, SMART_VIEW_MODULE_OPTIONS, SmartViewReferenceOptions } from "@/components/views/smart-view-fields";
 import { BarChart3, Columns3, Layers3, Loader2, Plus, Settings2, Sparkles, Tags, Trash2, Users } from "lucide-react";
 import { FilterConfig } from "@/types/filters";
@@ -119,6 +120,7 @@ export function SaveViewDialog({
     const opportunityEnabled = useFeature("opportunityEnabled");
     const advancedReporting = useFeature("advancedReporting");
     const payoutsEnabled = useFeature("payoutsEnabled");
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const moduleFeatures = { opportunityEnabled, advancedReporting, payoutsEnabled };
     const [loading, setLoading] = useState(false);
     const [name, setName] = useState("");
@@ -136,6 +138,7 @@ export function SaveViewDialog({
     const [previewRecipients, setPreviewRecipients] = useState<Array<{ id: string; name?: string; email?: string }> | null>(null);
     const [previewLoading, setPreviewLoading] = useState(false);
     const [tabs, setTabs] = useState<SmartViewTab[]>([]);
+    const statusOptions = useLeadStatusOptions(tabs);
     const [activeTabId, setActiveTabId] = useState("");
     const [builderStep, setBuilderStep] = useState<BuilderStep>("filters");
     const [referenceOptions, setReferenceOptions] = useState<Omit<SmartViewReferenceOptions, "users">>({});
@@ -214,17 +217,13 @@ export function SaveViewDialog({
     useEffect(() => {
         if (!open) return;
         Promise.all([
-            fetchCached("leads:300", () => apiFetch<any>("/leads?limit=300")).catch(() => []),
-            fetchCached("opportunities:300", () => apiFetch<any>("/opportunities?limit=300")).catch(() => []),
             fetchCached("opportunity-types", () => apiFetch<any[]>("/opportunity-types")).catch(() => []),
             fetchCached("activity-types", () => apiFetch<any[]>("/activity-types")).catch(() => []),
             fetchCached("partners", () => apiFetch<any[]>("/partners")).catch(() => []),
             fetchCached("reports/custom", () => apiFetch<any[]>("/reports/custom")).catch(() => []),
             fetchCached("custom-fields:LEAD", () => apiFetch<any[]>("/custom-fields?objectType=LEAD")).catch(() => []),
             fetchCached("custom-fields:OPPORTUNITY", () => apiFetch<any[]>("/custom-fields?objectType=OPPORTUNITY")).catch(() => []),
-        ]).then(([leadData, opportunityData, opportunityTypeData, activityTypeData, partnerData, reportData, leadCustomFields, opportunityCustomFields]) => {
-            const leadList = Array.isArray(leadData) ? leadData : Array.isArray(leadData?.data) ? leadData.data : [];
-            const opportunityList = Array.isArray(opportunityData) ? opportunityData : Array.isArray(opportunityData?.data) ? opportunityData.data : [];
+        ]).then(([opportunityTypeData, activityTypeData, partnerData, reportData, leadCustomFields, opportunityCustomFields]) => {
             const opportunityTypes = Array.isArray(opportunityTypeData) ? opportunityTypeData : [];
             const activityTypes = Array.isArray(activityTypeData) ? activityTypeData : [];
             const partners = Array.isArray(partnerData) ? partnerData : [];
@@ -239,8 +238,6 @@ export function SaveViewDialog({
                     LEADS: customFieldFilterFields(activeOnly(leadCustomFields)),
                     OPPORTUNITIES: customFieldFilterFields(activeOnly(opportunityCustomFields)),
                 },
-                leads: leadList.map((lead: any) => ({ label: lead.name || lead.email || lead.company || "Lead", value: lead.id })).filter((option: any) => option.value),
-                opportunities: opportunityList.map((opportunity: any) => ({ label: opportunity.title || opportunity.name || "Opportunity", value: opportunity.id })).filter((option: any) => option.value),
                 stages: opportunityTypes.flatMap((type: any) => (type.stages ?? []).map((stage: any) => ({ label: `${type.name}: ${stage.name}`, value: stage.id }))).filter((option: any) => option.value),
                 activityTypes: activityTypes.map((type: any) => ({ label: type.name || "Activity type", value: type.id })).filter((option: any) => option.value),
                 partners: partners.map((partner: any) => ({ label: partner.legalBusinessName || partner.user?.name || partner.user?.email || "Partner", value: partner.id })).filter((option: any) => option.value),
@@ -339,6 +336,8 @@ export function SaveViewDialog({
 
     const activeFields = activeTab ? getSmartViewFields(activeTab.module, {
         ...referenceOptions,
+        modelScoringOn,
+        leadStatuses: statusOptions,
         users: users.map((user) => ({ label: user.name || user.email || "User", value: user.id })).filter((option) => option.value),
     }) : [];
     const activeQuickActions = activeTab ? getSmartViewQuickActions(activeTab.module) : [];

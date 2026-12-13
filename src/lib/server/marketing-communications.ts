@@ -1,13 +1,17 @@
+import { PhoneValidationError } from "@/lib/phone";
 import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
-import { query, queryAsSystem, queryOne } from "@/lib/db/query";
+import { query, queryAsSystem, queryOne, type Queryable } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { leadAudienceForList } from "@/lib/repositories/lead-lists-postgres";
 import { countLeadAudienceForTenant, getPendingNbaCountMap, listLeadAudiencePageForTenant, type LeadAudienceQuery } from "@/lib/repositories/leads-postgres";
 import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
 import { toServerQuery } from "@/components/views/smart-view-server-query";
 import { assertTemplatesSendableForTenant, expandSnippetsForTenant, queueCommunicationForTenant, renderTemplate } from "@/lib/server/communications";
+import { PHONE_TOKEN_ALIASES, withAliases } from "@/lib/phone-token-names";
+import { recordPhoneTokens } from "@/lib/server/phone-tokens";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { withTransaction } from "@/lib/db/transaction";
 
 type TenantUser = {
   id: string;
@@ -81,17 +85,18 @@ function normalizeRecipient(channel: Channel, value: unknown) {
   return channel === "EMAIL" ? text.toLowerCase() : text.replace(/\s+/g, "");
 }
 
-function leadTokens(lead: any, extra: Record<string, unknown> = {}) {
+export async function leadTokens(tenantId: string, lead: any, extra: Record<string, unknown> = {}, client?: Queryable) {
+  const phoneTokens = withAliases(await recordPhoneTokens(tenantId, { lead }, { client }), PHONE_TOKEN_ALIASES.templates);
   return {
     leadId: lead.id,
     leadName: lead.name ?? "",
     name: lead.name ?? "",
     email: lead.email ?? "",
-    phone: lead.phone ?? "",
     company: lead.company ?? "",
     source: lead.source ?? "",
     status: lead.status ?? "",
     score: lead.score ?? "",
+    ...phoneTokens,
     ...extra,
   };
 }
@@ -183,73 +188,93 @@ export async function upsertMarketingCampaignForTenant(user: TenantUser, input: 
   if (!body && campaignType === "BROADCAST" && !input.templateId) throw new Error("CAMPAIGN_BODY_OR_TEMPLATE_REQUIRED");
 
   const before = input.id ? await getMarketingCampaignForTenant(user, input.id) : null;
+  // B16: a supplied ID must be this workspace's campaign. It is never a way to create a row with a
+  // chosen ID or to reach another workspace's campaign (the upsert below is also tenant-guarded).
+  if (input.id && !before) throw new Error("MARKETING_CAMPAIGN_NOT_FOUND");
   // Once a campaign has started, what it sends can't change (decision 29: what runs only changes
   // through the approval and launch steps).
   if (before && CAMPAIGN_LOCKED_STATUSES.includes(before.status)) throw new Error("CAMPAIGN_LOCKED");
-  const row = await queryOne<any>(
-    `insert into "MarketingCampaign"
-      (id, "tenantId", name, description, channel, "campaignType", "audienceType", "audienceConfig", "templateId",
-       "providerConfigId", "senderIdentityId", subject, body, tokens, "utmDefaults", "fallbackConfig", "throttlePerMinute",
-       "quietHours", "scheduledAt", "createdBy", "updatedBy", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20, $21, $21)
-     on conflict (id) do update set
-       name = excluded.name,
-       description = excluded.description,
-       channel = excluded.channel,
-       "campaignType" = excluded."campaignType",
-       "audienceType" = excluded."audienceType",
-       "audienceConfig" = excluded."audienceConfig",
-       "templateId" = excluded."templateId",
-       "providerConfigId" = excluded."providerConfigId",
-       "senderIdentityId" = excluded."senderIdentityId",
-       subject = excluded.subject,
-       body = excluded.body,
-       tokens = excluded.tokens,
-       "utmDefaults" = excluded."utmDefaults",
-       "fallbackConfig" = excluded."fallbackConfig",
-       "throttlePerMinute" = excluded."throttlePerMinute",
-       "quietHours" = excluded."quietHours",
-       "scheduledAt" = excluded."scheduledAt",
-       "updatedBy" = excluded."updatedBy",
-       "updatedAt" = excluded."updatedAt"
-     returning ${CAMPAIGN_COLUMNS}`,
-    [
-      id,
-      tenantId,
-      name,
-      input.description || null,
-      channel,
-      campaignType,
-      normalizeAudienceType(input.audienceType),
-      input.audienceConfig ?? {},
-      input.templateId || null,
-      input.providerConfigId || null,
-      input.senderIdentityId || null,
-      input.subject || null,
-      body,
-      input.tokens ?? {},
-      input.utmDefaults ?? {},
-      input.fallbackConfig ?? {},
-      Number(input.throttlePerMinute || 60),
-      input.quietHours ?? { enabled: true, start: "21:00", end: "09:00" },
-      input.scheduledAt || null,
-      user.id,
-      now,
-    ],
-  );
-  if (!row) throw new Error("MARKETING_CAMPAIGN_UPSERT_FAILED");
-  await replaceCampaignSteps(user, row.id, channel, campaignType, input.steps ?? []);
-  let after = await getMarketingCampaignForTenant(user, row.id);
-  // Changing what an approved (or pending, or scheduled) campaign sends sends it back to Draft:
-  // it needs approval again before it can launch. Its name and description don't count.
-  if (before && after && CAMPAIGN_APPROVAL_STATUSES.includes(before.status) && campaignContentKey(before) !== campaignContentKey(after)) {
-    await query(
-      `update "MarketingCampaign" set status = 'DRAFT', "approvedBy" = null, "approvedAt" = null, "updatedAt" = $3 where "tenantId" = $1 and id = $2`,
-      [tenantId, row.id, now],
+  const steps = campaignType === "DRIP" ? (input.steps ?? []).filter((step) => step.body?.trim() || step.templateId) : [];
+  // B16: campaign, steps and any approval reset are saved together; a failure leaves the campaign as it was.
+  const row = await withTransaction({ id: user.id, tenantId }, async (tx) => {
+    // The status that counts is the one under the row lock (an approval or launch may land after `before` was read).
+    let lockedStatus: string | null = null;
+    if (before) {
+      const locked = await queryOne<{ status: string }>('select status from "MarketingCampaign" where "tenantId" = $1 and id = $2 for update', [tenantId, id], tx);
+      if (!locked) throw new Error("MARKETING_CAMPAIGN_NOT_FOUND");
+      if (CAMPAIGN_LOCKED_STATUSES.includes(locked.status)) throw new Error("CAMPAIGN_LOCKED");
+      lockedStatus = locked.status;
+    }
+    await assertCampaignReferences(tenantId, channel, input, steps, tx);
+    const saved = await queryOne<any>(
+      `insert into "MarketingCampaign"
+        (id, "tenantId", name, description, channel, "campaignType", "audienceType", "audienceConfig", "templateId",
+         "providerConfigId", "senderIdentityId", subject, body, tokens, "utmDefaults", "fallbackConfig", "throttlePerMinute",
+         "quietHours", "scheduledAt", "createdBy", "updatedBy", "createdAt", "updatedAt")
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20, $21, $21)
+       on conflict (id) do update set
+         name = excluded.name,
+         description = excluded.description,
+         channel = excluded.channel,
+         "campaignType" = excluded."campaignType",
+         "audienceType" = excluded."audienceType",
+         "audienceConfig" = excluded."audienceConfig",
+         "templateId" = excluded."templateId",
+         "providerConfigId" = excluded."providerConfigId",
+         "senderIdentityId" = excluded."senderIdentityId",
+         subject = excluded.subject,
+         body = excluded.body,
+         tokens = excluded.tokens,
+         "utmDefaults" = excluded."utmDefaults",
+         "fallbackConfig" = excluded."fallbackConfig",
+         "throttlePerMinute" = excluded."throttlePerMinute",
+         "quietHours" = excluded."quietHours",
+         "scheduledAt" = excluded."scheduledAt",
+         "updatedBy" = excluded."updatedBy",
+         "updatedAt" = excluded."updatedAt"
+       where "MarketingCampaign"."tenantId" = excluded."tenantId"
+       returning ${CAMPAIGN_COLUMNS}`,
+      [
+        id,
+        tenantId,
+        name,
+        input.description || null,
+        channel,
+        campaignType,
+        normalizeAudienceType(input.audienceType),
+        input.audienceConfig ?? {},
+        input.templateId || null,
+        input.providerConfigId || null,
+        input.senderIdentityId || null,
+        input.subject || null,
+        body,
+        input.tokens ?? {},
+        input.utmDefaults ?? {},
+        input.fallbackConfig ?? {},
+        Number(input.throttlePerMinute || 60),
+        input.quietHours ?? { enabled: true, start: "21:00", end: "09:00" },
+        input.scheduledAt || null,
+        user.id,
+        now,
+      ],
+      tx,
     );
-    after = await getMarketingCampaignForTenant(user, row.id);
-    if (after) after = { ...after, approvalReset: true };
-  }
+    if (!saved) throw new Error("MARKETING_CAMPAIGN_NOT_FOUND");
+    const savedSteps = await replaceCampaignSteps(tenantId, saved.id, channel, steps, tx);
+    // Changing what an approved (or pending, or scheduled) campaign sends sends it back to Draft:
+    // it needs approval again before it can launch. Its name and description don't count.
+    if (before && lockedStatus && CAMPAIGN_APPROVAL_STATUSES.includes(lockedStatus) && campaignContentKey(before) !== campaignContentKey({ ...saved, steps: savedSteps })) {
+      await query(
+        `update "MarketingCampaign" set status = 'DRAFT', "approvedBy" = null, "approvedAt" = null, "updatedAt" = $3 where "tenantId" = $1 and id = $2`,
+        [tenantId, saved.id, now],
+        tx,
+      );
+      return { ...saved, approvalReset: true };
+    }
+    return saved;
+  });
+  let after = await getMarketingCampaignForTenant(user, row.id);
+  if (after && row.approvalReset) after = { ...after, approvalReset: true };
   await createAuditLog(user as any, before ? "UPDATE" : "CREATE", "MARKETING_CAMPAIGN", row.id, before, after, { channel }).catch(() => undefined);
   return after;
 }
@@ -277,20 +302,20 @@ function campaignContentKey(campaign: any) {
   });
 }
 
-async function replaceCampaignSteps(user: TenantUser, campaignId: string, defaultChannel: Channel, campaignType: "BROADCAST" | "DRIP", steps: CampaignStepInput[]) {
-  const tenantId = requireTenantId(user);
-  await query(`delete from "MarketingCampaignStep" where "tenantId" = $1 and "campaignId" = $2`, [tenantId, campaignId]);
-  const normalized = campaignType === "DRIP" ? steps.filter((step) => step.body?.trim() || step.templateId) : [];
-  if (normalized.length === 0) return;
+// Step IDs are always new: steps are replaced as a set and nothing refers to a step by ID.
+async function replaceCampaignSteps(tenantId: string, campaignId: string, defaultChannel: Channel, steps: CampaignStepInput[], client: Queryable) {
+  await query(`delete from "MarketingCampaignStep" where "tenantId" = $1 and "campaignId" = $2`, [tenantId, campaignId], client);
   const now = new Date().toISOString();
-  for (let index = 0; index < normalized.length; index += 1) {
-    const step = normalized[index];
-    await query(
+  const saved: any[] = [];
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index];
+    const row = await queryOne<any>(
       `insert into "MarketingCampaignStep"
         (id, "tenantId", "campaignId", "stepOrder", "delayMinutes", channel, "templateId", subject, body, "fallbackChannel", metadata, "createdAt", "updatedAt")
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)`,
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
+       returning "stepOrder", "delayMinutes", channel, "templateId", subject, body, "fallbackChannel"`,
       [
-        step.id || randomUUID(),
+        randomUUID(),
         tenantId,
         campaignId,
         Number(step.stepOrder || index + 1),
@@ -303,7 +328,30 @@ async function replaceCampaignSteps(user: TenantUser, campaignId: string, defaul
         step.metadata ?? {},
         now,
       ],
+      client,
     );
+    if (row) saved.push(row);
+  }
+  return saved;
+}
+
+// B16: what a campaign sends with must be this workspace's, on the channel it is used for. IDs
+// are global keys, so a foreign or wrong-channel ID would otherwise be stored and silently
+// replaced by the default at send time.
+async function assertCampaignReferences(tenantId: string, channel: Channel, input: CampaignInput, steps: CampaignStepInput[], client: Queryable) {
+  if (input.providerConfigId && !(await queryOne('select id from "CommunicationProviderConfig" where "tenantId" = $1 and id = $2 and channel = $3', [tenantId, input.providerConfigId, channel], client))) {
+    throw new Error("COMMUNICATION_PROVIDER_NOT_FOUND");
+  }
+  if (input.senderIdentityId && !(await queryOne('select id from "SenderIdentity" where "tenantId" = $1 and id = $2 and channel = $3', [tenantId, input.senderIdentityId, channel], client))) {
+    throw new Error("SENDER_IDENTITY_NOT_FOUND");
+  }
+  const templates: Array<[string, Channel]> = [];
+  if (input.templateId) templates.push([input.templateId, channel]);
+  for (const step of steps) if (step.templateId) templates.push([step.templateId, normalizeChannel(step.channel || channel)]);
+  for (const [templateId, templateChannel] of templates) {
+    if (!(await queryOne('select id from "CommunicationTemplate" where "tenantId" = $1 and id = $2 and channel = $3', [tenantId, templateId, templateChannel], client))) {
+      throw new Error("COMMUNICATION_TEMPLATE_NOT_FOUND");
+    }
   }
 }
 
@@ -340,6 +388,11 @@ export async function updateMarketingCampaignStatusForTenant(user: TenantUser, i
   const values: unknown[] = [tenantId, id, status, user.id, now];
   if (status === "APPROVED") {
     updates.push('"approvedBy" = $4', '"approvedAt" = $5');
+  }
+  // Resuming (PAUSED -> RUNNING) clears the suspension markers, so the campaign screen stops
+  // showing "kept paused" and a later suspension starts clean.
+  if (before.status === "PAUSED" && status === "RUNNING") {
+    updates.push(`"launchState" = nullif(coalesce("launchState", '{}'::jsonb) - 'pausedBySuspension' - 'statusBeforeSuspension' - 'keptPausedAfterSuspension' - 'suspendedDays', '{}'::jsonb)`);
   }
   const row = await queryOne<any>(
     `update "MarketingCampaign"
@@ -390,7 +443,7 @@ export async function sendMarketingCampaignTestForTenant(user: TenantUser, id: s
     channel: campaign.channel,
     recipient,
     subject: renderTemplate(await expandSnippetsForTenant(tenantId, campaign.subject ?? ""), { test: true }),
-    body: renderTemplate(await expandSnippetsForTenant(tenantId, campaign.body ?? ""), { test: true, name: "Test Recipient" }),
+    body: renderTemplate(await expandSnippetsForTenant(tenantId, campaign.body ?? ""), { test: true, name: "Test Recipient", phone: "+919876543210" }),
     templateId: campaign.templateId,
     providerConfigId: campaign.providerConfigId,
     senderIdentityId: campaign.senderIdentityId,
@@ -408,6 +461,43 @@ export async function sendMarketingCampaignTestForTenant(user: TenantUser, id: s
 // campaign is never queued twice, so a retried or continued run can't double-send.
 const LAUNCH_BATCH = 200;
 const LAUNCH_LEASE_MS = 2 * 60_000;
+// This many recipients in a row failing for their own reasons points at the campaign, not them.
+const LAUNCH_FAILURE_STREAK = 5;
+
+// Database errors carry a five-character SQLSTATE `code` and network errors an errno name; those,
+// and timeouts, are about the system rather than the recipient, so the launch retries them.
+function isSystemError(error: unknown) {
+  const code = (error as { code?: unknown } | null)?.code;
+  // SQLSTATE classes 22 (data exception) and 23 (integrity violation) come from this recipient's
+  // values and repeat every retry, so they are recipient errors, not system ones.
+  if (typeof code === "string" && /^2[23][0-9A-Z]{3}$/.test(code)) return false;
+  if (typeof code === "string" && /^([0-9A-Z]{5}|E[A-Z]+)$/.test(code)) return true;
+  return /timeout|timed out|connection terminated|too many clients/i.test(error instanceof Error ? error.message : String(error));
+}
+
+// The recipient's own transaction was rolled back; keep a FAILED row per step (in its own
+// statement) so later runs skip them instead of retrying forever.
+async function recordFailedRecipient(
+  tenantId: string,
+  campaignId: string,
+  item: { entityType: string; entityId: string; recipient: string },
+  steps: Array<{ stepOrder?: number | null; delayMinutes?: number | null }>,
+  error: unknown,
+  now: Date,
+) {
+  const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+  for (const step of steps) {
+    const stepOrder = Math.max(1, Number(step.stepOrder ?? 1));
+    await query(
+      `insert into "MarketingCampaignRecipient"
+        (id, "tenantId", "campaignId", "entityType", "entityId", recipient, status, "stepOrder", metadata, "createdAt", "updatedAt")
+       values ($1, $2, $3, $4, $5, $6, 'FAILED', $7, $8, $9, $9)
+       on conflict ("campaignId", "entityType", "entityId", "stepOrder") do nothing`,
+      [randomUUID(), tenantId, campaignId, item.entityType, item.entityId, item.recipient, stepOrder,
+        { stepOrder, error: message, failedAt: now.toISOString() }, now.toISOString()],
+    );
+  }
+}
 
 type LaunchState = {
   startedBy: string;
@@ -476,8 +566,11 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
     });
   }
 
+  // Messages this launch queues (and the activities logged for them) say "Campaign: <name>".
+  const sender = { ...user, changeSource: { kind: "CAMPAIGN" as const, id: campaign.id, label: campaign.name ?? null } };
   let queuedThisRun = 0;
   let done = false;
+  const failureStreak: Array<{ entityType: string; entityId: string }> = [];
   try {
     while (true) {
       const batch = await campaignAudienceBatch(user, audience, campaign.channel, state.afterId, LAUNCH_BATCH);
@@ -494,48 +587,84 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
       let queued = 0;
       for (const item of batch.items) {
         if (already.has(String(item.entityId))) continue;
-        const tokens = leadTokens(item.record, campaign.tokens ?? {});
+        const tokens = await leadTokens(tenantId, item.record, campaign.tokens ?? {});
         const steps = campaign.campaignType === "DRIP" && campaign.steps?.length
           ? campaign.steps
           : [{ stepOrder: 1, delayMinutes: 0, channel: campaign.channel, templateId: campaign.templateId, subject: null, body: null }];
-        for (const step of steps) {
-          const stepChannel = normalizeChannel(step.channel || campaign.channel);
-          const outbox = await queueCommunicationForTenant(user, {
-            channel: stepChannel,
-            recipient: item.recipient,
-            subject: renderTemplate(stepText.get(step)?.subject ?? campaignSubject, tokens),
-            body: renderTemplate(stepText.get(step)?.body || campaignBody, tokens),
-            templateId: step.templateId || campaign.templateId,
-            providerConfigId: campaign.providerConfigId,
-            senderIdentityId: campaign.senderIdentityId,
-            sourceType: "MARKETING_CAMPAIGN",
-            sourceId: campaign.id,
-            entityType: item.entityType,
-            entityId: item.entityId,
-            payload: { campaignId: campaign.id, stepOrder: step.stepOrder ?? 1, utmDefaults: campaign.utmDefaults ?? {} },
+        // One transaction per recipient: their recipient rows and messages are written together,
+        // each message with its final send time. A restart therefore can't leave a message without
+        // its recipient row (which queued the person again) or a later drip step due "now", and a
+        // failure here rolls back only this person. The unique (campaign, record, step) key turns
+        // a repeat into a no-op.
+        try {
+          queued += await withTransaction({ id: user.id, tenantId }, async (tx) => {
+            let queuedForRecipient = 0;
+            for (const step of steps) {
+              const stepOrder = Math.max(1, Number(step.stepOrder ?? 1));
+              const delayMinutes = Math.max(0, Number(step.delayMinutes ?? 0));
+              const slot = await queryOne<{ id: string }>(
+                `insert into "MarketingCampaignRecipient"
+                  (id, "tenantId", "campaignId", "entityType", "entityId", recipient, status, "stepOrder", metadata, "createdAt", "updatedAt")
+                 values ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8, $9, $9)
+                 on conflict ("campaignId", "entityType", "entityId", "stepOrder") do nothing
+                 returning id`,
+                [
+                  randomUUID(), tenantId, campaign.id, item.entityType, item.entityId, item.recipient, stepOrder,
+                  { queuedAt: now.toISOString(), stepOrder, delayMinutes }, now.toISOString(),
+                ],
+                tx,
+              );
+              if (!slot) continue; // queued by an earlier or concurrent run
+              const stepChannel = normalizeChannel(step.channel || campaign.channel);
+              const outbox = await queueCommunicationForTenant(sender, {
+                channel: stepChannel,
+                recipient: item.recipient,
+                subject: renderTemplate(stepText.get(step)?.subject ?? campaignSubject, tokens, {}, stepChannel === "EMAIL" ? "header" : "none"),
+                body: renderTemplate(stepText.get(step)?.body || campaignBody, tokens, {}, "none"), // email goes out as text/plain
+                tokens,
+                templateId: step.templateId || campaign.templateId,
+                // A step on another channel than the campaign's uses that channel's defaults.
+                providerConfigId: stepChannel === normalizeChannel(campaign.channel) ? campaign.providerConfigId : null,
+                senderIdentityId: stepChannel === normalizeChannel(campaign.channel) ? campaign.senderIdentityId : null,
+                sourceType: "MARKETING_CAMPAIGN",
+                sourceId: campaign.id,
+                entityType: item.entityType,
+                entityId: item.entityId,
+                payload: { campaignId: campaign.id, stepOrder, utmDefaults: campaign.utmDefaults ?? {} },
+                scheduledAt: new Date(now.getTime() + delayMinutes * 60_000).toISOString(),
+              }, tx);
+              await query(
+                `update "MarketingCampaignRecipient" set status = $1, "outboxId" = $2, "updatedAt" = $3 where id = $4`,
+                [outbox.status === "SUPPRESSED" ? "SUPPRESSED" : "QUEUED", outbox.id, now.toISOString(), slot.id],
+                tx,
+              );
+              queuedForRecipient += 1;
+            }
+            return queuedForRecipient;
           });
-          const nextAttemptAt = new Date(now.getTime() + Math.max(0, Number(step.delayMinutes ?? 0)) * 60000).toISOString();
-          await query('update "CommunicationOutbox" set "nextAttemptAt" = $1, "updatedAt" = $1 where id = $2', [nextAttemptAt, outbox.id]);
-          await query(
-            `insert into "MarketingCampaignRecipient"
-              (id, "tenantId", "campaignId", "entityType", "entityId", recipient, status, "outboxId", metadata, "createdAt", "updatedAt")
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
-             returning id`,
-            [
-              randomUUID(),
-              tenantId,
-              campaign.id,
-              item.entityType,
-              item.entityId,
-              item.recipient,
-              outbox.status === "SUPPRESSED" ? "SUPPRESSED" : "QUEUED",
-              outbox.id,
-              { queuedAt: now.toISOString(), stepOrder: step.stepOrder ?? 1, delayMinutes: step.delayMinutes ?? 0 },
-              now.toISOString(),
-            ],
-          );
-          queued += 1;
+        } catch (error) {
+          // A system error (database connection, deadlock, timeout) stops the run and is retried
+          // as it is. Anything else is about this person: mark them FAILED and carry on.
+          if (isSystemError(error)) throw error;
+          await recordFailedRecipient(tenantId, campaign.id, item, steps, error, now);
+          // An unparseable phone is this person's own, repeatable problem: skipped, and it says
+          // nothing about the campaign, so it must not count toward the failing streak.
+          if (error instanceof PhoneValidationError) continue;
+          failureStreak.push({ entityType: item.entityType, entityId: String(item.entityId) });
+          if (failureStreak.length >= LAUNCH_FAILURE_STREAK) {
+            // The cause is probably the campaign (template, sender, content): undo the streak's
+            // FAILED rows so fixing it and relaunching retries those people.
+            await query(
+              `delete from "MarketingCampaignRecipient"
+               where "tenantId" = $1 and "campaignId" = $2 and status = 'FAILED'
+                 and ("entityType", "entityId") in (select * from unnest($3::text[], $4::text[]))`,
+              [tenantId, campaign.id, failureStreak.map((r) => r.entityType), failureStreak.map((r) => r.entityId)],
+            );
+            throw new Error(`CAMPAIGN_RECIPIENTS_FAILING: ${error instanceof Error ? error.message : String(error)}`);
+          }
+          continue;
         }
+        failureStreak.length = 0;
       }
       queuedThisRun += queued;
       state = { ...state, queued: state.queued + queued, afterId: batch.lastId, leaseUntil: new Date(Date.now() + LAUNCH_LEASE_MS).toISOString() };
@@ -572,11 +701,12 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
 // Worker: carries on launches that didn't finish in their request, as the person who launched.
 export async function processDueCampaignLaunches(limit = 5, timeBudgetMs = 45_000) {
   const due = await queryAsSystem<{ id: string; tenantId: string; startedBy: string }>(
-    `select id, "tenantId", "launchState"->>'startedBy' as "startedBy"
-     from "MarketingCampaign"
-     where status = 'RUNNING' and ("launchState"->>'done') = 'false'
-       and (coalesce("launchState"->>'leaseUntil', '') = '' or ("launchState"->>'leaseUntil')::timestamptz < now())
-     order by "updatedAt" asc
+    `select c.id, c."tenantId", c."launchState"->>'startedBy' as "startedBy"
+     from "MarketingCampaign" c
+     join "Tenant" t on t.id = c."tenantId" and t.status = 'ACTIVE'
+     where c.status = 'RUNNING' and (c."launchState"->>'done') = 'false'
+       and (coalesce(c."launchState"->>'leaseUntil', '') = '' or (c."launchState"->>'leaseUntil')::timestamptz < now())
+     order by c."updatedAt" asc
      limit $1`,
     [limit],
   );

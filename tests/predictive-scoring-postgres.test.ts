@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// These tests exercise model-scoring behaviour, which is off by default.
+beforeAll(() => { vi.stubEnv("MODEL_SCORING_ENABLED", "true"); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 // Business logic under test; module/feature gates are covered by the module-gate tests.
 vi.mock("@/lib/server/entitlements", async (importOriginal) => ({

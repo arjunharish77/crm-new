@@ -4,9 +4,10 @@ import { PageHeader } from "@/components/layout/page-header";
 
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
-import { Edit, Loader2, Lock, Save, Shield, X } from "lucide-react";
+import { Edit, Loader2, Lock, Network, Save, Shield, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
+import { useConfirm } from "@/components/common/dialogs-provider";
 import { Button } from "@/components/ui/button";
 import {
     Card,
@@ -20,6 +21,8 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+
+type NetworkPolicy = { enforceIpRestrictions: boolean; allowedIpRanges: string[]; blockedIpRanges: string[]; ipRestrictionsApplyToPartners: boolean };
 
 interface SecurityPolicy {
     id?: string;
@@ -150,6 +153,41 @@ export default function SecurityPolicyPage() {
     const updateField = (field: keyof SecurityPolicy, value: SecurityPolicy[keyof SecurityPolicy]) => {
         if (selectedPolicy) {
             setSelectedPolicy({ ...selectedPolicy, [field]: value });
+        }
+    };
+
+    // A workspace's sign-in networks. Platform admins are never restricted; "Turn off restrictions"
+    // is the recovery path when a workspace has locked itself out. Hooks run before the early return.
+    const confirm = useConfirm();
+    const [networks, setNetworks] = useState<NetworkPolicy | null>(null);
+    const [turningOff, setTurningOff] = useState(false);
+    const selectedTenantId = selectedPolicy?.tenantId ?? null;
+    useEffect(() => {
+        setNetworks(null);
+        if (!selectedTenantId || !isPlatformAdmin) return;
+        apiFetch<NetworkPolicy>(`/platform-admin/security/policy/${selectedTenantId}/networks`).then(setNetworks).catch(() => setNetworks(null));
+    }, [selectedTenantId, isPlatformAdmin]);
+
+    const turnOffNetworks = async () => {
+        if (!selectedTenantId || !networks) return;
+        const ok = await confirm({
+            title: `Turn off sign-in network restrictions for ${selectedPolicy?.tenantName || "this workspace"}?`,
+            description: "Everyone in the workspace can sign in from any network again. The approved and blocked lists are kept, so the workspace's admins can turn it back on.",
+            confirmLabel: "Turn off restrictions",
+            destructive: true,
+        });
+        if (!ok) return;
+        setTurningOff(true);
+        try {
+            setNetworks(await apiFetch<NetworkPolicy>(`/platform-admin/security/policy/${selectedTenantId}/networks`, {
+                method: "PUT",
+                body: JSON.stringify({ ...networks, enforceIpRestrictions: false }),
+            }));
+            toast.success("Restrictions turned off. Every server picks this up within a minute.");
+        } catch (caught: any) {
+            toast.error(caught?.message || "Restrictions couldn't be turned off");
+        } finally {
+            setTurningOff(false);
         }
     };
 
@@ -318,18 +356,6 @@ export default function SecurityPolicyPage() {
                                     onCheckedChange={(checked) => updateField("enforceSessionTimeout", checked)}
                                     disabled={!editing}
                                 />
-                                <PolicySwitch
-                                    label="Log Failed Login Attempts (not yet enforced -- always on today)"
-                                    checked={selectedPolicy.logFailedLoginAttempts}
-                                    onCheckedChange={(checked) => updateField("logFailedLoginAttempts", checked)}
-                                    disabled={!editing}
-                                />
-                                <PolicySwitch
-                                    label="Require Login Notifications (not yet enforced)"
-                                    checked={selectedPolicy.requireLoginNotifications}
-                                    onCheckedChange={(checked) => updateField("requireLoginNotifications", checked)}
-                                    disabled={!editing}
-                                />
                             </div>
                         </CardContent>
                     </Card>
@@ -378,26 +404,29 @@ export default function SecurityPolicyPage() {
                         </CardContent>
                     </Card>
 
-                    <Card className="gap-4 rounded-lg py-5 2xl:col-span-2">
-                        <CardHeader className="gap-1 px-5">
-                            <CardTitle className="text-base">Audit & Compliance</CardTitle>
-                            <CardDescription>Saved, but not yet enforced -- audit logging already runs unconditionally app-wide today, and there&apos;s no IP-allowlist mechanism yet for this to gate.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="grid gap-3 px-5 2xl:grid-cols-2">
-                            <PolicySwitch
-                                label="Enforce Audit Logging"
-                                checked={selectedPolicy.enforceAuditLogging}
-                                onCheckedChange={(checked) => updateField("enforceAuditLogging", checked)}
-                                disabled={!editing}
-                            />
-                            <PolicySwitch
-                                label="Enforce IP Restrictions"
-                                checked={selectedPolicy.enforceIpRestrictions}
-                                onCheckedChange={(checked) => updateField("enforceIpRestrictions", checked)}
-                                disabled={!editing}
-                            />
-                        </CardContent>
-                    </Card>
+                    {selectedPolicy.tenantId && networks && (
+                        <Card className="gap-4 rounded-lg py-5 2xl:col-span-2">
+                            <CardHeader className="gap-1 px-5">
+                                <CardTitle className="flex items-center gap-2 text-base">
+                                    <Network className="h-5 w-5 text-primary" />
+                                    Sign-in networks
+                                </CardTitle>
+                                <CardDescription>
+                                    Set by the workspace&apos;s admins in Settings &gt; Security &amp; compliance &gt; Sign-in networks.
+                                    Platform admins are never restricted.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="space-y-2 px-5 text-sm">
+                                <p>{networks.enforceIpRestrictions ? "Restricted to approved networks." : "Not restricted."}</p>
+                                <p>{networks.ipRestrictionsApplyToPartners ? "Also applies to partner users." : "Partner users are exempt."}</p>
+                                {networks.allowedIpRanges.length > 0 && <p className="break-words">Approved: <span className="font-mono">{networks.allowedIpRanges.join(", ")}</span></p>}
+                                {networks.blockedIpRanges.length > 0 && <p className="break-words">Blocked: <span className="font-mono">{networks.blockedIpRanges.join(", ")}</span></p>}
+                                {networks.enforceIpRestrictions && (
+                                    <Button variant="outline" size="sm" onClick={turnOffNetworks} isLoading={turningOff}>Turn off restrictions</Button>
+                                )}
+                            </CardContent>
+                        </Card>
+                    )}
 
                     <Card className="gap-4 rounded-lg py-5 2xl:col-span-2">
                         <CardHeader className="gap-1 px-5">

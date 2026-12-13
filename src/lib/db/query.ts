@@ -1,7 +1,8 @@
 import type { PoolClient, QueryResultRow } from "pg";
 import { DatabaseError } from "@/lib/db/errors";
-import { getPool, getRuntimePool } from "@/lib/db/pool";
+import { getPool } from "@/lib/db/pool";
 import { getTenantContext } from "@/lib/db/tenant-context";
+import { withTransaction } from "@/lib/db/transaction";
 
 export type Queryable = Pick<PoolClient, "query">;
 
@@ -24,34 +25,15 @@ export function jsonbParam(value: unknown) {
 // not already inside an explicit withTransaction) is wrapped in its own single-statement
 // transaction on the restricted pool that sets transaction-local "app.tenant_id"/"app.user_id"/
 // "app.role_id" from the current request's ambient tenant context (tenant-context.ts), so RLS
-// policies actually see a tenant to compare against. This does NOT change withTransaction's own
-// behavior or callers -- those already set this identically for the whole transaction.
+// policies see a tenant to compare against. Explicit withTransaction calls use that same
+// verified runtime pool when enabled; scoped execution never falls back to the owner URL.
 function tenantRlsEnforced() {
   return process.env.ENFORCE_TENANT_RLS === "true";
 }
 
-async function setScopedConfig(client: PoolClient, key: string, value: string | null | undefined) {
-  if (value === undefined || value === null || value === "") return;
-  await client.query("select set_config($1, $2, true)", [key, value]);
-}
-
-async function runScoped<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+async function runScoped<T>(fn: (client: Queryable) => Promise<T>): Promise<T> {
   const context = getTenantContext();
-  const client = await getRuntimePool().connect();
-  try {
-    await client.query("begin");
-    await setScopedConfig(client, "app.tenant_id", context?.tenantId);
-    await setScopedConfig(client, "app.user_id", context?.userId);
-    await setScopedConfig(client, "app.role_id", context?.roleId);
-    const result = await fn(client);
-    await client.query("commit");
-    return result;
-  } catch (error) {
-    await client.query("rollback");
-    throw error;
-  } finally {
-    client.release();
-  }
+  return withTransaction(context ? { id: context.userId ?? "", tenantId: context.tenantId, roleId: context.roleId } : null, fn);
 }
 
 function wrapDbError(error: unknown, sql: string) {

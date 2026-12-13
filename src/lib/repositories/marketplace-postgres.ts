@@ -4,6 +4,7 @@ import { DatabaseError } from "@/lib/db/errors";
 import { createAuditLog } from "@/lib/server/crm";
 import { assertModuleEnabled } from "@/lib/server/module-entitlements";
 import { encryptSecretAtRest } from "@/lib/server/secret-encryption";
+import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { APP_SIGNING_COLUMNS, appSignatureHeaders, type AppSigningRow } from "@/lib/server/app-signing";
 
 type TenantUser = { id: string; tenantId: string | null; isPlatformAdmin?: boolean };
@@ -1422,6 +1423,20 @@ export async function listAppsWithAutomationTriggerGrant(user: TenantUser) {
 // trusting the automation builder already checked it at config time -- an app's grant can be
 // narrowed or the app suspended *after* a workflow was built around it, and this is the one
 // place that actually matters: right before a real HTTP call goes out.
+// Calls to an app's webhook URL (automation actions, report datasets) go through
+// safeOutboundFetch: SSRF guard, no redirects, 15 s, capped answer.
+const APP_CALL_TIMEOUT_MS = 15_000;
+const APP_ACTION_MAX_RESPONSE_BYTES = 64 * 1024;
+const APP_REPORT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+function parseJsonOrNull(text: string): any {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 export async function invokeAppAction(user: TenantUser, appId: string, actionKey: string, input: Record<string, unknown>, automationId: string | null) {
   const tenantId = user.tenantId;
   if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
@@ -1465,13 +1480,11 @@ export async function invokeAppAction(user: TenantUser, appId: string, actionKey
   const signingRow = await queryOne<NonNullable<AppSigningRow>>(`select ${APP_SIGNING_COLUMNS} from "TenantAppSecret" where "tenantId" = $1 and "appId" = $2`, [tenantId, appId]);
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const rawBody = JSON.stringify({ type: "action", actionKey, tenantId, input });
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
     const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": `action:${actionKey}` };
     Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
-    const response = await fetch(app.webhookUrl, { method: "POST", headers, body: rawBody, signal: controller.signal });
-    const responseBody = (await response.text().catch(() => "")).slice(0, 2000);
+    const response = await safeOutboundFetch(app.webhookUrl, { method: "POST", headers, body: rawBody }, { timeoutMs: APP_CALL_TIMEOUT_MS, maxResponseBytes: APP_ACTION_MAX_RESPONSE_BYTES });
+    const responseBody = response.text.slice(0, 2000);
     if (!response.ok) {
       await recordRun("FAILED", response.status, responseBody, `HTTP ${response.status}`);
       return { status: "FAILED" as const, httpStatus: response.status, errorMessage: `HTTP ${response.status}` };
@@ -1482,8 +1495,6 @@ export async function invokeAppAction(user: TenantUser, appId: string, actionKey
     const errorMessage = error instanceof Error ? error.message : "Network error";
     await recordRun("FAILED", null, null, errorMessage);
     return { status: "FAILED" as const, errorMessage };
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -1648,8 +1659,6 @@ export async function getAppReportData(user: TenantUser, appId: string, reportKe
   const signingRow = await queryOne<NonNullable<AppSigningRow>>(`select ${APP_SIGNING_COLUMNS} from "TenantAppSecret" where "tenantId" = $1 and "appId" = $2`, [tenantId, appId]);
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const rawBody = JSON.stringify({ type: "report", reportKey, tenantId });
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + report.cacheTtlMinutes * 60 * 1000).toISOString();
 
@@ -1659,19 +1668,23 @@ export async function getAppReportData(user: TenantUser, appId: string, reportKe
   try {
     const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": `report:${reportKey}` };
     Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
-    const response = await fetch(report.webhookUrl, { method: "POST", headers, body: rawBody, signal: controller.signal });
-    const body = await response.json().catch(() => null);
-    if (!response.ok || !Array.isArray(body?.rows)) {
+    const response = await safeOutboundFetch(report.webhookUrl, { method: "POST", headers, body: rawBody }, { timeoutMs: APP_CALL_TIMEOUT_MS, maxResponseBytes: APP_REPORT_MAX_RESPONSE_BYTES });
+    const body = response.ok && !response.truncated ? parseJsonOrNull(response.text) : null;
+    if (!response.ok) {
       status = "ERROR";
-      errorMessage = !response.ok ? `HTTP ${response.status}` : "App response missing a `rows` array";
+      errorMessage = `HTTP ${response.status}`;
+    } else if (response.truncated) {
+      status = "ERROR";
+      errorMessage = "App response is larger than 2 MB";
+    } else if (!Array.isArray(body?.rows)) {
+      status = "ERROR";
+      errorMessage = "App response missing a `rows` array";
     } else {
       rows = body.rows.slice(0, 500);
     }
   } catch (error) {
     status = "ERROR";
     errorMessage = error instanceof Error ? error.message : "Network error";
-  } finally {
-    clearTimeout(timeout);
   }
 
   await execute(

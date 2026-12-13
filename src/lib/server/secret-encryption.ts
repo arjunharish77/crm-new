@@ -1,10 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypto";
 
-// Gap checklist Module 16's app-level secret management sub-item ("encrypted secret storage"),
-// built per explicit user direction. Every other secret in this codebase (ApiKey.secret,
-// ExternalIntegration.secretConfig, the inbound-webhook signing secret) is plaintext at rest --
-// a deliberate, already-accepted precedent this pass does NOT change everywhere, only for
-// TenantAppSecret, per the user's own scoped decision.
+// Encrypted at rest with this module: Plivo tokens, voice/AI provider keys, marketplace app
+// secrets, API key secrets, communication provider and external-integration secretConfig,
+// inbound-webhook signing secrets, TOTP seeds, and the telephony webhook secrets and click-to-call
+// header values in IntegrationSetting(TELEPHONY).config.
 //
 // AES-256-GCM with a server-held key, deliberately NOT a third-party KMS (no such service is
 // reachable from this sandbox). The key falls back to a SHA-256 digest of JWT_SECRET when
@@ -50,4 +49,69 @@ export function decryptSecretAtRest(ciphertext: string): string {
 export function decryptSecretAtRestOrNull(ciphertext: string | null | undefined): string | null {
   if (!ciphertext) return null;
   return decryptSecretAtRest(ciphertext);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Helpers for every secret column. Writers always store ciphertext. Readers also accept plain
+// text written before encryption existed, so a deploy never breaks a live integration; a
+// backfill script then encrypts what is left.
+// ---------------------------------------------------------------------------------------------
+
+export function isEncryptedSecret(value: unknown): value is string {
+  return typeof value === "string" && value.startsWith(`${CIPHERTEXT_VERSION}:`) && value.split(":").length === 4;
+}
+
+// Already-sealed only if it really decrypts: a typed value that merely looks like ciphertext is sealed.
+function decryptsWithCurrentKey(value: string): boolean {
+  if (!isEncryptedSecret(value)) return false;
+  try {
+    decryptSecretAtRest(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function sealSecret(value: string): string {
+  return decryptsWithCurrentKey(value) ? value : encryptSecretAtRest(value);
+}
+
+export function readStoredSecret(value: string | null | undefined): string | null {
+  if (!value) return null;
+  return isEncryptedSecret(value) ? decryptSecretAtRest(value) : value;
+}
+
+// JSON secret bags are stored as one sealed envelope, so key names (e.g. which header carries
+// the token) aren't readable either. {} stays {}: the provider upsert reads {} as "keep what is
+// stored" (communications.ts).
+export const SECRET_JSON_ENVELOPE_KEY = "__enc";
+
+export function isSealedSecretJson(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length === 1 && keys[0] === SECRET_JSON_ENVELOPE_KEY && isEncryptedSecret((value as Record<string, unknown>)[SECRET_JSON_ENVELOPE_KEY]);
+}
+
+export function sealSecretJson(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  if (isSealedSecretJson(value)) return value as Record<string, unknown>;
+  const clean = JSON.parse(JSON.stringify(value)) as Record<string, unknown>; // drops undefined values
+  if (Object.keys(clean).length === 0) return {};
+  return { [SECRET_JSON_ENVELOPE_KEY]: encryptSecretAtRest(JSON.stringify(clean)) };
+}
+
+export function openSecretJson<T extends Record<string, unknown> = Record<string, unknown>>(stored: unknown): T {
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return {} as T;
+  if (isSealedSecretJson(stored)) {
+    return JSON.parse(decryptSecretAtRest((stored as Record<string, string>)[SECRET_JSON_ENVELOPE_KEY])) as T;
+  }
+  return stored as T;
+}
+
+export function secretJsonKeys(stored: unknown): string[] {
+  try {
+    return Object.keys(openSecretJson(stored));
+  } catch {
+    return [];
+  }
 }

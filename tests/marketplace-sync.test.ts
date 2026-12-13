@@ -59,6 +59,16 @@ describe("applyFieldMapping", () => {
     expect(result).toEqual({ name: "Jane", email: "jane@x.com", status: "NEW" });
   });
 
+  it("maps phone variants outbound only and never writes them back", () => {
+    const mappings = [{ crmField: "phone.countryCodeDigits", appField: "cc" }, { crmField: "phone.national", appField: "mobile" }, { crmField: "phone", appField: "full", phoneFormat: "DASHED" }];
+    expect(applyFieldMapping({ phone: "+919876543210" }, mappings, "toApp")).toEqual({ cc: "91", mobile: "9876543210", full: "+91-9876543210" });
+    expect(applyFieldMapping({ cc: "1", mobile: "x", full: "+12025550123" }, mappings, "toCrm")).toEqual({ phone: "+12025550123" });
+  });
+
+  it("keeps a legacy invalid phone as stored instead of throwing", () => {
+    expect(applyFieldMapping({ phone: "12345" }, [{ crmField: "phone.e164", appField: "p" }, { crmField: "phone", appField: "q", phoneFormat: "DASHED" }], "toApp")).toEqual({ p: "12345", q: "12345" });
+  });
+
   it("returns a shallow copy unchanged when there are no mappings", () => {
     const record = { name: "Jane" };
     const result = applyFieldMapping(record, [], "toApp");
@@ -173,6 +183,13 @@ describe("listFieldMappingsForInstall / setFieldMappings", () => {
   it("rejects a crmField that isn't a real mappable column for the module", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ id: "install-1", appId: "app-1" });
     await expect(setFieldMappings(user, "install-1", "leads", [{ crmField: "notARealField", appField: "x" }])).rejects.toThrow("INVALID_CRM_FIELD:notARealField");
+  });
+
+  it("accepts a phone variant field for leads and refuses an unknown one", async () => {
+    dbMocks.queryOne.mockResolvedValue({ id: "install-1", appId: "app-1" });
+    dbMocks.query.mockResolvedValue([]);
+    await expect(setFieldMappings(user, "install-1", "leads", [{ crmField: "phone.e164", appField: "p" }])).resolves.toEqual([]);
+    await expect(setFieldMappings(user, "install-1", "leads", [{ crmField: "phone.fax", appField: "p" }])).rejects.toThrow("INVALID_CRM_FIELD:phone.fax");
   });
 
   it("rejects a mapping with a blank appField", async () => {

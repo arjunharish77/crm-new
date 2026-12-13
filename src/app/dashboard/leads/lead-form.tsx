@@ -6,7 +6,7 @@ import { DynamicFormRenderer } from "@/components/common/DynamicFormRenderer";
 
 interface LeadFormProps {
     initialData?: Partial<Lead>;
-    onSuccess: () => void;
+    onSuccess: (lead?: any) => void;
     onCancel: () => void;
 }
 

@@ -24,7 +24,12 @@ const dbMocks = vi.hoisted(() => {
     if (sql.includes('"SecurityPolicy"')) return []; // getEffectiveSecurityPolicy: no tenant/global row -> DEFAULT_SECURITY_POLICY
     return [];
   });
-  const queryOne = vi.fn(async (sql: string) => {
+  const queryOne = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+    if (sql.includes('u.id as "subjectId"')) {
+      const policies = await query(sql);
+      return { subjectId: values[0], policy: policies[0] ?? null };
+    }
+    if (sql.includes('as "userOverride"')) return { userOverride: null, roleRequired: false };
     if (sql.includes('"UserSession"')) {
       return {
         id: "session-1",

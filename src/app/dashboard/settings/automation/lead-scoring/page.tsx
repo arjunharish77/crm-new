@@ -181,7 +181,10 @@ export default function LeadScoringAdminPage() {
     const [archiveToken, setArchiveToken] = useState(0);
     const { archive } = useArchiveActions({ basePath: "/lead-scoring/rules", archiveKind: "lead-scoring-rule", noun: "scoring rule", onChange: () => { fetchRules(); setArchiveToken((token) => token + 1); } });
     const askText = useAskText();
-    const [activeSection, setActiveSection] = useState('self-learning');
+    // Model scoring is switched off platform-wide: only the rule-based section exists then.
+    const modelScoringOn = useModuleEnabled('PREDICTIVE_SCORING');
+    const [chosenSection, setActiveSection] = useState('self-learning');
+    const activeSection = modelScoringOn ? chosenSection : 'rules';
     const [loadErrors, setLoadErrors] = useState<Record<string, boolean>>({});
     const [rules, setRules] = useState<ScoringRule[]>([]);
     const [loading, setLoading] = useState(true);
@@ -301,10 +304,13 @@ export default function LeadScoringAdminPage() {
 
     useEffect(() => {
         fetchRules();
-        fetchSelfLearningSettings();
-        fetchModelVersions();
-        fetchFeatureCatalog();
-    }, []);
+        if (modelScoringOn) {
+            fetchSelfLearningSettings();
+            fetchModelVersions();
+            fetchFeatureCatalog();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [modelScoringOn]);
 
     const handleAdd = () => {
         setEditingRule(null);
@@ -442,7 +448,7 @@ export default function LeadScoringAdminPage() {
 
     return (
         <div>
-            <PageHeader title="Lead scoring" description="Configure predictive scoring and fallback rules." actions={
+            <PageHeader title="Lead scoring" description={modelScoringOn ? "Scoring rules and the learned model." : "Score leads with rules: each matching rule adds or takes away points (0–100)."} actions={
                 <div className="flex max-w-full flex-wrap gap-2">
                     <Button variant="outline" onClick={handleRecomputeAll} disabled={recomputing || loading || !!loadErrors.rules}>
                         {recomputing ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
@@ -455,13 +461,23 @@ export default function LeadScoringAdminPage() {
                 </div>
             } />
 
-            <Tabs value={activeSection} onValueChange={setActiveSection} className="space-y-4">
-                <TabsList>
-                    <TabsTrigger value="self-learning">Predictive</TabsTrigger>
-                    <TabsTrigger value="features">Features</TabsTrigger>
-                    <TabsTrigger value="rules">Rules</TabsTrigger>
-                </TabsList>
+            {!modelScoringOn && (
+                <Alert variant="info" className="mb-4">
+                    <Info />
+                    <AlertDescription>Model-based scoring is switched off while we improve it. Scores come from your rules below. Saved model settings and past model scores are kept.</AlertDescription>
+                </Alert>
+            )}
 
+            <Tabs value={activeSection} onValueChange={setActiveSection} className="space-y-4">
+                {modelScoringOn && (
+                    <TabsList>
+                        <TabsTrigger value="self-learning">Predictive</TabsTrigger>
+                        <TabsTrigger value="features">Features</TabsTrigger>
+                        <TabsTrigger value="rules">Rules</TabsTrigger>
+                    </TabsList>
+                )}
+
+                {modelScoringOn && (<>
                 <TabsContent value="self-learning" forceMount hidden={activeSection !== "self-learning"} className="space-y-4">
                     <Alert variant="info">
                         <BrainCircuit />
@@ -515,21 +531,6 @@ export default function LeadScoringAdminPage() {
                                         </div>
                                     </div>
                                     <div className="space-y-2">
-                                        <Label htmlFor="scoring-objective">Objective</Label>
-                                        <Select
-                                            value={selfLearningSettings.objective}
-                                            onValueChange={(value) => setSelfLearningSettings((current) => ({ ...current, objective: value as SelfLearningSettings['objective'] }))}
-                                        >
-                                            <SelectTrigger id="scoring-objective" className="w-full"><SelectValue /></SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="CONVERSION">Lead conversion</SelectItem>
-                                                <SelectItem value="OPPORTUNITY_CREATED">Opportunity creation</SelectItem>
-                                                <SelectItem value="WIN_PROBABILITY">Opportunity win probability</SelectItem>
-                                                <SelectItem value="STALL_RISK">Stall risk</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                    <div className="space-y-2">
                                         <Label htmlFor="scoring-minimum-historical-records">Minimum Historical Records</Label>
                                         <Input id="scoring-minimum-historical-records"
                                             type="number"
@@ -564,33 +565,6 @@ export default function LeadScoringAdminPage() {
                                                 <SelectItem value="MANUAL">Manual</SelectItem>
                                                 <SelectItem value="WEEKLY">Weekly</SelectItem>
                                                 <SelectItem value="MONTHLY">Monthly</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                    <div className="space-y-2">
-                                        <Label htmlFor="scoring-fallback-mode">Fallback Mode</Label>
-                                        <Select
-                                            value={selfLearningSettings.fallbackMode}
-                                            onValueChange={(value) => setSelfLearningSettings((current) => ({ ...current, fallbackMode: value as SelfLearningSettings['fallbackMode'] }))}
-                                        >
-                                            <SelectTrigger id="scoring-fallback-mode" className="w-full"><SelectValue /></SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="RULE_SCORE">Use rule score</SelectItem>
-                                                <SelectItem value="KEEP_EXISTING">Keep existing score</SelectItem>
-                                                <SelectItem value="ZERO">Use zero</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                    <div className="space-y-2">
-                                        <Label htmlFor="scoring-promotion-approval">Promotion Approval</Label>
-                                        <Select
-                                            value={selfLearningSettings.approvalMode ?? 'MANUAL'}
-                                            onValueChange={(value) => setSelfLearningSettings((current) => ({ ...current, approvalMode: value as SelfLearningSettings['approvalMode'] }))}
-                                        >
-                                            <SelectTrigger id="scoring-promotion-approval" className="w-full"><SelectValue /></SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="MANUAL">Manual review</SelectItem>
-                                                <SelectItem value="AUTO_PROMOTE_IF_BETTER">Auto-promote if better</SelectItem>
                                             </SelectContent>
                                         </Select>
                                     </div>
@@ -840,6 +814,8 @@ export default function LeadScoringAdminPage() {
                         )}
                     </div>
                 </TabsContent>
+
+                </>)}
 
                 <TabsContent value="rules" forceMount hidden={activeSection !== "rules"} className="space-y-4">
                     <Alert variant="info">

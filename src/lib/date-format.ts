@@ -2,12 +2,14 @@
 
 import { formatDistanceToNow } from "date-fns";
 import { storageGet, storageSet } from "@/lib/storage";
+import { PHONE_DISPLAY_FORMATS, type PhoneDisplayFormat } from "@/lib/phone-formats";
 
 type GeneralDisplaySettings = {
     timezone: string;
     dateFormat: string;
     language: string;
     currency: string;
+    phoneDisplayFormat: PhoneDisplayFormat;
 };
 
 const STORAGE_KEY = "unnatify.generalSettings";
@@ -19,12 +21,13 @@ const DEFAULT_SETTINGS: GeneralDisplaySettings = {
     dateFormat: WORKSPACE_DATE_FORMAT,
     language: "en",
     currency: "INR",
+    phoneDisplayFormat: "DASHED",
 };
 
 export function saveDisplaySettings(settings: Partial<GeneralDisplaySettings>) {
     if (typeof window === "undefined") return;
     const current = getDisplaySettings();
-    const next = { ...current, ...settings, dateFormat: WORKSPACE_DATE_FORMAT };
+    const next = { ...current, ...settings, dateFormat: WORKSPACE_DATE_FORMAT, phoneDisplayFormat: settings.phoneDisplayFormat ?? current.phoneDisplayFormat };
     // Skip the write + event dispatch when nothing actually changed, so listeners don't
     // re-render for a no-op save. (GeneralSettingsProvider used to remount the whole app on this
     // event, which made a no-op save loop forever on the exports page; it no longer remounts.)
@@ -32,7 +35,8 @@ export function saveDisplaySettings(settings: Partial<GeneralDisplaySettings>) {
         current.timezone === next.timezone &&
         current.dateFormat === next.dateFormat &&
         current.language === next.language &&
-        current.currency === next.currency
+        current.currency === next.currency &&
+        current.phoneDisplayFormat === next.phoneDisplayFormat
     ) {
         return;
     }
@@ -94,6 +98,7 @@ export function getDisplaySettings(): GeneralDisplaySettings {
             dateFormat: WORKSPACE_DATE_FORMAT,
             language: typeof parsed.language === "string" ? parsed.language : DEFAULT_SETTINGS.language,
             currency: typeof parsed.currency === "string" ? parsed.currency : DEFAULT_SETTINGS.currency,
+            phoneDisplayFormat: (PHONE_DISPLAY_FORMATS as readonly string[]).includes(parsed.phoneDisplayFormat) ? parsed.phoneDisplayFormat : DEFAULT_SETTINGS.phoneDisplayFormat,
         };
     } catch {
         return DEFAULT_SETTINGS;

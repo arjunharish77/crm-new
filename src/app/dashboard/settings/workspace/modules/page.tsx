@@ -69,7 +69,7 @@ export default function WorkspaceModulesPage() {
         setRequestError("");
         try {
             await apiFetch("/settings/modules/requests", { method: "POST", body: JSON.stringify({ moduleKey: requesting.key, message: message.trim() || null }) });
-            toast.success(`Request for ${requesting.name} sent to your platform administrator`);
+            toast.success(`Request for ${requesting.name} sent`);
             setRequesting(null);
             await load();
         } catch (error: any) {
@@ -98,7 +98,7 @@ export default function WorkspaceModulesPage() {
 
     return (
         <div className="min-w-0 space-y-4">
-            <PageHeader title="Modules" description="What your workspace includes. Your platform administrator enables modules; you can request access here." />
+            <PageHeader title="Modules" description="What your workspace includes. Ask for another module here; your CRM provider adds it to your plan." />
             {healthError && (
                 <div role="alert" className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-destructive">
                     <span className="min-w-0 break-words">Module health: {healthError}</span>
@@ -152,7 +152,7 @@ export default function WorkspaceModulesPage() {
                 }
             >
                 <div className="min-w-0 space-y-2 text-sm">
-                    <p>Your platform administrator is notified and decides; you are notified of the outcome.</p>
+                    <p>Your CRM provider gets your request and replies by notification.</p>
                     <Label htmlFor="module-request-message">Message (optional)</Label>
                     <Textarea id="module-request-message" value={message} maxLength={1000} onChange={(event) => setMessage(event.target.value)} placeholder="What you need it for, how many users…" />
                     {requestError && <p role="alert" className="break-words text-destructive">{requestError}</p>}

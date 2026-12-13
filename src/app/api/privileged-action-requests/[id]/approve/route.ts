@@ -18,6 +18,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden("You can't approve a request outside your own tenant");
+    if (error instanceof Error && error.message === "ROTATION_APPROVAL_STALE") return badRequest("The key changed after this request. Ask the requester to submit a new rotation request.");
     if (error instanceof Error && error.message === "REQUEST_NOT_PENDING") return badRequest("This request is no longer pending");
     if (error instanceof Error && error.message === "CANNOT_APPROVE_OWN_REQUEST") return badRequest("You can't approve your own request -- a different admin must review it");
     return serverError("Failed to approve request", error);

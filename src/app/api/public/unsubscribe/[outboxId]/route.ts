@@ -59,6 +59,17 @@ export async function POST(
         [randomUUID(), outbox.tenantId, outbox.entityType, outbox.entityId, channel, now],
       );
     };
+    // The address itself is suppressed too: consent is per record, so a duplicate lead or the
+    // lead's opportunity would otherwise keep mailing the same person.
+    if (outbox.recipient) {
+      const address = outbox.channel === "EMAIL" ? String(outbox.recipient).trim().toLowerCase() : String(outbox.recipient).trim();
+      await execute(
+        `insert into "CommunicationSuppression" (id, "tenantId", channel, address, reason, "createdAt")
+         values ($1, $2, $3, $4, 'UNSUBSCRIBE_LINK', $5)
+         on conflict ("tenantId", channel, address) do nothing`,
+        [randomUUID(), outbox.tenantId, outbox.channel, address, now],
+      );
+    }
     if (scope === "ALL") {
       for (const channel of ["EMAIL", "WHATSAPP", "SMS"]) await optOut(channel);
     } else {

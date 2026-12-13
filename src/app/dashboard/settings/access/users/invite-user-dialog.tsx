@@ -9,6 +9,7 @@ import * as z from "zod";
 import { PasswordRuleList, usePasswordRuleResolver, useWorkspacePasswordRule } from "@/components/account/password-rule";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Button } from "@/components/ui/button";
+import { PhoneInput } from "@/components/common/phone-input";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -197,8 +198,8 @@ export function InviteUserDialog({
                     control={control}
                     render={({ field }) => (
                         <Field htmlFor="invite-phone" label="Agent phone (optional)" error={errors.phone?.message}>
-                            <Input id="invite-phone" {...field} type="tel" inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" aria-invalid={!!errors.phone} />
-                            <p className="text-xs text-muted-foreground">Plivo rings this number for the user’s calls. A number without a country code uses the phone system’s default country code.</p>
+                            <PhoneInput id="invite-phone" value={field.value} onChange={field.onChange} onBlur={field.onBlur} aria-invalid={!!errors.phone} />
+                            <p className="text-xs text-muted-foreground">Plivo rings this number for the user’s calls. A number without a country code uses the workspace’s default country.</p>
                         </Field>
                     )}
                 />

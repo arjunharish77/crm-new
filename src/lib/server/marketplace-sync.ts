@@ -1,21 +1,26 @@
 import { randomUUID } from "crypto";
+import { formatPhone, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
 import { query, queryOne, execute, queryAsSystem } from "@/lib/db/query";
 import { assertModuleEnabled, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { getLeadForTenant, getOpportunityForTenant, updateLeadForTenant, updateOpportunityForTenant, listLeadsForTenant, listOpportunitiesForTenant } from "@/lib/server/crm";
 import { createUserNotification } from "@/lib/server/notifications";
 import { APP_SIGNING_COLUMNS, appSignatureHeaders, type AppSigningRow } from "@/lib/server/app-signing";
-import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
+import { PHONE_TOKEN_VARIANTS, type PhoneTokenVariant } from "@/lib/phone-token-names";
+import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 
 type TenantUser = { id: string; tenantId: string | null };
 type SyncModule = "leads" | "opportunities";
 
 const REQUEST_TIMEOUT_MS = 15_000;
+const RESPONSE_MAX_BYTES = 16 * 1024;
 
 // Real, tenant-visible field lists per module -- mapping validation rejects anything outside
 // this set rather than silently accepting a typo'd field name that would never actually sync.
 // Matches the exact columns leads-postgres.ts/opportunities-postgres.ts already select.
+const PHONE_VARIANT_FIELDS = Object.keys(PHONE_TOKEN_VARIANTS).map((variant) => `phone.${variant}`);
+
 const MAPPABLE_FIELDS: Record<SyncModule, string[]> = {
-  leads: ["name", "email", "phone", "company", "source", "status", "score", "tags", "ownerId"],
+  leads: ["name", "email", "phone", "company", "source", "status", "score", "tags", "ownerId", ...PHONE_VARIANT_FIELDS],
   opportunities: ["leadId", "opportunityTypeId", "stageId", "title", "amount", "expectedCloseDate", "priority", "tags", "ownerId"],
 };
 
@@ -82,18 +87,19 @@ export async function updateSyncConfig(user: TenantUser, installId: string, patc
 export async function listFieldMappingsForInstall(user: TenantUser, installId: string) {
   await assertMarketplaceEnabled(user);
   await requireOwnInstall(user, installId);
-  return query<any>(`select id, module, "crmField", "appField" from "TenantAppFieldMapping" where "installId" = $1 order by module, "crmField"`, [installId]);
+  return query<any>(`select id, module, "crmField", "appField", "phoneFormat" from "TenantAppFieldMapping" where "installId" = $1 order by module, "crmField"`, [installId]);
 }
 
 // "Mapping validation": every crmField must be a real, mappable column for its module --
 // rejected at save time with a clear error rather than silently accepted and discovered broken
 // only once a sync actually runs (or, worse, an app PATCH silently no-ops on a typo'd field).
-export async function setFieldMappings(user: TenantUser, installId: string, moduleKey: SyncModule, mappings: Array<{ crmField: string; appField: string }>) {
+export async function setFieldMappings(user: TenantUser, installId: string, moduleKey: SyncModule, mappings: Array<{ crmField: string; appField: string; phoneFormat?: string }>) {
   await assertMarketplaceEnabled(user);
   await requireOwnInstall(user, installId);
   const validFields = MAPPABLE_FIELDS[moduleKey];
   if (!validFields) throw new Error("INVALID_MODULE");
   for (const mapping of mappings) {
+    if (mapping.phoneFormat !== undefined && !isPhoneFormat(mapping.phoneFormat)) throw new PhoneValidationError("Select a valid phone output format.");
     if (!validFields.includes(mapping.crmField)) throw new Error(`INVALID_CRM_FIELD:${mapping.crmField}`);
     if (!mapping.appField?.trim()) throw new Error("APP_FIELD_REQUIRED");
   }
@@ -102,8 +108,8 @@ export async function setFieldMappings(user: TenantUser, installId: string, modu
   const now = new Date().toISOString();
   for (const mapping of mappings) {
     await execute(
-      `insert into "TenantAppFieldMapping" (id, "tenantId", "installId", module, "crmField", "appField", "createdAt") values ($1, $2, $3, $4, $5, $6, $7)`,
-      [randomUUID(), user.tenantId, installId, moduleKey, mapping.crmField, mapping.appField.trim(), now],
+      `insert into "TenantAppFieldMapping" (id, "tenantId", "installId", module, "crmField", "appField", "createdAt", "phoneFormat") values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [randomUUID(), user.tenantId, installId, moduleKey, mapping.crmField, mapping.appField.trim(), now, mapping.phoneFormat ?? null],
     );
   }
   return listFieldMappingsForInstall(user, installId);
@@ -111,15 +117,20 @@ export async function setFieldMappings(user: TenantUser, installId: string, modu
 
 // Pure, DB-free transform -- directly unit-testable, and reused by both the CRM_TO_APP
 // reconciliation push and the inbound PATCH endpoint's APP_TO_CRM translation.
-export function applyFieldMapping(record: Record<string, unknown>, mappings: Array<{ crmField: string; appField: string }>, direction: "toApp" | "toCrm") {
+export function applyFieldMapping(record: Record<string, unknown>, mappings: Array<{ crmField: string; appField: string; phoneFormat?: string }>, direction: "toApp" | "toCrm") {
   if (!mappings.length) return { ...record };
   const result: Record<string, unknown> = {};
   const mapped = new Set<string>();
-  for (const { crmField, appField } of mappings) {
-    const sourceKey = direction === "toApp" ? crmField : appField;
+  // A bad legacy phone is data, not a reason to fail the whole sync.
+  const safeFormat = (value: unknown, format: Parameters<typeof formatPhone>[1]) => { try { return formatPhone(value, format); } catch { return value; } };
+  for (const { crmField, appField, phoneFormat } of mappings) {
+    if (direction === "toCrm" && crmField.includes(".")) { mapped.add(appField); continue; } // variants are outbound only
+    const variant = crmField.startsWith("phone.") && Object.hasOwn(PHONE_TOKEN_VARIANTS, crmField.slice(6)) ? PHONE_TOKEN_VARIANTS[crmField.slice(6) as PhoneTokenVariant] : null;
+    const sourceKey = direction === "toApp" ? (variant ? "phone" : crmField) : appField;
     const targetKey = direction === "toApp" ? appField : crmField;
     if (sourceKey in record) {
-      result[targetKey] = record[sourceKey];
+      result[targetKey] = direction === "toApp" && variant ? safeFormat(record.phone, variant)
+        : direction === "toApp" && crmField === "phone" && isPhoneFormat(phoneFormat) ? safeFormat(record.phone, phoneFormat) : record[sourceKey];
       mapped.add(sourceKey);
     }
   }
@@ -139,20 +150,12 @@ async function fetchModuleRecordsForSync(user: TenantUser, moduleKey: SyncModule
 async function sendSyncBatch(webhookUrl: string, signingRow: AppSigningRow, moduleKey: SyncModule, records: unknown[]) {
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const rawBody = JSON.stringify({ type: "sync", module: moduleKey, records });
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  try {
-    // F07 fix (WP06): this sends real tenant record data (leads/opportunities) to an app-
-    // supplied URL -- an SSRF here doesn't just probe internal services, it exfiltrates tenant
-    // data to wherever the destination actually resolves.
-    await assertSafeOutboundUrl(webhookUrl);
-    const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": "sync" };
-    Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
-    const response = await fetch(webhookUrl, { method: "POST", headers, body: rawBody, signal: controller.signal, redirect: "manual" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  } finally {
-    clearTimeout(timeout);
-  }
+  // This sends real tenant record data (leads/opportunities) to an app-supplied URL, so the
+  // destination is checked and the connection pinned to the checked address; redirects are not followed.
+  const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": "sync" };
+  Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
+  const response = await safeOutboundFetch(webhookUrl, { method: "POST", headers, body: rawBody }, { timeoutMs: REQUEST_TIMEOUT_MS, maxResponseBytes: RESPONSE_MAX_BYTES });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
 }
 
 async function incrementSyncCount(tenantId: string, appId: string) {
@@ -195,7 +198,7 @@ export async function runSyncForInstall(installId: string) {
   let errorMessage: string | null = null;
   try {
     for (const moduleKey of (config.enabledModules as SyncModule[]) ?? []) {
-      const mappings = await query<{ crmField: string; appField: string }>(`select "crmField", "appField" from "TenantAppFieldMapping" where "installId" = $1 and module = $2`, [installId, moduleKey]);
+      const mappings = await query<{ crmField: string; appField: string; phoneFormat?: string }>(`select "crmField", "appField", "phoneFormat" from "TenantAppFieldMapping" where "installId" = $1 and module = $2`, [installId, moduleKey]);
       const records = await fetchModuleRecordsForSync(user, moduleKey, config.lastSyncedAt);
       if (!records.length) continue;
       const mapped = records.map((record) => applyFieldMapping(record, mappings, "toApp"));
@@ -279,7 +282,7 @@ export async function dryRunSync(user: TenantUser, installId: string) {
 
   const preview: Record<string, { count: number; sample: unknown }> = {};
   for (const moduleKey of (config.enabledModules as SyncModule[]) ?? []) {
-    const mappings = await query<{ crmField: string; appField: string }>(`select "crmField", "appField" from "TenantAppFieldMapping" where "installId" = $1 and module = $2`, [installId, moduleKey]);
+    const mappings = await query<{ crmField: string; appField: string; phoneFormat?: string }>(`select "crmField", "appField", "phoneFormat" from "TenantAppFieldMapping" where "installId" = $1 and module = $2`, [installId, moduleKey]);
     const records = await fetchModuleRecordsForSync(user, moduleKey, config.syncDirection === "APP_TO_CRM" ? null : config.lastSyncedAt);
     preview[moduleKey] = { count: records.length, sample: records[0] ? applyFieldMapping(records[0], mappings, "toApp") : null };
   }
@@ -300,7 +303,7 @@ export async function applyModuleUpdate(user: TenantUser, moduleKey: SyncModule,
 // conflict policy beyond the CRM_WINS default" rather than an error -- sync settings are opt-in.
 export async function loadSyncContext(installId: string, moduleKey: SyncModule) {
   const config = await queryOne<any>(`select * from "TenantAppSyncConfig" where "installId" = $1`, [installId]);
-  const mappings = await query<{ crmField: string; appField: string }>(`select "crmField", "appField" from "TenantAppFieldMapping" where "installId" = $1 and module = $2`, [installId, moduleKey]);
+  const mappings = await query<{ crmField: string; appField: string; phoneFormat?: string }>(`select "crmField", "appField", "phoneFormat" from "TenantAppFieldMapping" where "installId" = $1 and module = $2`, [installId, moduleKey]);
   return { config, mappings };
 }
 

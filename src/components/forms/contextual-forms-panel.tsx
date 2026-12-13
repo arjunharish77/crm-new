@@ -8,10 +8,13 @@ import {
     Loader2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { loadAvailableForms } from "@/lib/available-forms-cache";
 import { toast } from "sonner";
-import { matchesLogicRule } from "@/lib/forms/visibility";
+import { checkFormValues, describeFormErrors, formFieldKind, formVisibility } from "@/lib/forms/form-schema";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Button } from "@/components/ui/button";
+import { phoneCountry } from "@/lib/phone-client";
+import { PhoneInput } from "@/components/common/phone-input";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -63,9 +66,6 @@ function formHasModules(form: any, modules: string[]) {
     return modules.every((module) => fields.some((field: any) => fieldModule(field) === module));
 }
 
-const formsCache = new Map<string, any[]>();
-const formsRequests = new Map<string, Promise<any[]>>();
-
 // Options are usually plain strings (the string serves as both value and label), but the
 // Opportunity Type selector stores {value, label} pairs (a real id plus a human-readable name).
 // This normalizes either shape to a common {value, label} form for rendering.
@@ -74,27 +74,6 @@ function normalizeOptions(options: Array<string | { value: string; label: string
     return options.map((option) =>
         typeof option === "string" ? { value: option, label: option } : { value: String(option.value ?? ""), label: String(option.label ?? option.value ?? "") }
     );
-}
-
-function loadAvailableForms(placement: ContextualFormsPanelProps["placement"]) {
-    const key = placement;
-    const cached = formsCache.get(key);
-    if (cached) return Promise.resolve(cached);
-
-    const pending = formsRequests.get(key);
-    if (pending) return pending;
-
-    const request = apiFetch(`/forms/available?placement=${encodeURIComponent(placement)}`)
-        .then((data: any) => {
-            const forms = Array.isArray(data) ? data : [];
-            formsCache.set(key, forms);
-            return forms;
-        })
-        .finally(() => {
-            formsRequests.delete(key);
-        });
-    formsRequests.set(key, request);
-    return request;
 }
 
 /**
@@ -289,6 +268,7 @@ function FormDialog({
             ) : configFields.length > 0 ? (
                 <FormRenderer
                     formId={formId}
+                    defaultPhoneCountry={form?.config?.defaultPhoneCountry}
                     fields={configFields}
                     sections={Array.isArray(form?.config?.sections) ? form.config.sections : []}
                     tabs={Array.isArray(form?.config?.tabs) ? form.config.tabs : []}
@@ -314,6 +294,7 @@ function FormDialog({
 
 function FormRenderer({
     formId,
+    defaultPhoneCountry,
     fields,
     sections = [],
     tabs = [],
@@ -324,6 +305,7 @@ function FormRenderer({
     onSuccess,
 }: {
     formId: string;
+    defaultPhoneCountry?: string;
     fields: any[];
     sections?: any[];
     tabs?: any[];
@@ -386,32 +368,11 @@ function FormRenderer({
         storageSet(draftKey, JSON.stringify(formData));
     }, [draftKey, formData, submitted]);
 
-    // Conditional logic (same engine as the public form renderer). Sections/tabs don't
-    // get their own paged navigation here (this panel renders as one flat form inside a
-    // dialog, not a multi-step wizard) but a field's section/tab condition still
-    // determines whether the field itself is shown -- a field in a hidden section stays
-    // hidden here too, just without a visible "section" wrapper around it.
+    // The same visibility the public form and the server use (lib/forms/form-schema.ts). This
+    // panel shows one flat form, but a field in a hidden section or tab is still hidden.
     const visibleFields = useMemo(() => {
-        const opportunityTypeSelector = fields.find((f) => f.mapping === "opportunity.opportunityTypeId");
-        const selectedOpportunityTypeId = opportunityTypeSelector ? formData[opportunityTypeSelector.id] : undefined;
-        const sectionById = new Map(sections.map((section) => [section.id, section]));
-        return fields.filter((field) => {
-            // Type-driven visibility: an opportunity-module field tagged with an authoring-time
-            // opportunityTypeId is only shown once the real selector field matches that tag.
-            // Fields added under "All types" carry no tag and stay always-visible.
-            if (field.sourceModule === "opportunity" && field.opportunityTypeId && field.opportunityTypeId !== selectedOpportunityTypeId) {
-                return false;
-            }
-
-            if (!matchesLogicRule(formData, field.logic)) return false;
-
-            const section = field.sectionId ? sectionById.get(field.sectionId) : undefined;
-            if (section && !matchesLogicRule(formData, section.logic)) return false;
-            const tab = section?.tabId ? tabs.find((t) => t.id === section.tabId) : undefined;
-            if (tab && !matchesLogicRule(formData, tab.logic)) return false;
-
-            return true;
-        });
+        const shown = formVisibility({ fields, tabs, sections }, formData).fieldIds;
+        return fields.filter((field) => shown.has(field.id));
     }, [fields, formData, sections, tabs]);
 
     const handleChange = useCallback((id: string, value: any) => {
@@ -421,11 +382,10 @@ function FormRenderer({
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
-        const missing = visibleFields.filter(
-            (f) => f.required && isMissing(formData[f.id])
-        );
-        if (missing.length > 0) {
-            toast.error(`Please fill in: ${missing.map((f) => f.label).join(", ")}`);
+        // The checks the server makes for this fill (POST /api/form-fills).
+        const checked = checkFormValues({ fields, tabs, sections }, formData, { phoneCountry: phoneCountry(defaultPhoneCountry) });
+        if (!checked.ok) {
+            toast.error(`Please fix: ${describeFormErrors(fields, checked.fieldErrors)}`);
             return;
         }
 
@@ -495,12 +455,9 @@ function FormRenderer({
                 await Promise.all(promises);
                 toast.success("Updated successfully!");
             } else {
-                const result = await apiFetch<{ warnings?: string[] }>(`/public/forms/${formId}/submit`, {
+                const result = await apiFetch<{ warnings?: string[] }>("/form-fills", {
                     method: "POST",
-                    body: JSON.stringify({
-                        ...publicPayload,
-                        _context: context,
-                    }),
+                    body: JSON.stringify({ formId, placement, context, answers: publicPayload }),
                 });
                 if (Array.isArray(result?.warnings)) {
                     result.warnings.forEach((warning) => toast.warning(warning));
@@ -512,7 +469,8 @@ function FormRenderer({
             setSubmitted(true);
             setTimeout(onSuccess, 800);
         } catch (error: any) {
-            toast.error(error.message || "Failed to save");
+            const fieldErrors = error?.body?.fieldErrors;
+            toast.error(fieldErrors ? `Please fix: ${describeFormErrors(fields, fieldErrors)}` : error.message || "Failed to save");
             setSubmitting(false);
         }
     };
@@ -551,6 +509,8 @@ function FormRenderer({
                     >
                         {field.type === "HIDDEN" ? (
                             <input type="hidden" value={formData[field.id] || ""} readOnly />
+                        ) : formFieldKind(field) === "phone" ? (
+                            <div className="space-y-1.5"><Label htmlFor={`ctx-field-${field.id}`}>{field.label}{field.required && " *"}</Label><PhoneInput defaultCountry={phoneCountry(defaultPhoneCountry)} id={`ctx-field-${field.id}`} value={formData[field.id] || ""} onChange={value => handleChange(field.id, value)} /></div>
                         ) : field.type === "TEXTAREA" ? (
                             <div className="space-y-1.5">
                                 <Label htmlFor={`ctx-field-${field.id}`}>{field.label}{field.required && " *"}</Label>
@@ -677,12 +637,6 @@ function FormRenderer({
             </div>
         </form>
     );
-}
-
-function isMissing(value: unknown) {
-    if (Array.isArray(value)) return value.length === 0;
-    if (typeof value === "string") return value.trim().length === 0;
-    return !value;
 }
 
 function parseDraft(value: string | null) {

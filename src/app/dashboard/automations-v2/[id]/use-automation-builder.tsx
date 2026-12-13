@@ -4,12 +4,14 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useNodesState, useEdgesState, addEdge, Connection, Node, MarkerType, ReactFlowInstance } from "reactflow";
 import { useFeature, useModuleEnabled } from "@/components/auth/feature-gate";
+import { withoutModelScoreFields } from "@/lib/display/score";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { TRIGGER_TYPES } from "@/components/automations/trigger-types";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { VOICE_BOT_CALL_FIELDS, ACTIVITY_FIELDS, APP_EVENT_FIELDS, COMMUNICATION_FIELDS, LEAD_FIELDS, NODE_TYPES, OPPORTUNITY_FIELDS, OPPORTUNITY_TRIGGER_SCOPES, TASK_FIELDS, branchIdForLabel, configForNode, initialEdges, initialNodes, layoutWorkflow, multiIfLabels, nodeAllowedForScope, normalizeMultiIfElseBranches, sameConfig, samePosition, summarizeAutomationChanges } from "./builder-shared";
 
 // The automation builder's state and handlers, moved here from page.tsx unchanged so the page
@@ -29,6 +31,8 @@ export function useAutomationBuilder() {
 
 
     const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
+    // The trigger's conditions and every step live in `nodes`, so an archived status still used there stays visible.
+    const statusOptions = useLeadStatusOptions(nodes);
     const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
     const [selectedNode, setSelectedNode] = useState<Node | null>(null);
     const [loading, setLoading] = useState(!isNew);
@@ -58,6 +62,7 @@ export function useAutomationBuilder() {
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
     // Voice bots (voice bot plan wave F): the "Call with voice bot" step and its outcome.
     const voiceBotModuleOn = useModuleEnabled("VOICE_BOT");
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const telephonyModuleOn = useModuleEnabled("TELEPHONY");
     const voiceBotsEnabled = voiceBotModuleOn && telephonyModuleOn;
     const [voiceBots, setVoiceBots] = useState<Array<{ id: string; name: string; description: string }>>([]);
@@ -943,17 +948,17 @@ export function useAutomationBuilder() {
     };
 
     const leadConditionFields = mergeFieldOptions(
-        LEAD_FIELDS.map((field) => ({
+        withoutModelScoreFields(LEAD_FIELDS, modelScoringOn).map((field) => ({
             ...field,
             key: `lead.${field.key}`,
             label: `Lead: ${field.label}`,
             type: field.key === "ownerId" ? "SELECT" : field.type,
-            options: field.key === "ownerId" ? users.map((user) => ({ label: user.name || user.email, value: user.id })) : field.options,
+            options: field.key === "ownerId" ? users.map((user) => ({ label: user.name || user.email, value: user.id })) : field.key === "status" ? statusOptions : (field as any).options,
         })),
         leadCustomFields.filter((field) => field.isActive !== false).map((field) => customFieldToOption(field, "lead"))
     );
     const opportunityConditionFields = mergeFieldOptions(
-        OPPORTUNITY_FIELDS.map((field) => ({
+        withoutModelScoreFields(OPPORTUNITY_FIELDS, modelScoringOn).map((field) => ({
             ...field,
             key: `opportunity.${field.key}`,
             label: `Opportunity: ${field.label}`,
@@ -1029,15 +1034,18 @@ export function useAutomationBuilder() {
             typeof option === "string" ? { label: option, value: option } : { label: option.label ?? option.value, value: option.value ?? option.label }
         );
 
+    // Update/clear steps can only change fields automations may write: the score-model values
+    // are computed, and an activity's type is the CRM's to set.
+    const writableOnly = (fields: any[]) => fields.filter((field) => !String(field.key).startsWith("predictiveScore.") && field.key !== "typeId");
     const fieldOptionsForNode = selectedNode?.data?.type === "update_opportunity"
-            ? opportunityConditionFields.map((field) => ({ ...field, key: field.key.replace(/^opportunity\./, "") }))
+            ? writableOnly(opportunityConditionFields.map((field) => ({ ...field, key: field.key.replace(/^opportunity\./, "") })))
         : selectedNode?.data?.type === "update_activity"
-            ? activityConditionFields.map((field) => ({ ...field, key: field.key.replace(/^activity\./, "") }))
+            ? writableOnly(activityConditionFields.map((field) => ({ ...field, key: field.key.replace(/^activity\./, "") })))
         : selectedNode?.data?.type === "update_task"
             ? taskConditionFields.map((field) => ({ ...field, key: field.key.replace(/^task\./, "") }))
         : selectedNode?.data?.type === "condition" || selectedNode?.data?.type === "compare" || selectedNode?.data?.type === "multi_if_else"
             ? allConditionFields
-                : leadConditionFields.map((field) => ({ ...field, key: field.key.replace(/^lead\./, "") }));
+                : writableOnly(leadConditionFields.map((field) => ({ ...field, key: field.key.replace(/^lead\./, "") })));
 
     return {
         activePanel,

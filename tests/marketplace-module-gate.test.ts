@@ -10,7 +10,7 @@ vi.mock("@/lib/db/query", () => {
     db.statements.push({ sql, params });
     if (sql.includes('from "TenantModuleEntitlement"')) return db.status ? [{ status: db.status }] : [];
     if (sql.includes('from "MarketplaceApp" where id = $1 limit 1')) return [{ id: "app-1", isActive: true, rateLimitPerMinute: 600 }];
-    if (sql.includes('from "TenantAppSecret" where "appId" = $1')) return [{ tenantId: "t1", secret: "s3cret", previousSecret: null, previousSecretExpiresAt: null }];
+    if (sql.includes('from "TenantAppSecret" where "appId" = $1')) return [{ tenantId: "t1", secret: "s3cret", previousSecret: null, previousSecretExpiresAt: null, tenantStatus: "ACTIVE" }];
     if (sql.includes('from "TenantAppInstall"') && sql.includes("status = 'INSTALLED'") && sql.includes('"recordAccess"')) return [{ id: "inst-1", recordAccess: "ALL", ownerUserId: null, fieldPermissions: null }];
     if (sql.includes('from "TenantAppEventSubscription"')) return [{ appId: "app-1", dailyDeliveryLimit: null }];
     if (sql.includes('from "TenantAppSyncConfig" where "installId"')) return [{ installId: "inst-1", syncDirection: "BIDIRECTIONAL" }];

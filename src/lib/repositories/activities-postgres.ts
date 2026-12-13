@@ -12,10 +12,17 @@ import { maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from
 import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { appendWhere } from "@/lib/repositories/leads-postgres";
 import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
+import { writeAuditRow } from "@/lib/server/audit-write";
+import { withTransaction } from "@/lib/db/transaction";
+import { cleanSource, messageProviderSource, userIdForWrite, type ChangeSource } from "@/lib/change-source";
 
 type TenantUser = {
   id: string;
   tenantId: string | null;
+  apiKeyId?: string;
+  isImpersonating?: boolean;
+  impersonatedBy?: string | null;
+  changeSource?: ChangeSource | null;
   teamId?: string | null;
   recordScopeActorId?: string | null;
   role?: { permissions?: any } | string | null;
@@ -28,7 +35,7 @@ type TenantUser = {
 // opportunities-postgres.ts's own masking entirely, so without this an activity list/detail
 // view would leak a hidden Lead/Opportunity field through the embedded card even after those
 // two repositories were fixed directly.
-function maskActivityForUser(user: TenantUser, item: any) {
+export function maskActivityForUser(user: TenantUser, item: any) {
   const masked = maskCustomFieldsForUser(user, "activities", maskFieldsForUser(user, "activities", item, item.typeId), item.typeId);
   if (masked.lead) masked.lead = maskFieldsForUser(user, "leads", masked.lead);
   if (masked.opportunity) masked.opportunity = maskFieldsForUser(user, "opportunities", masked.opportunity, masked.opportunity.opportunityTypeId);
@@ -55,8 +62,8 @@ type ActivityFilterInput =
       conditions?: ActivityFilterCondition[];
     };
 
-const ACTIVITY_COLUMNS =
-  'id, "tenantId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdAt", "updatedAt", "createdBy"';
+export const ACTIVITY_COLUMNS =
+  'id, "tenantId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdAt", "updatedAt", "createdBy", "createdSource", "updatedBy", "updatedSource"';
 
 const ACTIVITY_FILTER_COLUMNS = new Map<string, { column: string; kind: FilterValueKind }>([
   ["typeId", { column: "typeId", kind: "select" }],
@@ -81,6 +88,8 @@ export const SYSTEM_ACTIVITY_TYPES = {
   WHATSAPP: { name: "WhatsApp", icon: "MessageCircle", color: "#22c55e" },
   SMS: { name: "SMS", icon: "MessageSquare", color: "#f59e0b" },
   PAGE_VISIT: { name: "Page Visit", icon: "Globe", color: "#0ea5e9" },
+  // A form submitted again by someone who is already a lead.
+  FORM_SUBMISSION: { name: "Form submission", icon: "FileCheck", color: "#22c55e" },
 } as const;
 export type SystemActivityKey = keyof typeof SYSTEM_ACTIVITY_TYPES;
 
@@ -284,6 +293,11 @@ async function hydrateActivities(user: TenantUser, activities: any[]) {
   ]);
   const typeMap = new Map(types.map((type: any) => [type.id, type]));
   const userMap = new Map(users.map((record: any) => [record.id, record]));
+  // Last editors and audit authors who didn't create the activity would otherwise show as
+  // "Unknown User".
+  const knownIds = new Set(userMap.keys());
+  const otherAuthorIds = [...new Set([...activities.map((item) => item.updatedBy), ...audits.map((entry: any) => entry.userId)].filter((id) => id && !knownIds.has(id)))] as string[];
+  for (const record of await rowsByIds("User", "id, name, email", otherAuthorIds, user.tenantId)) userMap.set(record.id, record);
   const leadMap = new Map(leads.map((record: any) => [record.id, record]));
   const stageMap = new Map(opportunityTypes.flatMap((type: any) => (type.stages ?? []).map((stage: any) => [stage.id, stage])));
   const typeById = new Map(opportunityTypes.map((type: any) => [type.id, type]));
@@ -382,12 +396,8 @@ export async function listActivitiesForTenant(user: TenantUser, limit: number, f
   };
 }
 
-async function createAuditLog(user: TenantUser, action: string, entityId: string, before: unknown, after: unknown, diff: unknown) {
-  await execute(
-    `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
-     values ($1, $2, $3, $4, 'ACTIVITY', $5, $6, $7, $8, null, $9)`,
-    [randomUUID(), user.tenantId, user.id, action, entityId, before, after, diff, new Date().toISOString()],
-  );
+async function createAuditLog(user: TenantUser, action: string, entityId: string, before: unknown, after: unknown, diff: unknown, client?: Queryable) {
+  await writeAuditRow(user, { action, entityType: "ACTIVITY", entityId, before, after, diff }, client);
 }
 
 // Custom field values arrive as `data` (the record form) or `customFields` (the API), by field key.
@@ -406,8 +416,8 @@ export async function createActivityForTenant(user: TenantUser, payload: Record<
   const objectId = await getObjectId(user);
   const now = new Date().toISOString();
   const activity = await queryOne<any>(
-    `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, null, 'PENDING', null, false, null, null, $10, $11, $11)
+    `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt", "createdSource")
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, null, 'PENDING', null, false, null, null, $10, $11, $11, $12)
      returning ${ACTIVITY_COLUMNS}`,
     [
       randomUUID(),
@@ -421,6 +431,7 @@ export async function createActivityForTenant(user: TenantUser, payload: Record<
       payload.dueAt || null,
       user.id,
       now,
+      cleanSource(user.changeSource),
     ],
   );
   if (!activity) throw new Error("ACTIVITY_INSERT_FAILED");
@@ -452,18 +463,43 @@ async function refreshNbaForActivity(user: TenantUser, hydrated: { leadId?: stri
   if (hydrated.opportunityId) await refreshNextBestActionsForRecord(user, "OPPORTUNITY", hydrated.opportunityId);
 }
 
-function diff(before: Record<string, any>, after: Record<string, any>) {
+// Fields an activity's history shows. Custom fields are compared by key as "customFields.<key>"
+// (the same convention as leads), so a custom field edit is part of the same history entry.
+const ACTIVITY_HISTORY_FIELDS = ["typeId", "leadId", "opportunityId", "outcome", "notes", "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule"];
+
+function comparable(value: unknown) {
+  if (value instanceof Date) return value.toISOString();
+  if (value === undefined || value === "") return null;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    const time = new Date(value).getTime();
+    if (!Number.isNaN(time)) return new Date(time).toISOString();
+  }
+  return value;
+}
+
+function sameValue(a: unknown, b: unknown) {
+  return JSON.stringify(comparable(a)) === JSON.stringify(comparable(b));
+}
+
+export function activityDiff(before: Record<string, any>, after: Record<string, any>) {
   const result: Record<string, { before: unknown; after: unknown }> = {};
-  for (const key of ["typeId", "leadId", "opportunityId", "outcome", "notes", "dueAt", "completedAt", "slaStatus", "slaTarget"]) {
-    if (JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null)) {
-      result[key] = { before: before[key] ?? null, after: after[key] ?? null };
-    }
+  for (const key of ACTIVITY_HISTORY_FIELDS) {
+    if (!sameValue(before[key], after[key])) result[key] = { before: comparable(before[key]), after: comparable(after[key]) };
+  }
+  const customKeys = new Set([...Object.keys(before.customFields ?? {}), ...Object.keys(after.customFields ?? {})]);
+  for (const key of customKeys) {
+    const was = before.customFields?.[key] ?? null;
+    const now = after.customFields?.[key] ?? null;
+    if (!sameValue(was, now)) result[`customFields.${key}`] = { before: was, after: now };
   }
   return Object.keys(result).length ? result : null;
 }
 
+function historySnapshot(row: Record<string, any>, customFields: Record<string, unknown> = {}) {
+  return { ...Object.fromEntries(ACTIVITY_HISTORY_FIELDS.map((key) => [key, comparable(row[key])])), customFields };
+}
+
 export async function updateActivityForTenant(user: TenantUser, id: string, payload: Record<string, unknown>) {
-  const values: unknown[] = [];
   // Same record access as the list: an activity outside the user's scope is "not found".
   const lookup = buildWhere(user, null);
   const existing = await queryOne<any>(
@@ -476,7 +512,7 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
   // activity's type before it can influence the update (see field-permissions.ts).
   const { sanitized } = sanitizeWritePayload(user, "activities", payload, (payload.typeId as string | undefined) ?? existing.typeId);
 
-  const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+  const patch: Record<string, unknown> = {};
   for (const key of ["typeId", "leadId", "opportunityId", "outcome", "notes", "dueAt", "completedAt", "slaStatus", "slaTarget"]) {
     if (sanitized[key] !== undefined) patch[key] = sanitized[key] || null;
   }
@@ -485,7 +521,7 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
   const currentType = await activityTypeOf(user, existing.typeId);
   if (currentType?.isSystem) {
     for (const key of Object.keys(patch)) {
-      if (key === "updatedAt" || key === "notes" || key === "completedAt") continue;
+      if (key === "notes" || key === "completedAt") continue;
       const before = existing[key] instanceof Date ? existing[key].toISOString() : existing[key] ?? null;
       const after = patch[key] instanceof Date ? (patch[key] as Date).toISOString() : patch[key] ?? null;
       const same = before === after || (before && after && new Date(String(before)).getTime() === new Date(String(after)).getTime() && !Number.isNaN(new Date(String(after)).getTime()));
@@ -498,26 +534,51 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
   if ("leadId" in patch || "opportunityId" in patch) {
     await assertActivityLinksAllowed(user, "leadId" in patch ? patch.leadId : existing.leadId, "opportunityId" in patch ? patch.opportunityId : existing.opportunityId);
   }
-  const columns = Object.keys(patch);
-  const assignments = columns.map((column) => {
-    values.push(patch[column]);
-    return `"${column}" = $${values.length}`;
-  });
-  values.push(id);
-  const idIndex = values.length;
-  const tenantClause = user.tenantId ? (() => {
-    values.push(user.tenantId);
-    return `and "tenantId" = $${values.length}`;
-  })() : 'and "tenantId" is null';
+  const typeId = (patch.typeId as string | undefined) ?? existing.typeId;
+  const customInput = customFieldInput(user, payload, typeId);
+  // The row is read locked inside the transaction, so the audit diff compares against what is
+  // really there; the audit row commits with the change; custom field edits are part of the same
+  // history entry; a save that changes nothing writes nothing.
+  const activity = await withTransaction(user as any, async (client) => {
+    const keyValues: unknown[] = user.tenantId ? [id, user.tenantId] : [id];
+    const tenantSql = user.tenantId ? '"tenantId" = $2' : '"tenantId" is null';
+    const locked = await queryOne<any>(`select ${ACTIVITY_COLUMNS} from "Activity" where id = $1 and ${tenantSql} for update`, keyValues, client);
+    if (!locked) throw new Error("ACTIVITY_NOT_FOUND");
+    const load = async () => (user.tenantId ? (await loadCustomFieldValues(user.tenantId, "ACTIVITY", [id], client)).get(id) ?? {} : {});
+    const customBefore = await load();
+    if (user.tenantId && customInput) await saveCustomFieldValues(user.tenantId, "ACTIVITY", id, typeId, customInput, client);
+    const customAfter = customInput ? await load() : customBefore;
+    const changedColumns = Object.keys(patch).filter((column) => !sameValue(locked[column], patch[column]));
+    const before = historySnapshot(locked, customBefore);
+    if (!changedColumns.length && !activityDiff(before, historySnapshot(locked, customAfter))) return locked;
 
-  const activity = await queryOne<any>(
-    `update "Activity" set ${assignments.join(", ")} where id = $${idIndex} ${tenantClause} returning ${ACTIVITY_COLUMNS}`,
-    values,
-  );
-  if (!activity) throw new Error("ACTIVITY_NOT_FOUND");
-  if (user.tenantId) await saveCustomFieldValues(user.tenantId, "ACTIVITY", activity.id, activity.typeId, customFieldInput(user, payload, activity.typeId));
+    const values: unknown[] = [];
+    const assignments = changedColumns.map((column) => {
+      values.push(patch[column]);
+      return `"${column}" = $${values.length}`;
+    });
+    for (const [column, value] of [["updatedAt", new Date().toISOString()], ["updatedBy", userIdForWrite(user)], ["updatedSource", cleanSource(user.changeSource)]] as const) {
+      values.push(value);
+      assignments.push(`"${column}" = $${values.length}`);
+    }
+    values.push(id);
+    const idIndex = values.length;
+    let tenantClause = '"tenantId" is null';
+    if (user.tenantId) {
+      values.push(user.tenantId);
+      tenantClause = `"tenantId" = $${values.length}`;
+    }
+    const updated = await queryOne<any>(
+      `update "Activity" set ${assignments.join(", ")} where id = $${idIndex} and ${tenantClause} returning ${ACTIVITY_COLUMNS}`,
+      values,
+      client,
+    );
+    if (!updated) throw new Error("ACTIVITY_NOT_FOUND");
+    const after = historySnapshot(updated, customAfter);
+    await createAuditLog(user, "UPDATE", id, before, after, activityDiff(before, after), client);
+    return updated;
+  });
   const [hydrated] = await hydrateActivities(user, [activity]);
-  await createAuditLog(user, "UPDATE", activity.id, existing, activity, diff(existing, activity));
   if (hydrated.leadId) {
     await runAutomationsForEvent(user, "ACTIVITY_UPDATED", "ACTIVITY", hydrated.id, hydrated).catch(() => undefined);
   }
@@ -529,6 +590,61 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
   await refreshNbaForActivity(user, hydrated).catch(() => undefined);
   await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
   return maskActivityForUser(user, hydrated);
+}
+
+const SYSTEM_CHANGE_COLUMNS = new Set(["outcome", "notes", "completedAt", "slaStatus"]);
+
+// A change the CRM makes to an activity on its own: a call's status from the phone system, a
+// recording note, a message's delivery status. Written like an edit in the app (locked row, an
+// audit row with a before/after diff) but by its source: "updatedBy" is null and "updatedSource"
+// says what did it. The audit row's "userId" is the activity's creator (it must be a real user).
+// No-op changes write nothing, so repeated provider callbacks don't add history entries.
+export async function applyActivitySystemChange(
+  input: {
+    tenantId: string;
+    activityId: string;
+    patch?: Partial<Record<"outcome" | "notes" | "completedAt" | "slaStatus", unknown>>;
+    appendNote?: { text: string; unlessContains: string } | null;
+    source: ChangeSource;
+    actorId?: string | null;
+  },
+  client?: Queryable,
+) {
+  const locked = await queryOne<any>(
+    `select ${ACTIVITY_COLUMNS} from "Activity" where id = $1 and "tenantId" = $2 for update`,
+    [input.activityId, input.tenantId],
+    client,
+  );
+  if (!locked) return false;
+  const next: Record<string, unknown> = {};
+  for (const [column, value] of Object.entries(input.patch ?? {})) {
+    if (!SYSTEM_CHANGE_COLUMNS.has(column)) throw new Error(`ACTIVITY_SYSTEM_CHANGE_COLUMN:${column}`);
+    if (!sameValue(locked[column], value)) next[column] = value ?? null;
+  }
+  if (input.appendNote) {
+    const current = String(next.notes ?? locked.notes ?? "");
+    if (!current.includes(input.appendNote.unlessContains)) next.notes = [current || null, input.appendNote.text].filter(Boolean).join("\n");
+  }
+  if (!Object.keys(next).length) return false;
+  const source = cleanSource(input.source);
+  const values: unknown[] = Object.values(next);
+  const assignments = Object.keys(next).map((column, index) => `"${column}" = $${index + 1}`);
+  values.push(source, input.activityId, input.tenantId);
+  const updated = await queryOne<any>(
+    `update "Activity" set ${assignments.join(", ")}, "updatedAt" = now(), "updatedBy" = null, "updatedSource" = $${values.length - 2}
+      where id = $${values.length - 1} and "tenantId" = $${values.length}
+      returning ${ACTIVITY_COLUMNS}`,
+    values,
+    client,
+  );
+  if (!updated) return false;
+  const actorId = input.actorId ?? locked.createdBy ?? null;
+  if (actorId) {
+    const before = historySnapshot(locked);
+    const after = historySnapshot(updated);
+    await createAuditLog({ id: actorId, tenantId: input.tenantId, changeSource: source }, "UPDATE", input.activityId, before, after, activityDiff(before, after), client);
+  }
+  return true;
 }
 
 // Round-2 plan wave 3 (B1): counted in SQL over every activity the user can see (the newest 1,000
@@ -603,6 +719,9 @@ export async function createMessageActivity(
   input: {
     tenantId: string; outboxId: string; channel: string; entityType: string | null; entityId: string | null;
     recipient: string; subject: string | null; body: string; status: string; sourceType: string | null; createdBy: string | null;
+    sourceId?: string | null;
+    // What sent it (automation, journey, campaign), else the person (createdBy).
+    changeSource?: ChangeSource | null;
   },
   client?: Queryable,
 ) {
@@ -633,19 +752,48 @@ export async function createMessageActivity(
     input.body.length > 1000 ? `${input.body.slice(0, 1000)}…` : input.body,
   ].filter((line) => line !== null).join("\n");
   const activity = await queryOne<{ id: string }>(
-    `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, null, now(), 'PENDING', null, false, null, null, $9, now(), now())
+    `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt", "createdSource")
+     values ($1, $2, $3, $4, $5, $6, $7, $8, null, now(), 'PENDING', null, false, null, null, $9, now(), now(), $10)
      returning id`,
     [
       randomUUID(), input.tenantId, await getObjectId(actor, client), typeId,
       entityType === "LEAD" ? input.entityId : null, entityType === "OPPORTUNITY" ? input.entityId : null,
       messageOutcomeForEvent(input.status) ?? "QUEUED", notes, owner.userId,
+      cleanSource(input.changeSource) ?? (input.sourceType === "MARKETING_CAMPAIGN" && input.sourceId ? { kind: "CAMPAIGN", id: input.sourceId, label: null } : null),
     ],
     client,
   );
   if (!activity) return null;
   await execute(`update "CommunicationOutbox" set "activityId" = $1 where id = $2 and "tenantId" = $3`, [activity.id, input.outboxId, input.tenantId], client);
   return activity.id;
+}
+
+// A form submitted again by someone who is already a lead, when the form updates or keeps that
+// lead (duplicate handling Update or Skip), is noted on the lead's timeline. It is "by" the form's
+// actor (its default owner or an active user); with nobody to attribute it to, nothing is logged.
+// No automations run for it: it is a note, like a page visit.
+export async function logFormSubmissionOnLead(
+  // matchedBy: "email", "phone" or `the duplicate rule "<name>"`.
+  input: { tenantId: string; leadId: string; actorId: string | null; formName: string; action: "UPDATE" | "SKIP" | "CREATE_BLOCKED"; matchedBy: string; source?: ChangeSource | null },
+  client?: Queryable,
+) {
+  if (!input.actorId) return null;
+  const actor = { id: input.actorId, tenantId: input.tenantId };
+  const typeId = await ensureSystemActivityType(actor, "FORM_SUBMISSION", client);
+  const outcome = input.action === "SKIP"
+    ? "The lead wasn't changed: this form keeps existing leads as they are."
+    : input.action === "CREATE_BLOCKED"
+      ? "No second lead was created, because that duplicate rule blocks duplicates; the submission was linked to this lead."
+      : "This form updates existing leads: its answers were saved to this lead (status, source and an existing phone never change).";
+  const notes = `Submitted the form "${input.formName}" again (matched by ${input.matchedBy}). ${outcome}`;
+  const activity = await queryOne<{ id: string }>(
+    `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt", "createdSource")
+     values ($1, $2, $3, $4, $5, null, 'SUCCESS', $6, null, now(), 'PENDING', null, false, null, null, $7, now(), now(), $8)
+     returning id`,
+    [randomUUID(), input.tenantId, await getObjectId(actor, client), typeId, input.leadId, notes, input.actorId, cleanSource(input.source ?? { kind: "WEB_FORM", label: input.formName })],
+    client,
+  );
+  return activity?.id ?? null;
 }
 
 // Moves a sent message's activity on with a delivery event. Provider webhooks don't know the
@@ -665,8 +813,8 @@ export async function updateMessageActivityForEvent(
     resolvedOutboxId = sent?.outboxId ?? null;
   }
   if (!resolvedOutboxId) return;
-  const current = await queryOne<{ activityId: string; outcome: string | null }>(
-    `select a.id as "activityId", a.outcome from "CommunicationOutbox" o join "Activity" a on a.id = o."activityId" and a."tenantId" = o."tenantId"
+  const current = await queryOne<{ activityId: string; outcome: string | null; channel: string | null }>(
+    `select a.id as "activityId", a.outcome, o.channel from "CommunicationOutbox" o join "Activity" a on a.id = o."activityId" and a."tenantId" = o."tenantId"
       where o.id = $1 and o."tenantId" = $2`,
     [resolvedOutboxId, tenantId],
     client,
@@ -674,5 +822,8 @@ export async function updateMessageActivityForEvent(
   if (!current) return;
   const next = nextMessageOutcome(current.outcome, incoming);
   if (next === current.outcome) return;
-  await execute(`update "Activity" set outcome = $1, "updatedAt" = now() where id = $2 and "tenantId" = $3`, [next, current.activityId, tenantId], client);
+  await applyActivitySystemChange(
+    { tenantId, activityId: current.activityId, patch: { outcome: next }, source: messageProviderSource(current.channel) },
+    client,
+  );
 }

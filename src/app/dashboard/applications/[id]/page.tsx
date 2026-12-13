@@ -11,12 +11,35 @@ import { Card } from "@/components/ui/card";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { applicationErrorMessage } from "@/components/applications/fields";
 import { useRecordTitle } from "@/components/app-states/page-title";
+import { applicationLinks } from "@/lib/application-links";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { useClickToCall } from "@/hooks/use-click-to-call";
+import { telHref, whatsAppHref } from "@/lib/phone-client";
+import { MessageCircle, Phone, PhoneCall } from "lucide-react";
 export default function ApplicationDetail({ params }: { params: Promise<{ id: string }> }) {
     const { id } = use(params);
     const [record, setRecord] = useState<any>(null),
         [error, setError] = useState(""),
         [attempt, setAttempt] = useState(0);
+    const [lead, setLead] = useState<any>(null);
+    const telephonyEnabled = useModuleEnabled("TELEPHONY");
+    const { call: placeCall } = useClickToCall();
     useRecordTitle(record?.applicationNumber);
+    const leadId: string | null = record?.leadId ?? null;
+    useEffect(() => {
+        setLead(null);
+        if (!leadId) return;
+        const controller = new AbortController();
+        // A lead the user can't open (403/404) just leaves the name without contact buttons.
+        apiFetch("/leads/" + encodeURIComponent(leadId), { signal: controller.signal })
+            .then((value) => {
+                if (!controller.signal.aborted) setLead(value);
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setLead(null);
+            });
+        return () => controller.abort();
+    }, [leadId]);
     useEffect(() => {
         const controller = new AbortController();
         setRecord(null);
@@ -42,6 +65,26 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
             ) : (
                 <>
                     <PageHeader title={record.applicationNumber} description={record.applicantName || "Applicant unavailable"} />
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                        {applicationLinks(record).map((link) => (
+                            <span key={link.label} className="min-w-0 break-words">
+                                <span className="text-muted-foreground">{link.label}: </span>
+                                <Link href={link.href} className="font-medium hover:underline">{link.text}</Link>
+                            </span>
+                        ))}
+                        {lead?.phone && !lead.phoneReviewReason ? (
+                            <span className="flex flex-wrap items-center gap-1.5">
+                                {telephonyEnabled ? (
+                                    <Button size="sm" variant="outline" onClick={() => placeCall(lead.phone, { leadId: record.leadId, opportunityId: record.opportunityId, label: lead.name })}><PhoneCall className="size-4" />Call</Button>
+                                ) : telHref(lead.phone) ? (
+                                    <Button size="sm" variant="outline" asChild><a href={telHref(lead.phone)!}><Phone className="size-4" />Call</a></Button>
+                                ) : null}
+                                {whatsAppHref(lead.phone) ? (
+                                    <Button size="sm" variant="outline" asChild><a href={whatsAppHref(lead.phone)!} target="_blank" rel="noopener noreferrer"><MessageCircle className="size-4" />WhatsApp</a></Button>
+                                ) : null}
+                            </span>
+                        ) : null}
+                    </div>
                     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
                         <Card className="min-w-0 gap-3 p-4">
                             <h2 className="font-semibold">Application details</h2>

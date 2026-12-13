@@ -41,6 +41,8 @@ vi.mock("@/lib/db/query", () => ({
     return [];
   },
   queryOne: async (sql: string, params: any[] = []) => {
+    // The real table has no deletedAt column; Postgres would refuse this SQL.
+    if (sql.includes('"GamificationRedemption"') && sql.includes('"deletedAt"')) throw new Error('column "deletedAt" does not exist');
     if (sql.includes('from "GamificationSettings"')) {
       return rows("GamificationSettings").find((row) => row.tenantId === params[0]) ?? null;
     }
@@ -482,5 +484,8 @@ describe("gamification redemptions", () => {
 
     expect(updated?.status).toBe("FAILED");
     expect(await getPointsBalanceForUser(adminUser, REP_ID)).toBe(100);
+    // The refund is a new ledger row; the spend row is left as it was.
+    expect(rows("GamificationPointsLedger")).toHaveLength(3);
+    expect(rows("GamificationPointsLedger").find((row) => row.id === "ledger-2")?.points).toBe(-75);
   });
 });

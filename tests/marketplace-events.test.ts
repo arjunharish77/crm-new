@@ -132,6 +132,22 @@ describe("marketplace app event bus", () => {
       expect(options.headers["x-app-timestamp"]).toBeTruthy();
     });
 
+    it("sends through the pinned fetch and treats a redirect as a failed attempt", async () => {
+      mockClaimedRow({ attempts: 1 });
+      dbMocks.queryOne.mockResolvedValueOnce({ webhookUrl: "https://example.com/hook", name: "Test App" });
+      dbMocks.queryOne.mockResolvedValueOnce({ signingSecret: null });
+      const fetchMock = vi.fn().mockResolvedValue(new Response("", { status: 301, headers: { location: "http://10.0.0.1/" } }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      await processAppEventDeliveries(5);
+
+      const init = fetchMock.mock.calls[0][1] as Record<string, unknown>;
+      expect(init.redirect).toBe("manual");
+      expect(init.dispatcher).toBeTruthy();
+      expect(dbMocks.execute.mock.calls.find((c) => String(c[0]).includes("status = 'DELIVERED'"))).toBeUndefined();
+      expect(dbMocks.execute.mock.calls.find((c) => String(c[0]).includes("status = 'PENDING'"))).toBeTruthy();
+    });
+
     it("cancels a delivery for an app whose webhookUrl was cleared before it ran", async () => {
       mockClaimedRow();
       dbMocks.queryOne.mockResolvedValueOnce({ webhookUrl: null, name: "Test App" });

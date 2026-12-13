@@ -1,5 +1,6 @@
 "use client";
 
+import { automationRunStatusLabel, describeAutomationRunError, describeWebhookDelivery } from "@/lib/automation-run-errors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -291,7 +292,7 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                         exe.status !== 'COMPLETED' && exe.status !== 'FAILED' && "border-primary/30 bg-primary/10 text-primary"
                                                     )}
                                                 >
-                                                    {exe.status}
+                                                    {automationRunStatusLabel(exe.status)}
                                                 </Badge>
                                                 <span className="text-xs text-muted-foreground">
                                                     {formatWorkspaceDateTime(exe.startedAt)}
@@ -300,6 +301,30 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                             <p className="text-xs font-semibold">
                                                 {String(exe.entityType || "Record").replace(/_/g, " ")}
                                             </p>
+                                            {exe.error ? (
+                                                <p className="mt-1 break-words text-xs text-destructive">{describeAutomationRunError(exe.error)}</p>
+                                            ) : null}
+                                            {Array.isArray(exe.webhookDeliveries) && exe.webhookDeliveries.length > 0 ? (
+                                                <ul className="mt-1 space-y-1">
+                                                    {exe.webhookDeliveries.map((delivery: any) => (
+                                                        <li key={delivery.id} className="text-xs text-muted-foreground">
+                                                            {describeWebhookDelivery(delivery)}
+                                                            {Array.isArray(delivery.attemptLog) && delivery.attemptLog.length > 0 ? (
+                                                                <details className="mt-0.5">
+                                                                    <summary className="cursor-pointer">Each try</summary>
+                                                                    <ol className="ml-4 list-decimal">
+                                                                        {delivery.attemptLog.map((entry: any) => (
+                                                                            <li key={entry.attempt}>
+                                                                                {formatWorkspaceDateTime(entry.at)}: {entry.result === "DELIVERED" ? `delivered (HTTP ${entry.httpStatus})` : describeAutomationRunError(entry.result)}
+                                                                            </li>
+                                                                        ))}
+                                                                    </ol>
+                                                                </details>
+                                                            ) : null}
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            ) : null}
                                             {exe.executionLog?.steps && (
                                                 <div className="mt-2 border-t pt-2">
                                                     <ExecutionLogViewer steps={exe.executionLog.steps} />

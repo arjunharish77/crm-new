@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { createTenantWithAdmin, listTenants } from "@/lib/server/admin";
 import { requirePlatformAdmin } from "@/lib/server/auth";
 import { badRequest, conflict, forbidden, moduleDependencyConflict, serverError, unauthorized } from "@/lib/server/http";
-import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
+import { getSecurityPolicyForTenantProvisioning } from "@/lib/server/security-policy";
 import { validatePasswordStrength } from "@/lib/server/password-policy";
 
 export async function GET(request: Request) {
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
       return badRequest("Tenant and admin details are required");
     }
 
-    const policy = await getEffectiveSecurityPolicy(null);
+    const policy = await getSecurityPolicyForTenantProvisioning(actor);
     const strengthErrors = validatePasswordStrength(body.adminPassword, policy);
     if (strengthErrors.length) return badRequest(strengthErrors.join(", "));
 

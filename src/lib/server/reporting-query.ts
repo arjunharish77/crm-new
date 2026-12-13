@@ -1,7 +1,10 @@
 import { query } from "@/lib/db/query";
+import { normalizePhoneConditionValues } from "@/lib/phone-filters";
+import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { maskFieldsForUser } from "@/lib/server/field-permissions";
 import { recordAccessLevel } from "@/lib/server/record-scope";
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 
 export type ReportObject =
   | "lead"
@@ -238,6 +241,7 @@ export function getReportQueryCatalog() {
   return Object.fromEntries(
     Object.entries(FIELD_CATALOG)
       .filter(([object]) => object !== "customField")
+      .filter(([object]) => object !== "recordScore" || isModelScoringEnabled())
       .map(([object, fields]) => [object, [...fields]])
   );
 }
@@ -250,8 +254,9 @@ export async function executeReportQueryForTenant(
   const normalized = normalizeDefinition(await applySavedViewSource(user, definition));
   const neededObjects = collectNeededObjects(normalized);
   const dataSets = await withQueryTimeout(fetchDataSets(user, normalized.root, neededObjects), REPORT_QUERY_TIMEOUT_MS);
+  const reportFilters = await phoneAwareFilters(user, normalized.filters ?? []);
   const contexts = buildJoinContexts(normalized.root, dataSets)
-    .filter((context) => matchesFilters(context, normalized.filters ?? []));
+    .filter((context) => matchesFilters(context, reportFilters));
 
   const sortedContexts = sortContexts(contexts, normalized.orderBy);
   const limitedContexts = sortedContexts.slice(0, normalized.limit);
@@ -354,7 +359,8 @@ export async function executeMetricQueryForTenant(user: TenantUser, definition: 
   }
 
   const dataSets = await withQueryTimeout(fetchDataSets(user, root, neededObjects), REPORT_QUERY_TIMEOUT_MS);
-  const contexts = buildJoinContexts(root, dataSets).filter((context) => matchesFilters(context, filters));
+  const metricFilters = await phoneAwareFilters(user, filters);
+  const contexts = buildJoinContexts(root, dataSets).filter((context) => matchesFilters(context, metricFilters));
 
   const valueOf = (context: JoinContext) =>
     aggregateField ? Number(context[aggregateField.object]?.[aggregateField.field]) : null;
@@ -434,7 +440,8 @@ export async function executePivotQueryForTenant(user: TenantUser, definition: P
   }
 
   const dataSets = await withQueryTimeout(fetchDataSets(user, definition.root, neededObjects), REPORT_QUERY_TIMEOUT_MS);
-  const contexts = buildJoinContexts(definition.root, dataSets).filter((context) => matchesFilters(context, filters));
+  const pivotFilters = await phoneAwareFilters(user, filters);
+  const contexts = buildJoinContexts(definition.root, dataSets).filter((context) => matchesFilters(context, pivotFilters));
 
   const valueOf = (context: JoinContext) =>
     aggregateField ? Number(context[aggregateField.object]?.[aggregateField.field]) : null;
@@ -654,7 +661,7 @@ async function fetchDataSets(user: TenantUser, root: ReportQueryDefinition["root
   const needPayouts = neededObjects.has("payout");
   const needCommunications = neededObjects.has("communication");
   const needJourneyEnrollments = neededObjects.has("journeyEnrollment");
-  const needRecordScores = neededObjects.has("recordScore");
+  const needRecordScores = neededObjects.has("recordScore") && isModelScoringEnabled();
   const needCustomFieldValues = neededObjects.has("customField");
 
   const [
@@ -1061,6 +1068,12 @@ function pushGrouped(map: Map<string, any[]>, key: string | null | undefined, ro
   const existing = map.get(key) ?? [];
   existing.push(row);
   map.set(key, existing);
+}
+
+// A typed phone filter value is converted to the stored E.164 form (equals) or to digits (contains).
+async function phoneAwareFilters<T extends Array<{ object: string; field: string }>>(user: TenantUser, filters: T): Promise<T> {
+  if (!filters.some((filter) => filter.object === "lead" && filter.field === "phone")) return filters;
+  return normalizePhoneConditionValues(filters, await getTenantPhoneCountry(user.tenantId));
 }
 
 function matchesFilters(context: JoinContext, filters: Required<ReportQueryDefinition>["filters"]) {

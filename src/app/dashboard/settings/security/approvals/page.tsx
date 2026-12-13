@@ -2,6 +2,7 @@
 
 import { PageHeader } from "@/components/layout/page-header";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ShieldAlert, Check, X } from "lucide-react";
@@ -26,7 +27,7 @@ const ACTION_LABELS: Record<string, string> = {
     PERMISSION_TEMPLATE_UPDATE: "Update permission template",
     CONNECTOR_SECRET_UPDATE: "Rotate API key",
     DISTRIBUTION_REASSIGNMENT: "Reassign record owner",
-    AI_EXTERNAL_SEND: "Send AI-drafted communication",
+    AI_EXTERNAL_SEND: "Send one-off message (AI-drafted or typed)",
     CASE_MACRO_EXTERNAL_REPLY: "Send case macro reply",
 };
 
@@ -53,8 +54,8 @@ export default function TenantPrivilegedActionsPage() {
     const approve = async (request: PrivilegedActionRequest) => {
         setActingId(request.id);
         try {
-            await apiFetch(`/privileged-action-requests/${request.id}/approve`, { method: "POST" });
-            toast.success("Approved and applied");
+            const result = await apiFetch<{ status: string }>(`/privileged-action-requests/${request.id}/approve`, { method: "POST" });
+            toast.success(result.status === "APPROVED" ? "Approved. The requester completes the rotation in API keys." : "Approved and applied");
             load();
         } catch (error: any) {
             toast.error(error?.message || "Failed to approve request");
@@ -91,13 +92,18 @@ export default function TenantPrivilegedActionsPage() {
                             const isOwn = request.requestedBy === user?.id;
                             return (
                                 <div key={request.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                                    <div>
-                                        <div className="flex items-center gap-2">
+                                    <div className="min-w-0 flex-1 basis-64">
+                                        <div className="flex flex-wrap items-center gap-2">
                                             <p className="text-sm font-medium">{ACTION_LABELS[request.actionType] ?? request.actionType}</p>
                                             <Badge variant="outline">{request.status}</Badge>
                                         </div>
+                                        {request.actionType === "CONNECTOR_SECRET_UPDATE" && request.targetId && <p className="break-all text-xs text-muted-foreground">API key: <code>{request.targetId}</code></p>}
                                         <p className="text-xs text-muted-foreground">Requested {formatWorkspaceDateTime(request.createdAt)}</p>
                                     </div>
+                                    {request.status === "APPROVED" && request.actionType === "CONNECTOR_SECRET_UPDATE" && (
+                                        isOwn ? <Button asChild size="sm" variant="outline"><Link href="/dashboard/settings/security/api-keys">Complete in API keys</Link></Button>
+                                            : <span className="text-xs text-muted-foreground">Awaiting requester completion</span>
+                                    )}
                                     {request.status === "PENDING" && (
                                         isOwn ? (
                                             <Badge variant="outline" className="text-muted-foreground">Awaiting another admin&apos;s approval</Badge>

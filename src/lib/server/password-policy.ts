@@ -1,10 +1,14 @@
 import { randomUUID, randomBytes, createHash } from "crypto";
 import bcrypt from "bcryptjs";
-import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem } from "@/lib/db/query";
-import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
+import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
+import { getEffectiveSecurityPolicy, getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { createAuditLog } from "@/lib/server/crm";
-import { createUserNotification } from "@/lib/server/notifications";
+import { createUserNotificationForActor } from "@/lib/server/notifications";
 import { revokeAllOtherSessions, revokeAllSessionsForUser } from "@/lib/server/sessions";
+import { withTransaction } from "@/lib/db/transaction";
+import { withClient } from "@/lib/db/pool";
+import { assertCommitted } from "@/lib/db/transaction-safety";
+import { getTenantContext } from "@/lib/db/tenant-context";
 import { appBaseUrl, emailLogoHtml, isSystemEmailConfigured, sendSystemEmail } from "@/lib/server/system-email";
 
 const RESET_TOKEN_HOURS = 1;
@@ -62,16 +66,15 @@ export function passwordRuleForForms(policy: PasswordPolicy) {
 
 // The rule for a reset link's workspace, or null when the link isn't valid any more.
 export async function passwordRuleForResetToken(rawToken: string) {
-  const row = await queryOneAsSystem<{ tenantId: string | null }>(
-    `select "tenantId" from "PasswordResetToken" where "tokenHash" = $1 and "usedAt" is null and "expiresAt" > now()`,
+  const row = await queryOneAsSystem<TenantUser>(
+    `select "userId" as id, "tenantId" from "PasswordResetToken" where "tokenHash" = $1 and "usedAt" is null and "expiresAt" > now()`,
     [hashToken(rawToken)],
   );
   if (!row) return null;
-  return passwordRuleForForms(await getEffectiveSecurityPolicy(row.tenantId));
+  return passwordRuleForForms(await getEffectiveSecurityPolicyForAuthUser(row));
 }
 
-async function assertPasswordMeetsPolicy(tenantId: string | null, password: string) {
-  const policy = await getEffectiveSecurityPolicy(tenantId);
+function assertPasswordMeetsPolicy(policy: PasswordPolicy, password: string) {
   const errors = validatePasswordStrength(password, policy);
   if (errors.length) throw new PasswordPolicyError(errors);
   return policy;
@@ -86,33 +89,77 @@ export function isPasswordExpired(passwordChangedAt: string | null, policy: { pa
   return Date.now() > deadline;
 }
 
-async function isPasswordReused(userId: string, newPassword: string, preventPasswordReuse: number): Promise<boolean> {
-  if (!preventPasswordReuse || preventPasswordReuse <= 0) return false;
-  const rows = await query<{ passwordHash: string }>(
-    `select "passwordHash" from "PasswordHistory" where "userId" = $1 order by "createdAt" desc limit $2`,
-    [userId, preventPasswordReuse],
+type LockedPasswordUser = TenantUser & { password: string | null; passwordChangedAt: string | null };
+
+// Private auth-only transaction selection. Tenant writes use the normal restricted path.
+// Null-tenant platform accounts cannot use tenant RLS: only already-proven auth flows reach
+// this private branch, which rechecks saved active platform membership under the user lock.
+// No caller can request an owner transaction or pass arbitrary SQL through an exported API.
+async function passwordTransaction<T>(user: TenantUser, work: (client: Queryable) => Promise<T>): Promise<T> {
+  if (user.tenantId !== null) return withTransaction(user, work);
+  return withClient(async client => {
+    await client.query("begin");
+    try {
+      await client.query("select set_config('app.tenant_id','',true),set_config('app.user_id',$1,true),set_config('app.role_id','',true)", [user.id]);
+      const result = await work(client);
+      assertCommitted(await client.query("commit"));
+      return result;
+    } catch (error) { await client.query("rollback"); throw error; }
+  });
+}
+
+async function lockPasswordUser(user: TenantUser, client: Queryable): Promise<LockedPasswordUser> {
+  const row = await queryOne<LockedPasswordUser>(
+    `select u.id,u."tenantId",u.password,u."passwordChangedAt"
+     from "User" u where u.id=$1 and u."tenantId" is not distinct from $2::text
+       and u."deletedAt" is null and u.status='ACTIVE'
+     for update of u`, [user.id, user.tenantId], client,
   );
-  for (const row of rows) {
-    if (await bcrypt.compare(newPassword, row.passwordHash)) return true;
+  if (!row) throw new Error("PASSWORD_SUBJECT_UNAVAILABLE");
+  // A separate statement rechecks tenant state after any wait for the User lock.
+  const tenant = row.tenantId ? await queryOne<{ status: string }>('select status from "Tenant" where id=$1', [row.tenantId], client) : null;
+  if (tenant?.status !== "ACTIVE") {
+    // Tenant runtime needs no global PlatformAdmin table grant. Reuse the held owner client
+    // in legacy/platform paths; only an exceptional restricted tenant check uses CRM discovery.
+    const platform = await queryOneAsSystem(
+      'select id from "PlatformAdmin" where "userId"=$1 and "isActive"=true', [row.id],
+      !row.tenantId || process.env.ENFORCE_TENANT_RLS !== "true" ? client : undefined,
+    );
+    if (!platform) throw new Error("PASSWORD_SUBJECT_UNAVAILABLE");
   }
-  return false;
+  return row;
 }
 
-async function recordPasswordHistory(user: TenantUser, passwordHash: string) {
-  await execute(
-    `insert into "PasswordHistory" (id, "userId", "tenantId", "passwordHash", "createdAt") values ($1, $2, $3, $4, $5)`,
-    [randomUUID(), user.id, user.tenantId, passwordHash, new Date().toISOString()],
-  );
-}
-
-async function applyNewPassword(user: TenantUser, newPassword: string, policy: PasswordPolicy) {
-  if (await isPasswordReused(user.id, newPassword, policy.preventPasswordReuse)) {
-    throw new PasswordPolicyError([`Cannot reuse any of your last ${policy.preventPasswordReuse} password(s)`]);
+async function applyNewPassword(user: LockedPasswordUser, newPassword: string, policy: PasswordPolicy, client: Queryable) {
+  if (policy.preventPasswordReuse > 0) {
+    // Include the current password even on older accounts with no history backfill.
+    const history = await query<{ passwordHash: string }>(
+      `select "passwordHash" from "PasswordHistory" where "userId"=$1 and "tenantId" is not distinct from $2::text
+       order by "createdAt" desc,id desc limit $3`, [user.id, user.tenantId, policy.preventPasswordReuse], client,
+    );
+    for (const hash of [user.password, ...history.map(row => row.passwordHash)]) {
+      if (hash && await bcrypt.compare(newPassword, hash)) throw new PasswordPolicyError([`Cannot reuse any of your last ${policy.preventPasswordReuse} password(s)`]);
+    }
   }
   const passwordHash = await bcrypt.hash(newPassword, 10);
-  const now = new Date().toISOString();
-  await execute(`update "User" set password = $1, "passwordChangedAt" = $2 where id = $3`, [passwordHash, now, user.id]);
-  await recordPasswordHistory(user, passwordHash);
+  const changed = await execute(
+    `update "User" set password=$1,"passwordChangedAt"=clock_timestamp()
+     where id=$2 and "tenantId" is not distinct from $3::text and password is not distinct from $4::text`,
+    [passwordHash, user.id, user.tenantId, user.password], client,
+  );
+  if (changed !== 1) throw new Error("PASSWORD_SUBJECT_UNAVAILABLE");
+  await execute(
+    `insert into "PasswordHistory" (id,"userId","tenantId","passwordHash","createdAt") values ($1,$2,$3,$4,clock_timestamp())`,
+    [randomUUID(), user.id, user.tenantId, passwordHash], client,
+  );
+  // A successful password change also invalidates sibling reset links for this credential.
+  await execute(`update "PasswordResetToken" set "usedAt"=clock_timestamp() where "userId"=$1 and "tenantId" is not distinct from $2::text and "usedAt" is null`, [user.id, user.tenantId], client);
+}
+
+async function auditPasswordChange(user: TenantUser, action: string, client: Queryable) {
+  // AuditLog requires a tenant. Preserve platform-account compatibility without inventing a
+  // tenant or weakening that schema; a platform-wide auth audit domain remains a separate gap.
+  if (user.tenantId) await createAuditLog(user as any, action, "USER", user.id, null, null, null, client);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -122,23 +169,36 @@ async function applyNewPassword(user: TenantUser, newPassword: string, policy: P
 // ---------------------------------------------------------------------------------------------
 
 export async function changeOwnPassword(user: TenantUser, currentPassword: string, newPassword: string) {
-  const row = await queryOne<{ password: string | null }>(`select password from "User" where id = $1`, [user.id]);
-  if (!row?.password || !(await bcrypt.compare(currentPassword, row.password))) {
-    throw new Error("INVALID_CURRENT_PASSWORD");
-  }
-  const policy = await assertPasswordMeetsPolicy(user.tenantId, newPassword);
-  await applyNewPassword(user, newPassword, policy);
-  // Every other signed-in session ends; this one stays (S3).
-  const currentSessionId = (user as { sessionId?: string | null }).sessionId;
-  if (currentSessionId) await revokeAllOtherSessions(user.id, currentSessionId, user.id);
-  else await revokeAllSessionsForUser(user.id, "PASSWORD_CHANGED");
-  await createAuditLog(user as any, "PASSWORD_CHANGED", "USER", user.id, null, null, null).catch(() => undefined);
+  const ambient = getTenantContext();
+  if (ambient?.tenantId && ambient.tenantId !== user.tenantId) throw new Error("INVALID_CURRENT_PASSWORD");
+  await passwordTransaction(user, async client => {
+    const locked = await lockPasswordUser(user, client);
+    if (!locked.password || !await bcrypt.compare(currentPassword, locked.password)) throw new Error("INVALID_CURRENT_PASSWORD");
+    const policy = assertPasswordMeetsPolicy(await getEffectiveSecurityPolicy(user.tenantId, client), newPassword);
+    await applyNewPassword(locked, newPassword, policy, client);
+    const currentSessionId = (user as { sessionId?: string | null }).sessionId;
+    if (currentSessionId) await revokeAllOtherSessions(user.id, currentSessionId, user.id, client);
+    else await revokeAllSessionsForUser(user.id, "PASSWORD_CHANGED", client);
+    await auditPasswordChange(user, "PASSWORD_CHANGED", client);
+  });
 }
 
-export async function changeExpiredPassword(user: TenantUser, newPassword: string) {
-  const policy = await assertPasswordMeetsPolicy(user.tenantId, newPassword);
-  await applyNewPassword(user, newPassword, policy);
-  await createAuditLog(user as any, "PASSWORD_CHANGED_AFTER_EXPIRY", "USER", user.id, null, null, null).catch(() => undefined);
+export async function changeExpiredPassword(user: TenantUser, newPassword: string, passwordChangeToken: string) {
+  // Reuse the existing signature/purpose/expiry validator; do not accept an arbitrary saved
+  // subject as a credential. Revalidate after locking too, including time spent waiting.
+  const { verifyPasswordChangeToken } = await import("@/lib/server/auth");
+  if (await verifyPasswordChangeToken(passwordChangeToken) !== user.id) throw new Error("PASSWORD_CHANGE_NO_LONGER_VALID");
+  await passwordTransaction(user, async client => {
+    const locked = await lockPasswordUser(user, client);
+    if (await verifyPasswordChangeToken(passwordChangeToken) !== locked.id) throw new Error("PASSWORD_CHANGE_NO_LONGER_VALID");
+    const policy = assertPasswordMeetsPolicy(await getEffectiveSecurityPolicyForAuthUser(user, client), newPassword);
+    // The first successful change makes the credential fresh. All outstanding five-minute
+    // continuation tokens then fail, even when several requests waited on this same row.
+    if (!isPasswordExpired(locked.passwordChangedAt, policy)) throw new Error("PASSWORD_CHANGE_NO_LONGER_VALID");
+    await applyNewPassword(locked, newPassword, policy, client);
+    await revokeAllSessionsForUser(user.id, "PASSWORD_CHANGED_AFTER_EXPIRY", client);
+    await auditPasswordChange(user, "PASSWORD_CHANGED_AFTER_EXPIRY", client);
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -206,24 +266,28 @@ function escapeHtml(value: string) {
 // WP07 (F04): PRE_AUTH, disposition B -- the token is opaque; which tenant it belongs to is
 // exactly what this lookup discovers, so it must search across every tenant with no context.
 export async function resetPasswordWithToken(rawToken: string, newPassword: string) {
+  const tokenHash = hashToken(rawToken);
   const row = await queryOneAsSystem<{ id: string; userId: string; tenantId: string | null }>(
-    `select id, "userId", "tenantId" from "PasswordResetToken" where "tokenHash" = $1 and "usedAt" is null and "expiresAt" > now()`,
-    [hashToken(rawToken)],
+    `select id,"userId","tenantId" from "PasswordResetToken" where "tokenHash"=$1 and "usedAt" is null and "expiresAt">clock_timestamp()`, [tokenHash],
   );
   if (!row) throw new Error("INVALID_OR_EXPIRED_TOKEN");
-
   const user = { id: row.userId, tenantId: row.tenantId };
-  const policy = await assertPasswordMeetsPolicy(user.tenantId, newPassword);
-  await applyNewPassword(user, newPassword, policy);
-  // Exclusive to this pre-auth flow (unlike applyNewPassword/assertPasswordMeetsPolicy above,
-  // which are shared with changeOwnPassword's normal authenticated call path and are
-  // deliberately NOT converted here -- see plan doc open question).
-  await executeAsSystem(`update "PasswordResetToken" set "usedAt" = $1 where id = $2`, [new Date().toISOString(), row.id]);
-  // The old password may have been compromised (that's the whole reason a reset was needed) --
-  // every existing session for this user is invalidated, same as a full account takeover
-  // response, not just the device performing the reset.
-  await revokeAllSessionsForUser(user.id, "PASSWORD_RESET").catch(() => undefined);
-  await createAuditLog(user as any, "PASSWORD_RESET_COMPLETED", "USER", user.id, null, null, null).catch(() => undefined);
+  await passwordTransaction(user, async client => {
+    // All password flows lock the User first, serializing different reset links and normal
+    // changes too. Never trust the discovery snapshot after waiting for another request.
+    const locked = await lockPasswordUser(user, client);
+    const valid = await queryOne<{ id: string }>(
+      `update "PasswordResetToken" set "usedAt"=clock_timestamp()
+       where id=$1 and "userId"=$2 and "tenantId" is not distinct from $3::text
+         and "tokenHash"=$4 and "usedAt" is null and "expiresAt">clock_timestamp() returning id`,
+      [row.id, user.id, user.tenantId, tokenHash], client,
+    );
+    if (!valid) throw new Error("INVALID_OR_EXPIRED_TOKEN");
+    const policy = assertPasswordMeetsPolicy(await getEffectiveSecurityPolicyForAuthUser(user, client), newPassword);
+    await applyNewPassword(locked, newPassword, policy, client);
+    await revokeAllSessionsForUser(user.id, "PASSWORD_RESET", client);
+    await auditPasswordChange(user, "PASSWORD_RESET_COMPLETED", client);
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -247,7 +311,7 @@ export async function checkSuspiciousLogin(user: TenantUser, ip: string | null) 
   );
   if (seenBefore) return;
 
-  await createUserNotification({
+  await createUserNotificationForActor(user, {
     tenantId: user.tenantId,
     userId: user.id,
     title: "New sign-in from an unrecognized location",

@@ -87,7 +87,7 @@ function levelsFor(module: (typeof PERMISSION_MODULES)[number]) {
 const recordAccessLevels = [
     { value: "OWN", label: "Own Records Only", description: "Can only see their own data" },
     { value: "TEAM", label: "Team Records", description: "Can see team members' data" },
-    { value: "ALL", label: "All Records", description: "Can see all organization data" },
+    { value: "ALL", label: "All Records", description: "Can see all organization data. This doesn't make them an admin: set Admin & Settings to Full for that." },
 ];
 
 export function RoleDialog({

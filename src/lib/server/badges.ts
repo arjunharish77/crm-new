@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { createAuditLog } from "@/lib/server/crm";
 import { ruleMatchesAudience } from "@/lib/server/gamification";
-import { execute, query, queryOne } from "@/lib/db/query";
+import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 
 type TenantUser = {
@@ -154,7 +154,10 @@ export async function evaluateBadgesForEvent(
   targetUserId: string,
   isPartnerUser: boolean,
   triggerEventType: string,
-  asOfDate: Date = new Date()
+  asOfDate: Date = new Date(),
+  // From an automation run: the run's transaction, so the points the award_points step just
+  // wrote are counted and a failed run leaves no badge behind.
+  options: { client?: Queryable } = {},
 ) {
   if (!user.tenantId) return [];
   const badges = await query<any>(
@@ -180,6 +183,7 @@ export async function evaluateBadgesForEvent(
        where "tenantId" = $1 and "userId" = $2 and "badgeId" = $3 and "sourcePeriodStart" = $4
        limit 1`,
       [user.tenantId, targetUserId, badge.id, start],
+      options.client,
     );
     if (existingAward) continue; // already earned this window — never double-award
 
@@ -189,6 +193,7 @@ export async function evaluateBadgesForEvent(
        where "tenantId" = $1 and "userId" = $2 and "triggerEvent" = $3 and "entryType" = 'EARNED'
          and "createdAt" >= $4 and "createdAt" <= $5`,
       [user.tenantId, targetUserId, triggerEventType, start, end],
+      options.client,
     );
 
     if (Number(countRow?.count ?? 0) >= criteria.threshold) {
@@ -206,9 +211,10 @@ export async function evaluateBadgesForEvent(
           start,
           criteria.windowDays ? end : null,
         ],
+        options.client,
       );
       if (!award) throw new Error("USER_BADGE_INSERT_FAILED");
-      await createAuditLog(user as any, "CREATE", "USER_BADGE", award.id, null, award, null);
+      await createAuditLog(user as any, "CREATE", "USER_BADGE", award.id, null, award, null, options.client);
       newlyEarned.push({ ...award, badge });
     }
   }

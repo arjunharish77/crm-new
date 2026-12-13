@@ -1,13 +1,15 @@
 import { assertTenantModule } from "@/lib/server/module-entitlements";
+import { neutralizeSpreadsheetFormula } from "@/lib/csv-safe";
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/db/query";
 import { APP_EVENT_TYPES, getAppHealthForTenant, getAppUsageForTenant, listAppDeliveriesForTenant } from "@/lib/server/marketplace-events";
 import { APP_SIGNING_COLUMNS, appSignatureHeaders, type AppSigningRow } from "@/lib/server/app-signing";
-import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
+import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 
 type TenantUser = { id: string; tenantId: string | null };
 
 const REQUEST_TIMEOUT_MS = 15_000;
+const RESPONSE_MAX_BYTES = 16 * 1024;
 
 // "Request inspector" + "sample payloads": mirrors sendTestWebhookDelivery's (outbound webhook
 // governance) design exactly -- builds a synthetic sample event, signs and sends it for real
@@ -37,19 +39,14 @@ export async function sendTestAppEvent(user: TenantUser, appId: string, eventTyp
   const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": resolvedEventType };
   Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    // F07 fix (WP06): same read-oracle exposure as sendTestWebhookDelivery -- this echoes the
-    // raw response body straight back to the caller.
-    await assertSafeOutboundUrl(app.webhookUrl);
-    const response = await fetch(app.webhookUrl, { method: "POST", headers, body: rawBody, signal: controller.signal, redirect: "manual" });
-    const responseBody = (await response.text().catch(() => "")).slice(0, 2000);
+    // The response body is echoed back to the caller, so the destination is checked and the
+    // connection pinned to the checked address; redirects are not followed.
+    const response = await safeOutboundFetch(app.webhookUrl, { method: "POST", headers, body: rawBody }, { timeoutMs: REQUEST_TIMEOUT_MS, maxResponseBytes: RESPONSE_MAX_BYTES });
+    const responseBody = response.text.slice(0, 2000);
     return { request: { url: app.webhookUrl, headers, body: rawBody }, httpStatus: response.status, responseBody, error: response.ok ? null : `HTTP ${response.status}` };
   } catch (error) {
     return { request: { url: app.webhookUrl, headers, body: rawBody }, httpStatus: null, responseBody: null, error: error instanceof Error ? error.message : "Network error" };
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -79,8 +76,8 @@ export async function replayAppDelivery(user: TenantUser, deliveryId: string) {
 }
 
 function csvEscape(value: unknown) {
-  const text = value === null || value === undefined ? "" : String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  const text = neutralizeSpreadsheetFormula(value === null || value === undefined ? "" : String(value));
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 // "Logs export": a plain CSV of this app's delivery history -- deliberately a direct query +

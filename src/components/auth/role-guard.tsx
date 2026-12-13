@@ -20,8 +20,8 @@ function roleName(userRole: unknown) {
     return "";
 }
 
-// "Tenant Admin" uses the server's own definition (`isTenantAdmin`: All-records access or full
-// admin module access), so the Settings guard and the admin APIs agree on who is an admin. It
+// "Tenant Admin" uses the server's own definition (`isTenantAdmin`: the Admin & Settings module at
+// Full; see lib/tenant-admin.ts), so the Settings guard and the admin APIs agree on who is an admin. It
 // used to match on the role's *name* ("…admin…"), which let a "Sales admin" with Team access
 // into Settings where every save failed, and kept an All-access "Manager" out.
 function roleMatches(userRole: unknown, requiredRole: string, isPlatformAdmin?: boolean, isTenantAdmin?: boolean) {

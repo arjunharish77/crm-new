@@ -32,7 +32,7 @@ import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
 import { KanbanBoard } from "@/components/opportunities/kanban-board";
 import dynamic from "next/dynamic";
 import { NbaCountChip } from "@/components/next-best-action/nba-count-chip";
-import { FeatureGate } from "@/components/auth/feature-gate";
+import { FeatureGate, useModuleEnabled } from "@/components/auth/feature-gate";
 import { AdvancedFilterDrawer, FilterGroup } from "@/components/filters/advanced-filter-drawer";
 import { FilterConfig, FilterField } from "@/types/filters";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
@@ -46,6 +46,7 @@ import { useRecordsChanged } from "@/lib/records-events";
 import { storageGet, storageRemove, storageSet } from "@/lib/storage";
 import { formatWorkspaceDate, isPastDate } from "@/lib/date-format";
 import { formatCount, formatMoney } from "@/lib/display/format";
+import { withoutModelScoreFields } from "@/lib/display/score";
 import { statusDisplay } from "@/lib/display/status";
 import { cn } from "@/lib/utils";
 import { CreateOpportunityDialog } from "./create-opportunity-dialog";
@@ -264,6 +265,8 @@ export default function OpportunitiesPage() {
         }
     };
 
+    // The Score column and score filters are model-based; they exist only while model scoring is on.
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const columns = useMemo<ColumnDef<Opportunity, any>[]>(() => [
         {
             accessorKey: 'title', id: "title", header: 'Opportunity', enableSorting: true, size: 240,
@@ -333,10 +336,10 @@ export default function OpportunitiesPage() {
     ], []);
     // Custom fields as list columns, hidden until turned on in the column picker.
     const customFieldDefinitions = useCustomFieldDefinitions("OPPORTUNITY");
-    const allColumns = useMemo(() => [...columns, ...buildCustomFieldColumns<Opportunity>(customFieldDefinitions)], [columns, customFieldDefinitions]);
+    const allColumns = useMemo(() => [...columns.filter((column) => modelScoringOn || column.id !== "score"), ...buildCustomFieldColumns<Opportunity>(customFieldDefinitions)], [columns, customFieldDefinitions, modelScoringOn]);
     const columnDefaults = useMemo(() => ({ ...DEFAULT_HIDDEN, ...customFieldColumnsHidden(customFieldDefinitions) }), [customFieldDefinitions]);
 
-    const filterFields = useMemo<FilterField[]>(() => [
+    const filterFields = useMemo<FilterField[]>(() => withoutModelScoreFields([
         { key: "title", label: "Title", type: "text" },
         { key: "amount", label: "Value", type: "number" },
         { key: "priority", label: "Priority", type: "select", options: [{ label: "Low", value: "LOW" }, { label: "Medium", value: "MEDIUM" }, { label: "High", value: "HIGH" }] },
@@ -349,7 +352,7 @@ export default function OpportunitiesPage() {
         { key: "createdAt", label: "Created", type: "date" },
         { key: "tags", label: "Tags", type: "tags" },
         ...customFieldFilterFields(customFieldDefinitions),
-    ], [selectedType, allStages, users, customFieldDefinitions]);
+    ], modelScoringOn), [selectedType, allStages, users, customFieldDefinitions, modelScoringOn]);
 
     const fieldLabels: Record<string, string> = Object.fromEntries(filterFields.map((field) => [field.key, field.label]));
     const chips = chipsFromGroups(filterGroups, applyFilterGroups, {

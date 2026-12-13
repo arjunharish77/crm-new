@@ -20,6 +20,8 @@ resetState();
 const db = vi.hoisted(() => {
   function rows(sql: string, params: any[] = []): any[] {
     if (sql.includes("pg_advisory_xact_lock")) return [];
+    if (sql.includes('from "Tenant" where id')) return [{ id: params[0] }];
+    if (sql.includes('join "PlatformAdmin"')) return params[0] === "platform-admin-1" ? [{ id: params[0], tenantId: null, roleId: null }] : [];
     if (sql.includes('from "PlatformModule" where "key"')) return state.catalog.filter((row) => row.key === params[0]);
     if (sql.includes('from "PlatformModule"')) return state.catalog;
     if (sql.includes('from "TenantFeature"')) return state.features ? [state.features] : [];
@@ -45,6 +47,7 @@ const db = vi.hoisted(() => {
 vi.mock("@/lib/db/query", () => ({
   query: vi.fn(async (sql: string, params: any[] = []) => db.rows(sql, params)),
   queryOne: vi.fn(async (sql: string, params: any[] = []) => db.rows(sql, params)[0] ?? null),
+  queryOneAsSystem: vi.fn(async (sql: string, params: any[] = []) => db.rows(sql, params)[0] ?? null),
   execute: vi.fn(async (sql: string, params: any[] = []) => { db.rows(sql, params); return { rowCount: 1 }; }),
 }));
 
@@ -183,5 +186,26 @@ describe("Module entitlements", () => {
     const end = new Date(Date.now() + 14 * 864e5).toISOString();
     await expect(setTenantModuleStatus(PLATFORM_ADMIN, "tenant-1", "NEXT_BEST_ACTION", "TRIAL", null, { trialEndsAt: end })).resolves.toMatchObject({ status: "TRIAL", trialEndsAt: end });
   });
-});
+  it("never reports an unbuilt module as enabled, even with an ENABLED row", async () => {
+    state.entitlements.push({ tenantId: "tenant-1", moduleKey: "COUNSELING", status: "ENABLED" });
+    const { isModuleEnabledForTenant, assertModuleEnabled } = await import("@/lib/server/module-entitlements");
+    expect(await isModuleEnabledForTenant("tenant-1", "COUNSELING")).toBe(false);
+    await expect(assertModuleEnabled("tenant-1", "COUNSELING", { isPlatformAdmin: true })).rejects.toThrow("MODULE_DISABLED:COUNSELING");
+  });
 
+  it("refuses to switch an unbuilt module on, but allows switching it off", async () => {
+    state.catalog.push({ key: "COUNSELING", name: "Learning and Counseling Operations", category: "OPERATIONS", isCore: false });
+    const { setTenantModuleStatus } = await import("@/lib/server/module-entitlements");
+    await expect(setTenantModuleStatus(PLATFORM_ADMIN, "tenant-1", "COUNSELING", "ENABLED")).rejects.toThrow("MODULE_NOT_AVAILABLE");
+    await expect(setTenantModuleStatus(PLATFORM_ADMIN, "tenant-1", "COUNSELING", "DISABLED")).resolves.toMatchObject({ status: "DISABLED" });
+  });
+
+  it("treats Predictive Scoring as off while MODEL_SCORING_ENABLED is not true", async () => {
+    const { isModuleEnabledForTenant } = await import("@/lib/server/module-entitlements");
+    vi.stubEnv("MODEL_SCORING_ENABLED", "");
+    expect(await isModuleEnabledForTenant("tenant-1", "PREDICTIVE_SCORING")).toBe(false);
+    vi.stubEnv("MODEL_SCORING_ENABLED", "true");
+    expect(await isModuleEnabledForTenant("tenant-1", "PREDICTIVE_SCORING")).toBe(true);
+    vi.unstubAllEnvs();
+  });
+});

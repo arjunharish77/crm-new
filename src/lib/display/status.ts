@@ -70,6 +70,7 @@ const DELIVERY: Map = {
   REJECTED: { label: "Rejected", tone: "danger" },
   SUPPRESSED: { label: "Suppressed", tone: "neutral" },
   CANCELLED: { label: "Cancelled", tone: "neutral" },
+  NOT_SENT: { label: "Not sent", tone: "danger" },
 };
 
 const HEALTH: Map = {

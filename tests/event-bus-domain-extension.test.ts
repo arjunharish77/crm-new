@@ -68,6 +68,8 @@ describe("Case event domain", () => {
   it("fires CASE_CREATED, and CASE_ASSIGNED too when an owner is set", async () => {
     dbMocks.queryOne
       .mockResolvedValueOnce({ id: "type-1" }) // ensureCaseDefaultsForTenant's own CaseType check -- truthy short-circuits it
+      .mockResolvedValueOnce({ id: "type-1" }) // the chosen type belongs to this workspace
+      .mockResolvedValueOnce({ id: "prio-1" }) // the chosen priority belongs to this workspace
       .mockResolvedValueOnce({ next: 1 }) // nextCaseNumber
       .mockResolvedValueOnce({ id: "case-1", tenantId: "tenant-a", caseNumber: 1, ownerId: "user-2" }); // the actual Case insert
     dbMocks.query.mockResolvedValue([]); // resolveSlaPolicyForCase -- no active policies
@@ -96,33 +98,33 @@ describe("Case event domain", () => {
 });
 
 describe("Communication event domain", () => {
-  it("fires COMMUNICATION_SENT for a SENT delivery event, not for RETRY_SCHEDULED", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({
-      id: "event-1", tenantId: "tenant-a", entityType: "LEAD", entityId: "lead-1", eventType: "SENT",
+  // The provider webhook resolves the connector first, then records the event.
+  const CONNECTOR_TOKEN = "c".repeat(64);
+  function recordEventWith(eventRow: Record<string, unknown>) {
+    dbMocks.queryOne.mockImplementation(async (sql: string) => {
+      if (sql.includes('from "CommunicationProviderConfig" where id = $1')) return { id: "provider-1", tenantId: "tenant-a", channel: "EMAIL", isActive: true, webhookToken: CONNECTOR_TOKEN };
+      if (sql.includes('insert into "CommunicationDeliveryEvent"')) return eventRow;
+      return null;
     });
-    const { recordProviderWebhookEvent } = await import("@/lib/server/communications");
-    await recordProviderWebhookEvent({ tenantId: "tenant-a", channel: "EMAIL" as any, eventType: "SENT", payload: {} });
+    return import("@/lib/server/communications").then(({ recordProviderWebhookForConfig }) =>
+      recordProviderWebhookForConfig({ providerConfigId: "provider-1", token: CONNECTOR_TOKEN, payload: { eventType: eventRow.eventType } }));
+  }
+
+  it("fires COMMUNICATION_SENT for a SENT delivery event, not for RETRY_SCHEDULED", async () => {
+    await recordEventWith({ id: "event-1", tenantId: "tenant-a", entityType: "LEAD", entityId: "lead-1", eventType: "SENT" });
 
     expect(busMocks.enqueueWebhookEvent).toHaveBeenCalledWith("tenant-a", "COMMUNICATION_SENT", expect.anything());
   });
 
   it("does not fire a bus event for RETRY_SCHEDULED (only SENT/FAILED do)", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({
-      id: "event-1", tenantId: "tenant-a", entityType: "LEAD", entityId: "lead-1", eventType: "RETRY_SCHEDULED",
-    });
-    const { recordProviderWebhookEvent } = await import("@/lib/server/communications");
-    await recordProviderWebhookEvent({ tenantId: "tenant-a", channel: "EMAIL" as any, eventType: "RETRY_SCHEDULED", payload: {} });
+    await recordEventWith({ id: "event-1", tenantId: "tenant-a", entityType: "LEAD", entityId: "lead-1", eventType: "RETRY_SCHEDULED" });
 
     expect(busMocks.enqueueWebhookEvent).not.toHaveBeenCalled();
     expect(busMocks.enqueueAppEvent).not.toHaveBeenCalled();
   });
 
   it("fires COMMUNICATION_FAILED for a FAILED delivery event", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({
-      id: "event-1", tenantId: "tenant-a", entityType: "OPPORTUNITY", entityId: "opp-1", eventType: "FAILED",
-    });
-    const { recordProviderWebhookEvent } = await import("@/lib/server/communications");
-    await recordProviderWebhookEvent({ tenantId: "tenant-a", channel: "EMAIL" as any, eventType: "FAILED", payload: {} });
+    await recordEventWith({ id: "event-1", tenantId: "tenant-a", entityType: "OPPORTUNITY", entityId: "opp-1", eventType: "FAILED" });
 
     expect(busMocks.enqueueAppEvent).toHaveBeenCalledWith("tenant-a", "COMMUNICATION_FAILED", expect.anything());
   });

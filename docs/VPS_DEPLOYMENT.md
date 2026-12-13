@@ -353,8 +353,9 @@ openssl rand -hex 32
 ```
 Run that once per secret (`POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`,
 `AUTOMATION_CRON_SECRET`, `TASKS_CRON_SECRET`, `REPORTING_CRON_SECRET`,
-`COMMUNICATIONS_CRON_SECRET`, `COMMUNICATIONS_WEBHOOK_SECRET`, `WEBHOOK_SIGNING_SECRET`)
+`COMMUNICATIONS_CRON_SECRET`, `WEBHOOK_SIGNING_SECRET`)
 — use a **different** random value for each, never reuse one secret across multiple vars.
+Provider delivery webhooks use a per-connector URL shown in Settings › Integrations; there is no shared webhook secret.
 
 Set these specifically:
 ```

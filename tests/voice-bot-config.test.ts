@@ -9,8 +9,8 @@ import { claudeCostMicroUsd, claudeErrorCode } from "@/lib/server/voice-provider
 describe("voice bot placeholders", () => {
     it("finds placeholders with and without fallbacks", () => {
         expect(findPlaceholders("Hi {{lead.firstName|there}}, about {{ opportunity.title }}")).toEqual([
-            { token: "{{lead.firstName|there}}", key: "lead.firstName", fallback: "there" },
-            { token: "{{ opportunity.title }}", key: "opportunity.title", fallback: null },
+            { token: "{{lead.firstName|there}}", key: "lead.firstName", field: "lead.firstName", fallback: "there" },
+            { token: "{{ opportunity.title }}", key: "opportunity.title", field: "opportunity.title", fallback: null },
         ]);
     });
 

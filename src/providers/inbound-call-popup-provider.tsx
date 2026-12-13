@@ -3,10 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { PhoneIncoming, UserPlus, Activity as ActivityIcon, ListTodo, UserCheck, History, X } from "lucide-react";
+import { PhoneCall, PhoneIncoming, UserPlus, Activity as ActivityIcon, ListTodo, UserCheck, History, X } from "lucide-react";
 import { useNotifications } from "./notification-provider";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "./auth-provider";
+import { useActiveCall } from "./active-call-provider";
+import { popupOutcomeLead } from "@/lib/telephony-call-status";
+import { nextPollDelayMs } from "@/lib/active-call";
+import { readPopupOptions, shouldAutoDismiss, type InboundPopupOptions } from "@/lib/telephony-popup";
+import { useLeadStatuses } from "@/hooks/use-lead-statuses";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -27,7 +32,33 @@ type InboundCallPopup = {
     id: string;
     callLogId: string;
     context: InboundCallContext;
+    popup: InboundPopupOptions;
 };
+
+// The header buttons: the external popup link (when the workspace uses one) and the close button
+// (unless the workspace hides it; the popup then closes itself when the call ends).
+export function InboundCallPopupActions({ popup, onDismiss, onLogOutcome }: { popup: InboundPopupOptions; onDismiss: () => void; onLogOutcome?: () => void }) {
+    return (
+        <>
+            {onLogOutcome && (
+                <Button size="sm" variant="outline" onClick={onLogOutcome}>
+                    <PhoneCall className="size-3.5" />
+                    Log outcome
+                </Button>
+            )}
+            {popup.externalUrl && (
+                <Button asChild variant="outline" size="sm">
+                    <a href={popup.externalUrl} target="_blank" rel="noopener noreferrer">Open in {popup.providerName}</a>
+                </Button>
+            )}
+            {!popup.hideClose && (
+                <Button variant="ghost" size="icon-sm" aria-label="Dismiss incoming call" onClick={onDismiss}>
+                    <X className="size-4" />
+                </Button>
+            )}
+        </>
+    );
+}
 
 // Renders a real, in-app inbound-call popup -- previously this app only offered
 // `agentPanelUrl`/`enableAgentPopup` as an *external provider's* embeddable popup config with
@@ -37,6 +68,8 @@ type InboundCallPopup = {
 export function InboundCallPopupProvider({ children }: { children: React.ReactNode }) {
     const { notifications } = useNotifications();
     const { user } = useAuth();
+    const { openOutcome } = useActiveCall();
+    const { display } = useLeadStatuses();
     const seenIds = useRef(new Set<string>());
     const [queue, setQueue] = useState<InboundCallPopup[]>([]);
     const [quickAddActivityLeadId, setQuickAddActivityLeadId] = useState<string | null>(null);
@@ -53,7 +86,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
         for (const item of fresh) seenIds.current.add(item.id!);
         setQueue((current) => [
             ...current,
-            ...fresh.map((item) => ({ id: item.id!, callLogId: item.data.callLogId, context: item.data.context as InboundCallContext })),
+            ...fresh.map((item) => ({ id: item.id!, callLogId: item.data.callLogId, context: item.data.context as InboundCallContext, popup: readPopupOptions(item.data.popup) })),
         ]);
     }, [notifications]);
 
@@ -63,6 +96,36 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
         setTaskTitle("");
         setQueue((current) => current.slice(1));
     };
+
+    // Without a close button the popup closes when the call has ended, so it never lingers.
+    const activeId = active?.id ?? null;
+    const activeCallLogId = active?.callLogId ?? null;
+    const activeHideClose = active?.popup.hideClose ?? false;
+    useEffect(() => {
+        if (!activeId || !activeCallLogId || !activeHideClose) return;
+        let timer: number | undefined;
+        let cancelled = false;
+        const startedAt = Date.now();
+        const poll = async () => {
+            if (cancelled) return;
+            try {
+                const view = await apiFetch<{ terminal?: boolean }>(`/integrations/telephony/call-logs/${encodeURIComponent(activeCallLogId)}`);
+                if (cancelled) return;
+                if (shouldAutoDismiss({ hideClose: true }, view)) {
+                    setTaskTitle("");
+                    setQueue((current) => current.filter((item) => item.id !== activeId));
+                    return;
+                }
+            } catch {
+                // Not readable by this user: nothing to watch.
+                return;
+            }
+            const delay = nextPollDelayMs(Date.now() - startedAt);
+            if (delay !== null && !cancelled) timer = window.setTimeout(poll, Math.min(delay, 5000));
+        };
+        timer = window.setTimeout(poll, 5000);
+        return () => { cancelled = true; window.clearTimeout(timer); };
+    }, [activeId, activeCallLogId, activeHideClose]);
 
     const assignToMe = async (lead: InboundCallContext["leadMatches"][number]) => {
         if (!user) return;
@@ -120,17 +183,19 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                             <p className="text-sm font-semibold">Incoming call</p>
                             <p className="truncate text-sm tabular-nums text-muted-foreground">{active.context.phoneNumber}</p>
                         </div>
-                        <Button variant="ghost" size="icon-sm" aria-label="Dismiss incoming call" onClick={dismiss}>
-                            <X className="size-4" />
-                        </Button>
+                        <InboundCallPopupActions
+                            popup={active.popup}
+                            onDismiss={dismiss}
+                            onLogOutcome={() => openOutcome({ callLogId: active.callLogId, leadId: popupOutcomeLead(active.context.leadMatches) })}
+                        />
                     </div>
                     <div className="min-h-0 space-y-4 overflow-y-auto p-4">
                         {active.context.leadMatches.length === 0 ? (
                             <div className="space-y-2">
-                                <p className="text-sm text-muted-foreground">No matching Lead found for this number.</p>
+                                <p className="text-sm text-muted-foreground">No lead has this number.</p>
                                 <Button size="sm" onClick={() => setQuickCreateLeadOpen(true)}>
                                     <UserPlus className="size-4" />
-                                    Quick Create Lead
+                                    Create lead
                                 </Button>
                             </div>
                         ) : (
@@ -144,24 +209,27 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                                             <Link href={`/dashboard/leads/${lead.id}`} className="font-medium text-primary hover:underline" onClick={dismiss}>
                                                 {lead.name}
                                             </Link>
-                                            <Badge variant="outline">{lead.status}</Badge>
+                                            <Badge variant="outline">{display(lead.status).label}</Badge>
                                         </div>
                                         <p className="text-xs text-muted-foreground">{lead.company || lead.email || ""}</p>
                                         <div className="mt-2 flex flex-wrap gap-1.5">
                                             <Button size="sm" variant="outline" disabled={assigningId === lead.id} onClick={() => assignToMe(lead)}>
                                                 <UserCheck className="size-3.5" />
-                                                Assign to Me
+                                                Assign to me
                                             </Button>
                                             <Button size="sm" variant="outline" onClick={() => setQuickAddActivityLeadId(lead.id)}>
                                                 <ActivityIcon className="size-3.5" />
-                                                Add Activity
+                                                Add activity
                                             </Button>
-                                            <Link href={`/dashboard/leads/${lead.id}`} onClick={dismiss}>
-                                                <Button size="sm" variant="ghost">
+                                            <Button size="sm" variant="outline" onClick={() => openOutcome({ callLogId: active.callLogId, leadId: lead.id })}>
+                                                Log outcome
+                                            </Button>
+                                            <Button size="sm" variant="ghost" asChild>
+                                                <Link href={`/dashboard/leads/${lead.id}`} onClick={dismiss}>
                                                     <History className="size-3.5" />
-                                                    Open Timeline
-                                                </Button>
-                                            </Link>
+                                                    Open lead
+                                                </Link>
+                                            </Button>
                                         </div>
                                     </div>
                                 ))}
@@ -177,13 +245,13 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                             <NextBestActionPanel
                                 recordType="LEAD"
                                 recordId={active.context.leadMatches[0].id}
-                                title="Recommended Next Actions"
+                                title="Recommended next actions"
                             />
                         )}
 
                         {active.context.opportunityMatches.length > 0 && (
                             <div>
-                                <p className="mb-1 text-xs font-medium text-muted-foreground">Linked Opportunities</p>
+                                <p className="mb-1 text-xs font-medium text-muted-foreground">Opportunities</p>
                                 <div className="space-y-1">
                                     {active.context.opportunityMatches.map((opportunity) => (
                                         <Link
@@ -201,7 +269,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
 
                         {active.context.partnerMatches.length > 0 && (
                             <div>
-                                <p className="mb-1 text-xs font-medium text-muted-foreground">Partner Match</p>
+                                <p className="mb-1 text-xs font-medium text-muted-foreground">Partner</p>
                                 {active.context.partnerMatches.map((partner) => (
                                     <p key={partner.id} className="text-sm">
                                         {partner.legalBusinessName} ({partner.userName})
@@ -212,7 +280,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
 
                         {active.context.recentActivities.length > 0 && (
                             <div>
-                                <p className="mb-1 text-xs font-medium text-muted-foreground">Recent Timeline</p>
+                                <p className="mb-1 text-xs font-medium text-muted-foreground">Recent activity</p>
                                 <div className="space-y-1">
                                     {active.context.recentActivities.slice(0, 5).map((activity) => (
                                         <p key={activity.id} className="text-xs text-muted-foreground">
@@ -236,7 +304,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                                 onClick={() => createTask(active.context.leadMatches[0]?.id ?? null)}
                             >
                                 <ListTodo className="size-4" />
-                                Create Task
+                                Create task
                             </Button>
                         </div>
                     </div>
@@ -258,8 +326,19 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                     open
                     onOpenChange={setQuickCreateLeadOpen}
                     initialData={{ phone: active.context.phoneNumber }}
-                    onSuccess={() => {
+                    onSuccess={async (lead?: any) => {
                         setQuickCreateLeadOpen(false);
+                        // The new lead is this call's lead; capture the call now, the popup may move on.
+                        const callLogId = active.callLogId;
+                        if (lead?.id) {
+                            try {
+                                await apiFetch(`/integrations/telephony/call-logs/${encodeURIComponent(callLogId)}/link`, { method: "POST", body: JSON.stringify({ leadId: lead.id }) });
+                                toast.success("Lead created and linked to this call");
+                                openOutcome({ callLogId, leadId: lead.id });
+                            } catch (error: any) {
+                                toast.error(error?.message || "Lead created, but it couldn't be linked to the call");
+                            }
+                        }
                         dismiss();
                     }}
                 />

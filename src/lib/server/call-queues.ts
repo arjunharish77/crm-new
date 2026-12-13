@@ -1,3 +1,4 @@
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query, queryOne, execute } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
@@ -27,7 +28,7 @@ async function getTeamForTenant(tenantId: string, teamId: string) {
 // the call center) count too, so the Release button they see actually works.
 function isQueueSupervisor(user: TenantUser, team: { leadId?: string | null } | null) {
   const permissions = typeof user.role === "object" && user.role ? (user.role as any).permissions : null;
-  if (user.isTenantAdmin || user.isPlatformAdmin || permissions?.modules?.admin === "full") return true;
+  if (user.isTenantAdmin || user.isPlatformAdmin || isTenantAdminPermissions(permissions)) return true;
   if (permissions?.recordAccess === "ALL" || permissions?.recordAccess === "TEAM") return true;
   return !!team?.leadId && team.leadId === user.id;
 }

@@ -22,6 +22,7 @@ export type Campaign = {
     quietHours?: Record<string, any>;
     updatedAt?: string;
     stats?: Record<string, number>;
+    launchState?: { startedAt?: string; done?: boolean; keptPausedAfterSuspension?: boolean; suspendedDays?: number | null } | null;
 };
 
 export const CHANNELS: { value: Channel; label: string; icon: typeof Mail }[] = [

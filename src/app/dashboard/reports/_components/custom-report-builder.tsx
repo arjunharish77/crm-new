@@ -19,6 +19,7 @@ import { History, Play, Plus, Save, Trash2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { OBJECTS_BY_ROOT, OBJECT_LABELS, REPORT_OPERATORS, ROOT_OPTIONS, ReportRoot, ReportVersionHistoryDialog, formatFieldLabel, formatReportCell } from "./report-shared";
 
 type ReportFieldSelection = { object: string; field: string; label?: string };
@@ -28,7 +29,9 @@ type ReportFilterSelection = { object: string; field: string; operator: string; 
 
 const COMMON_LEAD_SOURCES = ["Website", "Partner", "Referral", "Campaign", "Walk-in", "Social", "Email", "Event"];
 
-const STATUS_VALUES = ["NEW", "QUALIFIED", "CONTACTED", "WON", "LOST", "OPEN", "IN_PROGRESS", "COMPLETED", "CANCELLED", "ACTIVE", "INACTIVE"];
+// Statuses of the report's other records (tasks, users, opportunities). A lead's status comes from
+// the workspace's own list.
+const OTHER_STATUS_VALUES = ["OPEN", "IN_PROGRESS", "COMPLETED", "CANCELLED", "ACTIVE", "INACTIVE", "WON", "LOST"];
 
 const PRIORITY_VALUES = ["LOW", "MEDIUM", "HIGH", "URGENT"];
 
@@ -268,13 +271,14 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
             value: stage.id,
         })));
     }, [opportunityTypes]);
+    const statusOptions = useLeadStatusOptions(filters);
     const valueOptionsForFilter = (filter: ReportFilterSelection) => {
         const userOptions = users.map((user) => ({ label: user.name || user.email || "User", value: user.id }));
         if (["ownerId", "createdBy"].includes(filter.field) || filter.object.toLowerCase().includes("owner") || filter.object === "assignedTo") return userOptions;
         if (filter.field === "stageId" || filter.object === "stage") return stageOptions;
         if (filter.field === "typeId" || filter.object === "activityType") return activityTypes.map((type) => ({ label: type.name, value: type.id }));
         if (filter.field === "source") return COMMON_LEAD_SOURCES.map((source) => ({ label: source, value: source }));
-        if (filter.field === "status") return STATUS_VALUES.map((status) => ({ label: status.replace(/_/g, " "), value: status }));
+        if (filter.field === "status") return filter.object === "lead" ? statusOptions : OTHER_STATUS_VALUES.map((status) => ({ label: status.replace(/_/g, " "), value: status }));
         if (filter.field === "priority") return PRIORITY_VALUES.map((priority) => ({ label: priority, value: priority }));
         if (filter.field === "slaStatus") return SLA_VALUES.map((sla) => ({ label: sla, value: sla }));
         return [];

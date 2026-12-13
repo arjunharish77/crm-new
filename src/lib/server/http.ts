@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
+import { PhoneValidationError } from "@/lib/phone";
+import { FormValidationError } from "@/lib/forms/form-schema";
 import { randomBytes } from "crypto";
 import { getTenantContext } from "@/lib/db/tenant-context";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 import { reportError } from "@/lib/server/error-reporting";
 import { RateLimitExceededError } from "@/lib/server/rate-limit";
 import { ModuleAccessError } from "@/lib/server/module-access-error";
+import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { UnsupportedFilterError } from "@/lib/query-filters";
 
 export function unauthorized(message = "Unauthorized") {
@@ -70,6 +73,7 @@ const API_KEY_AUTH_ERROR_MESSAGES: Record<string, string> = {
   API_KEY_REVOKED: "This API key has been revoked",
   API_KEY_EXPIRED: "This API key has expired",
   FEATURE_DISABLED: "API Access is not enabled for this workspace",
+  WORKSPACE_SUSPENDED: "This workspace is suspended",
   INVALID_SECRET: "Invalid API key credentials",
   STALE_TIMESTAMP: "Request timestamp is missing or outside the allowed window",
   INVALID_SIGNATURE: "Invalid request signature",
@@ -82,7 +86,7 @@ const API_KEY_AUTH_ERROR_MESSAGES: Record<string, string> = {
 export function apiKeyAuthErrorResponse(reason: string) {
   const message = API_KEY_AUTH_ERROR_MESSAGES[reason] ?? "API key authentication failed";
   if (reason === "RATE_LIMITED") return tooManyRequests(message, 60);
-  if (reason === "IP_NOT_ALLOWED" || reason === "API_KEY_REVOKED" || reason === "API_KEY_OWNER_UNAVAILABLE" || reason === "FEATURE_DISABLED") return forbidden(message);
+  if (reason === "IP_NOT_ALLOWED" || reason === "API_KEY_REVOKED" || reason === "API_KEY_OWNER_UNAVAILABLE" || reason === "FEATURE_DISABLED" || reason === "WORKSPACE_SUSPENDED") return forbidden(message);
   return unauthorized(message);
 }
 
@@ -146,6 +150,7 @@ const MARKETPLACE_APP_AUTH_ERROR_MESSAGES: Record<string, string> = {
   INVALID_SECRET: "Invalid app credentials",
   RATE_LIMITED: "Rate limit exceeded for this app",
   MODULE_DISABLED: "Marketplace is not enabled for this workspace",
+  WORKSPACE_SUSPENDED: "This workspace is suspended",
 };
 
 // Shared HTTP mapping for MarketplaceAppAuthenticationError, mirroring apiKeyAuthErrorResponse
@@ -153,7 +158,7 @@ const MARKETPLACE_APP_AUTH_ERROR_MESSAGES: Record<string, string> = {
 export function marketplaceAppAuthErrorResponse(reason: string) {
   const message = MARKETPLACE_APP_AUTH_ERROR_MESSAGES[reason] ?? "App authentication failed";
   if (reason === "RATE_LIMITED") return tooManyRequests(message, 60);
-  if (reason === "APP_SUSPENDED" || reason === "APP_NOT_INSTALLED" || reason === "MODULE_DISABLED") return forbidden(message);
+  if (reason === "APP_SUSPENDED" || reason === "APP_NOT_INSTALLED" || reason === "MODULE_DISABLED" || reason === "WORKSPACE_SUSPENDED") return forbidden(message);
   return unauthorized(message);
 }
 
@@ -194,6 +199,9 @@ const MODULE_DISPLAY_NAMES: Record<string, string> = {
 };
 
 export function serverError(message = "Internal server error", error?: unknown) {
+  if (error instanceof PhoneValidationError) return userMessage(error.message, 400);
+  // Answers that break the published form's rules; the renderer shows each message beside its question.
+  if (error instanceof FormValidationError) return NextResponse.json({ code: "USER_MESSAGE", message: "Some answers need fixing.", fieldErrors: error.fieldErrors }, { status: 400 });
   // The single choke point that makes the general per-user/per-tenant rate limit (rate-
   // limit.ts's assertGeneralRateLimit, thrown from requireCurrentUser) produce a real 429 +
   // Retry-After across every one of this app's route handlers -- nearly all of them already
@@ -202,12 +210,34 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof RateLimitExceededError) return tooManyRequests("Too many requests -- please slow down.", error.retryAfterSeconds);
   // Role module permissions (thrown from requireCurrentUser): a 403 naming the module.
   if (error instanceof ModuleAccessError) return forbidden(error.userMessage);
+  // The workspace only allows approved networks (thrown from requireCurrentUser). 401 so the
+  // browser goes to the sign-in page; X-Auth-Reason lets it say why there (lib/api.ts).
+  if (error instanceof NetworkNotAllowedError) {
+    return NextResponse.json({ code: "USER_MESSAGE", message: error.userMessage }, { status: 401, headers: { "X-Auth-Reason": "network" } });
+  }
+  if (error instanceof Error && error.message === "MODULE_NOT_AVAILABLE") return NextResponse.json({ message: "This module isn't built yet, so it can't be switched on." }, { status: 400 });
   // Campaigns: content is locked once a campaign has started.
+  // B16: campaign/queue references that are not this workspace's (or not on the message's channel).
+  if (error instanceof Error && error.message === "MARKETING_CAMPAIGN_NOT_FOUND") return NextResponse.json({ message: "Campaign not found", code: error.message }, { status: 404 });
+  if (error instanceof Error && error.message === "SENDER_IDENTITY_NOT_FOUND") return NextResponse.json({ message: "Choose a sender from this workspace for this channel", code: error.message }, { status: 400 });
+  if (error instanceof Error && error.message === "COMMUNICATION_PROVIDER_NOT_FOUND") return NextResponse.json({ message: "Choose a provider from this workspace for this channel", code: error.message }, { status: 400 });
+  if (error instanceof Error && error.message === "COMMUNICATION_TEMPLATE_NOT_FOUND") return NextResponse.json({ message: "Choose a template from this workspace for this channel", code: error.message }, { status: 400 });
   if (error instanceof Error && error.message === "CAMPAIGN_LOCKED") return NextResponse.json({ message: "This campaign has started, so what it sends can't change. Create a new campaign to send something different." }, { status: 409 });
   // Custom fields exist for leads, opportunities and activities only.
   if (error instanceof Error && error.message.startsWith("Unsupported object type:")) return NextResponse.json({ message: `${error.message}. Custom fields exist for leads, opportunities and activities.` }, { status: 400 });
   // Forms and automations: archive, restore and delete for good are the creator's or an admin's.
   if (error instanceof Error && error.message === "ITEM_OWNER_OR_ADMIN") return NextResponse.json({ message: "Only the person who created it, or an admin, can archive, restore or delete it." }, { status: 403 });
+  // Forms: a redirect must be an https:// address.
+  if (error instanceof Error && error.message === "FORM_REDIRECT_URL_INVALID") return NextResponse.json({ message: "The redirect address must be a full https:// address." }, { status: 400 });
+  // Forms: every create/change is admin-only.
+  if (error instanceof Error && error.message.startsWith("FORM_PATTERN_INVALID:")) {
+    return userMessage((error as any).userMessage ?? "A question's pattern can't be used. Change it, then save again.", 400);
+  }
+  // Forms: a lead-status question offering a status this workspace doesn't have.
+  if (error instanceof Error && error.message.startsWith("FORM_STATUS_OPTION_UNKNOWN:")) {
+    return userMessage(`The status question offers "${error.message.slice("FORM_STATUS_OPTION_UNKNOWN:".length)}", which isn't one of this workspace's lead statuses. Choose "Use the current statuses" on that question, then publish again.`, 400);
+  }
+  if (error instanceof Error && error.message === "FORM_ADMIN_ONLY") return NextResponse.json({ message: "Only a workspace admin can create or change forms." }, { status: 403 });
   // Suspending a workspace needs a reason (Section 8 #12).
   if (error instanceof Error && error.message === "SUSPEND_REASON_REQUIRED") return NextResponse.json({ message: "Give a reason for suspending this workspace." }, { status: 400 });
   // A password that doesn't meet the workspace policy (the message lists what's missing).

@@ -23,6 +23,8 @@ const require = createRequire(import.meta.url);
 require("./db-utils.js"); // loads .env.local/.env when run outside a container; no-op inside one
 
 const MESSAGES: Record<string, string> = {
+  FORBIDDEN: "The operator is no longer an active platform admin; recheck the saved account and membership.",
+  EMERGENCY_BUSY: "Another command is operating this module. Wait for it to finish, then retry (dry run first).",
   ACTOR_NOT_PLATFORM_ADMIN: "--actor must be the email of an active platform admin.",
   MODULE_NOT_FOUND: "Unknown module key. Run with `status` or see PlatformModule for keys.",
   CORE_MODULE_CANNOT_BE_DISABLED: "Core modules cannot be suspended.",

@@ -1,5 +1,6 @@
 "use client";
 import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
+import { MODULE_AVAILABILITY_NOTES } from "@/lib/module-availability";
 import { MODULE_COVERAGE_NOTES } from "@/lib/tenant-provisioning";
 import { dependencyViolations, moduleChangeBlockedReason, requiredModules } from "@/lib/module-dependencies";
 
@@ -41,6 +42,7 @@ type ModuleEntitlement = {
     status: "ENABLED" | "DISABLED" | "SUSPENDED" | "TRIAL";
     trialEndsAt?: string | null;
     pausedCount?: number;
+    availability?: "AVAILABLE" | "NOT_BUILT" | "PLATFORM_OFF";
 };
 
 type ModuleAccessRequest = {
@@ -676,6 +678,8 @@ export default function TenantDetailPage() {
                                                 {module.status}
                                             </Badge>
                                             {module.isCore && <Badge variant="outline" className="rounded-md text-xs">Core</Badge>}
+                                            {module.availability === "NOT_BUILT" && <Badge variant="outline" className="rounded-md text-xs">Not built yet</Badge>}
+                                            {module.availability === "PLATFORM_OFF" && <Badge variant="outline" className="rounded-md text-xs">Off platform-wide</Badge>}
                                             {healthWorthShowing(moduleHealth[module.key]) && <ModuleHealthBadge health={moduleHealth[module.key]} />}
                                         </div>
                                         {moduleHealth[module.key] && <ModuleHealthIssues health={moduleHealth[module.key]} links={false} showDetail />}
@@ -684,6 +688,7 @@ export default function TenantDetailPage() {
                                         {module.status === "TRIAL" && <p className="mt-1 text-xs">{module.trialEndsAt ? `Trial ends ${formatWorkspaceDate(module.trialEndsAt)} — then suspended (data kept).` : "Trial has no end date. Set one to have it end automatically."}</p>}
                                         {!!module.pausedCount && <p className="mt-1 text-xs text-muted-foreground">{module.pausedCount} scheduled item{module.pausedCount === 1 ? "" : "s"} paused — restored when enabled.</p>}
                                         {MODULE_COVERAGE_NOTES[module.key] && <p className="mt-2 text-xs font-medium">{MODULE_COVERAGE_NOTES[module.key]}</p>}
+                                        {module.availability && module.availability !== "AVAILABLE" && <p className="mt-2 text-xs text-muted-foreground">{MODULE_AVAILABILITY_NOTES[module.availability]}</p>}
 
                                     </div>
                                     <Select
@@ -693,8 +698,8 @@ export default function TenantDetailPage() {
                                     >
                                         <SelectTrigger aria-label={`${module.name} status`} className="w-full gap-1 px-2 whitespace-normal data-[size=default]:h-auto min-h-9 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:[overflow-wrap:anywhere] sm:w-[140px] sm:gap-2 sm:px-3"><SelectValue /></SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="ENABLED">Enabled</SelectItem>
-                                            <SelectItem value="TRIAL">Trial</SelectItem>
+                                            {module.availability !== "NOT_BUILT" && <SelectItem value="ENABLED">Enabled</SelectItem>}
+                                            {module.availability !== "NOT_BUILT" && <SelectItem value="TRIAL">Trial</SelectItem>}
                                             <SelectItem value="SUSPENDED">Suspended</SelectItem>
                                             <SelectItem value="DISABLED">Disabled</SelectItem>
                                         </SelectContent>

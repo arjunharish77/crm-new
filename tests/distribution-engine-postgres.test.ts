@@ -316,6 +316,29 @@ describe("direct Postgres distribution engine", () => {
     vi.useRealTimers();
   });
 
+  it("inside a caller's transaction: uses the caller's client and defers the distribution automations until after commit", async () => {
+    pushRule({
+      id: "rule-1", tenantId: "tenant-1", name: "Web lead rule", entityType: "LEAD", priority: 10, strategy: "ROUND_ROBIN",
+      roundRobinCursor: 0, conditions: [{ field: "source", value: "Website" }], targets: [{ userId: "user-1" }, { userId: "user-2" }],
+    });
+    state.users.push({ id: "user-1", name: "A", email: "a@example.com" }, { id: "user-2", name: "B", email: "b@example.com" });
+    state.leads.push({ id: "lead-1", tenantId: "tenant-1", ownerId: null });
+    const { withTransaction } = await import("@/lib/db/transaction");
+    const callerClient = { query: vi.fn().mockResolvedValue({ rows: [] }) };
+    const afterCommit: Array<() => Promise<unknown>> = [];
+
+    const { distributeRecord } = await import("@/lib/server/distribution-engine");
+    const result = await distributeRecord({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", { source: "Website" }, { tx: callerClient as any, afterCommit });
+
+    expect(result.assignedUserId).toBe("user-2");
+    expect(state.leads[0].ownerId).toBe("user-2");
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(runAutomationsForEventMock).not.toHaveBeenCalled();
+    expect(afterCommit).toHaveLength(1);
+    await afterCommit[0]();
+    expect(runAutomationsForEventMock).toHaveBeenCalledWith(expect.anything(), "LEAD_DISTRIBUTION_SUCCESS", "LEAD", "lead-1", expect.objectContaining({ assignedUserId: "user-2" }));
+  });
+
   it("round-robins matching rules and updates the assigned lead", async () => {
     pushRule({
       id: "rule-1",
@@ -1013,6 +1036,67 @@ describe("direct Postgres distribution engine", () => {
 
     expect(result.assignedUserId).toBeNull();
     expect(runAutomationsForEventMock).toHaveBeenCalledWith(expect.anything(), "LEAD_DISTRIBUTION_FAILED", "LEAD", "lead-1", expect.anything());
+  });
+
+  it("runs on the caller's open transaction and defers the distribution automation until after commit", async () => {
+    pushRule({
+      id: "rule-tx",
+      tenantId: "tenant-1",
+      name: "Form leads",
+      entityType: "LEAD",
+      priority: 10,
+      strategy: "ROUND_ROBIN",
+      roundRobinCursor: 0,
+      targets: [{ userId: "user-1" }, { userId: "user-2" }],
+    });
+    state.users.push({ id: "user-1", name: "A", email: "a@example.com" }, { id: "user-2", name: "B", email: "b@example.com" });
+    state.leads.push({ id: "lead-1", tenantId: "tenant-1", ownerId: null });
+
+    const { withTransaction } = await import("@/lib/db/transaction");
+    const { distributeRecord } = await import("@/lib/server/distribution-engine");
+    const tx = { query: vi.fn().mockResolvedValue({ rows: [] }) };
+    const afterCommit: Array<() => Promise<unknown>> = [];
+
+    const result = await distributeRecord({ id: "public-form", tenantId: "tenant-1" }, "LEAD", "lead-1", { source: "FORM" }, { tx, afterCommit });
+
+    expect(result.assignedUserId).toBe("user-2");
+    expect(state.leads[0].ownerId).toBe("user-2");
+    expect(state.rules[0].roundRobinCursor).toBe(1);
+    // No second connection/transaction was opened...
+    expect(withTransaction).not.toHaveBeenCalled();
+    // ...the rule lock was taken on the caller's transaction...
+    expect(tx.query).toHaveBeenCalledWith("select pg_advisory_xact_lock(hashtext($1))", ["assignment-rule:rule-tx"]);
+    // ...and the automation waits for the caller's commit.
+    expect(runAutomationsForEventMock).not.toHaveBeenCalled();
+    expect(afterCommit).toHaveLength(1);
+    await afterCommit[0]();
+    expect(runAutomationsForEventMock).toHaveBeenCalledWith(
+      expect.anything(),
+      "LEAD_DISTRIBUTION_SUCCESS",
+      "LEAD",
+      "lead-1",
+      expect.objectContaining({ assignedUserId: "user-2" }),
+    );
+  });
+
+  it("locks the record before the assignment-rule lock, the order automation runs already use", async () => {
+    pushRule({
+      id: "rule-order", tenantId: "tenant-1", name: "Order", entityType: "LEAD", priority: 10, strategy: "ROUND_ROBIN",
+      roundRobinCursor: 0, targets: [{ userId: "user-1" }, { userId: "user-2" }],
+    });
+    state.users.push({ id: "user-1", name: "A", email: "a@example.com" }, { id: "user-2", name: "B", email: "b@example.com" });
+    state.leads.push({ id: "lead-1", tenantId: "tenant-1", ownerId: null });
+    const { distributeRecord } = await import("@/lib/server/distribution-engine");
+    const { queryOne } = (await import("@/lib/db/query")) as any;
+    const tx = { query: vi.fn().mockResolvedValue({ rows: [] }) };
+
+    await distributeRecord({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", { source: "Website" }, { tx, afterCommit: [] });
+
+    const leadLockIndex = queryOne.mock.calls.findIndex((call: any[]) => String(call[0]).includes('"ownerId" from "Lead"') && String(call[0]).includes("for update"));
+    expect(leadLockIndex).toBeGreaterThanOrEqual(0);
+    const ruleLockIndex = tx.query.mock.calls.findIndex((call: any[]) => String(call[0]).includes("pg_advisory_xact_lock"));
+    expect(ruleLockIndex).toBeGreaterThanOrEqual(0);
+    expect(queryOne.mock.invocationCallOrder[leadLockIndex]).toBeLessThan(tx.query.mock.invocationCallOrder[ruleLockIndex]);
   });
 
   it("simulateDistribution(draftRule) evaluates an unsaved rule in isolation, bypassing every saved rule entirely", async () => {

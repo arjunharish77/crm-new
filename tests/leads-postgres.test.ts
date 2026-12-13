@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// These tests exercise model-scoring behaviour, which is off by default.
+beforeAll(() => { vi.stubEnv("MODEL_SCORING_ENABLED", "true"); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 const queryMock = vi.fn();
 const queryOneMock = vi.fn();
@@ -243,67 +247,82 @@ describe("direct Postgres leads repository", () => {
 
 // Gap checklist Module 10's tests bullet -- "inline edit audit logs" (Leads' inline status-cell
 // edit calls this same updateLeadForTenant path).
-describe("updateLeadForTenant audit logging", () => {
+describe("updateLeadForTenant audit logging and concurrent edits", () => {
+  const staleRow = {
+    id: "lead-1", tenantId: "tenant-1", name: "Alpha", email: "a@x.com", phone: null,
+    company: null, source: null, status: "NEW", ownerId: null, updatedAt: "2026-12-01T09:00:00.000Z",
+  };
+  const lockedRow = { ...staleRow, phone: "555-0000", status: "CONTACTED", updatedAt: "2026-12-01T10:00:00.000Z" };
+
   beforeEach(() => {
     queryMock.mockReset();
     queryOneMock.mockReset();
     executeMock.mockReset();
     queryMock.mockResolvedValue([]);
     executeMock.mockResolvedValue(undefined);
-  });
-
-  it("writes an AuditLog UPDATE entry with a diff reflecting the changed status field", async () => {
-    const existingRow = {
-      id: "lead-1", tenantId: "tenant-1", name: "Alpha", email: "a@x.com", phone: null,
-      company: null, source: null, status: "NEW", ownerId: null,
-    };
-    const updatedRow = { ...existingRow, status: "QUALIFIED" };
     queryOneMock.mockImplementation(async (sql: string) => {
       const text = String(sql);
-      if (text.startsWith('update "Lead"')) return updatedRow;
-      if (text.includes('from "Lead"')) return existingRow;
+      if (text.startsWith('update "Lead"')) return { ...lockedRow, status: "QUALIFIED", updatedAt: "2026-12-01T10:01:00.000Z" };
+      if (text.includes("for update")) return lockedRow; // read inside the transaction
+      if (text.includes('from "Lead"')) return staleRow; // read before the transaction
       return null;
     });
+  });
 
+  it("writes only the fields sent", async () => {
     const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
     await updateLeadForTenant({ id: "user-1", tenantId: "tenant-1" }, "lead-1", { status: "QUALIFIED" });
-
-    const auditCall = executeMock.mock.calls.find((call) => String(call[0]).includes('insert into "AuditLog"'));
-    expect(auditCall).toBeDefined();
-    const values = auditCall![1];
-    expect(values[3]).toBe("UPDATE");
-    expect(values[4]).toBe("LEAD");
-    expect(values[5]).toBe("lead-1");
-    expect(values[8]).toMatchObject({ status: { before: "NEW", after: "QUALIFIED" } });
+    const updateCall = queryOneMock.mock.calls.find((call) => String(call[0]).startsWith('update "Lead"'))!;
+    const sql = String(updateCall[0]);
+    expect(sql).toMatch(/status = \$1/);
+    expect(sql).not.toMatch(/phone =|email =|name =|company =|source =|"ownerId" =/);
   });
 
-  it("does not write an AuditLog entry when the update is a no-op (nothing actually changed)", async () => {
-    const existingRow = {
-      id: "lead-1", tenantId: "tenant-1", name: "Alpha", email: "a@x.com", phone: null,
-      company: null, source: null, status: "NEW", ownerId: null,
-    };
+  it("rescores the lead by the workspace's rules in the same update", async () => {
+    queryMock.mockImplementation(async (sql: string) => String(sql).includes('from "LeadScoringRule"')
+      ? [{ fieldKey: "source", operator: "EQUALS", value: "web", scoreChange: 30 }]
+      : []);
+    const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
+    await updateLeadForTenant({ id: "user-1", tenantId: "tenant-1" }, "lead-1", { source: "web" });
+    const updateCall = queryOneMock.mock.calls.find((call) => String(call[0]).startsWith('update "Lead"'))!;
+    expect(String(updateCall[0])).toMatch(/score = \$\d+/);
+    expect(updateCall[1]).toContain(30);
+  });
+
+  it("locks the row inside the transaction and diffs the audit entry against it", async () => {
+    const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
+    await updateLeadForTenant({ id: "user-1", tenantId: "tenant-1" }, "lead-1", { status: "QUALIFIED" });
+    expect(queryOneMock.mock.calls.some((call) => String(call[0]).includes("for update"))).toBe(true);
+    const auditCall = executeMock.mock.calls.find((call) => String(call[0]).includes('insert into "AuditLog"'))!;
+    expect(auditCall[1][8]).toMatchObject({ status: { before: "CONTACTED", after: "QUALIFIED" } });
+    expect(auditCall[1][8]).not.toHaveProperty("phone"); // a colleague's newer phone is not reported as changed
+  });
+
+  it("last save wins for the field it sends, with no conflict check", async () => {
+    const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
+    // The edit form was opened before the colleague's change (staleRow); the save still goes through.
+    const result = await updateLeadForTenant({ id: "user-1", tenantId: "tenant-1" }, "lead-1", { status: "QUALIFIED" });
+    expect(result?.status).toBe("QUALIFIED");
+    expect(queryOneMock.mock.calls.some((call) => String(call[0]).startsWith('update "Lead"'))).toBe(true);
+  });
+
+  it("still writes an audit entry with a null diff for an empty update", async () => {
     queryOneMock.mockImplementation(async (sql: string) => {
       const text = String(sql);
-      if (text.startsWith('update "Lead"')) return existingRow;
-      if (text.includes('from "Lead"')) return existingRow;
+      if (text.startsWith('update "Lead"')) return lockedRow;
+      if (text.includes('from "Lead"')) return lockedRow;
       return null;
     });
-
     const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
     await updateLeadForTenant({ id: "user-1", tenantId: "tenant-1" }, "lead-1", {});
-
-    const auditCall = executeMock.mock.calls.find((call) => String(call[0]).includes('insert into "AuditLog"'));
-    expect(auditCall).toBeDefined();
-    const values = auditCall![1];
-    expect(values[8]).toBeNull(); // diff is null when nothing changed
+    const auditCall = executeMock.mock.calls.find((call) => String(call[0]).includes('insert into "AuditLog"'))!;
+    expect(auditCall[1][8]).toBeNull();
   });
 
   it("returns null and writes no audit entry when the lead doesn't exist for this tenant", async () => {
     queryOneMock.mockResolvedValue(null);
-
     const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
     const result = await updateLeadForTenant({ id: "user-1", tenantId: "tenant-1" }, "missing-lead", { status: "QUALIFIED" });
-
     expect(result).toBeNull();
     expect(executeMock.mock.calls.some((call) => String(call[0]).includes('insert into "AuditLog"'))).toBe(false);
   });
@@ -361,10 +380,7 @@ describe("F03 fix: field-permission enforcement (hidden/readonly)", () => {
 
     const updateCall = queryOneMock.mock.calls.find((call) => String(call[0]).startsWith('update "Lead"'));
     expect(updateCall).toBeDefined();
-    const [, values] = updateCall!;
-    // phone is bound value index 2 (name, email, phone, ...) -- must be the real "555-1234",
-    // never null, even though this user's own read of "existing" would show it masked.
-    expect(values[2]).toBe("555-1234");
+    expect(String(updateCall![0])).not.toMatch(/phone =/);
   });
 
   it("silently drops a readonly field from the update payload instead of applying it", async () => {
@@ -381,8 +397,7 @@ describe("F03 fix: field-permission enforcement (hidden/readonly)", () => {
     await updateLeadForTenant(userWithReadonlyEmail, "lead-1", { email: "attacker-supplied@x.com" });
 
     const updateCall = queryOneMock.mock.calls.find((call) => String(call[0]).startsWith('update "Lead"'));
-    const [, values] = updateCall!;
-    expect(values[1]).toBe("a@x.com"); // unchanged -- the readonly field write was dropped, not applied
+    expect(String(updateCall![0])).not.toMatch(/email =/); // the readonly field write was dropped, not applied
   });
 
   it("behaves exactly as before when no fieldPermissions are configured (backward compatible default)", async () => {

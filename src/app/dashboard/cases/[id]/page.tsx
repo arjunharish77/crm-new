@@ -22,6 +22,8 @@ import { ErrorState } from "@/components/common/error-state";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { useRecordTitle } from "@/components/app-states/page-title";
+import { PhoneText } from "@/components/common/phone-text";
+import type { CaseCreateOptions } from "@/lib/case-defaults";
 
 export default function CaseDetailPage() {
     const params = useParams<{ id: string }>();
@@ -77,8 +79,10 @@ export default function CaseDetailPage() {
 
     useEffect(() => {
         fetchCase();
-        apiFetch<any[]>("/case-statuses").then((data) => setStatuses(Array.isArray(data) ? data : [])).catch(() => undefined);
-        apiFetch<any[]>("/case-priorities").then((data) => setPriorities(Array.isArray(data) ? data : [])).catch(() => undefined);
+        apiFetch<CaseCreateOptions>("/cases/options").then((data) => {
+            setStatuses(Array.isArray(data?.statuses) ? data.statuses : []);
+            setPriorities(Array.isArray(data?.priorities) ? data.priorities : []);
+        }).catch(() => undefined);
         apiFetch<any[]>("/users").then((data) => setUsers(Array.isArray(data) ? data : [])).catch(() => undefined);
         apiFetch<any[]>("/case-macros").then((data) => setMacros(Array.isArray(data) ? data : [])).catch(() => undefined);
         apiFetch<any[]>(`/cases/${params.id}/suggested-articles`).then((data) => setSuggestedArticles(Array.isArray(data) ? data : [])).catch(() => undefined);
@@ -382,7 +386,7 @@ export default function CaseDetailPage() {
                             <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Requester</p>
                             {record.requesterName && <p>{record.requesterName}</p>}
                             {record.requesterEmail && <p className="break-all text-muted-foreground">{record.requesterEmail}</p>}
-                            {record.requesterPhone && <p className="text-muted-foreground">{record.requesterPhone}</p>}
+                            {record.requesterPhone && <p className="text-muted-foreground"><PhoneText value={record.requesterPhone} /></p>}
                         </Card>
                     )}
 

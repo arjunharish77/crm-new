@@ -1,0 +1,278 @@
+import { query } from "@/lib/db/query";
+import { cleanSource, describeChangeSource, type ChangeActor } from "@/lib/change-source";
+import { statusDisplay } from "@/lib/display/status";
+import { canUseModule } from "@/lib/module-access";
+import { formatPhone } from "@/lib/phone";
+import { ACTIVITY_COLUMNS, buildWhere, listActivityTypesForTenant, maskActivityForUser } from "@/lib/repositories/activities-postgres";
+import { loadCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
+import { NOTE_COLUMNS } from "@/lib/repositories/notes-postgres";
+import { assertRecordVisibleForUser } from "@/lib/server/crm";
+import { CANT_OPEN_LEAD, CANT_OPEN_OPPORTUNITY, fieldValue, groupChangeEntries, loadHistoryContext, snapshotFields, toChangeEntry, type AuditRowLike, type HistoryContext } from "@/lib/server/change-history";
+import type { ChangeEntry, FeedField, FeedItem, FeedPage } from "@/types/record-feed";
+
+// The Activity tab: activities, notes and tombstones of one lead or
+// opportunity, newest first, 25 at a time. Read-only. Everything is hydrated per page in a fixed
+// number of queries (no per-item lookups).
+
+type FeedUser = { id: string; tenantId: string | null; role?: any; permissionTemplates?: any[] | null; teamId?: string | null; isTenantAdmin?: boolean | null; isPlatformAdmin?: boolean | null; recordScopeActorId?: string | null };
+export type FeedEntity = "LEAD" | "OPPORTUNITY";
+export type FeedOptions = { cursor?: string | null; kind?: string | null; since?: string | null; limit?: number };
+type Cursor = { at: string; id: string };
+
+export const FEED_PAGE_SIZE = 25;
+const CHANNEL_LABEL: Record<string, string> = { EMAIL: "Email", WHATSAPP: "WhatsApp", SMS: "SMS" };
+
+export function encodeFeedCursor(cursor: Cursor) {
+  return Buffer.from(`${cursor.at}|${cursor.id}`).toString("base64url");
+}
+
+export function decodeFeedCursor(value: string | null | undefined): Cursor | null {
+  if (!value) return null;
+  try {
+    const [at, id] = Buffer.from(value, "base64url").toString("utf8").split("|");
+    return at && id && !Number.isNaN(Date.parse(at)) ? { at, id } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function firstLine(text: string | null | undefined) {
+  const line = String(text ?? "").split("\n").map((part) => part.trim()).find(Boolean);
+  return line ? line.slice(0, 300) : null;
+}
+
+const CALL_PREFIXES = ["Direction:", "Provider call ID:", "From:", "To:", "Agent ID:", "Started:", "Ended:", "Duration:", "Hangup cause:", "Hangup source:", "Plivo dial leg:", "Recording available in CRM", "Recording:"];
+const MESSAGE_PREFIXES = ["Subject:", "To:", "Sent by "];
+
+// What a person wrote in the notes of a call or a sent message: the lines the CRM generated are
+// shown as call/message facts instead (requirement 3: no field twice).
+export function userNotes(notes: string | null | undefined, kind: "call" | "message" | null, message?: { body?: string | null } | null) {
+  if (!notes) return null;
+  let text = notes;
+  if (kind === "message" && message?.body) {
+    const body = message.body.length > 1000 ? `${message.body.slice(0, 1000)}…` : message.body;
+    text = text.replace(body, "");
+  }
+  const prefixes = kind === "call" ? CALL_PREFIXES : kind === "message" ? MESSAGE_PREFIXES : [];
+  const kept = text.split("\n").filter((line) => !prefixes.some((prefix) => line.startsWith(prefix))).join("\n").trim();
+  return kept || null;
+}
+
+export function buildFeedQuery(user: FeedUser, entityType: FeedEntity, entityId: string, options: { kind: string; cursor: Cursor | null; since: string | null; limit: number }) {
+  // Notes-only pages never use the activity scope, and an unused parameter would fail to bind.
+  const scope = options.kind === "notes" ? null : buildWhere(user as any, null);
+  const values: unknown[] = scope ? [...scope.values] : [];
+  const p = (value: unknown) => { values.push(value); return `$${values.length}`; };
+  const record = p(entityId);
+  const tenant = p(user.tenantId);
+  const link = entityType === "LEAD" ? "leadId" : "opportunityId";
+  const window = (at: string, id: string) =>
+    `${options.since ? ` and ${at} >= ${p(options.since)}::timestamptz` : ""}${options.cursor ? ` and (${at}, ${id}) < (${p(options.cursor.at)}::timestamptz, ${p(options.cursor.id)})` : ""}`;
+  const branches: string[] = [];
+  if (options.kind !== "notes") {
+    const type = options.kind !== "all" ? p(options.kind) : null;
+    branches.push(`select 'activity' as kind, id, "createdAt" as at from "Activity" ${scope!.sql} and "${link}" = ${record}${type ? ` and "typeId" = ${type}` : ""}${window('"createdAt"', "id")}`);
+    branches.push(`select 'deleted' as kind, id, "createdAt" as at from "AuditLog" where "tenantId" = ${tenant} and action = 'DELETE' and "entityType" = 'ACTIVITY' and before->>'${link}' = ${record}${type ? ` and before->>'typeId' = ${type}` : ""}${window('"createdAt"', "id")}`);
+  }
+  if (options.kind === "all" || options.kind === "notes") {
+    branches.push(`select 'note' as kind, id, "createdAt" as at from "Note" where "tenantId" = ${tenant} and "entityType" = '${entityType}' and "entityId" = ${record}${window('"createdAt"', "id")}`);
+    branches.push(`select 'deleted' as kind, id, "createdAt" as at from "AuditLog" where "tenantId" = ${tenant} and action = 'DELETE' and "entityType" = 'NOTE' and before->>'entityType' = '${entityType}' and before->>'entityId' = ${record}${window('"createdAt"', "id")}`);
+  }
+  // `atText` keeps the database's microseconds: a cursor rounded to milliseconds would repeat or skip
+  // rows that share a millisecond.
+  const sql = `select kind, id, at, to_char(at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "atText" from (${branches.join(" union all ")}) feed order by at desc, id desc limit ${p(options.limit + 1)}`;
+  return { sql, values };
+}
+
+function iso(value: unknown) {
+  return value instanceof Date ? value.toISOString() : value ? new Date(String(value)).toISOString() : null;
+}
+
+function phone(value: unknown, ctx: HistoryContext) {
+  if (!value) return null;
+  try { return formatPhone(value, ctx.phoneDisplayFormat, ctx.phoneCountry) || String(value); } catch { return String(value); }
+}
+
+function field(label: string, type: FeedField["type"], value: unknown, extra: Partial<FeedField> = {}): FeedField[] {
+  return value === null || value === undefined || value === "" ? [] : [{ label, type, value, ...extra }];
+}
+
+function actorOf(source: unknown, userId: string | null | undefined, ctx: HistoryContext): ChangeActor {
+  return describeChangeSource(cleanSource(source), userId ? ctx.users.get(userId) : null, { isAdmin: ctx.isAdmin });
+}
+
+function lastModified(row: any, ctx: HistoryContext) {
+  if (!row.updatedBy && !row.updatedSource) return null;
+  return { by: actorOf(row.updatedSource, row.updatedBy, ctx), at: iso(row.updatedAt)! };
+}
+
+function whoWhen(label: string, by: ChangeActor, at: string | null): FeedField[] {
+  return at ? [{ label, type: "DATETIME", value: at, actor: by }] : [];
+}
+
+function historyFor(rows: AuditRowLike[], ctx: HistoryContext, entity: { type: "ACTIVITY" | "NOTE"; typeId?: string | null }): ChangeEntry[] {
+  return groupChangeEntries(rows.map((row) => toChangeEntry(row, ctx, entity)).filter((entry): entry is ChangeEntry => !!entry));
+}
+
+export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntity, entityId: string, options: FeedOptions): Promise<FeedPage> {
+  await assertRecordVisibleForUser(user as any, entityType, entityId);
+  if (!user.tenantId) return { items: [], nextCursor: null };
+  const tenantId = user.tenantId;
+  const limit = Math.min(50, Math.max(1, options.limit ?? FEED_PAGE_SIZE));
+  const since = options.since && !Number.isNaN(Date.parse(options.since)) ? new Date(options.since).toISOString() : null;
+  // Activities are gated per module on /api/activities; this route has no prefix, so check here.
+  // Notes were never part of that module, so a role without it still sees notes.
+  const kind = canUseModule(user as any, "activities", "read") ? options.kind || "all" : "notes";
+  const page = buildFeedQuery(user, entityType, entityId, { kind, cursor: decodeFeedCursor(options.cursor), since, limit });
+  const found = await query<{ kind: "activity" | "note" | "deleted"; id: string; at: string | Date; atText?: string }>(page.sql, page.values);
+  const rows = found.slice(0, limit);
+  const ids = (kind: string) => rows.filter((row) => row.kind === kind).map((row) => row.id);
+  const activityIds = ids("activity");
+  const noteIds = ids("note");
+  const tombstoneIds = ids("deleted");
+
+  const [activities, notes, tombstones, audits, calls, messages, customValues, types] = await Promise.all([
+    query<any>(`select ${ACTIVITY_COLUMNS} from "Activity" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, activityIds]),
+    query<any>(`select ${NOTE_COLUMNS} from "Note" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, noteIds]),
+    query<AuditRowLike>(`select id, action, "entityType", "entityId", before, after, diff, metadata, "userId", "createdAt" from "AuditLog" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, tombstoneIds]),
+    query<AuditRowLike>(
+      `select id, action, "entityType", "entityId", before, after, diff, metadata, "userId", "createdAt" from "AuditLog"
+        where "tenantId" = $1 and action in ('UPDATE', 'AUTOMATION_UPDATE')
+          and (("entityType" = 'ACTIVITY' and "entityId" = any($2::text[])) or ("entityType" = 'NOTE' and "entityId" = any($3::text[])))
+        order by "createdAt" desc, id desc`,
+      [tenantId, activityIds, noteIds],
+    ),
+    query<any>(`select id, "activityId"::text as "activityId", direction, "fromNumber", "toNumber", duration, "recordingUrl", "agentId", status from "TelephonyCallLog" where "tenantId" = $1 and "activityId"::text = any($2::text[])`, [tenantId, activityIds]),
+    query<any>(`select "activityId", channel, recipient, subject, body, status from "CommunicationOutbox" where "tenantId" = $1 and "activityId" = any($2::text[])`, [tenantId, activityIds]),
+    loadCustomFieldValues(tenantId, "ACTIVITY", activityIds),
+    listActivityTypesForTenant(user as any),
+  ]);
+
+  const userIds = [
+    ...activities.flatMap((row) => [row.createdBy, row.updatedBy]),
+    ...notes.flatMap((row) => [row.authorId, row.updatedBy]),
+    ...tombstones.flatMap((row: any) => [row.before?.createdBy, row.before?.authorId]),
+    ...calls.map((row) => row.agentId),
+  ].filter(Boolean);
+  const recordIds = activities.flatMap((row) => [row.leadId, row.opportunityId]).filter(Boolean);
+  const ctx = await loadHistoryContext(user, [...audits, ...tombstones], { userIds, recordIds });
+
+  const typeById = new Map((types as any[]).map((type) => [type.id, type]));
+  const callByActivity = new Map(calls.map((row) => [row.activityId, row]));
+  const messageByActivity = new Map(messages.map((row) => [row.activityId, row]));
+  const auditsByEntity = new Map<string, AuditRowLike[]>();
+  for (const row of audits) auditsByEntity.set(row.entityId, [...(auditsByEntity.get(row.entityId) ?? []), row]);
+  const leadHidden = ctx.hidden("LEAD", null);
+  const contextLink = entityType === "LEAD" ? "leadId" : "opportunityId";
+
+  const activityItem = (raw: any): FeedItem => {
+    const activity = maskActivityForUser(user as any, { ...raw, customFields: customValues.get(raw.id) ?? {} });
+    const type = typeById.get(activity.typeId);
+    const call = callByActivity.get(activity.id);
+    const message = messageByActivity.get(activity.id);
+    const notes = userNotes(activity.notes, call ? "call" : message ? "message" : null, message);
+    const added = actorOf(activity.createdSource, activity.createdBy, ctx);
+    const modified = lastModified(activity, ctx);
+    const custom = Object.entries(activity.customFields ?? {}).flatMap(([key, value]) => {
+      const resolved = fieldValue("ACTIVITY", `customFields.${key}`, value, ctx, activity.typeId);
+      return resolved && resolved.value !== null ? [{ label: resolved.label, type: resolved.type, value: resolved.value }] : [];
+    });
+    const sla = activity.slaStatus && activity.slaStatus !== "PENDING" ? statusDisplay("sla", activity.slaStatus).label : null;
+    const links: FeedItem["links"] = [];
+    if (activity.leadId && contextLink !== "leadId") {
+      const hidden = ctx.hiddenRecords.has(activity.leadId);
+      links.push({ label: hidden ? CANT_OPEN_LEAD : `Lead: ${ctx.records.get(activity.leadId) ?? "open"}`, href: hidden ? null : `/dashboard/leads/${activity.leadId}` });
+    }
+    if (activity.opportunityId && contextLink !== "opportunityId") {
+      const hidden = ctx.hiddenRecords.has(activity.opportunityId);
+      links.push({ label: hidden ? CANT_OPEN_OPPORTUNITY : `Opportunity: ${ctx.records.get(activity.opportunityId) ?? "open"}`, href: hidden ? null : `/dashboard/opportunities/${activity.opportunityId}` });
+    }
+    return {
+      id: activity.id,
+      kind: "activity",
+      entity: "ACTIVITY",
+      at: iso(activity.createdAt)!,
+      icon: type?.icon ?? null,
+      color: type?.color ?? null,
+      title: type?.name ?? "Activity",
+      outcome: activity.outcome ? statusDisplay(message ? "delivery" : "outcome", activity.outcome) : null,
+      excerpt: message ? message.subject || firstLine(message.body) : firstLine(notes),
+      addedBy: added,
+      details: [
+        ...field("Notes", "LONG_TEXT", notes),
+        ...(message ? [
+          ...field("Channel", "TEXT", CHANNEL_LABEL[String(message.channel).toUpperCase()] ?? message.channel),
+          ...(leadHidden.has("email") || leadHidden.has("phone") ? [] : field("To", "TEXT", message.recipient)),
+          ...field("Subject", "TEXT", message.subject),
+          ...field("Message", "LONG_TEXT", message.body),
+          ...field("Delivery status", "TEXT", statusDisplay("delivery", message.status).label),
+        ] : []),
+        ...(call ? [
+          ...field("Direction", "TEXT", call.direction ? String(call.direction).charAt(0) + String(call.direction).slice(1).toLowerCase() : null),
+          ...(leadHidden.has("phone") ? [] : [...field("From", "TEXT", phone(call.fromNumber, ctx)), ...field("To", "TEXT", phone(call.toNumber, ctx))]),
+          ...field("Agent", "TEXT", call.agentId ? ctx.users.get(call.agentId)?.name ?? null : null),
+          ...field("Duration", "DURATION", call.duration ?? null),
+          ...(call.recordingUrl ? [{ label: "Recording", type: "TEXT" as const, value: "Play recording", href: `/api/telephony/call-recordings/${encodeURIComponent(call.id)}/media` }] : []),
+        ] : []),
+        ...field("Due", "DATETIME", iso(activity.dueAt)),
+        ...field("Completed", "DATETIME", iso(activity.completedAt)),
+        ...field("SLA", "TEXT", sla),
+        ...field("SLA target", "DATETIME", sla ? iso(activity.slaTarget) : null),
+        ...field("Repeats", "TEXT", activity.isRecurring ? activity.recurrenceRule || "Yes" : null),
+        ...custom,
+        ...whoWhen("Added", added, iso(activity.createdAt)),
+        ...(modified ? whoWhen("Last modified", modified.by, modified.at) : []),
+      ],
+      links,
+      lastModified: modified,
+      history: historyFor(auditsByEntity.get(activity.id) ?? [], ctx, { type: "ACTIVITY", typeId: activity.typeId }),
+    };
+  };
+
+  const noteItem = (note: any): FeedItem => {
+    const added = actorOf(null, note.authorId, ctx);
+    const modified = lastModified(note, ctx);
+    return {
+      id: note.id, kind: "note", entity: "NOTE", at: iso(note.createdAt)!, icon: "StickyNote", color: null, title: "Note",
+      outcome: note.isPinned ? { label: "Pinned", tone: "info" } : null,
+      excerpt: firstLine(note.content),
+      addedBy: added,
+      details: [...field("Note", "LONG_TEXT", note.content), ...whoWhen("Added", added, iso(note.createdAt)), ...(modified ? whoWhen("Last modified", modified.by, modified.at) : [])],
+      links: [],
+      lastModified: modified,
+      history: historyFor(auditsByEntity.get(note.id) ?? [], ctx, { type: "NOTE" }),
+    };
+  };
+
+  const tombstoneItem = (row: AuditRowLike): FeedItem => {
+    const isNote = row.entityType === "NOTE";
+    const before = row.before ?? {};
+    const type = isNote ? null : typeById.get(before.typeId);
+    const deletedBy = toChangeEntry(row, ctx, { type: isNote ? "NOTE" : "ACTIVITY", typeId: before.typeId ?? null })?.by ?? actorOf(null, row.userId, ctx);
+    const last = snapshotFields(before, ctx, { type: isNote ? "NOTE" : "ACTIVITY", typeId: before.typeId ?? null });
+    const text = last.find((change) => change.field === (isNote ? "content" : "notes"))?.after as string | undefined;
+    return {
+      id: row.id, kind: "deleted", entity: isNote ? "NOTE" : "ACTIVITY", at: iso(row.createdAt)!,
+      icon: "Trash2", color: null, title: `${isNote ? "Note" : type?.name ?? "Activity"} deleted`, outcome: null,
+      excerpt: firstLine(text),
+      addedBy: deletedBy,
+      details: [
+        ...last.map((change) => ({ label: change.label, type: change.type, value: change.after })),
+        ...whoWhen("Added", actorOf(null, before.authorId ?? before.createdBy, ctx), iso(before.createdAt)),
+      ],
+      links: [], lastModified: null, history: [],
+    };
+  };
+
+  const activityById = new Map(activities.map((row) => [row.id, row]));
+  const noteById = new Map(notes.map((row) => [row.id, row]));
+  const tombstoneById = new Map(tombstones.map((row) => [row.id, row]));
+  const items = rows.flatMap((row): FeedItem[] => {
+    if (row.kind === "activity" && activityById.has(row.id)) return [activityItem(activityById.get(row.id))];
+    if (row.kind === "note" && noteById.has(row.id)) return [noteItem(noteById.get(row.id))];
+    if (row.kind === "deleted" && tombstoneById.has(row.id)) return [tombstoneItem(tombstoneById.get(row.id)!)];
+    return [];
+  });
+  const last = rows[rows.length - 1];
+  return { items, nextCursor: found.length > limit && last ? encodeFeedCursor({ at: last.atText ?? iso(last.at)!, id: last.id }) : null };
+}

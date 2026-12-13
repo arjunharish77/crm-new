@@ -200,7 +200,7 @@ export async function createPartnerForTenant(user: TenantUser, input: CreatePart
     email: input.email,
     password: input.password,
     roleId: input.roleId,
-  });
+  }, user);
 
   const now = new Date().toISOString();
   const organization = await queryOne<any>(
@@ -298,7 +298,7 @@ export async function createPartnerLoginForTenant(
     email: input.email,
     password: input.password,
     roleId: input.roleId,
-  });
+  }, user);
 
   const loginRole = input.partnerLoginRole ?? "MEMBER";
   const profile = await queryOne<any>(

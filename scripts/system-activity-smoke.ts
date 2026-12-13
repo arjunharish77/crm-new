@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
 import { createActivityForTenant, updateActivityForTenant, updateActivityTypeForTenant, deleteActivityTypeForTenant, ensureSystemActivityType, listActivityTypesForTenant } from "../src/lib/server/crm";
 import { createCustomFieldForTenant } from "../src/lib/server/admin-modules";
-import { queueCommunicationForTenant, recordProviderWebhookEvent } from "../src/lib/server/communications";
+import { queueCommunicationForTenant, recordProviderWebhookForConfig } from "../src/lib/server/communications";
 import { createAutomationForTenant } from "../src/lib/repositories/automations-postgres";
 import { upsertAiProviderSettingsForTenant } from "../src/lib/server/ai-assistant";
 
@@ -121,9 +121,14 @@ async function main() {
     equal([messageActivity?.name, messageActivity?.isSystem, messageActivity?.outcome], ["Email", true, "QUEUED"], "a queued email to a lead is a locked Email activity");
     check(String(messageActivity.notes).includes("Subject: Your application"), "the activity shows the subject");
     await q(`insert into "CommunicationDeliveryEvent" (id, "tenantId", "outboxId", channel, "eventType", "providerMessageId") values ($1, $2, $3, 'EMAIL', 'SENT', 'provider-msg-1')`, [randomUUID(), tenantId, outbox.id]);
-    await recordProviderWebhookEvent({ tenantId, channel: "EMAIL", providerMessageId: "provider-msg-1", eventType: "DELIVERED", payload: {} });
-    await recordProviderWebhookEvent({ tenantId, channel: "EMAIL", providerMessageId: "provider-msg-1", eventType: "OPENED", payload: {} });
-    await recordProviderWebhookEvent({ tenantId, channel: "EMAIL", providerMessageId: "provider-msg-1", eventType: "BOUNCED", payload: {} });
+    // Provider events arrive through the connector's own webhook; the outbox row is found by the provider's message id.
+    const connectorId = randomUUID();
+    await q(`insert into "CommunicationProviderConfig" (id, "tenantId", channel, "providerType", name, "updatedAt") values ($1, $2, 'EMAIL', 'GENERIC_HTTP', 'Smoke connector', now())`, [connectorId, tenantId]);
+    await q(`update "CommunicationOutbox" set "providerMessageId" = 'provider-msg-1' where id = $1`, [outbox.id]);
+    const connectorToken = (await q(`select "webhookToken" from "CommunicationProviderConfig" where id = $1`, [connectorId])).rows[0].webhookToken;
+    for (const eventType of ["DELIVERED", "OPENED", "BOUNCED"]) {
+      await recordProviderWebhookForConfig({ providerConfigId: connectorId, token: connectorToken, payload: { providerMessageId: "provider-msg-1", eventType } });
+    }
     equal((await q(`select outcome from "Activity" where id = $1`, [messageActivity.id])).rows[0].outcome, "READ", "provider events move it on, and a late bounce doesn't undo a read");
     await rejects(() => updateActivityForTenant(user, messageActivity.id, { outcome: "SUCCESS" }), "ACTIVITY_SYSTEM_READ_ONLY", "a sent message's outcome can't be edited");
 

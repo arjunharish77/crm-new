@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { decryptSecretAtRest } from "@/lib/server/secret-encryption";
 
 const dbMocks = vi.hoisted(() => {
   const query = vi.fn();
@@ -6,12 +7,12 @@ const dbMocks = vi.hoisted(() => {
   const execute = vi.fn();
   return { query, queryOne, execute, queryAsSystem: query, queryOneAsSystem: queryOne, executeAsSystem: execute };
 });
-const policyMocks = vi.hoisted(() => ({ getEffectiveSecurityPolicy: vi.fn() }));
+const policyMocks = vi.hoisted(() => ({ getEffectiveSecurityPolicyForAuthUser: vi.fn() }));
 const crmMocks = vi.hoisted(() => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 const totpMocks = vi.hoisted(() => ({
   generateTotpSecret: vi.fn(() => "SECRET123"),
   generateTotpUri: vi.fn(() => "otpauth://totp/test"),
-  verifyTotpToken: vi.fn(),
+  matchTotpStep: vi.fn(),
   generateBackupCodes: vi.fn(() => ["AAAA-1111", "BBBB-2222"]),
 }));
 const qrcodeMocks = vi.hoisted(() => ({ toDataURL: vi.fn(async () => "data:image/png;base64,fake") }));
@@ -51,10 +52,10 @@ const DEFAULT_POLICY = {
 beforeEach(() => {
   dbMocks.query.mockReset();
   dbMocks.queryOne.mockReset();
-  dbMocks.execute.mockReset().mockResolvedValue(undefined);
-  policyMocks.getEffectiveSecurityPolicy.mockReset().mockResolvedValue({ ...DEFAULT_POLICY });
+  dbMocks.execute.mockReset().mockResolvedValue(1);
+  policyMocks.getEffectiveSecurityPolicyForAuthUser.mockReset().mockResolvedValue({ ...DEFAULT_POLICY });
   crmMocks.createAuditLog.mockClear();
-  totpMocks.verifyTotpToken.mockReset();
+  totpMocks.matchTotpStep.mockReset();
 });
 
 describe("resolveMfaRequirement", () => {
@@ -62,10 +63,22 @@ describe("resolveMfaRequirement", () => {
     dbMocks.queryOne.mockResolvedValueOnce({ userOverride: null, roleRequired: false });
     const result = await resolveMfaRequirement("user-1", "tenant-a", "2026-01-01T00:00:00.000Z");
     expect(result).toEqual({ required: false, source: "NOT_REQUIRED", graceDeadline: null });
+    expect(policyMocks.getEffectiveSecurityPolicyForAuthUser).toHaveBeenCalledWith({ id: "user-1", tenantId: "tenant-a" });
+    expect(dbMocks.queryOne).toHaveBeenCalledWith(expect.stringContaining('u."tenantId" is not distinct from $2::text'), ["user-1", "tenant-a"]);
+  });
+
+  it("fails closed if the user disappears during requirement resolution", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce(null);
+    await expect(resolveMfaRequirement("user-1", "tenant-a", "2026-01-01T00:00:00.000Z")).rejects.toThrow("AUTH_POLICY_SUBJECT_NOT_FOUND");
+  });
+
+  it("fails closed for a role link outside the saved user's tenant", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce({ userOverride: null, roleRequired: null, assignedRoleId: "foreign-role", roleId: null });
+    await expect(resolveMfaRequirement("user-1", "tenant-a", "2026-01-01T00:00:00.000Z")).rejects.toThrow("AUTH_POLICY_SUBJECT_NOT_FOUND");
   });
 
   it("an explicit user-level exemption (false) wins over everything else", async () => {
-    policyMocks.getEffectiveSecurityPolicy.mockResolvedValueOnce({ ...DEFAULT_POLICY, mfaEnforcementMode: "REQUIRED_ALL", mfaEnforcedSince: "2026-01-01T00:00:00.000Z" });
+    policyMocks.getEffectiveSecurityPolicyForAuthUser.mockResolvedValueOnce({ ...DEFAULT_POLICY, mfaEnforcementMode: "REQUIRED_ALL", mfaEnforcedSince: "2026-01-01T00:00:00.000Z" });
     dbMocks.queryOne.mockResolvedValueOnce({ userOverride: false, roleRequired: true });
     const result = await resolveMfaRequirement("user-1", "tenant-a", "2026-01-01T00:00:00.000Z");
     expect(result.required).toBe(false);
@@ -85,7 +98,7 @@ describe("resolveMfaRequirement", () => {
   });
 
   it("REQUIRED_ALL policy requires everyone and computes a grace deadline from mfaEnforcedSince", async () => {
-    policyMocks.getEffectiveSecurityPolicy.mockResolvedValueOnce({ mfaEnforcementMode: "REQUIRED_ALL", mfaEnforcedSince: "2026-01-01T00:00:00.000Z", mfaGracePeriodDays: 14 });
+    policyMocks.getEffectiveSecurityPolicyForAuthUser.mockResolvedValueOnce({ mfaEnforcementMode: "REQUIRED_ALL", mfaEnforcedSince: "2026-01-01T00:00:00.000Z", mfaGracePeriodDays: 14 });
     dbMocks.queryOne.mockResolvedValueOnce({ userOverride: null, roleRequired: false });
     const result = await resolveMfaRequirement("user-1", "tenant-a", "2025-01-01T00:00:00.000Z");
     expect(result.required).toBe(true);
@@ -94,7 +107,7 @@ describe("resolveMfaRequirement", () => {
   });
 
   it("REQUIRED_NEW_USERS only applies to users created after mfaEnforcedSince", async () => {
-    policyMocks.getEffectiveSecurityPolicy.mockResolvedValue({ mfaEnforcementMode: "REQUIRED_NEW_USERS", mfaEnforcedSince: "2026-01-01T00:00:00.000Z", mfaGracePeriodDays: 14 });
+    policyMocks.getEffectiveSecurityPolicyForAuthUser.mockResolvedValue({ mfaEnforcementMode: "REQUIRED_NEW_USERS", mfaEnforcedSince: "2026-01-01T00:00:00.000Z", mfaGracePeriodDays: 14 });
     dbMocks.queryOne.mockResolvedValue({ userOverride: null, roleRequired: false });
 
     const newUser = await resolveMfaRequirement("user-new", "tenant-a", "2026-02-01T00:00:00.000Z");
@@ -130,27 +143,31 @@ describe("startMfaEnrollment / confirmMfaEnrollment", () => {
   const user = { id: "user-1", tenantId: "tenant-a" };
 
   it("writes a pending secret and returns a QR code data URI", async () => {
-    const result = await startMfaEnrollment(user, "user@example.com");
+    dbMocks.queryOne.mockResolvedValueOnce({ mfaEnabled: false, password: "hashed:pw" });
+    const result = await startMfaEnrollment(user, "user@example.com", "pw");
     expect(result.secret).toBe("SECRET123");
     expect(result.qrCodeDataUri).toContain("data:image/png");
-    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining('"mfaSecret"'), ["SECRET123", "user-1"]);
+    const [sql, params] = dbMocks.execute.mock.calls[0];
+    expect(sql).toContain('"mfaSecret"');
+    expect(decryptSecretAtRest(params[0])).toBe("SECRET123");
+    expect(params[1]).toBe("user-1");
   });
 
   it("confirmMfaEnrollment throws when enrollment was never started", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: null });
+    dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: null, mfaEnabled: false });
     await expect(confirmMfaEnrollment(user, "123456")).rejects.toThrow("MFA_ENROLLMENT_NOT_STARTED");
   });
 
   it("confirmMfaEnrollment throws on an invalid code without enabling MFA", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: "SECRET123" });
-    totpMocks.verifyTotpToken.mockReturnValueOnce(false);
+    totpMocks.matchTotpStep.mockReturnValueOnce(null);
     await expect(confirmMfaEnrollment(user, "000000")).rejects.toThrow("INVALID_MFA_CODE");
     expect(dbMocks.execute).not.toHaveBeenCalledWith(expect.stringContaining('"mfaEnabled" = true'), expect.anything());
   });
 
   it("confirmMfaEnrollment enables MFA and returns 10 backup codes on a valid code", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: "SECRET123" });
-    totpMocks.verifyTotpToken.mockReturnValueOnce(true);
+    totpMocks.matchTotpStep.mockReturnValueOnce(1000);
     totpMocks.generateBackupCodes.mockReturnValueOnce(Array.from({ length: 10 }, (_, i) => `CODE-${i}`));
 
     const result = await confirmMfaEnrollment(user, "123456");
@@ -172,7 +189,7 @@ describe("verifyMfaLoginCode", () => {
 
   it("validates via TOTP and logs MFA_VERIFIED", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: "SECRET123" });
-    totpMocks.verifyTotpToken.mockReturnValueOnce(true);
+    totpMocks.matchTotpStep.mockReturnValueOnce(1000);
     const result = await verifyMfaLoginCode(user, "123456");
     expect(result).toEqual({ valid: true, usedBackupCode: false });
     expect(crmMocks.createAuditLog).toHaveBeenCalledWith(user, "MFA_VERIFIED", "USER", "user-1", null, null, null);
@@ -180,7 +197,7 @@ describe("verifyMfaLoginCode", () => {
 
   it("falls back to a backup code when the TOTP code is wrong, and marks it used", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: "SECRET123" });
-    totpMocks.verifyTotpToken.mockReturnValueOnce(false);
+    totpMocks.matchTotpStep.mockReturnValueOnce(null);
     dbMocks.query.mockResolvedValueOnce([{ id: "backup-1", codeHash: "hashed:AAAA-1111" }]);
 
     const result = await verifyMfaLoginCode(user, "AAAA-1111");
@@ -192,7 +209,7 @@ describe("verifyMfaLoginCode", () => {
 
   it("logs MFA_VERIFICATION_FAILED when neither TOTP nor any backup code matches", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: "SECRET123" });
-    totpMocks.verifyTotpToken.mockReturnValueOnce(false);
+    totpMocks.matchTotpStep.mockReturnValueOnce(null);
     dbMocks.query.mockResolvedValueOnce([{ id: "backup-1", codeHash: "hashed:AAAA-1111" }]);
 
     const result = await verifyMfaLoginCode(user, "WRONG-CODE");
@@ -203,7 +220,7 @@ describe("verifyMfaLoginCode", () => {
 
   it("a used backup code cannot be consumed twice (it's excluded from the used=false candidate query)", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: "SECRET123" });
-    totpMocks.verifyTotpToken.mockReturnValueOnce(false);
+    totpMocks.matchTotpStep.mockReturnValueOnce(null);
     dbMocks.query.mockResolvedValueOnce([]); // the used=false filter already excludes it
     const result = await verifyMfaLoginCode(user, "AAAA-1111");
     expect(result.valid).toBe(false);
@@ -220,7 +237,7 @@ describe("disableMfa", () => {
 
   it("throws on an invalid code and does not disable", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: "SECRET123", mfaEnabled: true });
-    totpMocks.verifyTotpToken.mockReturnValueOnce(false);
+    totpMocks.matchTotpStep.mockReturnValueOnce(null);
     dbMocks.query.mockResolvedValueOnce([]);
     await expect(disableMfa(user, "000000")).rejects.toThrow("INVALID_MFA_CODE");
     expect(dbMocks.execute).not.toHaveBeenCalledWith(expect.stringContaining('"mfaEnabled" = false'), expect.anything());
@@ -228,7 +245,7 @@ describe("disableMfa", () => {
 
   it("clears mfaEnabled/secret, backup codes, and trusted devices on success", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: "SECRET123", mfaEnabled: true });
-    totpMocks.verifyTotpToken.mockReturnValueOnce(true);
+    totpMocks.matchTotpStep.mockReturnValueOnce(1000);
     await disableMfa(user, "123456");
     expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining('"mfaEnabled" = false'), ["user-1"]);
     expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining('delete from "MfaBackupCode"'), ["user-1"]);
@@ -252,7 +269,7 @@ describe("countRemainingBackupCodes / regenerateBackupCodes", () => {
 
   it("regenerateBackupCodes replaces all codes on a valid TOTP code", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: "SECRET123", mfaEnabled: true });
-    totpMocks.verifyTotpToken.mockReturnValueOnce(true);
+    totpMocks.matchTotpStep.mockReturnValueOnce(1000);
     totpMocks.generateBackupCodes.mockReturnValueOnce(["NEW1-CODE", "NEW2-CODE"]);
     const result = await regenerateBackupCodes({ id: "user-1", tenantId: "tenant-a" }, "123456");
     expect(result.backupCodes).toEqual(["NEW1-CODE", "NEW2-CODE"]);

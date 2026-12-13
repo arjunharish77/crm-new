@@ -17,12 +17,15 @@ import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { fieldPermissionMap, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
+import type { ChangeSource } from "@/lib/change-source";
+import { writeAuditRow } from "@/lib/server/audit-write";
 
 type TenantUser = {
   apiKeyId?: string;
-  // Who really made a change done under this user, for the record's history (voice bot wave E:
-  // a bot's answers copied to the record are "set by voice bot").
-  changeSource?: { kind: "VOICE_BOT"; label: string; botId: string; callId?: string | null };
+  // Who really made a change done under this user (automation, form, import, voice bot...); see
+  // change-source.ts.
+  changeSource?: ChangeSource | null;
   id: string;
   tenantId: string | null;
   role?: { permissions?: any } | string | null;
@@ -48,13 +51,13 @@ type FilterInput =
       conditions?: FilterCondition[];
     };
 
-const OPPORTUNITY_COLUMNS =
+export const OPPORTUNITY_COLUMNS =
   '"duplicateWarnings", id, "tenantId", "objectId", "leadId", "opportunityTypeId", "stageId", title, amount, "expectedCloseDate", priority, tags, "ownerId", "createdAt", "updatedAt"';
 
 // WP09 (F12): predictive-score fields compile as an inline `id in (select ...)` subquery against
 // "RecordScore" (see the `subquery` descriptor on FilterColumnEntry in query-filters.ts) -- same
 // fix and same reasoning as leads-postgres.ts's identical change.
-const OPPORTUNITY_RECORD_SCORE_SUBQUERY = { table: '"RecordScore"', matchColumn: '"recordId"', recordType: "OPPORTUNITY" };
+const OPPORTUNITY_RECORD_SCORE_SUBQUERY = { table: '"RecordScore"', matchColumn: '"recordId"', recordType: "OPPORTUNITY", enabled: isModelScoringEnabled };
 
 const OPPORTUNITY_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["id", { column: "id", kind: "text" }],
@@ -120,7 +123,8 @@ function shiftSqlPlaceholders(sql: string, offset: number) {
 }
 
 async function getPredictiveScoreMap(tenantId: string | null, recordIds: string[]) {
-  if (!recordIds.length) return new Map<string, any>();
+  // Stored model scores are kept but not shown while model scoring is off.
+  if (!recordIds.length || !isModelScoringEnabled()) return new Map<string, any>();
   const rows = await query<any>(
     `select id, "recordType", "recordId", "fitScore", "engagementScore", "conversionProbability",
             "winProbability", "stallRisk", "scoreBand", confidence, reasons, source,
@@ -198,7 +202,7 @@ async function getLinkedLeads(user: TenantUser, leadIds: string[]) {
   if (!leadIds.length) return [];
   const where = buildLeadWhere(user, null);
   const values = where.values.concat([leadIds]);
-  return query<any>(`select id, name, email, phone, company, status, "ownerId" from "Lead" ${where.sql} and id = any($${values.length}::text[])`, values);
+  return query<any>(`select id, name, email, phone, "phoneReviewReason", company, status, "ownerId" from "Lead" ${where.sql} and id = any($${values.length}::text[])`, values);
 }
 
 async function getOwnerNames(ownerIds: string[]) {
@@ -530,13 +534,7 @@ export async function getOpportunityForTenant(user: TenantUser, id: string) {
 }
 
 async function createAuditLog(user: TenantUser, action: string, entityId: string, before: unknown, after: unknown, diff: unknown, tx?: TransactionClient) {
-  await execute(
-    `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
-     values ($1, $2, $3, $4, 'OPPORTUNITY', $5, $6, $7, $8, $10, $9)`,
-    [randomUUID(), user.tenantId, user.id, action, entityId, before, after, diff, new Date().toISOString(),
-      user.apiKeyId || user.changeSource ? { ...(user.apiKeyId ? { apiKeyId: user.apiKeyId } : {}), ...(user.changeSource ? { source: user.changeSource } : {}) } : null],
-    tx,
-  );
+  await writeAuditRow(user, { action, entityType: "OPPORTUNITY", entityId, before, after, diff }, tx);
 }
 
 function fieldDiff(before: Record<string, any>, after: Record<string, any>) {
@@ -638,33 +636,35 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
   // F03 fix: drop any field this user's permission template marks "readonly"/"hidden" for this
   // opportunity's type before it can influence the update (see field-permissions.ts).
   const { sanitized } = sanitizeWritePayload(user, "opportunities", payload, (payload.opportunityTypeId as string | undefined) ?? existing.opportunityTypeId);
-  const now = new Date().toISOString();
+  // Only the fields this request sends are written; the later save wins.
+  const patch: Array<[string, unknown]> = [];
+  if (sanitized.stageId !== undefined) patch.push(['"stageId"', sanitized.stageId]);
+  if (sanitized.title !== undefined) patch.push(["title", sanitized.title]);
+  if (sanitized.amount !== undefined) patch.push(["amount", sanitized.amount]);
+  if (sanitized.expectedCloseDate !== undefined) patch.push(['"expectedCloseDate"', sanitized.expectedCloseDate]);
+  if (sanitized.priority !== undefined) patch.push(["priority", sanitized.priority]);
+  if (sanitized.opportunityTypeId !== undefined) patch.push(['"opportunityTypeId"', sanitized.opportunityTypeId]);
   const where = buildWhere(user, null);
-  const nextStageId = sanitized.stageId !== undefined ? sanitized.stageId : existing.stageId;
-  const nextTitle = sanitized.title !== undefined ? sanitized.title : existing.title;
-  const nextAmount = sanitized.amount !== undefined ? sanitized.amount : existing.amount;
-  const nextExpectedCloseDate = sanitized.expectedCloseDate !== undefined ? sanitized.expectedCloseDate : existing.expectedCloseDate;
-  const nextPriority = sanitized.priority !== undefined ? sanitized.priority : existing.priority;
-  const nextOpportunityTypeId = sanitized.opportunityTypeId !== undefined ? sanitized.opportunityTypeId : existing.opportunityTypeId;
-  const values = [
-    nextStageId,
-    nextTitle,
-    nextAmount,
-    nextExpectedCloseDate,
-    nextPriority,
-    nextOpportunityTypeId,
-    now,
-    ...where.values,
-    id,
-  ];
-  const shiftedWhereSql = shiftSqlPlaceholders(where.sql, 7);
+  let before: any = null;
   let updated: any = null;
   await withTransaction(transactionContext(user), async (tx) => {
+    // The row as it is now, locked until commit: the stage history and the audit diff compare
+    // against this, not against the read above.
+    const lockValues = [...where.values, id];
+    const lockedRow = (await tx.query(`select ${OPPORTUNITY_COLUMNS} from "Opportunity" ${where.sql} and id = $${lockValues.length} for update`, lockValues)).rows[0];
+    if (!lockedRow) return;
+    before = user.tenantId ? await withOpportunityCustomFields(user.tenantId, lockedRow, tx) : lockedRow;
+
+    const values: unknown[] = [...where.values];
+    const sets = patch.map(([column, value]) => {
+      values.push(value);
+      return `${column} = $${values.length}`;
+    });
+    values.push(new Date().toISOString());
+    sets.push(`"updatedAt" = $${values.length}`);
+    values.push(id);
     const result = await tx.query(
-      `update "Opportunity"
-       set "stageId" = $1, title = $2, amount = $3, "expectedCloseDate" = $4, priority = $5, "opportunityTypeId" = $6, "updatedAt" = $7
-       ${shiftedWhereSql} and id = $${values.length}
-       returning ${OPPORTUNITY_COLUMNS}`,
+      `update "Opportunity" set ${sets.join(", ")} ${where.sql} and id = $${values.length} returning ${OPPORTUNITY_COLUMNS}`,
       values,
     );
     updated = result.rows[0] ?? null;
@@ -673,32 +673,32 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
       await saveCustomFieldValues(user.tenantId, "OPPORTUNITY", updated.id, updated.opportunityTypeId, opportunityCustomFieldInput(user, payload, updated.opportunityTypeId), tx);
       updated = await withOpportunityCustomFields(user.tenantId, updated, tx);
     }
-    if (updated?.stageId && existing.stageId !== updated.stageId) {
+    if (updated?.stageId && before.stageId !== updated.stageId) {
       // The reason given when moving to Won or Lost (UI/UX plan §11.4) is kept on the stage history.
       const note = typeof payload.stageChangeNote === "string" && payload.stageChangeNote.trim() ? payload.stageChangeNote.trim().slice(0, 1000) : null;
       await tx.query(
         'insert into "OpportunityStageHistory" (id, "tenantId", "opportunityId", "fromStageId", "toStageId", "changedById", notes) values ($1, $2, $3, $4, $5, $6, $7)',
-        [randomUUID(), user.tenantId, updated.id, existing.stageId, updated.stageId, user.id, note],
+        [randomUUID(), user.tenantId, updated.id, before.stageId, updated.stageId, user.id, note],
       );
     }
   });
   if (!updated) return null;
-  const diff = fieldDiff(existing, updated);
-  await createAuditLog(user, "UPDATE", updated.id, existing, updated, Object.keys(diff).length ? diff : null);
+  const diff = fieldDiff(before, updated);
+  await createAuditLog(user, "UPDATE", updated.id, before, updated, Object.keys(diff).length ? diff : null);
   await runAutomationsForEvent(user, "OPPORTUNITY_UPDATED", "OPPORTUNITY", updated.id, updated).catch(() => undefined);
   await enqueueWebhookEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
   await enqueueAppEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
-  if (updated.stageId && existing.stageId !== updated.stageId) {
+  if (updated.stageId && before.stageId !== updated.stageId) {
     const stageNames = await query<{ id: string; name: string }>(
       'select id, name from "StageDefinition" where id = any($1::text[])',
-      [[existing.stageId, updated.stageId]],
+      [[before.stageId, updated.stageId]],
     );
     const stageNameById = new Map(stageNames.map((stage) => [stage.id, stage.name]));
     const stageChangedPayload = {
       ...updated,
-      fromStageId: existing.stageId,
+      fromStageId: before.stageId,
       toStageId: updated.stageId,
-      fromStageName: stageNameById.get(existing.stageId) ?? null,
+      fromStageName: stageNameById.get(before.stageId) ?? null,
       toStageName: stageNameById.get(updated.stageId) ?? null,
     };
     await runAutomationsForEvent(user, "STAGE_CHANGED", "OPPORTUNITY", updated.id, stageChangedPayload).catch(() => undefined);

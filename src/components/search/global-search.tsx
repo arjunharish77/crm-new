@@ -26,7 +26,8 @@ import { useFeature } from "@/components/auth/feature-gate";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { formatCurrency } from "@/lib/utils";
 import { getFavoriteRecords, getRecentRecords, type FavoriteRecord, type RecentRecord, type RecordType } from "@/lib/recent-records";
-import { contextualRecordDefaults } from "@/lib/contextual-defaults";
+import { contextualRecordDefaults, type RecordDefaults } from "@/lib/contextual-defaults";
+import { taskCreateHref } from "@/lib/create-menu";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useVisibleSettingsPages } from "@/hooks/use-settings-pages";
 import { settingsGroupTitle } from "@/lib/settings-pages";
@@ -42,6 +43,8 @@ const ACCOUNT_KEYWORDS: Record<string, string[]> = {
 };
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useModuleAccess } from "@/hooks/use-module-access";
+import { usePhoneDisplayFormat } from "@/components/common/phone-text";
+import { displayPhone } from "@/lib/phone-client";
 
 interface SearchResult {
     id: string;
@@ -105,18 +108,21 @@ export function GlobalSearch({
     onCreateLead,
     onCreateOpportunity,
     onCreateActivity,
+    recordDefaults,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onCreateLead?: () => void;
     onCreateOpportunity?: () => void;
     onCreateActivity?: () => void;
+    recordDefaults?: RecordDefaults;
 }) {
     const router = useRouter();
     const pathname = usePathname();
     const { user } = useAuth();
+    const phoneFormat = usePhoneDisplayFormat();
     const automationEnabled = useFeature("automationEnabled");
-    const contextDefaults = contextualRecordDefaults(pathname);
+    const contextDefaults = recordDefaults ?? contextualRecordDefaults(pathname);
     const [query, setQuery] = useState("");
     const nextSearchSignal = useAbortableRequest();
     const [loading, setLoading] = useState(false);
@@ -210,10 +216,7 @@ export function GlobalSearch({
             list.push({ id: "create-opportunity", label: "Create opportunity", keywords: ["new", "deal"], icon: Target, group: "Create", perform: () => { onOpenChange(false); onCreateOpportunity(); } });
         }
         if (visible.has("create-task")) {
-            const taskParams = new URLSearchParams({ create: "1" });
-            if (contextDefaults.leadId) taskParams.set("leadId", contextDefaults.leadId);
-            if (contextDefaults.opportunityId) taskParams.set("opportunityId", contextDefaults.opportunityId);
-            list.push({ id: "create-task", label: "Create task", keywords: ["new"], icon: ListChecks, group: "Create", perform: () => go(`/dashboard/tasks?${taskParams.toString()}`) });
+            list.push({ id: "create-task", label: "Create task", keywords: ["new"], icon: ListChecks, group: "Create", perform: () => go(taskCreateHref(contextDefaults)) });
         }
         if (onCreateActivity && visible.has("create-activity")) {
             list.push({ id: "create-activity", label: "Log activity", keywords: ["new", "call", "note"], icon: ActivityIcon, group: "Create", perform: () => { onOpenChange(false); onCreateActivity(); } });
@@ -357,7 +360,7 @@ export function GlobalSearch({
                                     <Command.Item key={lead.id} value={`lead ${lead.id}`} onSelect={() => handleSelect(lead)}>
                                         <div className="flex min-w-0 flex-col">
                                             <span className="truncate font-medium text-foreground">{lead.name}</span>
-                                            <span className="truncate text-xs text-muted-foreground">{[lead.company, lead.email, lead.phone].filter(Boolean).join(" · ") || "Lead"}</span>
+                                            <span className="truncate text-xs text-muted-foreground">{[lead.company, lead.email, lead.phone ? displayPhone(lead.phone, phoneFormat) : null].filter(Boolean).join(" · ") || "Lead"}</span>
                                         </div>
                                     </Command.Item>
                                 ))}

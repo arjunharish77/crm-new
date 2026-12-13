@@ -18,6 +18,8 @@ export const HOUSEKEEPING_RULES: ReadonlyArray<{ table: string; where: string; l
   { table: "WebhookOutbox", label: "failed webhooks", where: `status = 'FAILED' and "updatedAt" < now() - interval '90 days'` },
   { table: "TenantAppDelivery", label: "delivered app events", where: `status in ('DELIVERED', 'CANCELLED') and "updatedAt" < now() - interval '30 days'` },
   { table: "TenantAppDelivery", label: "failed app events", where: `status = 'FAILED' and "updatedAt" < now() - interval '90 days'` },
+  // Queued automation events, once run (each run is in AutomationExecution).
+  { table: "AutomationEventBacklog", label: "processed automation events", where: `status = 'DONE' and "processedAt" < now() - interval '7 days'` },
   { table: "TelephonyWebhookNonce", label: "used Plivo callback nonces", where: `"createdAt" < now() - interval '2 days'` },
   // Voice bot test calls (wave C) are for checking a bot while building it; a month is plenty.
   { table: "VoiceBotSession", label: "voice bot test calls", where: `kind = 'TEST' and "createdAt" < now() - interval '30 days'` },

@@ -3,6 +3,7 @@
 import { PageHeader } from "@/components/layout/page-header";
 
 import { useCallback, useEffect, useState } from "react";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +17,7 @@ import { ConditionBuilder, type ConditionFieldOption, type CrmCondition } from "
 import { TableSkeleton } from "@/components/common/skeletons";
 import { EmptyState } from "@/components/common/empty-state";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { withoutModelScoreFields } from "@/lib/display/score";
 import { Plus, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/common/dialogs-provider";
@@ -64,7 +66,7 @@ const ACTION_TYPES = [
 
 const CONDITION_FIELDS: Record<Module, ConditionFieldOption[]> = {
     LEAD: [
-        { key: "status", label: "Lead Status", type: "select", options: ["NEW", "CONTACTED", "QUALIFIED", "LOST"] },
+        { key: "status", label: "Lead Status", type: "select", options: [] },
         { key: "source", label: "Lead Source", type: "text" },
         { key: "predictiveScore.scoreBand", label: "Score Band", type: "select", options: ["HOT", "WARM", "COLD", "RISK"] },
         { key: "predictiveScore.conversionProbability", label: "Conversion Probability", type: "number" },
@@ -120,6 +122,9 @@ function ModulePanel({ module }: { module: Module }) {
     const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
     const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
     const [form, setForm] = useState(EMPTY_RULE_FORM);
+    const statusOptions = useLeadStatusOptions(form);
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
+    const conditionFields = (module: Module) => withoutModelScoreFields(CONDITION_FIELDS[module], modelScoringOn).map((field) => (module === "LEAD" && field.key === "status" ? { ...field, options: statusOptions } : field));
 
     const fetchAll = useCallback(async () => {
         setLoading(true);
@@ -266,7 +271,7 @@ function ModulePanel({ module }: { module: Module }) {
                     <ConditionBuilder
                         title="Suppression Conditions"
                         description="Records matching these conditions never get a recommendation (compliance/consent/do-not-contact)."
-                        fields={CONDITION_FIELDS[module]}
+                        fields={conditionFields(module)}
                         conditions={strategyOrDefault.suppressionConditions?.conditions ?? []}
                         logic={strategyOrDefault.suppressionConditions?.conditionLogic ?? "AND"}
                         onLogicChange={(conditionLogic) =>
@@ -349,7 +354,7 @@ function ModulePanel({ module }: { module: Module }) {
                     <ConditionBuilder
                         title="Eligibility Conditions"
                         description="A record must match these to be considered for this rule."
-                        fields={CONDITION_FIELDS[module]}
+                        fields={conditionFields(module)}
                         conditions={form.eligibilityConditions.conditions}
                         logic={form.eligibilityConditions.conditionLogic}
                         onLogicChange={(conditionLogic) => setForm((f) => ({ ...f, eligibilityConditions: { ...f.eligibilityConditions, conditionLogic } }))}

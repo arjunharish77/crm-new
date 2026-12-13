@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { badRequest, forbidden, serverError } from "@/lib/server/http";
-import { recordTelephonyCallEvent, verifyTelephonyWebhookRequest } from "@/lib/server/telephony-webhook";
+import { verifyTelephonyWebhookRequest } from "@/lib/server/telephony-webhook";
+import { ingestSignedCallUpdate } from "@/lib/server/telephony-call-updates";
 
 export async function POST(request: Request) {
   try {
@@ -26,8 +27,8 @@ export async function POST(request: Request) {
     }
 
     try {
-      const log = await recordTelephonyCallEvent(tenantId, body);
-      return NextResponse.json(log);
+      const result = await ingestSignedCallUpdate(tenantId, body);
+      return NextResponse.json({ id: result.callLogId, status: result.status, deduped: result.deduped });
     } catch (error) {
       if (error instanceof Error && error.message === "NO_TENANT_USER") return badRequest("No active tenant user found for this event");
       throw error;

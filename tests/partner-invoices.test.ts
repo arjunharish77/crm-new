@@ -149,3 +149,13 @@ describe("cancelAndReissuePartnerInvoice — entitlement gating ordering", () =>
     expect(queryOneMock.mock.calls.some((call) => String(call[0]).includes('set "status" = \'CANCELLED\''))).toBe(false);
   });
 });
+
+describe("generateCycleFinanceCsv", () => {
+  it("refuses a partner, who would otherwise see every partner's payout in the cycle", async () => {
+    const { generateCycleFinanceCsv } = await import("@/lib/server/partner-invoices");
+    queryMock.mockClear();
+    await expect(generateCycleFinanceCsv({ id: "p1", tenantId: "t1", isPartner: true } as any, "cycle-1")).rejects.toThrow("FORBIDDEN");
+    await expect(generateCycleFinanceCsv({ id: "p2", tenantId: "t1", role: { permissions: { isPartnerRole: true } } } as any, "cycle-1")).rejects.toThrow("FORBIDDEN");
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+});

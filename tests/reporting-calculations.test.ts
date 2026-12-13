@@ -218,8 +218,8 @@ describe("reporting calculations", () => {
   it("reports stale, missing-required, and duplicate lead quality issues", () => {
     const report = calculateDataQualityReport(
       [
-        { id: "l1", name: "", email: "same@example.com", phone: "555-111-2222", ownerId: null, updatedAt: "2026-01-01T00:00:00.000Z" },
-        { id: "l2", name: "Lead 2", email: "SAME@example.com", phone: "5551112222", ownerId: "u1", updatedAt: "2026-07-06T00:00:00.000Z" },
+        { id: "l1", name: "", email: "same@example.com", phone: "+91-9876543210", ownerId: null, updatedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "l2", name: "Lead 2", email: "SAME@example.com", phone: "+919876543210", ownerId: "u1", updatedAt: "2026-07-06T00:00:00.000Z" },
       ],
       [{ id: "a1", leadId: "l2", createdAt: "2026-07-06T00:00:00.000Z" }],
       [{ id: "required-field" }],

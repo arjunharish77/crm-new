@@ -1,5 +1,7 @@
 import { randomUUID } from "crypto";
 import { execute, query, type Queryable } from "@/lib/db/query";
+import { DEFAULT_PHONE_COUNTRY, phoneForStorage, type CountryCode } from "@/lib/phone";
+import { getTenantPhoneCountry } from "@/lib/server/phone";
 
 // Custom field values (voice bot plan wave A). Custom fields could be defined for a record type,
 // and the forms showed them, but no value was ever stored: every save dropped them. Values live
@@ -32,7 +34,9 @@ type StoredValue = { valueString: string | null; valueNumber: number | null; val
 const EMPTY: StoredValue = { valueString: null, valueNumber: null, valueBoolean: null, valueDate: null, valueJson: null };
 
 // The column a value goes in, by field type. Returns null for an empty value (the row is removed).
-export function toStoredValue(type: string, value: unknown): StoredValue | null {
+// A Phone field is stored as E.164 like the lead's own phone; a value that is not a phone number
+// throws PhoneValidationError.
+export function toStoredValue(type: string, value: unknown, options: { phoneCountry?: CountryCode } = {}): StoredValue | null {
   if (value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)) return null;
   switch (String(type).toUpperCase()) {
     case "NUMBER":
@@ -54,6 +58,8 @@ export function toStoredValue(type: string, value: unknown): StoredValue | null 
     }
     case "MULTI_SELECT":
       return { ...EMPTY, valueJson: JSON.stringify(Array.isArray(value) ? value.map(String) : [String(value)]) };
+    case "PHONE":
+      return { ...EMPTY, valueString: phoneForStorage(value, options.phoneCountry ?? DEFAULT_PHONE_COUNTRY) };
     default:
       return { ...EMPTY, valueString: String(value).slice(0, 10000) };
   }
@@ -81,12 +87,14 @@ export async function saveCustomFieldValues(
 ) {
   if (!values || typeof values !== "object") return [];
   const definitions = await listCustomFieldDefinitions(tenantId, object, entityTypeId, client);
+  const needsCountry = definitions.some((definition) => String(definition.type).toUpperCase() === "PHONE" && definition.key in values);
+  const phoneCountry = needsCountry ? await getTenantPhoneCountry(tenantId, client) : undefined;
   const saved: string[] = [];
   for (const definition of definitions) {
     if (!(definition.key in values)) continue;
     let stored: StoredValue | null;
     try {
-      stored = toStoredValue(definition.type, values[definition.key]);
+      stored = toStoredValue(definition.type, values[definition.key], { phoneCountry });
     } catch (error) {
       if (options.skipInvalid) continue;
       throw error;

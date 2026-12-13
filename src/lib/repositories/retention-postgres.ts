@@ -151,6 +151,21 @@ export async function previewDataRetentionForTenant(tenantId: string, now = new 
   return result;
 }
 
+// Clears the notes and records that it happened: "last modified" is the retention policy, and the
+// audit row says only that notes were cleared (cleared: true, no before/after text). It must never
+// hold a copy of the notes being erased. "userId" is the activity's creator (a real user).
+function clearActivityNotesSql(where: string, nowParam: string) {
+  return `with cleared as (
+      update "Activity" a set notes = null, "updatedAt" = ${nowParam}, "updatedBy" = null, "updatedSource" = '{"kind":"RETENTION"}'::jsonb
+       where ${where}
+      returning a.id, a."tenantId", a."createdBy"
+    )
+    insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
+    select gen_random_uuid()::text, c."tenantId", c."createdBy", 'UPDATE', 'ACTIVITY', c.id, null, null,
+           '{"notes":{"before":null,"after":null,"cleared":true}}'::jsonb, '{"source":{"kind":"RETENTION"}}'::jsonb, ${nowParam}
+      from cleared c`;
+}
+
 export async function enforceDataRetentionForTenant(tenantId: string, now = new Date()): Promise<RetentionCounts> {
   const policy = await policyFor(tenantId);
   const result = { ...EMPTY_RESULT };
@@ -160,9 +175,9 @@ export async function enforceDataRetentionForTenant(tenantId: string, now = new 
     const values = [tenantId, ...item.params];
     const next = `$${values.length + 1}`;
     const sql =
-      item.action === "ANONYMIZE_LEAD" ? `update "Lead" l set name = '${PURGED}', email = null, phone = null, company = null, "updatedAt" = ${next} where ${item.where}`
+      item.action === "ANONYMIZE_LEAD" ? `update "Lead" l set name = '${PURGED}', email = null, phone = null, "phoneCountryCode" = null, "phoneNational" = null, company = null, "updatedAt" = ${next} where ${item.where}`
       : item.action === "ANONYMIZE_OPPORTUNITY" ? `update "Opportunity" o set title = '${PURGED}', "updatedAt" = ${next} where ${item.where}`
-      : item.action === "CLEAR_ACTIVITY_NOTES" ? `update "Activity" a set notes = null, "updatedAt" = ${next} where ${item.where}`
+      : item.action === "CLEAR_ACTIVITY_NOTES" ? clearActivityNotesSql(item.where, next)
       : `delete from "${item.table}" ${item.alias} where ${item.where}`;
     result[item.key as keyof RetentionCounts] = await executeAsSystem(sql, item.action === "DELETE" ? values : [...values, nowIso]);
   }

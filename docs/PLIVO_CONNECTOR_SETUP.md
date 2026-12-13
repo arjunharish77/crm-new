@@ -2,6 +2,8 @@
 
 This guide is for the CRM app on port 3000 and the VPS Docker Compose deployment. It covers calling, inbound routing, call activity, recording, and verification. Plivo credentials belong in the CRM admin form; do not put the Auth Token in a document or ticket.
 
+Using a different dialler (MCube, Exotel and similar)? See [TELEPHONY_CUSTOM_CONNECTOR.md](TELEPHONY_CUSTOM_CONNECTOR.md).
+
 Voice bots use this same connector. Section 8 covers what they add; the other keys they need (Groq, Claude, Google, Azure) are in [VOICE_BOT_SETUP.md](VOICE_BOT_SETUP.md).
 
 ## 1. CRM and VPS prerequisites
@@ -46,11 +48,13 @@ The CRM saves every Plivo number in international (E.164) form, which is what Pl
 | `919876543210` (country code, no +) | `+919876543210` |
 | `+91 98765-43210` or `0091 98765 43210` | `+919876543210` |
 
-A 10-digit number, or one starting with a single `0`, gets the **Default country code** (91 unless you change it). Lead phone numbers are converted the same way when a call is placed, so leads saved as 10-digit numbers work. Users' phones (profile or User-Agent Mapping) are converted when used.
+The default country/region is configured under **Settings → Workspace → Default phone country** (initially India, +91). CRM lead and user fields display `+91-9876543210`; Plivo receives `+919876543210`. Local input is validated using that country’s numbering rules. Country-specific trunk prefixes are handled by the shared parser, and inbound matching compares the full international identity. See [Phone number standard and rollout](PHONE_NUMBER_STANDARD.md).
 
 For Indian numbers, Plivo requires KYC on the account and an India-registered business before it gives you an Indian number. Indian numbers come as normal landline/mobile series (for transactional and service calls, such as calling back a lead who enquired) or the 140-series (required for promotional calls, which also must stay within 9 am–9 pm and respect DND). Choose the series that matches how you call; Plivo's India regulatory pages have the current rules.
 
 ## 3. Configure CRM
+
+> The Phone system screen is being redesigned: a provider choice (Plivo or Custom (HTTP) connector) on top, then the tabs **Numbers & agents**, **Call updates**, **Agent panel & popup**, **Teams**, **Compliance & queues** and **Test**. Plivo uses the shared tabs **Numbers & agents** (the agent table: user, phone, agent id), **Teams**, **Compliance & queues** and **Test**; the Plivo-only fields (Auth ID, Auth Token, ring time, recording) stay on the Plivo provider card. The steps below name the fields, which do not change.
 
 1. Sign in as a tenant admin and open **Settings → Integrations → Phone System → Plivo native connector**.
 2. Select **Plivo (native)**. Enter **Auth ID** and **Auth Token** from the Plivo Console overview page. Use the main account's credentials, or a subaccount's if this workspace's number lives in a subaccount; the number, the Application and the credentials must all be in the same (sub)account. A saved token is not shown again; leave its field blank to keep it. Re-enter a token to rotate it.
@@ -61,6 +65,15 @@ For Indian numbers, Plivo requires KYC on the account and an India-registered bu
 7. Turn the connector **Enabled** on and save. Click **Test Plivo connection**; it checks the saved credentials with Plivo's [Account API](https://docs.plivo.com/docs/account/api/account) without placing a call. Copy the **Answer URL** and **Hangup URL** shown in the Plivo section. They are specific to this workspace. The universal connector's webhook signing secret does not apply to Plivo.
 
 CRM click-to-call from a lead or opportunity uses the [Plivo Call API](https://docs.plivo.com/docs/voice/api/calls) directly. It logs the call first, then rings the agent; when the agent answers, it dials the customer with [Dial XML](https://docs.plivo.com/docs/voice/xml/dial). The existing do-not-call, opt-out and quiet-hours checks still run before dialing.
+
+## Team numbers
+
+Teams can have their own numbers (turn on team assignment, then add a row per team under **Teams**: caller ID and incoming number, saved in E.164).
+
+- Buy or use one Plivo number per team, and assign **each team number to the same Plivo Application** as the main number (section 4, step 3). Don't create a second Application.
+- **Outbound:** a rep's click-to-call shows their team's caller ID. A rep with no team number uses the workspace caller ID.
+- **Inbound:** a call to a team's number rings the team's phones together (the lead's owner first when the owner is in that team), then follows the usual fallback (section 5). The popup goes to the same people.
+- Two teams can't share a number, and a team's incoming number can't equal the workspace inbound number.
 
 ## 4. Configure Plivo
 
@@ -92,6 +105,8 @@ Each Plivo callback is checked against its V3 signature, and its one-time nonce 
 3. Turn recording **on** and make a connected call longer than a minute. After Plivo's recording-ready callback, which comes once the call has ended, the lead or opportunity **Call Recordings** panel should show the full recording. Play and download it through the CRM. Confirm the file exists inside `/app/storage/telephony/` in the web container. The UI never shows the Plivo media URL.
 4. Turn recording **off** and make another call. Its call history and activity should still appear; no new recording should be created. Recordings already saved stay until retention expires.
 5. When a status differs from what you expect, compare with Plivo **Voice → Logs → Calls**. Plivo's [Dial XML](https://docs.plivo.com/docs/voice/xml/dial) and [hangup causes](https://docs.plivo.com/docs/voice/troubleshooting/hangup-causes) explain the provider side.
+
+Once the **Test** tab ships, use it for a safe first check: it shows the request details without sending anything, and **Place a test call** (after you confirm) really dials through the same do-not-call, opt-out and quiet-hours checks. See [TELEPHONY_CUSTOM_CONNECTOR.md](TELEPHONY_CUSTOM_CONNECTOR.md) section 10.
 
 ## 7. Troubleshooting
 

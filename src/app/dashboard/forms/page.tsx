@@ -22,6 +22,7 @@ import { useUrlState } from "@/hooks/use-url-state";
 import { useAuth } from "@/providers/auth-provider";
 import { formatWorkspaceDate } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
+import { canManageForms } from "@/lib/forms/form-permissions";
 import { publicFormPath, publicFormUrl } from "@/lib/forms/public-url";
 
 interface Form {
@@ -46,8 +47,9 @@ type StatusFilter = (typeof STATUS_FILTERS)[number];
 // did nothing; a load error shows an error; the row menu is labelled.
 export default function FormsPage() {
     const { user } = useAuth();
-    // Archive, restore and delete for good: the creator or an admin (decided 2026-10-03).
-    const canManage = (item: { createdBy?: string | null }) => !user || !!(user as any).isTenantAdmin || !!(user as any).isPlatformAdmin || (!!item.createdBy && item.createdBy === user.id);
+    // Creating, changing, archiving, restoring and deleting forms: workspace admins only.
+    // Everyone else can open a form to see its submissions and analytics.
+    const isAdmin = canManageForms(user as any);
     const router = useRouter();
     const [forms, setForms] = useState<Form[]>([]);
     const [loading, setLoading] = useState(true);
@@ -186,7 +188,7 @@ export default function FormsPage() {
                 description="Lead capture forms for your website and campaigns."
                 meta={loading || failed ? undefined : <span className="tabular-nums">{formatCount(counts.live)} live · {formatCount(counts.draft)} off</span>}
                 secondaryActions={<QueueExportButton moduleName="FORMS" filters={{ search: search || null }} />}
-                primaryAction={<Button onClick={() => { setNameError(null); setCreateOpen(true); }}><Plus className="size-4" />New form</Button>}
+                primaryAction={isAdmin ? <Button onClick={() => { setNameError(null); setCreateOpen(true); }}><Plus className="size-4" />New form</Button> : undefined}
             />
             <DataTable
                 storageKey="forms-table"
@@ -221,19 +223,19 @@ export default function FormsPage() {
                         <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
                             {form.deletedAt ? (
                                 <>
-                                    {canManage(form) ? <>
+                                    {isAdmin ? <>
                                         <DropdownMenuItem onSelect={() => handlers.current.archiveActions.restore(form)}><ArchiveRestore className="size-4" />Restore</DropdownMenuItem>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem variant="destructive" onSelect={() => handlers.current.archiveActions.deletePermanently(form)}><Trash2 className="size-4" />Delete for good</DropdownMenuItem>
-                                    </> : <DropdownMenuItem disabled>Only its creator or an admin can restore it</DropdownMenuItem>}
+                                    </> : <DropdownMenuItem disabled>Only an admin can restore it</DropdownMenuItem>}
                                 </>
                             ) : (
                                 <>
-                                    <DropdownMenuItem asChild><Link href={`/dashboard/forms/${form.id}`}><Pencil className="size-4" />Open in editor</Link></DropdownMenuItem>
+                                    <DropdownMenuItem asChild><Link href={`/dashboard/forms/${form.id}`}><Pencil className="size-4" />{isAdmin ? "Open in editor" : "Open"}</Link></DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => handlers.current.copyLink(form)}><Copy className="size-4" />Copy public link</DropdownMenuItem>
                                     <DropdownMenuItem asChild><a href={publicFormPath(form.slug)} target="_blank" rel="noreferrer"><ExternalLink className="size-4" />Open public form</a></DropdownMenuItem>
-                                    {canManage(form) ? <DropdownMenuSeparator /> : null}
-                                    {canManage(form) ? <DropdownMenuItem variant="destructive" onSelect={() => handlers.current.archiveActions.archive(form)}><Archive className="size-4" />Archive</DropdownMenuItem> : null}
+                                    {isAdmin ? <DropdownMenuSeparator /> : null}
+                                    {isAdmin ? <DropdownMenuItem variant="destructive" onSelect={() => handlers.current.archiveActions.archive(form)}><Archive className="size-4" />Archive</DropdownMenuItem> : null}
                                 </>
                             )}
                         </DropdownMenuContent>
@@ -261,8 +263,8 @@ export default function FormsPage() {
                 } : {
                     icon: <FileText />,
                     title: "No forms yet",
-                    description: "Create a form to collect leads from your website or a campaign.",
-                    action: <Button onClick={() => { setNameError(null); setCreateOpen(true); }}><Plus className="size-4" />New form</Button>,
+                    description: isAdmin ? "Create a form to collect leads from your website or a campaign." : "A workspace admin can create forms to collect leads from your website or a campaign.",
+                    action: isAdmin ? <Button onClick={() => { setNameError(null); setCreateOpen(true); }}><Plus className="size-4" />New form</Button> : undefined,
                 }}
             />
 

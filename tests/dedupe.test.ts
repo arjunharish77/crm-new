@@ -294,6 +294,51 @@ describe("mergeRecordsForTenant", () => {
     const survivorUpdateCall = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
     expect(survivorUpdateCall?.[1]).toContain("Explicitly Chosen Name");
   });
+
+  it("writes the phone parts of the surviving phone to the survivor", async () => {
+    dbMocks.queryOne
+      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", phone: "+919876543210", phoneCountryCode: "91", phoneNational: "9876543210" }))
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2", phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123" }))
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }));
+    dbMocks.query.mockResolvedValue([]);
+
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", fieldChoices: { phone: "+12025550123" } });
+
+    const call = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
+    expect(String(call![0])).toMatch(/"phoneCountryCode" = \$\d+, "phoneNational" = \$\d+/);
+    expect(call![1]).toEqual(expect.arrayContaining(["+12025550123", "1", "2025550123"]));
+  });
+
+  it("never returns the phone parts, but audits the raw survivor row", async () => {
+    dbMocks.queryOne
+      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }))
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2" }))
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123" }));
+    dbMocks.query.mockResolvedValue([]);
+
+    const result: any = await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", fieldChoices: { phone: "+12025550123" } });
+
+    expect(result.survivor.phone).toBe("+12025550123");
+    expect(result.survivor).not.toHaveProperty("phoneCountryCode");
+    expect(result.survivor).not.toHaveProperty("phoneNational");
+    expect(crmMocks.createAuditLog.mock.calls[0][5]).toHaveProperty("phoneCountryCode", "1");
+  });
+
+  it("nulls the parts when the surviving phone is a legacy value that is not E.164", async () => {
+    dbMocks.queryOne
+      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }))
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2" }))
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }));
+    dbMocks.query.mockResolvedValue([]);
+
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", fieldChoices: { phone: "555-1234" } });
+
+    const call = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
+    expect(call![1]).toEqual(expect.arrayContaining(["555-1234", null, null]));
+  });
 });
 
 describe("unmergeForTenant", () => {
@@ -341,5 +386,19 @@ describe("unmergeForTenant", () => {
     expect(reverseActivityCall?.[1]).toEqual(["lead-2", "tenant-a", ["activity-1", "activity-2"]]);
 
     expect(crmMocks.createAuditLog).toHaveBeenCalledWith(user, "UNMERGE", "LEAD", "lead-1", null, null, expect.objectContaining({ loserId: "lead-2" }));
+  });
+
+  it("restores the survivor's phone parts from its restored phone, even from an older snapshot without them", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce({
+      id: "audit-1", entityType: "LEAD", survivorId: "lead-1", loserId: "lead-2", unmergedAt: null,
+      survivorSnapshotBefore: mockLeadRow({ id: "lead-1", phone: "+919876543210" }),
+      repointedRows: { repointed: [], deleted: [] },
+    });
+
+    await unmergeForTenant(user, "audit-1");
+
+    const call = dbMocks.execute.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
+    expect(String(call![0])).toMatch(/"phoneCountryCode" = \$\d+, "phoneNational" = \$\d+/);
+    expect(call![1]).toEqual(expect.arrayContaining(["+919876543210", "91", "9876543210"]));
   });
 });

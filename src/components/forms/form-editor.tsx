@@ -16,6 +16,10 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { formPatternProblem } from "@/lib/forms/form-schema";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
+import { useLeadStatuses } from "@/hooks/use-lead-statuses";
+import { leadStatusOptionLabel, leadStatusOptions } from "@/lib/lead-status-options";
 import {
     Type as TextFieldsIcon,
     AlignLeft as NotesIcon,
@@ -68,6 +72,7 @@ import { EmbedCodeDialog } from "./EmbedCodeDialog";
 import { StyleEditor } from "./style-editor";
 import { ConditionalLogicBuilder } from "./logic-builder";
 import { useFeature } from "@/components/auth/feature-gate";
+import { safeFormRedirectUrl } from "@/lib/forms/redirect-url";
 import { isFormModuleEnabled } from "@/lib/forms/module-entitlements";
 
 // --- Types ---
@@ -98,6 +103,7 @@ interface FormField {
         min?: number;
         max?: number;
         pattern?: string;
+        patternMessage?: string;
     };
     logic?: {
         action: 'SHOW' | 'HIDE';
@@ -119,7 +125,6 @@ function settingsFromForm(form: any) {
         isActive: form.isActive,
         successMessage: form.config?.successMessage || "Thank you for your submission!",
         redirectUrl: form.config?.redirectUrl || "",
-        notificationEmails: form.config?.notificationEmails || "",
         submitButtonText: form.config?.submitButtonText || "Submit",
         spamProtection: form.config?.spamProtection !== false, // Default true
         rateLimit: form.config?.rateLimit || 10,
@@ -194,7 +199,7 @@ const MODULE_FIELDS = {
         { key: "phone", label: "Phone", type: "PHONE" },
         { key: "company", label: "Company", type: "TEXT" },
         { key: "source", label: "Source", type: "TEXT" },
-        { key: "status", label: "Status", type: "SELECT", options: ["NEW", "CONTACTED", "QUALIFIED", "LOST"] },
+        { key: "status", label: "Status", type: "SELECT" },
     ],
     opportunity: [
         { key: "title", label: "Opportunity Title", type: "TEXT" },
@@ -241,6 +246,11 @@ function isOpportunityTypeField(field: Pick<FormField, "mapping"> | null | undef
     return field?.mapping === OPPORTUNITY_TYPE_MAPPING;
 }
 
+// The lead-status question's options are the workspace's lead statuses, not free text.
+function isLeadStatusField(field: Pick<FormField, "mapping"> | null | undefined) {
+    return field?.mapping === "lead.status";
+}
+
 const CRM_PLACEMENTS = [
     { value: "LEAD_DETAIL", label: "Lead detail" },
     { value: "OPPORTUNITY_DETAIL", label: "Opportunity detail" },
@@ -256,6 +266,14 @@ const NO_MAPPING = "__none__";
 function moduleLabel(module: SourceModule) {
     return module.charAt(0).toUpperCase() + module.slice(1);
 }
+
+// What each duplicate setting really does (writeFormSubmission in lib/repositories/forms-postgres.ts).
+const DUPLICATE_MATCH_HELP = "Someone counts as already a lead when your workspace's duplicate rules for leads match (Settings, Duplicates). With no rules, it's the same email, or the same phone when no email is given.";
+const DUPLICATE_ACTION_HELP: Record<string, string> = {
+    CREATE: "A new lead is created even when this person is already a lead, and the submission is counted as a duplicate. If a duplicate rule is set to block duplicates, the existing lead is kept instead.",
+    UPDATE: "The existing lead gets this form's name, company and custom-field answers, and a phone if it has none. Its status, source and existing phone never change. Anything else the form creates is linked to that lead, and the submission appears on its timeline.",
+    SKIP: "The existing lead isn't changed. The submission is linked to it and appears on its timeline, and anything else the form creates (opportunity, activity, task) is still created on that lead.",
+};
 
 export function FormEditor({ initialForm, onSaved }: EditorProps) {
     const confirm = useConfirm();
@@ -281,6 +299,9 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
 
     // Form Settings State
     const [settings, setSettings] = useState(() => editorStateFromForm(initialForm).settings);
+    const { statuses: leadStatuses } = useLeadStatuses();
+    // Archived statuses this form's status question already offers stay visible, marked.
+    const statusOptions = useLeadStatusOptions(fields);
     // What the server has for this form, as of the last load or save. Saving sends only what
     // differs from it, and a newer saved version (for example from the CRM placement tab) is
     // taken in for every part you haven't changed here (UI/UX plan B5).
@@ -363,7 +384,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
         const seen = new Set<string>();
         return [
             ...opportunityTypeSelector,
-            ...MODULE_FIELDS[module],
+            ...MODULE_FIELDS[module].map((field: any) => (module === "lead" && field.key === "status" ? { ...field, options: statusOptions } : field)),
             ...moduleCustomFields[module].filter((field) => field.isActive !== false).map(customFieldToModuleField),
             ...typeFields.filter((field) => field.isActive !== false).map(customFieldToModuleField),
         ].filter((field) => {
@@ -375,7 +396,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
 
     const moduleFields = useMemo(() => {
         return fieldsForModule(fieldLibraryModule);
-    }, [fieldLibraryModule, moduleCustomFields, opportunityTypeCustomFields, activityTypeCustomFields]);
+    }, [fieldLibraryModule, moduleCustomFields, opportunityTypeCustomFields, activityTypeCustomFields, statusOptions]);
 
     const usedFieldKeys = useMemo(() => {
         return new Set(
@@ -1038,7 +1059,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                         </div>
                                     </div>
 
-                                    {['SELECT', 'CHECKBOX', 'RADIO'].includes(selectedField.type) && !isOpportunityTypeField(selectedField) && (
+                                    {['SELECT', 'CHECKBOX', 'RADIO'].includes(selectedField.type) && !isOpportunityTypeField(selectedField) && !isLeadStatusField(selectedField) && (
                                         <div>
                                             <p className="mb-2 text-sm font-semibold">Options</p>
                                             <div className="space-y-1.5">
@@ -1052,6 +1073,22 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                     })}
                                                 />
                                             </div>
+                                        </div>
+                                    )}
+                                    {['SELECT', 'CHECKBOX', 'RADIO'].includes(selectedField.type) && isLeadStatusField(selectedField) && (
+                                        <div>
+                                            <p className="mb-2 text-sm font-semibold">Options</p>
+                                            <p className="text-xs text-muted-foreground">
+                                                This question offers your workspace&apos;s lead statuses (Settings, Lead statuses).
+                                            </p>
+                                            <ul className="mt-2 space-y-0.5 text-sm">
+                                                {normalizeOptions(selectedField.options).map((option) => (
+                                                    <li key={option.value} className="break-words">{leadStatusOptionLabel(leadStatuses, option.value)}</li>
+                                                ))}
+                                            </ul>
+                                            <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => updateField(selectedField.id, { options: leadStatusOptions(leadStatuses) })}>
+                                                Use the current statuses
+                                            </Button>
                                         </div>
                                     )}
                                     {['SELECT', 'CHECKBOX', 'RADIO'].includes(selectedField.type) && isOpportunityTypeField(selectedField) && (
@@ -1172,13 +1209,34 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                 />
                                             </div>
                                         </div>
+                                        <p className="mt-1.5 text-xs text-muted-foreground">For a number: the lowest and highest value accepted. For text: the fewest and most characters.</p>
                                         <div className="mt-3 space-y-1.5">
-                                            <Label htmlFor="field-editor-pattern-input">Pattern (Regex)</Label>
+                                            <Label htmlFor="field-editor-pattern-input">Pattern (optional)</Label>
                                             <Input
                                                 id="field-editor-pattern-input"
+                                                aria-describedby="field-editor-pattern-help"
+                                                maxLength={200}
                                                 value={selectedField.validation?.pattern ?? ''}
                                                 onChange={e => updateField(selectedField.id, {
                                                     validation: { ...selectedField.validation, pattern: e.target.value }
+                                                })}
+                                            />
+                                            <p id="field-editor-pattern-help" className="text-xs text-muted-foreground">
+                                                The whole answer must match this regular expression, for example [A-Z]{"{5}"}[0-9]{"{4}"}[A-Z] for a PAN. Up to 200 characters. Patterns that could make checking slow (a repeated group that repeats inside, look-arounds, back-references) can&apos;t be used. Answers to this question are limited to 200 characters.
+                                            </p>
+                                            {formPatternProblem(selectedField.validation?.pattern) ? (
+                                                <p className="text-xs text-destructive" role="alert">{formPatternProblem(selectedField.validation?.pattern)} The form can&apos;t be published with this pattern.</p>
+                                            ) : null}
+                                        </div>
+                                        <div className="mt-3 space-y-1.5">
+                                            <Label htmlFor="field-editor-pattern-message-input">Message when the answer doesn&apos;t match (optional)</Label>
+                                            <Input
+                                                id="field-editor-pattern-message-input"
+                                                maxLength={150}
+                                                placeholder={`Check the format of ${selectedField.label || 'this answer'}.`}
+                                                value={selectedField.validation?.patternMessage ?? ''}
+                                                onChange={e => updateField(selectedField.id, {
+                                                    validation: { ...selectedField.validation, patternMessage: e.target.value }
                                                 })}
                                             />
                                         </div>
@@ -1353,17 +1411,10 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                         value={settings.redirectUrl}
                                         onChange={e => setSettings({ ...settings, redirectUrl: e.target.value })}
                                     />
+                                    {settings.redirectUrl && !safeFormRedirectUrl(settings.redirectUrl) && (
+                                        <p className="text-xs text-destructive">Use a full address starting with https:// — the form can&apos;t be published with this one.</p>
+                                    )}
                                 </div>
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="settings-notification-emails-input">Notification Emails</Label>
-                                    <Input
-                                        id="settings-notification-emails-input"
-                                        placeholder="admin@example.com"
-                                        value={settings.notificationEmails}
-                                        onChange={e => setSettings({ ...settings, notificationEmails: e.target.value })}
-                                    />
-                                </div>
-
                                 <Separator />
 
                                 <div>
@@ -1375,8 +1426,9 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                         />
                                         Spam Protection
                                     </label>
+                                    <p className="mt-1 text-xs text-muted-foreground">Quietly drops automated sign-ups using a hidden trap field.</p>
                                     <div className="mt-3 space-y-1.5">
-                                        <Label htmlFor="settings-rate-limit-input">Rate Limit (submissions/hr)</Label>
+                                        <Label htmlFor="settings-rate-limit-input">Rate limit per visitor (submissions per hour)</Label>
                                         <Input
                                             id="settings-rate-limit-input"
                                             type="number"
@@ -1387,17 +1439,20 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                 </div>
 
                                 <div>
-                                    <p className="mb-2 text-sm font-semibold">Duplicate Handling</p>
+                                    <Label htmlFor="settings-duplicate-action" className="mb-2 block text-sm font-semibold">When the person is already a lead</Label>
                                     <Select value={settings.duplicateAction} onValueChange={value => setSettings({ ...settings, duplicateAction: value })}>
-                                        <SelectTrigger className="w-full">
+                                        <SelectTrigger id="settings-duplicate-action" className="w-full" aria-describedby="settings-duplicate-action-help">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="CREATE">Always Create New Lead</SelectItem>
-                                            <SelectItem value="UPDATE">Update Existing Lead</SelectItem>
-                                            <SelectItem value="SKIP">Skip (Don&apos;t Create)</SelectItem>
+                                            <SelectItem value="CREATE">Create a new lead</SelectItem>
+                                            <SelectItem value="UPDATE">Update the existing lead</SelectItem>
+                                            <SelectItem value="SKIP">Keep the existing lead as it is</SelectItem>
                                         </SelectContent>
                                     </Select>
+                                    <p id="settings-duplicate-action-help" className="mt-1.5 text-xs text-muted-foreground">
+                                        {DUPLICATE_ACTION_HELP[settings.duplicateAction] ?? DUPLICATE_ACTION_HELP.CREATE} {DUPLICATE_MATCH_HELP}
+                                    </p>
                                 </div>
 
                                 <Separator />

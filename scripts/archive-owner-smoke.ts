@@ -1,10 +1,9 @@
 /**
- * Local-only real-database check that only a form's or automation's creator, or an admin, can
- * archive, restore or delete it for good (decided 2026-10-03):
- *   - new forms and automations record who created them;
- *   - the creator can archive and restore; someone else (not an admin) can't do either;
- *   - an admin can, including delete for good;
- *   - an item with no recorded creator (made before this was tracked) is admin-only.
+ * Local-only real-database check of who may archive, restore or delete for good:
+ *   - forms: workspace admins only, creation and edits included; the recorded creator gets
+ *     nothing extra;
+ *   - automations (decided 2026-10-03): the creator or an admin; an automation with no
+ *     recorded creator (made before this was tracked) is admin-only.
  * Temporary tenant, removed afterwards.
  * Run: tsx scripts/archive-owner-smoke.ts
  */
@@ -12,7 +11,7 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
-import { archiveFormForTenant, createFormForTenant, restoreFormForTenant } from "../src/lib/repositories/forms-postgres";
+import { archiveFormForTenant, createFormForTenant, restoreFormForTenant, updateFormForTenant } from "../src/lib/repositories/forms-postgres";
 import { archiveAutomationForTenant, createAutomationForTenant, deleteAutomationForTenant, restoreAutomationForTenant } from "../src/lib/repositories/automations-postgres";
 
 const require = createRequire(import.meta.url);
@@ -45,15 +44,18 @@ async function main() {
     const colleague = await person(false);
     const admin = await person(true);
 
-    const form: any = await createFormForTenant(creator, { name: "Creator's form" });
-    check(form.createdBy === creator.id, "a new form records its creator");
-    await rejects(() => archiveFormForTenant(colleague, form.id), "ITEM_OWNER_OR_ADMIN", "someone else can't archive the form");
-    await archiveFormForTenant(creator, form.id);
-    await rejects(() => restoreFormForTenant(colleague, form.id), "ITEM_OWNER_OR_ADMIN", "or restore it");
-    await restoreFormForTenant(creator, form.id);
-    check((await q(`select "deletedAt" from "Form" where id = $1`, [form.id])).rows[0].deletedAt === null, "the creator can archive and restore it");
+    await rejects(() => createFormForTenant(creator, { name: "Rep's form" }), "FORM_ADMIN_ONLY", "a non-admin can't create a form");
+    const form: any = await createFormForTenant(admin, { name: "Admin's form" });
+    check(form.createdBy === admin.id, "a new form records its creator");
+    await q(`update "Form" set "createdBy" = $2 where id = $1`, [form.id, creator.id]);
+    await rejects(() => updateFormForTenant(creator, form.id, { name: "Renamed" }), "FORM_ADMIN_ONLY", "even its recorded creator can't change a form");
+    await rejects(() => archiveFormForTenant(creator, form.id), "FORM_ADMIN_ONLY", "or archive it");
+    await archiveFormForTenant(admin, form.id);
+    await rejects(() => restoreFormForTenant(colleague, form.id), "FORM_ADMIN_ONLY", "a non-admin can't restore it");
+    await restoreFormForTenant(admin, form.id);
+    check((await q(`select "deletedAt" from "Form" where id = $1`, [form.id])).rows[0].deletedAt === null, "an admin can archive and restore it");
 
-    const automation: any = await createAutomationForTenant(creator, { name: "Creator's automation", trigger: { type: "MANUAL" } });
+    const automation: any = await createAutomationForTenant(creator, { name: "Creator's automation", trigger: { type: "MANUAL" }, asDraft: true });
     check(automation.createdBy === creator.id, "a new automation records its creator");
     await rejects(() => archiveAutomationForTenant(colleague, automation.id), "ITEM_OWNER_OR_ADMIN", "someone else can't archive the automation");
     await archiveAutomationForTenant(admin, automation.id);
@@ -61,7 +63,7 @@ async function main() {
     await deleteAutomationForTenant(admin, automation.id);
     check((await q(`select 1 from "AutomationV2" where id = $1`, [automation.id])).rowCount === 0, "an admin can archive and delete it for good");
 
-    const legacy: any = await createAutomationForTenant(creator, { name: "Older automation", trigger: { type: "MANUAL" } });
+    const legacy: any = await createAutomationForTenant(creator, { name: "Older automation", trigger: { type: "MANUAL" }, asDraft: true });
     await q(`update "AutomationV2" set "createdBy" = null where id = $1`, [legacy.id]);
     await rejects(() => archiveAutomationForTenant(creator, legacy.id), "ITEM_OWNER_OR_ADMIN", "an item with no recorded creator is admin-only");
     await archiveAutomationForTenant(admin, legacy.id);

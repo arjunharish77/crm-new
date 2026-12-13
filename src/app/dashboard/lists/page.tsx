@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { Eye, ListFilter, ListPlus, Plus, Search } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { apiFetch } from "@/lib/api";
@@ -29,13 +30,7 @@ const LEAD_FILTER_FIELDS: FilterField[] = [
         label: "Status",
         key: "status",
         type: "select",
-        options: [
-            { label: "New", value: "NEW" },
-            { label: "Qualified", value: "QUALIFIED" },
-            { label: "Contacted", value: "CONTACTED" },
-            { label: "Lost", value: "LOST" },
-            { label: "Converted", value: "CONVERTED" },
-        ],
+        options: [],
     },
     { label: "Source", key: "source", type: "text" },
     { label: "Score", key: "score", type: "number" },
@@ -64,6 +59,9 @@ export default function LeadListsPage() {
     const [filterOpen, setFilterOpen] = useState(false);
     const [form, setForm] = useState({ name: "", description: "", type: "SMART" });
     const [filters, setFilters] = useState<FilterGroup[]>([]);
+    // The workspace's statuses; an archived one this list still filters on stays, marked.
+    const statusOptions = useLeadStatusOptions(filters);
+    const leadFilterFields = useMemo(() => LEAD_FILTER_FIELDS.map((field) => (field.key === "status" ? { ...field, options: statusOptions } : field)), [statusOptions]);
     const [search, setSearch] = useState("");
     const [typeFilter, setTypeFilter] = useState<"ALL" | "SMART" | "STATIC">("ALL");
     const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 25 });
@@ -340,7 +338,7 @@ export default function LeadListsPage() {
                     const response = await apiFetch<{ meta?: { total: number } } | any[]>(`/leads?${params.toString()}`);
                     return Array.isArray(response) ? response.length : response.meta?.total ?? 0;
                 }}
-                fields={LEAD_FILTER_FIELDS}
+                fields={leadFilterFields}
                 onApply={setFilters}
             />
         </div>

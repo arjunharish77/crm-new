@@ -4,6 +4,9 @@ import { execute, query, queryOne, queryAsSystem } from "@/lib/db/query";
 import { assertModuleEnabled, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { createUserNotification } from "@/lib/server/notifications";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { withTransaction } from "@/lib/db/transaction";
+import { PhoneValidationError } from "@/lib/phone";
+import { systemActor } from "@/lib/server/system-actor";
 
 type TenantUser = {
   id: string;
@@ -108,25 +111,47 @@ export async function dispatchCaseSurveys(limit = 100, now = new Date()) {
 
     const responseId = randomUUID();
     const nowIso = new Date().toISOString();
-    await execute(
-      `insert into "CaseSurveyResponse" (id, "tenantId", "caseId", channel, "sentAt", "createdAt") values ($1,$2,$3,$4,$5,$5)`,
-      [responseId, caseRow.tenantId, caseRow.id, channel, nowIso],
-    );
-
     const { queueCommunicationForTenant } = await import("@/lib/server/communications");
     // APP_URL like every other emailed link (APP_PUBLIC_URL was never set, so the link was relative).
     const surveyUrl = `${appBaseUrlString()}/case-survey/${responseId}`;
-    await queueCommunicationForTenant({ id: "system", tenantId: caseRow.tenantId }, {
-      channel,
-      recipient,
-      subject: `How did we do? Case #${caseRow.caseNumber}`,
-      body: `We recently resolved your case "${caseRow.subject}". Please rate your experience: ${surveyUrl}`,
-      sourceType: "CASE_SURVEY",
-      sourceId: responseId,
-      entityType: "CASE",
-      entityId: caseRow.id,
-    }).catch(() => undefined);
-    sent += 1;
+    const actor = systemActor(caseRow.tenantId);
+    // B17: the "survey sent" marker and its message commit together in the case's tenant, under
+    // the case lock, so a failed queue leaves the case eligible for the next run and two
+    // overlapping runs cannot both survey it.
+    const queued = await withTransaction(actor, async (tx) => {
+      const locked = await queryOne<{ id: string }>('select id from "Case" where "tenantId" = $1 and id = $2 for update', [caseRow.tenantId, caseRow.id], tx);
+      if (!locked) return false;
+      if (await queryOne('select id from "CaseSurveyResponse" where "tenantId" = $1 and "caseId" = $2 limit 1', [caseRow.tenantId, caseRow.id], tx)) return false;
+      await execute(
+        `insert into "CaseSurveyResponse" (id, "tenantId", "caseId", channel, "sentAt", "createdAt") values ($1,$2,$3,$4,$5,$5)`,
+        [responseId, caseRow.tenantId, caseRow.id, channel, nowIso],
+        tx,
+      );
+      await queueCommunicationForTenant(actor, {
+        channel,
+        recipient,
+        subject: `How did we do? Case #${caseRow.caseNumber}`,
+        body: `We recently resolved your case "${caseRow.subject}". Please rate your experience: ${surveyUrl}`,
+        sourceType: "CASE_SURVEY",
+        sourceId: responseId,
+        entityType: "CASE",
+        entityId: caseRow.id,
+      }, tx);
+      return true;
+    }).catch(async (error) => {
+      // A recipient that can never be messaged (an invalid phone number) is marked as surveyed
+      // without a message, so it is not retried every run; other failures retry next run.
+      if (error instanceof PhoneValidationError) {
+        await withTransaction(actor, (tx) => execute(
+          `insert into "CaseSurveyResponse" (id, "tenantId", "caseId", channel, "sentAt", "createdAt")
+           select $1,$2,$3,$4,$5,$5 where not exists (select 1 from "CaseSurveyResponse" where "tenantId" = $2 and "caseId" = $3)`,
+          [responseId, caseRow.tenantId, caseRow.id, channel, nowIso],
+          tx,
+        )).catch(() => undefined);
+      }
+      return false;
+    });
+    if (queued) sent += 1;
   }
   return { sent };
 }

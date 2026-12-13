@@ -8,6 +8,7 @@ const pgAdminMocks = vi.hoisted(() => ({
   updateTenantScopedUser: vi.fn(),
   getTenantScopedUserPermissionSummary: vi.fn(),
   impersonateTenantUser: vi.fn(),
+  changeTenantStatus: vi.fn(),
 }));
 
 const crmMocks = vi.hoisted(() => ({
@@ -25,14 +26,25 @@ const dbMocks = vi.hoisted(() => {
   return { query, queryOne, execute, queryAsSystem: query, queryOneAsSystem: queryOne, executeAsSystem: execute };
 });
 
+const RELEASE_NOTHING = {
+  suspendedDays: 0, longSuspension: false, cancelledMessageCount: 0, resumedCampaignIds: [] as string[],
+  keptPausedCampaignIds: [] as string[], cancelledAutomationStepCount: 0, cancelledWebhookCount: 0, cancelledBacklogEventCount: 0,
+};
+const suspensionMocks = vi.hoisted(() => ({
+  pauseCampaignsForSuspension: vi.fn(async (): Promise<string[]> => []),
+  releaseWorkspaceAfterSuspension: vi.fn(),
+}));
+
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/repositories/auth-admin-postgres", () => pgAdminMocks);
 vi.mock("@/lib/server/crm", () => ({ createAuditLog: crmMocks.createAuditLog }));
+vi.mock("@/lib/server/tenant-suspension", () => suspensionMocks);
 
 import {
   createTenantRole,
   deleteTenantRole,
   impersonateTenantUser,
+  setTenantStatusForPlatformAdmin,
   updateTenantRole,
   updateTenantScopedUser,
 } from "@/lib/server/admin";
@@ -145,5 +157,63 @@ describe("admin.ts audit logging", () => {
   it("requires a non-empty reason to start impersonation", async () => {
     await expect(impersonateTenantUser("platform-admin-1", "tenant-b", "rep-1", "   ")).rejects.toThrow("IMPERSONATION_REASON_REQUIRED");
     expect(pgAdminMocks.impersonateTenantUser).not.toHaveBeenCalled();
+  });
+
+  describe("suspend and reactivate", () => {
+    beforeEach(() => {
+      Object.values(suspensionMocks).forEach((mock) => mock.mockReset());
+      suspensionMocks.pauseCampaignsForSuspension.mockResolvedValue([]);
+      suspensionMocks.releaseWorkspaceAfterSuspension.mockResolvedValue(RELEASE_NOTHING);
+      dbMocks.queryOne.mockReset();
+      dbMocks.queryOne.mockResolvedValue(null);
+    });
+
+    it("pauses the workspace's running and scheduled campaigns when it is suspended, and records which", async () => {
+      suspensionMocks.pauseCampaignsForSuspension.mockResolvedValueOnce(["campaign-1", "campaign-2"]);
+      await setTenantStatusForPlatformAdmin({ id: "platform-1" }, "tenant-a", "SUSPENDED", { reason: "Non-payment" });
+      expect(suspensionMocks.pauseCampaignsForSuspension).toHaveBeenCalledWith("tenant-a");
+      expect(suspensionMocks.releaseWorkspaceAfterSuspension).not.toHaveBeenCalled();
+      expect(crmMocks.createAuditLog).toHaveBeenCalledWith(
+        { id: "platform-1", tenantId: "tenant-a" }, "TENANT_SUSPENDED", "TENANT", "tenant-a", null, { status: "SUSPENDED" },
+        expect.objectContaining({ pausedCampaignIds: ["campaign-1", "campaign-2"] }),
+      );
+    });
+
+    it("reactivating a suspended workspace releases its queue first, with the suspension start, then turns it on", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ status: "SUSPENDED", suspendedAt: "2026-12-01T00:00:00.000Z" });
+      suspensionMocks.releaseWorkspaceAfterSuspension.mockResolvedValueOnce({ ...RELEASE_NOTHING, suspendedDays: 2, cancelledMessageCount: 3, resumedCampaignIds: ["campaign-1"] });
+      await setTenantStatusForPlatformAdmin({ id: "platform-1" }, "tenant-a", "ACTIVE");
+      expect(suspensionMocks.releaseWorkspaceAfterSuspension).toHaveBeenCalledWith("tenant-a", { suspendedAt: "2026-12-01T00:00:00.000Z" });
+      expect(suspensionMocks.releaseWorkspaceAfterSuspension.mock.invocationCallOrder[0])
+        .toBeLessThan(pgAdminMocks.changeTenantStatus.mock.invocationCallOrder[0]);
+      expect(suspensionMocks.pauseCampaignsForSuspension).not.toHaveBeenCalled();
+      expect(crmMocks.createAuditLog).toHaveBeenCalledWith(
+        { id: "platform-1", tenantId: "tenant-a" }, "TENANT_REACTIVATED", "TENANT", "tenant-a", null, { status: "ACTIVE" },
+        expect.objectContaining({ cancelledMessageCount: 3, resumedCampaignIds: ["campaign-1"], longSuspension: false }),
+      );
+    });
+
+    it("after a suspension of more than 7 days, each campaign kept paused gets its own audit entry saying why", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ status: "SUSPENDED", suspendedAt: "2026-11-01T00:00:00.000Z" });
+      suspensionMocks.releaseWorkspaceAfterSuspension.mockResolvedValueOnce({
+        ...RELEASE_NOTHING, suspendedDays: 12, longSuspension: true, keptPausedCampaignIds: ["campaign-7"], cancelledAutomationStepCount: 4, cancelledWebhookCount: 1,
+      });
+      await setTenantStatusForPlatformAdmin({ id: "platform-1" }, "tenant-a", "ACTIVE");
+      expect(crmMocks.createAuditLog).toHaveBeenCalledWith(
+        { id: "platform-1", tenantId: "tenant-a" }, "UPDATE", "MARKETING_CAMPAIGN", "campaign-7", null, null,
+        { reason: "Kept paused: the workspace was suspended for 12 days (more than 7). An admin resumes it.", suspendedDays: 12 },
+      );
+      expect(crmMocks.createAuditLog).toHaveBeenCalledWith(
+        { id: "platform-1", tenantId: "tenant-a" }, "TENANT_REACTIVATED", "TENANT", "tenant-a", null, { status: "ACTIVE" },
+        expect.objectContaining({ longSuspension: true, keptPausedCampaignIds: ["campaign-7"], cancelledAutomationStepCount: 4, cancelledWebhookCount: 1 }),
+      );
+    });
+
+    it("setting an already active workspace active releases nothing", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ status: "ACTIVE", suspendedAt: null });
+      await setTenantStatusForPlatformAdmin({ id: "platform-1" }, "tenant-a", "ACTIVE");
+      expect(suspensionMocks.releaseWorkspaceAfterSuspension).not.toHaveBeenCalled();
+      expect(pgAdminMocks.changeTenantStatus).toHaveBeenCalledWith("tenant-a", "ACTIVE");
+    });
   });
 });

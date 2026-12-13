@@ -22,6 +22,7 @@ import { useFeature } from "@/components/auth/feature-gate";
 import { ConditionBuilder, type ConditionFieldOption, type CrmCondition } from "@/components/common/condition-builder";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { useArchiveActions } from "@/hooks/use-archive-actions";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { ArchivedItemsSection } from "@/components/common/archived-items-section";
 
 const TRIGGER_EVENT_TYPES = [
@@ -157,6 +158,7 @@ export default function GamificationSettingsPage() {
     const [rules, setRules] = useState<GamificationRule[]>([]);
     const [badges, setBadges] = useState<Badge[]>([]);
     const [settings, setSettings] = useState<GamificationSettings>(DEFAULT_GAMIFICATION_SETTINGS);
+    const statusOptions = useLeadStatusOptions({ settings, rules });
     const [savingSettings, setSavingSettings] = useState(false);
     const [partners, setPartners] = useState<any[]>([]);
     const [users, setUsers] = useState<TargetOption[]>([]);
@@ -379,7 +381,7 @@ export default function GamificationSettingsPage() {
     const stageOptions = opportunityTypes.flatMap((type) => (type.stages ?? []).map((stage: any) => ({ value: stage.id, label: `${type.name}: ${stage.name}` })));
     const conditionFields: ConditionFieldOption[] = [
         { key: "lead.source", label: "Lead: Source", type: "select", options: ["Partner", "Google Ads", "Website", "Referral", "Direct", "Portal", "FORM"] },
-        { key: "lead.status", label: "Lead: Status", type: "select", options: ["NEW", "QUALIFIED", "LOST", "WON"] },
+        { key: "lead.status", label: "Lead: Status", type: "select", options: statusOptions },
         { key: "lead.score", label: "Lead: Score", type: "number" },
         { key: "lead.ownerId", label: "Lead: Owner / Partner", type: "select", options: partners.map((partner) => ({ value: partner.userId, label: partner.legalBusinessName })) },
         { key: "opportunity.amount", label: "Opportunity: Amount", type: "number" },

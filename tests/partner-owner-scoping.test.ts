@@ -84,6 +84,7 @@ describe("Partner owner-scoping in direct Postgres lead access", () => {
   it("uses owner scope in update because update resolves the existing record through scoped lookup", async () => {
     queryOneMock
       .mockResolvedValueOnce({ id: "lead-own", name: "Own", ownerId: "partner-1", status: "NEW" })
+      .mockResolvedValueOnce({ id: "lead-own", name: "Own", ownerId: "partner-1", status: "NEW" }) // locked read
       .mockResolvedValueOnce({ id: "lead-own", name: "Updated", ownerId: "partner-1", status: "NEW" });
     // First: getPredictiveScoreMap (inside fetchRawLead). Second: enqueueWebhookEvent's active-
     // subscription lookup, now inside the atomic-core transaction (WP08/F13) so an unmocked/
@@ -95,7 +96,9 @@ describe("Partner owner-scoping in direct Postgres lead access", () => {
     await updateLeadForTenant(partnerUser, "lead-own", { name: "Updated" });
 
     expect(queryOneMock.mock.calls[0][0]).toContain('"ownerId" = $2');
-    expect(queryOneMock.mock.calls[1][0]).toContain('where "tenantId" = $9 and id = $10');
+    expect(queryOneMock.mock.calls[1][0]).toContain('"ownerId" = $2');
+    expect(queryOneMock.mock.calls[1][0]).toContain("for update");
+    expect(queryOneMock.mock.calls[2][0]).toMatch(/^update "Lead" set name = \$1/);
     expect(executeMock).toHaveBeenCalled();
   });
 });

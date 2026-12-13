@@ -45,6 +45,7 @@ export interface ConnectorHealthCheck {
 
 
 export interface Webhook {
+    phoneFormat?: string;
     id: string;
     name: string;
     url: string;
@@ -157,6 +158,8 @@ export interface CommunicationProvider {
     publicConfig?: Record<string, any>;
     secretConfig?: Record<string, any>;
     rateLimitPerMinute?: number;
+    // This connector's own delivery-webhook address (admin settings only).
+    webhookUrl?: string | null;
 }
 
 
@@ -232,6 +235,7 @@ export interface ExternalIntegration {
     authType: 'NONE' | 'API_KEY_HEADER' | 'API_KEY_QUERY' | 'BEARER' | 'BASIC';
     config: {
         payloadTemplate: string;
+        phoneFormat?: string;
         apiKeyHeaderName?: string;
         apiKeyQueryParamName?: string;
     };

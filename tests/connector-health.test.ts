@@ -17,6 +17,8 @@ vi.mock("@/lib/server/job-queue", () => jobQueueMocks);
 vi.mock("@/lib/server/crm", () => crmMocks);
 vi.mock("@/lib/server/communications", () => communicationsMocks);
 vi.mock("@/lib/storage/file-storage", () => storageMocks);
+const s3Mocks = vi.hoisted(() => ({ probeS3Bucket: vi.fn() }));
+vi.mock("@/lib/storage/s3-storage", () => s3Mocks);
 
 import { getConnectorHealthForTenant } from "@/lib/server/connector-health";
 
@@ -132,8 +134,19 @@ describe("getConnectorHealthForTenant", () => {
     expect(byKey(checks, "ml_service")).toMatchObject({ status: "not_configured" });
   });
 
+  it("reports ml_service as not_configured while model scoring is switched off", async () => {
+    process.env.ML_SERVICE_URL = "http://localhost:9000";
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const checks = await getConnectorHealthForTenant(user);
+    expect(byKey(checks, "ml_service")).toMatchObject({ status: "not_configured", detail: "Model scoring is switched off (MODEL_SCORING_ENABLED)" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it("reports ml_service as ok when its /health endpoint responds", async () => {
     process.env.ML_SERVICE_URL = "http://localhost:9000";
+    process.env.MODEL_SCORING_ENABLED = "true";
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -143,10 +156,18 @@ describe("getConnectorHealthForTenant", () => {
     vi.unstubAllGlobals();
   });
 
-  it("reports s3 storage as ok without a live probe", async () => {
+  it("probes s3 storage with HeadBucket and reports the bucket", async () => {
     storageMocks.getFileStorageDriver.mockReturnValue("s3");
+    s3Mocks.probeS3Bucket.mockResolvedValueOnce({ bucket: "crm-app-files", region: "ap-south-1" });
     const checks = await getConnectorHealthForTenant(user);
-    expect(byKey(checks, "storage")).toMatchObject({ status: "ok", detail: expect.stringContaining("s3") });
+    expect(byKey(checks, "storage")).toMatchObject({ status: "ok", detail: "Driver: s3 (crm-app-files, ap-south-1)" });
+  });
+
+  it("reports s3 storage as an error when the bucket can't be reached", async () => {
+    storageMocks.getFileStorageDriver.mockReturnValue("s3");
+    s3Mocks.probeS3Bucket.mockRejectedValueOnce(new Error("S3_STORAGE_NOT_CONFIGURED:FILE_STORAGE_S3_BUCKET"));
+    const checks = await getConnectorHealthForTenant(user);
+    expect(byKey(checks, "storage")).toMatchObject({ status: "error", detail: expect.stringContaining("FILE_STORAGE_S3_BUCKET") });
   });
 
   it("reports a communication channel as not_configured with no provider row", async () => {

@@ -1,5 +1,6 @@
+import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 import { NextResponse } from "next/server";
-import { authenticateApiKeyRequest, hasApiKeyPermission, ApiKeyAuthenticationError } from "@/lib/server/api-keys";
+import { runApiKeyRequest, buildApiKeyWriteActor, hasApiKeyPermission, ApiKeyAuthenticationError } from "@/lib/server/api-keys";
 import { apiKeyAuthErrorResponse } from "@/lib/server/http";
 import { ScimError } from "@/lib/server/scim";
 
@@ -39,12 +40,22 @@ export function scimErrorResponse(error: unknown) {
 export async function authenticateScim(request: Request, requiredAction: "read" | "write") {
   const url = new URL(request.url);
   const rawBody = requiredAction === "write" ? await request.clone().text() : "";
-  const { apiKey, tenantId } = await authenticateApiKeyRequest(request, { method: request.method, path: url.pathname, rawBody });
-  if (!hasApiKeyPermission(apiKey.permissions, "users", requiredAction)) {
-    throw new ScimError(403, `This API key does not have ${requiredAction} permission on the users module`);
-  }
-  if (!tenantId) throw new ScimError(400, "This credential has no tenant context");
-  return { tenantId, actorId: apiKey.id };
+  return runApiKeyRequest(request, { method: request.method, path: url.pathname, rawBody }, async ({ apiKey, tenantId }) => {
+    if (!hasApiKeyPermission(apiKey.permissions, "users", requiredAction)) {
+      throw new ScimError(403, `This API key does not have ${requiredAction} permission on the users module`);
+    }
+    if (!tenantId) throw new ScimError(400, "This credential has no tenant context");
+    // Reuse the existing v1 API write principal: AuditLog.userId is a real User FK, not
+    // the API-key id. Keep the credential and SCIM source in metadata. Read-only sync
+    // requests retain their existing behavior without requiring a write principal.
+    const actor = requiredAction === "write" ? await buildApiKeyWriteActor(apiKey, tenantId) : undefined;
+    return { tenantId, actorId: apiKey.id, writeActor: actor ? { ...actor, changeSource: { ...actor.changeSource, kind: "SCIM" as const } } : undefined };
+  });
+}
+
+export async function runScimRequest<T>(request: Request, requiredAction: "read" | "write", work: (ctx: Awaited<ReturnType<typeof authenticateScim>>) => Promise<T>): Promise<T> {
+  const ctx = await authenticateScim(request, requiredAction);
+  return runWithTenantContext({ tenantId: ctx.tenantId, userId: null, roleId: null, requestId: getTenantContext()?.requestId }, () => work(ctx));
 }
 
 export function parseListParams(url: URL) {

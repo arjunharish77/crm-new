@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireTenantAdmin } from "@/lib/server/auth";
 import { revokeApiKeyForTenant, updateApiKeyForTenant } from "@/lib/server/api-keys";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { apiKeyInputErrorMessage } from "@/lib/server/api-key-input";
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -16,6 +17,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (error instanceof Error && error.message === "API_KEY_NOT_FOUND") return badRequest("API key not found");
     if (error instanceof Error && error.message === "API_KEY_NAME_REQUIRED") return badRequest("A name is required");
     if (error instanceof Error && error.message === "DUPLICATE_API_KEY_NAME") return badRequest("An API key with this name already exists");
+    if (error instanceof Error && error.message === "API_KEY_REVOKED") return badRequest("This API key is revoked and can no longer be changed");
+    const inputError = apiKeyInputErrorMessage(error);
+    if (inputError) return badRequest(inputError);
     if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {
       return badRequest("API Access is not enabled for this workspace");
     }

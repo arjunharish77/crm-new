@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/db/query";
 import type { FileStorageDriver } from "@/lib/storage/file-storage";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { actorUserId } from "@/lib/server/system-actor";
 
 type TenantUser = {
   id: string;
@@ -57,7 +58,7 @@ export async function upsertFileObjectForTenant(user: TenantUser, input: UpsertF
       input.entityId ?? null,
       input.visibility ?? "PRIVATE",
       input.metadata ?? {},
-      user.id,
+      actorUserId(user),
       now,
     ],
   );

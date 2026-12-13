@@ -1,3 +1,4 @@
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { getTenantTodayRange } from "@/lib/server/date-format";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query } from "@/lib/db/query";
@@ -16,7 +17,7 @@ type TenantUser = {
 
 function hasCallCenterSupervisorAccess(user: TenantUser) {
   const rolePermissions = typeof user.role === "object" && user.role ? (user.role as any).permissions : null;
-  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || rolePermissions?.modules?.admin === "full");
+  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || isTenantAdminPermissions(rolePermissions));
 }
 
 async function listCalls(tenantId: string, agentId: string | null, kind: "LIVE" | "MISSED_TODAY", limit: number) {
@@ -111,7 +112,7 @@ async function listMyOpenOpportunities(tenantId: string, ownerId: string, limit:
 }
 
 // Single aggregating read for the call center workspace page. "My" sections are scoped to the
-// calling agent for every user; a supervisor (tenant/platform admin or modules.admin === "full",
+// calling agent for every user; a supervisor (tenant/platform admin or an admin role,
 // the same admin gate every other admin-config feature this session uses) additionally gets a
 // "team" section -- tenant-wide live/missed calls, the existing agent availability roster, and
 // tenant-wide recent dispositions and queue health.

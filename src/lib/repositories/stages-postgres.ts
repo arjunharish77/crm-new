@@ -225,6 +225,17 @@ export async function removeStage(user: TenantUser, typeId: string, stageId: str
                     [tenantId, stageId, target.id, user.id, `Moved because the stage "${stage.name}" was removed`, movedRows.map((row) => row.id)],
                     client,
                 );
+                // Each moved opportunity's History tab shows the move.
+                await execute(
+                    `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
+                     select gen_random_uuid()::text, $1, $2, 'UPDATE', 'OPPORTUNITY', o.id,
+                            jsonb_build_object('stageId', $3::text), jsonb_build_object('stageId', $4::text),
+                            jsonb_build_object('stageId', jsonb_build_object('before', $3::text, 'after', $4::text)),
+                            jsonb_build_object('reason', $5::text), now()
+                       from unnest($6::text[]) as o(id)`,
+                    [tenantId, user.id, stageId, target.id, `Stage "${stage.name}" was removed`, movedRows.map((row) => row.id)],
+                    client,
+                );
             }
         }
         await execute(`update "StageDefinition" set "archivedAt" = $1, "updatedAt" = $1 where id = $2 and "tenantId" = $3`, [new Date().toISOString(), stageId, tenantId], client);

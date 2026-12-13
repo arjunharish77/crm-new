@@ -1,5 +1,6 @@
 "use client";
 
+import { isModelScoreField } from "@/lib/display/score";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -181,6 +182,10 @@ export function ConditionBuilder({
                       {fields.map((field) => (
                         <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>
                       ))}
+                      {/* A saved model-score condition whose field is no longer offered stays visible, read-only. */}
+                      {!selectedField && isModelScoreField(condition.field) && (
+                        <SelectItem value={condition.field} disabled>Model score (switched off)</SelectItem>
+                      )}
                     </SelectContent>
                   </Select>
                 </div>

@@ -63,6 +63,21 @@ describe("sendTestAppEvent", () => {
     expect(result.request.headers["x-app-signature"]).toBeTruthy();
   });
 
+  it("sends through the pinned fetch: no redirects, a dispatcher, and a 3xx is reported as a failure", async () => {
+    dbMocks.queryOne
+      .mockResolvedValueOnce({ id: "app-1", webhookUrl: "https://example.com/hook", eventSubscriptions: [] })
+      .mockResolvedValueOnce(null);
+    const fetchMock = vi.fn().mockResolvedValue(new Response("moved", { status: 302, headers: { location: "http://10.0.0.1/" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await sendTestAppEvent(user, "app-1");
+
+    const init = fetchMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(init.redirect).toBe("manual");
+    expect(init.dispatcher).toBeTruthy();
+    expect(result).toMatchObject({ httpStatus: 302, responseBody: "moved", error: "HTTP 302" });
+  });
+
   it("falls back to a generic error, not a thrown exception, on network failure", async () => {
     dbMocks.queryOne
       .mockResolvedValueOnce({ id: "app-1", webhookUrl: "https://example.com/hook", eventSubscriptions: [] })

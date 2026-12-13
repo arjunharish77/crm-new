@@ -1,6 +1,8 @@
 import type { PoolClient } from "pg";
 import type { AppUserContext } from "@/lib/db/context";
-import { getPool } from "@/lib/db/pool";
+import { getPool, getRuntimePool } from "@/lib/db/pool";
+import { assertCommitted } from "@/lib/db/transaction-safety";
+import { assertRestrictedRuntimeRole } from "@/lib/db/runtime-role";
 
 export type TransactionClient = Pick<PoolClient, "query">;
 
@@ -13,14 +15,39 @@ export async function withTransaction<T>(
   userContext: AppUserContext | null,
   fn: (tx: TransactionClient) => Promise<T>,
 ): Promise<T> {
-  const client = await getPool().connect();
+  return runTransaction(userContext, fn, process.env.ENFORCE_TENANT_RLS === "true");
+}
+
+/** Explicit restricted execution for tenant jobs, even before the global RLS rollout. */
+export async function withRestrictedTenantTransaction<T>(
+  userContext: AppUserContext & { tenantId: string },
+  fn: (tx: TransactionClient) => Promise<T>,
+): Promise<T> {
+  if (!userContext.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  return runTransaction(userContext, fn, true);
+}
+
+async function runTransaction<T>(userContext: AppUserContext | null, fn: (tx: TransactionClient) => Promise<T>, restricted: boolean): Promise<T> {
+  if (restricted && !process.env.TENANT_DATABASE_URL) throw new Error("TENANT_DATABASE_URL_REQUIRED");
+  const client = await (restricted ? getRuntimePool() : getPool()).connect();
   try {
     await client.query("begin");
-    await setOptionalConfig(client, "app.user_id", userContext?.id);
-    await setOptionalConfig(client, "app.tenant_id", userContext?.tenantId);
-    await setOptionalConfig(client, "app.role_id", userContext?.roleId);
+    if (restricted) {
+      await assertRestrictedRuntimeRole(client);
+      // Empty values override any stale session-level settings on a reused connection. All
+      // values are transaction-local, so commit/rollback cannot lend one tenant to another.
+      await client.query("select set_config($1, $2, true)", ["app.tenant_id", userContext?.tenantId ?? ""]);
+      await client.query("select set_config($1, $2, true)", ["app.user_id", userContext?.id ?? ""]);
+      await client.query("select set_config($1, $2, true)", ["app.role_id", userContext?.roleId ?? ""]);
+    } else {
+      await setOptionalConfig(client, "app.user_id", userContext?.id);
+      await setOptionalConfig(client, "app.tenant_id", userContext?.tenantId);
+      await setOptionalConfig(client, "app.role_id", userContext?.roleId);
+    }
     const result = await fn(client);
-    await client.query("commit");
+    // COMMIT on an aborted transaction answers ROLLBACK without an error; throw so callers never
+    // report success for work that was thrown away.
+    assertCommitted(await client.query("commit"));
     return result;
   } catch (error) {
     await client.query("rollback");

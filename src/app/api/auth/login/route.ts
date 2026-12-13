@@ -4,10 +4,12 @@ import { getActivePlatformAdminByUserId, getLoginUserByEmail, isTenantSuspended 
 import { signMfaPendingToken, signPasswordChangeToken } from "@/lib/server/auth";
 import { issueSessionForUser } from "@/lib/server/login-flow";
 import { createAuditLog } from "@/lib/server/crm";
-import { badRequest, serverError, tooManyRequests, unauthorized } from "@/lib/server/http";
+import { badRequest, serverError, tooManyRequests, unauthorized, userMessage } from "@/lib/server/http";
+import { isNetworkAllowedForWorkspace } from "@/lib/server/workspace-networks";
+import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 import { beginRequestContext } from "@/lib/db/tenant-context";
 import { checkRateLimit, peekRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
-import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
+import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { resolveMfaRequirement, isPastMfaGracePeriod, isTrustedDevice } from "@/lib/server/mfa";
 import { isPasswordExpired, passwordRuleForForms } from "@/lib/server/password-policy";
 
@@ -104,7 +106,7 @@ async function signIn(request: Request) {
   // dead column pair with zero backing code anywhere. peekRateLimit here (read-only, doesn't
   // count as an attempt) so a locked-out caller is rejected before the password is ever
   // touched, and the counter below only increments on an ACTUAL failed check.
-  const lockoutPolicy = user ? await getEffectiveSecurityPolicy(user.tenantId) : null;
+  const lockoutPolicy = user ? await getEffectiveSecurityPolicyForAuthUser(user) : null;
   const lockoutKey = user ? `login-lockout:user:${user.id}` : null;
   if (user && lockoutKey && lockoutPolicy) {
     const lockoutPeek = await peekRateLimit({ key: lockoutKey, limit: lockoutPolicy.maxLoginAttempts, windowSeconds: lockoutPolicy.lockoutDurationMinutes * 60 });
@@ -199,6 +201,14 @@ async function signIn(request: Request) {
   if (!platformAdmin && user.status && user.status !== "ACTIVE") {
     await logLoginFailure(user, "user_deactivated", ip);
     return unauthorized("This account has been deactivated. Contact your administrator.");
+  }
+
+  // The workspace only allows approved networks. Checked after the password, so the rule isn't
+  // revealed to someone without it, and before the second factor. Platform admins are exempt (break-glass), as for
+  // suspension above; partner users are exempt when the workspace turns that on.
+  if (!platformAdmin && user.tenantId && !(await isNetworkAllowedForWorkspace(user.tenantId, ip, user))) {
+    await logLoginFailure(user, "network_not_allowed", ip);
+    return userMessage(NETWORK_NOT_ALLOWED_MESSAGE, 403);
   }
 
   // MFA (gap checklist: "MFA policy controls") -- password alone isn't enough to complete

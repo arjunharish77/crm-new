@@ -4,8 +4,8 @@ import { createTenantRole, listTenantRoles } from "@/lib/server/admin";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
 
 // F02 fix (WP03): listing roles (e.g. for a picker) stays available to any internal user, but
-// creating a role -- which can grant recordAccess:"ALL" / modules.admin:"full", i.e. mint a new
-// tenant-admin-equivalent role -- is Tenant Admin only, per the confirmed policy.
+// creating a role -- which can grant modules.admin:"full", i.e. mint a new
+// admin role -- is Tenant Admin only, per the confirmed policy.
 export async function GET(request: Request) {
   try {
     const user = await requireInternalUser(request);
@@ -36,6 +36,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
+    if (error instanceof Error && error.message === "PARTNER_ROLE_CANNOT_BE_ADMIN") return badRequest("A partner role cannot have Admin & Settings access. Set Admin & Settings to None, or turn off Partner role.");
     if (error instanceof Error && error.message === "PERMISSION_TEMPLATE_NOT_FOUND_FOR_TENANT") return badRequest("Selected permission template was not found for this workspace");
     return serverError("Failed to create role", error);
   }

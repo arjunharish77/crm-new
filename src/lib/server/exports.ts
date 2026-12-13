@@ -1,4 +1,6 @@
 import { randomUUID } from "crypto";
+import { getTenantPhoneCountry } from "@/lib/server/phone";
+import { normalizePhoneFilterValues } from "@/lib/phone-filters";
 import { query, queryOne, execute, jsonbParam, queryAsSystem, queryOneAsSystem, executeAsSystem } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { writePrivateFile, readPrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
@@ -15,11 +17,16 @@ import { checkRateLimitWithAlert, RateLimitExceededError } from "@/lib/server/ra
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
 import { generateSignedDownloadToken, verifySignedDownloadToken } from "@/lib/server/signed-urls";
 import { applyRecordScopeClause, applyTaskScopeClause } from "@/lib/server/record-scope";
+import { neutralizeSpreadsheetFormula } from "@/lib/csv-safe";
+import { phonePartsOfStored, phonePartExportText, phoneExportText } from "@/lib/phone";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { loadCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { NO_REPORT_FILTERS, parseReportFilters, type ReportFilters } from "@/lib/server/report-scope";
 import { MAX_TRANSFER_ATTEMPTS, TRANSFER_LEASE_MS } from "@/lib/server/transfer-limits";
 import { createUserNotification } from "@/lib/server/notifications";
+import { canUseModule } from "@/lib/module-access";
+import { isModelScoringEnabled } from "@/lib/server/platform-modules";
+import { applyActivityScopeClause } from "@/lib/repositories/activities-postgres";
 
 // F03 fix (WP04): the export query results use friendly column headers ("Email", "Phone")
 // rather than the raw field keys field-permissions.ts's fieldPermissionMap is keyed by (per the
@@ -29,8 +36,8 @@ import { createUserNotification } from "@/lib/server/notifications";
 // .opportunity actually name are included; predictive-score/audit/join columns were never
 // individually configurable and are left untouched.
 const LEAD_EXPORT_FIELD_ALIASES: Record<string, string> = {
-  "Lead Name": "name", Email: "email", Phone: "phone", Company: "company",
-  Status: "status", Source: "source", Score: "score",
+  "Lead Name": "name", Email: "email", Phone: "phone", "Phone Country Code": "phone", "Phone National Number": "phone", Company: "company",
+  Status: "status", Source: "source", "Score (rules)": "score",
 };
 const OPPORTUNITY_EXPORT_FIELD_ALIASES: Record<string, string> = {
   Opportunity: "title", Amount: "amount", Priority: "priority", "Expected Close Date": "expectedCloseDate",
@@ -53,7 +60,12 @@ type TenantUser = {
   id: string;
   tenantId: string | null;
   teamId?: string | null;
+  isTenantAdmin?: boolean;
+  isPlatformAdmin?: boolean;
+  isPartner?: boolean | null;
   role?: { permissions?: any } | string | null;
+  permissionTemplates?: Array<{ permissions?: any }> | null;
+  moduleEntitlements?: Record<string, string> | null;
 };
 
 export type ExportModuleName =
@@ -65,7 +77,8 @@ export type ExportModuleName =
   | "PAYOUTS"
   | "REPORTS"
   | "FORMS"
-  | "AUDIT_LOGS";
+  | "AUDIT_LOGS"
+  | "USERS";
 
 type ExportRequestRow = {
   id: string;
@@ -104,24 +117,82 @@ const EXPORT_MODULES = new Set<ExportModuleName>([
   "REPORTS",
   "FORMS",
   "AUDIT_LOGS",
+  "USERS",
 ]);
+
+// Exports only workspace admins may request (checked when queued and again in the worker).
+const ADMIN_ONLY_EXPORT_MODULES = new Set<ExportModuleName>(["USERS"]);
+export function exportNeedsAdmin(user: TenantUser, moduleName: ExportModuleName) {
+  return ADMIN_ONLY_EXPORT_MODULES.has(moduleName) && !user.isTenantAdmin && !user.isPlatformAdmin;
+}
 
 function ownerScoped(user: TenantUser) {
   const permissions = user.role && typeof user.role === "object" ? user.role.permissions : null;
   return !!permissions?.isPartnerRole || permissions?.recordAccess === "OWN";
 }
 
+function isPartnerUser(user: TenantUser) {
+  const permissions = user.role && typeof user.role === "object" ? user.role.permissions : null;
+  return !!user.isPartner || !!permissions?.isPartnerRole;
+}
+
+// Who may export what: the same rule as each module's own list screen. The partner list, payouts,
+// users and the audit log are admin screens; partners may export only leads and opportunities in
+// their own scope and their own payouts.
+const EXPORT_ACCESS: Record<ExportModuleName, { permissionModule: string | null; tenantModules: string[]; adminOnly?: boolean; partnerAllowed?: boolean }> = {
+  LEADS: { permissionModule: "leads", tenantModules: [], partnerAllowed: true },
+  OPPORTUNITIES: { permissionModule: "opportunities", tenantModules: ["OPPORTUNITIES"], partnerAllowed: true },
+  ACTIVITIES: { permissionModule: "activities", tenantModules: [] },
+  TASKS: { permissionModule: "tasks", tenantModules: [] },
+  PARTNERS: { permissionModule: "partners", tenantModules: ["PARTNERS"], adminOnly: true },
+  PAYOUTS: { permissionModule: "payouts", tenantModules: ["PAYOUTS", "PARTNERS"], adminOnly: true, partnerAllowed: true },
+  REPORTS: { permissionModule: "reports", tenantModules: [] },
+  FORMS: { permissionModule: "forms", tenantModules: ["FORMS"] },
+  AUDIT_LOGS: { permissionModule: null, tenantModules: [], adminOnly: true },
+  USERS: { permissionModule: null, tenantModules: [], adminOnly: true },
+};
+
+/** Why this person may not export this module, or null when they may. */
+export function exportAccessDenial(user: TenantUser, moduleName: ExportModuleName): string | null {
+  const rule = EXPORT_ACCESS[moduleName];
+  const admin = !!(user.isTenantAdmin || user.isPlatformAdmin);
+  const partner = isPartnerUser(user);
+  if (partner && !rule.partnerAllowed) return "PARTNER";
+  if (rule.adminOnly && !admin && !partner) return "ADMIN_ONLY";
+  if (!user.isPlatformAdmin) {
+    for (const key of rule.tenantModules) {
+      const status = user.moduleEntitlements?.[key];
+      if (status === "DISABLED" || status === "SUSPENDED") return `MODULE_DISABLED:${key}`;
+    }
+  }
+  if (rule.permissionModule && !canUseModule(user, rule.permissionModule, "read")) return `ROLE:${rule.permissionModule}`;
+  return null;
+}
+
+export async function assertExportAllowed(user: TenantUser, moduleName: ExportModuleName, filters: Record<string, unknown> = {}) {
+  if (exportAccessDenial(user, moduleName)) throw new Error("EXPORT_NOT_ALLOWED");
+  // The cycle finance file lists every partner's payout; a partner may only export their own rows.
+  if (moduleName === "PAYOUTS" && filters.exportScope === "CYCLE_FINANCE" && isPartnerUser(user)) throw new Error("EXPORT_NOT_ALLOWED");
+  if (moduleName === "PAYOUTS" && isPartnerUser(user)) {
+    // Loaded on demand: payouts.ts imports this file's neighbours, so a static import would cycle.
+    const { canCurrentUserAccessPayoutModule } = await import("@/lib/server/payouts");
+    if (!(await canCurrentUserAccessPayoutModule(user as any))) throw new Error("EXPORT_NOT_ALLOWED");
+  }
+}
+
 function csvValue(value: unknown, timeZone: string) {
   if (value === null || value === undefined) return "";
   const formattedValue = formatExportDateValue(value, timeZone);
-  const text = typeof formattedValue === "object" ? JSON.stringify(formattedValue) : String(formattedValue);
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  const raw = typeof formattedValue === "object" ? JSON.stringify(formattedValue) : String(formattedValue);
+  // Text a spreadsheet would run as a formula is written as text; numbers and phones are untouched.
+  const text = typeof value === "string" ? neutralizeSpreadsheetFormula(raw) : raw;
+  return text !== raw || /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function toCsv(rows: Record<string, unknown>[], timeZone: string) {
+export function toCsv(rows: Record<string, unknown>[], timeZone: string) {
   if (!rows.length) return "";
   const headers = Object.keys(rows[0]);
-  return [headers.join(","), ...rows.map((row) => headers.map((header) => csvValue(row[header], timeZone)).join(","))].join("\n");
+  return [headers.map((header) => csvValue(header, timeZone)).join(","), ...rows.map((row) => headers.map((header) => csvValue(row[header], timeZone)).join(","))].join("\n");
 }
 
 function csvRowCount(csv: string) {
@@ -341,8 +412,8 @@ async function appendCustomFieldColumns(user: TenantUser, object: "LEAD" | "OPPO
     return rest;
   };
   if (!user.tenantId || !rows.length) return rows.map(strip);
-  const definitions = await query<{ key: string; label: string; entityTypeId: string | null }>(
-    `select fd.key, fd.label, fd."entityTypeId" from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId"
+  const definitions = await query<{ key: string; label: string; type: string | null; entityTypeId: string | null }>(
+    `select fd.key, fd.label, fd.type, fd."entityTypeId" from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId"
       where fd."tenantId" = $1 and od.name = $2 and fd."isCustom" = true and fd."isActive" = true and fd."deletedAt" is null
       order by fd."order" asc, fd."createdAt" asc`,
     [user.tenantId, object === "LEAD" ? "lead" : "opportunity"],
@@ -358,7 +429,12 @@ async function appendCustomFieldColumns(user: TenantUser, object: "LEAD" | "OPPO
     const extra: Record<string, unknown> = {};
     for (const field of definitions) {
       const value = permissions[field.key] === "hidden" ? null : own[field.key];
-      extra[header(field.label)] = Array.isArray(value) ? value.join(", ") : value ?? null;
+      extra[header(field.label)] = Array.isArray(value) ? value.join(", ") : String(field.type).toUpperCase() === "PHONE" ? phoneExportText(value) : value ?? null;
+      if (String(field.type).toUpperCase() === "PHONE") {
+        const parts = value == null ? null : phonePartsOfStored(value);
+        extra[header(`${field.label} Country Code`)] = phonePartExportText(parts?.phoneCountryCode);
+        extra[header(`${field.label} National Number`)] = phonePartExportText(parts?.phoneNational);
+      }
     }
     return { ...strip(row), ...extra };
   });
@@ -378,10 +454,12 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
     // unrestricted tenant-wide export. Reuses the same shared record-scope.ts module (aliased
     // to "l" since this query joins User/RecordScore, which would make an unqualified
     // "ownerId"/"tenantId" reference ambiguous).
+    // Stored model scores are kept but not exported while model scoring is off.
+    const modelScores = isModelScoringEnabled();
     const leadsTenantIdParam = user.tenantId ? values.length : null;
     applyRecordScopeClause(clauses, values, user, "LEAD", leadsTenantIdParam, "l");
     applySelectedExportIds(clauses, values, filters, "l");
-    applyMappedConditions(clauses, values, filters, new Map([
+    applyMappedConditions(clauses, values, normalizePhoneFilterValues(filterGroups(filters), await getTenantPhoneCountry(user.tenantId)), new Map([
       ["name", "l.name"],
       ["email", "l.email"],
       ["phone", "l.phone"],
@@ -389,40 +467,51 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       ["source", "l.source"],
       ["status", "l.status"],
       ["score", "l.score"],
-      ["predictiveScoreBand", `rs."scoreBand"`],
-      ["predictiveConversionProbability", `rs."conversionProbability"`],
-      ["predictiveConfidence", "rs.confidence"],
-      ["predictiveStallRisk", `rs."stallRisk"`],
-      ["predictiveExpectedResponseLikelihood", `rs."expectedResponseLikelihood"`],
-      ["predictiveDuplicateRisk", `rs."duplicateRisk"`],
-      ["predictiveStaleRisk", `rs."staleRisk"`],
+      ["predictiveScoreBand", modelScores ? `rs."scoreBand"` : "null"],
+      ["predictiveConversionProbability", modelScores ? `rs."conversionProbability"` : "null"],
+      ["predictiveConfidence", modelScores ? "rs.confidence" : "null"],
+      ["predictiveStallRisk", modelScores ? `rs."stallRisk"` : "null"],
+      ["predictiveExpectedResponseLikelihood", modelScores ? `rs."expectedResponseLikelihood"` : "null"],
+      ["predictiveDuplicateRisk", modelScores ? `rs."duplicateRisk"` : "null"],
+      ["predictiveStaleRisk", modelScores ? `rs."staleRisk"` : "null"],
       ["ownerId", `l."ownerId"`],
       ["createdAt", `l."createdAt"`],
       ["updatedAt", `l."updatedAt"`],
     ]));
     values.push(limit);
-    const leadRows = await query<Record<string, unknown>>(
-      `select l.name as "Lead Name", l.email as "Email", l.phone as "Phone", l.company as "Company",
-              l.status as "Status", l.source as "Source", owner.name as "Owner", l.score as "Score",
-              rs."scoreBand" as "Predictive Score Band", rs."conversionProbability" as "Conversion Probability",
+    const leadScoreColumns = modelScores
+      ? `rs."scoreBand" as "Predictive Score Band", rs."conversionProbability" as "Conversion Probability",
               rs.confidence as "Score Confidence", rs."stallRisk" as "Stall Risk",
               rs."expectedResponseLikelihood" as "Response Likelihood", rs."duplicateRisk" as "Duplicate Risk",
-              rs."staleRisk" as "Stale Risk", rs."nextBestAction" as "Recommended Next Action",
+              rs."staleRisk" as "Stale Risk", rs."nextBestAction" as "Recommended Next Action",`
+      : "";
+    const leadScoreJoin = modelScores ? `left join "RecordScore" rs on rs."tenantId" = l."tenantId" and rs."recordType" = 'LEAD' and rs."recordId" = l.id` : "";
+    const leadRows = await query<Record<string, unknown>>(
+      `select l.name as "Lead Name", l.email as "Email", l.phone as "Phone", l."phoneCountryCode" as "Phone Country Code", l."phoneNational" as "Phone National Number", l.company as "Company",
+              l.status as "Status", l.source as "Source", owner.name as "Owner", l.score as "Score (rules)",
+              ${leadScoreColumns}
               l."createdAt" as "Created At", l.id as "__id"
        from "Lead" l
        left join "User" owner on owner.id = l."ownerId"
-       left join "RecordScore" rs on rs."tenantId" = l."tenantId" and rs."recordType" = 'LEAD' and rs."recordId" = l.id
+       ${leadScoreJoin}
        where ${clauses.join(" and ")}
        order by l."createdAt" desc
        limit $${values.length}`,
       values,
     );
-    return maskExportRows(user, "leads", await appendCustomFieldColumns(user, "LEAD", leadRows));
+    const textLeadRows = leadRows.map((row) => ({
+      ...row,
+      Phone: phoneExportText(row.Phone),
+      "Phone Country Code": phonePartExportText(row["Phone Country Code"] as string | null),
+      "Phone National Number": phonePartExportText(row["Phone National Number"] as string | null),
+    }));
+    return maskExportRows(user, "leads", await appendCustomFieldColumns(user, "LEAD", textLeadRows));
   }
 
   if (moduleName === "OPPORTUNITIES") {
     const clauses = [tenantClause(user, values, "o")];
     // F03 fix (WP04): same reasoning as the LEADS branch above.
+    const modelScores = isModelScoringEnabled();
     const oppsTenantIdParam = user.tenantId ? values.length : null;
     applyRecordScopeClause(clauses, values, user, "OPPORTUNITY", oppsTenantIdParam, "o");
     applySelectedExportIds(clauses, values, filters, "o");
@@ -441,28 +530,33 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       ["createdAt", `o."createdAt"`],
       ["updatedAt", `o."updatedAt"`],
       ["expectedCloseDate", `o."expectedCloseDate"`],
-      ["predictiveScoreBand", `rs."scoreBand"`],
-      ["predictiveWinProbability", `rs."winProbability"`],
-      ["predictiveConfidence", "rs.confidence"],
-      ["predictiveStallRisk", `rs."stallRisk"`],
-      ["predictiveExpectedCloseRisk", `rs."expectedCloseRisk"`],
+      ["predictiveScoreBand", modelScores ? `rs."scoreBand"` : "null"],
+      ["predictiveWinProbability", modelScores ? `rs."winProbability"` : "null"],
+      ["predictiveConfidence", modelScores ? "rs.confidence" : "null"],
+      ["predictiveStallRisk", modelScores ? `rs."stallRisk"` : "null"],
+      ["predictiveExpectedCloseRisk", modelScores ? `rs."expectedCloseRisk"` : "null"],
     ]));
     values.push(limit);
+    const opportunityScoreColumns = modelScores
+      ? `rs."scoreBand" as "Predictive Score Band", rs."winProbability" as "Win Probability",
+              rs.confidence as "Score Confidence", rs."stallRisk" as "Stall Risk",
+              rs."expectedCloseRisk" as "Expected Close Risk", rs."nextBestAction" as "Recommended Next Action",
+              rs."suggestedCloseDate" as "Suggested Close Date",`
+      : "";
+    const opportunityScoreJoin = modelScores ? `left join "RecordScore" rs on rs."tenantId" = o."tenantId" and rs."recordType" = 'OPPORTUNITY' and rs."recordId" = o.id` : "";
     const opportunityRows = await query<Record<string, unknown>>(
       `select o.title as "Opportunity", l.name as "Lead", ot.name as "Opportunity Type",
               sd.name as "Stage", o.amount as "Amount", o.priority as "Priority",
               owner.name as "Owner", o."expectedCloseDate" as "Expected Close Date",
-              rs."scoreBand" as "Predictive Score Band", rs."winProbability" as "Win Probability",
-              rs.confidence as "Score Confidence", rs."stallRisk" as "Stall Risk",
-              rs."expectedCloseRisk" as "Expected Close Risk", rs."nextBestAction" as "Recommended Next Action",
-              rs."suggestedCloseDate" as "Suggested Close Date", o."createdAt" as "Created At",
+              ${opportunityScoreColumns}
+              o."createdAt" as "Created At",
               o.id as "__id", o."opportunityTypeId" as "__typeId"
        from "Opportunity" o
        left join "Lead" l on l.id = o."leadId"
        left join "OpportunityType" ot on ot.id = o."opportunityTypeId"
        left join "StageDefinition" sd on sd.id = o."stageId"
        left join "User" owner on owner.id = o."ownerId"
-       left join "RecordScore" rs on rs."tenantId" = o."tenantId" and rs."recordType" = 'OPPORTUNITY' and rs."recordId" = o.id
+       ${opportunityScoreJoin}
        where ${clauses.join(" and ")}
        order by o."createdAt" desc
        limit $${values.length}`,
@@ -473,6 +567,9 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
 
   if (moduleName === "ACTIVITIES") {
     const clauses = [tenantClause(user, values, "a")];
+    // Same rule as the Activities list: OWN/TEAM users see an activity only when its linked lead
+    // or opportunity is one they can see.
+    applyActivityScopeClause(clauses, values, user as any, user.tenantId ? values.length : null, "a");
     applySelectedExportIds(clauses, values, filters, "a");
     const selectedActivityTypeId = typeof filters.selectedActivityTypeId === "string" ? filters.selectedActivityTypeId : null;
     if (selectedActivityTypeId) {
@@ -492,10 +589,6 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       ["createdAt", `a."createdAt"`],
       ["updatedAt", `a."updatedAt"`],
     ]));
-    if (own) {
-      values.push(user.id);
-      clauses.push(`a."createdBy" = $${values.length}`);
-    }
     values.push(limit);
     return query<Record<string, unknown>>(
       `select at.name as "Activity Type", l.name as "Lead", o.title as "Opportunity",
@@ -588,6 +681,36 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
        limit $${values.length}`,
       values,
     );
+  }
+
+  if (moduleName === "USERS") {
+    // Admin-only (exportNeedsAdmin). The two phone parts appear in exports only.
+    const clauses = [tenantClause(user, values, "u"), 'u."deletedAt" is null'];
+    applySelectedExportIds(clauses, values, filters, "u");
+    values.push(limit);
+    const userRows = await query<Record<string, unknown>>(
+      `select u.name as "Name", u.email as "Email", r.name as "Role", t.name as "Team", m.name as "Manager",
+              case when u.status = 'ACTIVE' then 'Active' else 'Deactivated' end as "Status",
+              (select max(s."createdAt") from "UserSession" s where s."userId" = u.id and s."isImpersonation" = false) as "Last Sign-in",
+              u."createdAt" as "Created At",
+              u.phone as "Phone", u."phoneCountryCode" as "Phone Country Code", u."phoneNational" as "Phone National Number",
+              case when coalesce((r.permissions->>'isPartnerRole')::boolean, false)
+                     or exists (select 1 from "PartnerProfile" pp where pp."userId" = u.id) then 'Yes' else 'No' end as "Partner"
+       from "User" u
+       left join "Role" r on r.id = u."roleId"
+       left join "Team" t on t.id::text = u."teamId"::text
+       left join "User" m on m.id = u."managerId" and m."tenantId" = u."tenantId"
+       where ${clauses.join(" and ")}
+       order by u."createdAt" desc
+       limit $${values.length}`,
+      values,
+    );
+    return userRows.map((row): Record<string, unknown> => ({
+      ...row,
+      Phone: phoneExportText(row.Phone),
+      "Phone Country Code": phonePartExportText(row["Phone Country Code"] as string | null),
+      "Phone National Number": phonePartExportText(row["Phone National Number"] as string | null),
+    }));
   }
 
   if (moduleName === "PAYOUTS") {
@@ -735,6 +858,7 @@ async function fetchExportContent(
     return { csv, recordCount: csvRowCount(csv), filenamePrefix: "form-submissions" };
   }
   if (moduleName === "PAYOUTS" && filters.exportScope === "CYCLE_FINANCE" && typeof filters.payoutCycleId === "string") {
+    if (isPartnerUser(user)) throw new Error("EXPORT_NOT_ALLOWED");
     const csv = await generateCycleFinanceCsv(user as any, filters.payoutCycleId);
     return { csv, recordCount: csvRowCount(csv), filenamePrefix: "payout-cycle" };
   }
@@ -763,15 +887,42 @@ export async function listExportRequestsForUser(user: TenantUser) {
   }));
 }
 
-async function sensitiveColumnsForExport(tenantId: string, moduleName: string, columns: unknown) {
-  if (!Array.isArray(columns) || !columns.length) return [];
+// Approval is decided from what the file will contain, not from the `columns` the browser
+// sent -- fetchExportRows always writes every column, so `columns: []` used to skip approval.
+const EXPORT_FIELD_KEYS: Record<Exclude<ExportModuleName, "REPORTS" | "FORMS">, string[]> = {
+  LEADS: ["name", "email", "phone", "company", "status", "source", "ownerId", "score", "createdAt"],
+  OPPORTUNITIES: ["title", "leadId", "opportunityTypeId", "stageId", "amount", "priority", "ownerId", "expectedCloseDate", "createdAt"],
+  ACTIVITIES: ["typeId", "leadId", "opportunityId", "outcome", "notes", "dueAt", "completedAt", "slaStatus", "createdBy", "createdAt"],
+  TASKS: ["title", "status", "priority", "ownerId", "leadId", "opportunityId", "dueAt", "completedAt", "createdAt"],
+  PARTNERS: ["name", "email", "partnerOrganizationId", "status", "partnerLoginRole", "canAccessPayouts", "createdAt"],
+  PAYOUTS: ["partnerOrganizationId", "partnerId", "status", "totalCommissionAmount", "isHeld", "holdReason", "createdAt"],
+  USERS: ["name", "email", "role", "team", "manager", "status", "lastSignIn", "createdAt", "phone", "phoneCountryCode", "phoneNationalNumber", "partner"],
+  AUDIT_LOGS: ["createdAt", "userId", "email", "action", "entityType", "entityId", "reviewStatus", "flagged", "flagReason", "legalHold"],
+};
+
+const normalizeFieldKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+export async function sensitiveColumnsForExport(tenantId: string, moduleName: ExportModuleName): Promise<string[]> {
   const rules = await query<{ fieldKey: string }>(
     `select "fieldKey" from "ExportSensitiveFieldRule" where "tenantId" = $1 and "moduleName" = $2`,
     [tenantId, moduleName],
   );
   if (!rules.length) return [];
-  const flagged = new Set(rules.map((rule) => rule.fieldKey));
-  return columns.filter((column) => typeof column === "string" && flagged.has(column));
+  // A report or form-submission file's columns depend on the report/form, so every rule applies.
+  if (moduleName === "REPORTS" || moduleName === "FORMS") return rules.map((rule) => rule.fieldKey);
+  const emitted = new Set(EXPORT_FIELD_KEYS[moduleName].map(normalizeFieldKey));
+  if (moduleName === "LEADS" || moduleName === "OPPORTUNITIES") {
+    const customFields = await query<{ key: string; label: string }>(
+      `select fd.key, fd.label from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId"
+        where fd."tenantId" = $1 and od.name = $2 and fd."isCustom" = true and fd."isActive" = true and fd."deletedAt" is null`,
+      [tenantId, moduleName === "LEADS" ? "lead" : "opportunity"],
+    );
+    for (const field of customFields) {
+      emitted.add(normalizeFieldKey(field.key));
+      emitted.add(normalizeFieldKey(field.label));
+    }
+  }
+  return rules.map((rule) => rule.fieldKey).filter((key) => emitted.has(normalizeFieldKey(key)));
 }
 
 // duplicateMode=UPDATE was the destructive shape for imports; here it's including an
@@ -784,6 +935,7 @@ export async function createExportRequestForUser(user: TenantUser, input: Record
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   const moduleName = String(input.moduleName || "").toUpperCase() as ExportModuleName;
   if (!EXPORT_MODULES.has(moduleName)) throw new Error("INVALID_EXPORT_MODULE");
+  await assertExportAllowed(user, moduleName, normalizeExportObject(input.filters));
 
   // "Export throttling" -- per-user rather than per-tenant, since bulk-data exfiltration abuse
   // is an individual-actor concern (one compromised or malicious account spamming exports),
@@ -800,7 +952,7 @@ export async function createExportRequestForUser(user: TenantUser, input: Record
   if (!throttle.allowed) throw new RateLimitExceededError(throttle.resetSeconds);
   const id = randomUUID();
   const now = new Date().toISOString();
-  const sensitiveColumns = await sensitiveColumnsForExport(user.tenantId, moduleName, input.columns);
+  const sensitiveColumns = await sensitiveColumnsForExport(user.tenantId, moduleName);
   const initialStatus = sensitiveColumns.length > 0 ? "PENDING_APPROVAL" : "QUEUED";
 
   // XLSX/PDF (gap checklist Module 17, item 19) are only rendered for inbuilt-report exports
@@ -995,8 +1147,19 @@ export async function processExportRequest(exportRequestId: string) {
   if (request.status === "RUNNING" && (!request.leaseExpiresAt || new Date(request.leaseExpiresAt).getTime() > Date.now())) return request;
 
   const requester = await getCurrentUserById(request.userId);
-  if (!requester) throw new Error("EXPORT_REQUEST_USER_NOT_FOUND");
+  if (!requester) {
+    await rejectUnstartedExport(request, "EXPORT_REQUEST_USER_NOT_FOUND", false);
+    throw new Error("EXPORT_REQUEST_USER_NOT_FOUND");
+  }
   const user = requester as TenantUser;
+  // Checked again when the file is built: the person's role may have changed since they asked,
+  // and scheduled report deliveries run long after the schedule was saved.
+  try {
+    await assertExportAllowed(user, request.moduleName, normalizeExportObject(request.filters));
+  } catch {
+    await rejectUnstartedExport(request, "EXPORT_NOT_ALLOWED", true);
+    throw new Error("EXPORT_NOT_ALLOWED");
+  }
   const startedAt = new Date().toISOString();
 
   const claimedRequest = await queryOneAsSystem<ExportRequestRow>(
@@ -1101,6 +1264,23 @@ export async function processExportRequest(exportRequestId: string) {
 }
 
 // An export that stopped part-way on every attempt: failed, and the requester told.
+// A request the worker refuses before building anything is marked FAILED, not left QUEUED forever.
+async function rejectUnstartedExport(request: ExportRequestRow, error: string, notify: boolean) {
+  await executeAsSystem(
+    `update "ExportRequest" set status = 'FAILED', error = $2, "leaseExpiresAt" = null, "updatedAt" = now()
+     where id = $1 and status not in ('COMPLETED', 'RUNNING')`,
+    [request.id, error],
+  );
+  if (!notify) return;
+  await createUserNotification({
+    tenantId: request.tenantId,
+    userId: request.userId,
+    title: "Export failed",
+    message: `${request.moduleName.toLowerCase()} export could not be created with your current access.`,
+    data: { type: "EXPORT_FAILED", exportRequestId: request.id },
+  }).catch(() => undefined);
+}
+
 export async function failStaleExportRequest(exportRequestId: string, attempts: number) {
   const request = await queryOneAsSystem<{ tenantId: string; userId: string; moduleName: string }>(
     `update "ExportRequest"

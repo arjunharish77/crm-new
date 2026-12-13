@@ -15,8 +15,7 @@ import {
 import { ErrorState } from '@/components/common/error-state';
 import { apiFetch } from '@/lib/api';
 import { formatWorkspaceDateInput, workspaceDateInputToIso } from '@/lib/date-format';
-import { PaginatedResponse } from '@/types/common';
-import { Lead } from '@/types/leads';
+import { RecordPicker } from '@/components/common/record-picker';
 import { OpportunityType, StageDefinition } from '@/types/opportunities';
 import { useObjectMetadata } from '@/hooks/use-object-metadata';
 import { formFieldType } from '@/lib/custom-field-types';
@@ -39,7 +38,6 @@ const NONE_VALUE = '__none__';
  * Stages are configured per OpportunityType.
  */
 export function OpportunityForm({ initialData, onSuccess, onCancel }: OpportunityFormProps) {
-    const [leads, setLeads] = useState<Lead[]>([]);
     const [types, setTypes] = useState<OpportunityType[]>([]);
     const [selectedType, setSelectedType] = useState<OpportunityType | null>(null);
 
@@ -78,33 +76,22 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
         let active = true;
         setLoadingOptions(true);
         setOptionsError(false);
-        Promise.all([
-            apiFetch<PaginatedResponse<Lead> | Lead[]>('/leads?limit=100'),
-            apiFetch<OpportunityType[]>('/opportunity-types'),
-        ]).then(([leadsResponse, typesResponse]) => {
+        apiFetch<OpportunityType[]>('/opportunity-types').then((typesResponse) => {
             if (!active) return;
-            let leadsData: Lead[] = [];
-            if ('data' in leadsResponse && Array.isArray(leadsResponse.data)) {
-                leadsData = leadsResponse.data;
-            } else if (Array.isArray(leadsResponse)) {
-                leadsData = leadsResponse;
-            }
-            setLeads(leadsData);
-
             const typesData = Array.isArray(typesResponse) ? typesResponse : [];
             setTypes(typesData);
 
             // Pre-select the type if editing
             if (initialData?.opportunityTypeId) {
-                const t = typesData.find(x => x.id === initialData.opportunityTypeId);
-                setSelectedType(t || null);
+                setSelectedType(typesData.find(x => x.id === initialData.opportunityTypeId) || null);
             }
         }).catch(() => { if (active) setOptionsError(true); }).finally(() => { if (active) setLoadingOptions(false); });
         return () => { active = false; };
     }, [initialData, attempt]);
 
     const fieldOverrides = {
-        // Lead selector
+        // Lead: searched on the server, so a preselected lead shows by name even when it isn't
+        // among the newest records.
         leadId: ({ control, errors }: any) => (
             <Controller
                 name="leadId"
@@ -112,17 +99,17 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
                 render={({ field: hookField }) => (
                     <div className="space-y-2">
                         <Label htmlFor="opportunity-form-lead">Lead *</Label>
-                        <Select value={hookField.value || undefined} onValueChange={(value) => { if (value) hookField.onChange(value); }}>
-                            <SelectTrigger id="opportunity-form-lead" aria-invalid={!!errors.leadId} className="w-full">
-                                <SelectValue placeholder="Select a lead" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {leads.map(l => (
-                                    <SelectItem key={l.id} value={l.id}>{l.name} ({l.email})</SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                        {errors.leadId && <p className="text-xs text-destructive">{errors.leadId.message}</p>}
+                        <RecordPicker
+                            id="opportunity-form-lead"
+                            entity="lead"
+                            value={hookField.value || null}
+                            onChange={(id) => hookField.onChange(id ?? '')}
+                            allowClear={false}
+                            placeholder="Search for a lead"
+                            invalid={!!errors.leadId}
+                            describedBy={errors.leadId ? 'opportunity-form-lead-error' : undefined}
+                        />
+                        {errors.leadId && <p id="opportunity-form-lead-error" className="text-xs text-destructive">{errors.leadId.message}</p>}
                     </div>
                 )}
             />
@@ -230,8 +217,8 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
         ),
     };
 
-    if (loadingOptions || (metadataLoading && !metadata)) return <p role="status" className="text-sm text-muted-foreground">Loading lead and opportunity options…</p>;
-    if (optionsError) return <ErrorState description="Lead and opportunity options could not be loaded." onRetry={() => setAttempt(value => value + 1)} />;
+    if (loadingOptions || (metadataLoading && !metadata)) return <p role="status" className="text-sm text-muted-foreground">Loading opportunity options…</p>;
+    if (optionsError) return <ErrorState description="Opportunity types could not be loaded." onRetry={() => setAttempt(value => value + 1)} />;
     if (metadataError || !metadata) return <ErrorState description="The opportunity form could not be loaded." onRetry={retryMetadata} />;
 
     return (

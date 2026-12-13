@@ -58,24 +58,15 @@ const TIME_ZONES = [
     ["Asia/Tokyo", "Tokyo"],
 ] as const;
 
-const CURRENCIES = [
-    ["INR", "INR — Indian rupee"],
-    ["USD", "USD — US dollar"],
-    ["EUR", "EUR — Euro"],
-    ["GBP", "GBP — British pound"],
-    ["JPY", "JPY — Japanese yen"],
-] as const;
-
 type Prefs = {
     pinnedModules: string[];
     defaultLandingPage: string;
     density: "compact" | "comfortable" | "";
     mutedCategories: string[];
     timezoneOverride: string;
-    currencyOverride: string;
 };
 
-const EMPTY: Prefs = { pinnedModules: [], defaultLandingPage: "", density: "", mutedCategories: [], timezoneOverride: "", currencyOverride: "" };
+const EMPTY: Prefs = { pinnedModules: [], defaultLandingPage: "", density: "", mutedCategories: [], timezoneOverride: "" };
 
 // The signed-in user's own preferences (/api/settings/personalization, per user). Each control
 // saves as soon as it changes and says so; a failed save puts the old value back.
@@ -94,7 +85,6 @@ function usePersonalization() {
                 density: data?.density || "",
                 mutedCategories: Array.isArray(data?.notifications?.mutedCategories) ? data.notifications.mutedCategories : [],
                 timezoneOverride: data?.timezoneOverride || "",
-                currencyOverride: data?.currencyOverride || "",
             }))
             .catch(() => setFailed(true))
             .finally(() => setLoading(false));
@@ -137,7 +127,7 @@ export function PreferencesPanel() {
     const resetToDefaults = async () => {
         const ok = await confirm({
             title: "Reset your preferences?",
-            description: "Your landing page, pinned items, density, time zone and currency, notification choices, and the column, view and layout choices you made in each list go back to the workspace defaults.",
+            description: "Your landing page, pinned items, density, time zone, notification choices, and the column, view and layout choices you made in each list go back to the workspace defaults.",
             confirmLabel: "Reset preferences",
             destructive: true,
         });
@@ -207,28 +197,16 @@ export function PreferencesPanel() {
                 </fieldset>
             </Section>
 
-            <Section layout="split" title="Time zone and currency" description="Your workspace's settings apply unless you choose your own here.">
-                <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-1.5">
-                        <Label htmlFor="pref-timezone">Time zone</Label>
-                        <Select value={prefs.timezoneOverride || "__default__"} disabled={loading} onValueChange={(value) => { const next = value === "__default__" ? "" : value; save({ timezoneOverride: next }, { timezoneOverride: next || null }); }}>
-                            <SelectTrigger id="pref-timezone" className="w-full"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="__default__">Workspace default</SelectItem>
-                                {TIME_ZONES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-                            </SelectContent>
-                        </Select>
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label htmlFor="pref-currency">Currency</Label>
-                        <Select value={prefs.currencyOverride || "__default__"} disabled={loading} onValueChange={(value) => { const next = value === "__default__" ? "" : value; save({ currencyOverride: next }, { currencyOverride: next || null }); }}>
-                            <SelectTrigger id="pref-currency" className="w-full"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="__default__">Workspace default</SelectItem>
-                                {CURRENCIES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-                            </SelectContent>
-                        </Select>
-                    </div>
+            <Section layout="split" title="Time zone" description="Your workspace's time zone applies unless you choose your own here. Amounts always show in the workspace's currency.">
+                <div className="max-w-md space-y-1.5">
+                    <Label htmlFor="pref-timezone">Time zone</Label>
+                    <Select value={prefs.timezoneOverride || "__default__"} disabled={loading} onValueChange={(value) => { const next = value === "__default__" ? "" : value; save({ timezoneOverride: next }, { timezoneOverride: next || null }); }}>
+                        <SelectTrigger id="pref-timezone" className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="__default__">Workspace default</SelectItem>
+                            {TIME_ZONES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
                 </div>
             </Section>
 

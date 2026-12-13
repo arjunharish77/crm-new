@@ -25,7 +25,7 @@ describe("My Account phone for connector calls", () => {
     const response = await PATCH(request({ name: "Agent", phone: "+91 98765 43210" }));
     expect(response.status).toBe(200);
     expect((await response.json()).phone).toBe("+91 98765 43210");
-    expect(db.queryOne.mock.calls[1][1]).toEqual(["Agent", "+91 98765 43210", "user-1"]);
+    expect(db.queryOne.mock.calls[1][1]).toEqual(["Agent", "+919876543210", "91", "9876543210", "user-1"]);
   });
 
   it("does not clear an existing phone when an older client submits only the name", async () => {

@@ -19,6 +19,7 @@ import { useFeature } from "@/components/auth/feature-gate";
 import { ConditionBuilder, type ConditionFieldOption, type CrmCondition } from "@/components/common/condition-builder";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { useArchiveActions } from "@/hooks/use-archive-actions";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { ArchivedItemsSection } from "@/components/common/archived-items-section";
 
 type CommissionRule = {
@@ -58,6 +59,7 @@ export default function CommissionRulesPage() {
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<CommissionRule | null>(null);
     const [form, setForm] = useState(emptyForm);
+    const statusOptions = useLeadStatusOptions(form);
     const [saving, setSaving] = useState(false);
 
     const fetchAll = useCallback(async () => {
@@ -151,7 +153,7 @@ export default function CommissionRulesPage() {
         { key: "opportunityTypeId", label: "Opportunity Product", type: "select", options: opportunityTypes.map((type) => ({ value: type.id, label: type.name })) },
         { key: "ownerId", label: "Opportunity Owner / Partner", type: "select", options: partners.map((partner) => ({ value: partner.userId, label: partner.legalBusinessName })) },
         { key: "lead.source", label: "Lead Source", type: "select", options: ["Partner", "Google Ads", "Website", "Referral", "Direct", "Portal", "FORM"] },
-        { key: "lead.status", label: "Lead Status", type: "select", options: ["NEW", "QUALIFIED", "LOST", "WON"] },
+        { key: "lead.status", label: "Lead Status", type: "select", options: statusOptions },
         { key: "lead.company", label: "Lead Company", type: "text" },
         { key: "lead.score", label: "Lead Score", type: "number" },
         { key: "createdAt", label: "Opportunity Created Date", type: "date" },

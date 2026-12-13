@@ -26,7 +26,7 @@ vi.mock("@/lib/db/query", () => {
 
 vi.mock("@/lib/server/inbound-webhooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/server/inbound-webhooks")>()),
-  verifyInboundWebhookRequest: vi.fn(async () => ({ ok: true })),
+  runVerifiedInboundWebhookRequest: vi.fn(async (_tenantId, _body, _headers, work) => ({ ok: true, value: await work() })),
 }));
 
 const writes = () => db.statements.filter(({ sql }) => /^\s*(insert|update|delete)/i.test(sql));

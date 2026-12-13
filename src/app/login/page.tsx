@@ -20,6 +20,7 @@ import { Mail, Lock, Eye, EyeOff, LogIn, Loader2, ShieldCheck, KeyRound } from "
 import { motion } from "framer-motion";
 import { fadeInUp } from "@/lib/motion";
 import { BrandLogo } from "@/components/brand/brand-logo";
+import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 
 const formSchema = z.object({
     email: z.string().email("Enter your email address, like name@company.com"),
@@ -34,6 +35,10 @@ export default function LoginPage() {
     const [loading, setLoading] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const [resetAvailable, setResetAvailable] = useState(false);
+    // Sent here because the workspace only allows approved networks (lib/api.ts).
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get("network") === "blocked") setSubmitError(NETWORK_NOT_ALLOWED_MESSAGE);
+    }, []);
     useEffect(() => {
         fetch("/api/auth/forgot-password").then((response) => response.json()).then((data) => setResetAvailable(!!data?.available)).catch(() => setResetAvailable(false));
     }, []);

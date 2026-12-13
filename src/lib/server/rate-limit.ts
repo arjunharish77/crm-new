@@ -1,5 +1,6 @@
 import Redis from "ioredis";
 import { alertAbuseThresholdCrossed } from "@/lib/server/abuse-alerts";
+import { clientIpFromHeaders } from "@/lib/server/client-ip";
 
 let client: Redis | null | undefined;
 
@@ -140,13 +141,9 @@ export async function peekRateLimit({ key, limit, windowSeconds }: RateLimitOpti
   }
 }
 
-/** Best-effort client IP extraction behind a reverse proxy (Caddy sets X-Forwarded-For). */
+/** Client IP behind Caddy (see client-ip.ts); "unknown" when there is none. */
 export function clientIpFromRequest(request: Request): string {
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) return forwardedFor.split(",")[0]!.trim();
-  const realIp = request.headers.get("x-real-ip");
-  if (realIp) return realIp.trim();
-  return "unknown";
+  return clientIpFromHeaders(request.headers) ?? "unknown";
 }
 
 // Thrown by the various *RateLimit* helpers below so a single choke point (serverError, see

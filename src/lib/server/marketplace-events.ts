@@ -1,16 +1,19 @@
+import { formatPhonePayload, phonePayloadNeedsCountry } from "@/lib/phone";
+import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { query, queryOne, execute, queryAsSystem, queryOneAsSystem } from "@/lib/db/query";
 import { createUserNotification } from "@/lib/server/notifications";
 import { WEBHOOK_EVENT_TYPES, type WebhookEventType } from "@/lib/server/webhook-outbox";
 import { APP_SIGNING_COLUMNS, appSignatureHeaders, type AppSigningRow } from "@/lib/server/app-signing";
-import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
+import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 
 type TenantUser = { id: string; tenantId: string | null };
 
 const MAX_ATTEMPTS = 5;
 const BACKOFF_MINUTES = [1, 5, 30, 120, 720]; // 1m, 5m, 30m, 2h, 12h -- identical schedule to webhook-outbox.ts
 const REQUEST_TIMEOUT_MS = 15_000;
+const RESPONSE_MAX_BYTES = 16 * 1024;
 const STALE_CREDENTIAL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 
 function backoffMs(attempts: number) {
@@ -134,28 +137,23 @@ async function deliverOne(row: { id: string; tenantId: string; appId: string; ev
   // tenantId is included so an app serving multiple installing tenants at the same webhookUrl
   // (the app's own backend, one URL regardless of install count) can actually tell them apart --
   // without it, two tenants' events arrive at the same endpoint with no way to attribute either.
-  const rawBody = JSON.stringify({ eventType: row.eventType, tenantId: row.tenantId, data: row.payload });
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const rawBody = JSON.stringify({ eventType: row.eventType, tenantId: row.tenantId, data: formatPhonePayload(row.payload, "E164", (phonePayloadNeedsCountry(row.payload) ? await getTenantPhoneCountry(row.tenantId) : "IN")) });
   const startedAt = Date.now();
 
   let httpStatus: number | null = null;
   let responseBody: string | null = null;
   let errorMessage: string | null = null;
   try {
-    // F07 fix (WP06): a marketplace app's webhookUrl is app-supplied, not administrator-owned --
-    // same SSRF exposure as a tenant webhook subscription, revalidated immediately before send.
-    await assertSafeOutboundUrl(app.webhookUrl);
+    // A marketplace app's webhookUrl is app-supplied, not administrator-owned: it is checked
+    // immediately before sending and the connection is pinned to the checked address.
     const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": row.eventType };
     Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
-    const response = await fetch(app.webhookUrl, { method: "POST", headers, body: rawBody, signal: controller.signal, redirect: "manual" });
+    const response = await safeOutboundFetch(app.webhookUrl, { method: "POST", headers, body: rawBody }, { timeoutMs: REQUEST_TIMEOUT_MS, maxResponseBytes: RESPONSE_MAX_BYTES });
     httpStatus = response.status;
-    responseBody = (await response.text().catch(() => "")).slice(0, 2000);
+    responseBody = response.text.slice(0, 2000);
     if (!response.ok) errorMessage = `HTTP ${response.status}`;
   } catch (error) {
     errorMessage = error instanceof Error ? error.message : "Network error";
-  } finally {
-    clearTimeout(timeout);
   }
   const latencyMs = Date.now() - startedAt;
 

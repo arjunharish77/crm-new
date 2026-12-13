@@ -1,4 +1,6 @@
 "use client";
+import { PhoneFormatSelect } from "@/components/common/phone-format-select";
+import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 
 import { Trash2, Info, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -41,6 +43,8 @@ export function ExternalPushSection({ s }: { s: IntegrationsSettings }) {
                                 </CardDescription>
                             </CardHeader>
                             <CardContent className="space-y-4">
+                                <PhoneFormatSelect value={externalIntegrationDraft.config.phoneFormat} onChange={phoneFormat => setExternalIntegrationDraft({ ...externalIntegrationDraft, config: { ...externalIntegrationDraft.config, phoneFormat } })} />
+                                <PhoneTokenHelp context="externalPush" />
                                 <div className="grid gap-3 md:grid-cols-2">
                                     <FieldInput
                                         label="Integration Name"
@@ -205,10 +209,10 @@ export function ExternalPushSection({ s }: { s: IntegrationsSettings }) {
                                                 <Badge variant={integration.isActive ? 'default' : 'outline'}>
                                                     {integration.isActive ? 'Active' : 'Off'}
                                                 </Badge>
-                                                <Button variant="ghost" size="icon" onClick={() => startEditingExternalIntegration(integration)}>
+                                                <Button variant="ghost" size="icon" aria-label={`Edit ${integration.name}`} onClick={() => startEditingExternalIntegration(integration)}>
                                                     <Pencil className="size-4" />
                                                 </Button>
-                                                <Button variant="ghost" size="icon" onClick={() => handleDeleteExternalIntegration(integration.id!)}>
+                                                <Button variant="ghost" size="icon" aria-label={`Delete ${integration.name}`} onClick={() => handleDeleteExternalIntegration(integration.id!)}>
                                                     <Trash2 className="size-4 text-destructive" />
                                                 </Button>
                                             </div>

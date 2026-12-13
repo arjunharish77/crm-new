@@ -50,6 +50,8 @@ async function main() {
     check(email.status === "OPTED_OUT" && email.source === "UNSUBSCRIBE_LINK", "an earlier opt-in is replaced, with the link as the source");
     const emailHistory = await history("EMAIL");
     check(emailHistory.length === 1 && emailHistory[0].status === "OPTED_OUT" && emailHistory[0].source === "UNSUBSCRIBE_LINK" && emailHistory[0].changedBy === null, "the opt-out is in the consent history, made by the recipient (no user)");
+    const suppressions = (await q(`select channel, address, reason from "CommunicationSuppression" where "tenantId" = $1`, [tenantId])).rows;
+    check(suppressions.length === 1 && suppressions[0].channel === "EMAIL" && suppressions[0].address === "someone@smoke.invalid" && suppressions[0].reason === "UNSUBSCRIBE_LINK", "the address is suppressed on that channel, so other records with it stop too");
     check((await history("SMS")).length === 0, "other channels are untouched by a one-channel opt-out");
 
     await unsubscribe(await outbox("SMS"), "ALL");

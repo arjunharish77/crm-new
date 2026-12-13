@@ -1,29 +1,46 @@
-import { saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
+import { cleanUtmParams } from "@/lib/form-utm";
+import { loadActiveLeadScoringRules, refreshLeadRuleScore, ruleScoreForLead } from "@/lib/server/lead-rule-score";
+import { normalizeFormRedirectUrl, safeFormRedirectUrl } from "@/lib/forms/redirect-url";
+import { csvQuotedCell } from "@/lib/csv-safe";
+import { canManageForms } from "@/lib/forms/form-permissions";
+import { FORM_HONEYPOT_FIELD, formAnswersOnly, splitFormPayloadByModule } from "@/lib/forms/form-answers";
+import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { randomUUID } from "crypto";
+import { getTenantPhoneCountry, strictPhoneCheck, tenantPhoneColumns } from "@/lib/server/phone";
+import { checkFormSubmission, formFieldOptions, formFieldsPatternProblem, FormValidationError, type FormLayout } from "@/lib/forms/form-schema";
 import { execute, jsonbParam, query, queryAsSystem, queryOne, type Queryable } from "@/lib/db/query";
-import { queueEnquiryCall } from "@/lib/repositories/leads-postgres";
+import { runLeadCreatedAfterCommit } from "@/lib/repositories/leads-postgres";
+import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
+import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
+import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { withTransaction } from "@/lib/db/transaction";
+import { bestEffort } from "@/lib/db/transaction-safety";
 import { formatExportDateValue, getTenantTimeZone } from "@/lib/server/date-format";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { distributeRecord } from "@/lib/server/distribution-engine";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { recordAttributionTouch } from "@/lib/server/marketing-journeys";
-import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
+import { leadStatusKey, resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
+import { duplicateFieldSql, duplicateRuleKey, formLeadIdentity } from "@/lib/lead-identity";
+import { logFormSubmissionOnLead } from "@/lib/repositories/activities-postgres";
+import { writeAuditRow } from "@/lib/server/audit-write";
+import type { ChangeSource } from "@/lib/change-source";
 
 type TenantUser = {
   id: string;
   tenantId: string | null;
   isPlatformAdmin?: boolean;
+  isTenantAdmin?: boolean;
+  isPartner?: boolean;
 };
 
 const FORM_COLUMNS = 'id, name, description, fields, config, "isActive", "submitButtonText", "successMessage", "redirectUrl", "spamProtection", "rateLimit", "duplicateAction", "defaultOwnerId", theme, "createdAt", "updatedAt", "deletedAt", draft, "draftUpdatedAt", "publishedVersion", "publishedAt", "createdBy"';
 
-// Archive, restore and delete for good: the person who created it, or an admin (decided
-// 2026-10-03). An item with no recorded creator (made before this was tracked) is admin-only.
-function assertCreatorOrAdmin(user: TenantUser, createdBy: string | null | undefined) {
-  if ((user as any).isTenantAdmin || (user as any).isPlatformAdmin) return;
-  if (!createdBy || createdBy !== user.id) throw new Error("ITEM_OWNER_OR_ADMIN");
+// Every form write is admin-only. Runs before the form is read, so a non-admin learns nothing
+// about it. Reads are not gated here.
+function assertFormAdmin(user: TenantUser) {
+  if (!canManageForms(user)) throw new Error("FORM_ADMIN_ONLY");
 }
 
 // Archive model (decision 31): deleting a form archives it (deletedAt). Its public link stops
@@ -126,22 +143,18 @@ async function resolveFormActorId(tenantId: string, formRow: any, client?: Query
   return fallback?.id ?? null;
 }
 
+// Audit rows of a form submission: "userId" is the form's default owner / an active user
+// (resolveFormActorId); metadata.source names the form.
 async function createFormAuditLog(
-  tenantId: string,
-  actorId: string | null,
-  action: string,
-  entityType: string,
-  entityId: string,
-  after: unknown,
-  client?: Queryable,
+  client: Queryable | undefined,
+  row: { tenantId: string; actorId: string | null; action: string; entityType: string; entityId: string; before?: unknown; after: unknown; diff?: unknown; source: ChangeSource },
 ) {
-  if (!actorId) return;
-  await execute(
-    `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
-     values ($1, $2, $3, $4, $5, $6, null, $7, null, $8, $9)`,
-    [randomUUID(), tenantId, actorId, action, entityType, entityId, after, { source: "FORM" }, new Date().toISOString()],
-    client,
-  ).catch(() => undefined);
+  if (!row.actorId) return;
+  // A public submission is never lost because its audit row failed; the savepoint keeps the
+  // submission's transaction alive if it does.
+  await bestEffort(client, "form_audit_log", (c) =>
+    writeAuditRow({ id: row.actorId!, tenantId: row.tenantId, changeSource: row.source }, row, c),
+  );
 }
 
 async function insertReturning<T>(table: string, row: Record<string, unknown>, returning: string, client?: Queryable) {
@@ -266,6 +279,7 @@ function readProcessValue(record: Record<string, any>, path: string) {
 
 export async function createFormForTenant(user: TenantUser, payload: Record<string, unknown>) {
   await assertFeatureEnabled(user.tenantId, "formBuilderEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  assertFormAdmin(user);
   return withTransaction(user, async (client) => {
     const objectId = await getObjectId(user, "lead", client);
     const now = new Date().toISOString();
@@ -313,6 +327,13 @@ export async function getFormForTenant(user: TenantUser, formId: string) {
   return form ? formatFormRecord(form, 0) : null;
 }
 
+// A pattern goes live only if it is safe to run (lib/forms/form-schema.ts). Draft autosave isn't
+// checked: a draft is never public and is checked again at publish.
+function assertFormPatternsSafe(fields: unknown) {
+  const problem = formFieldsPatternProblem(Array.isArray(fields) ? (fields as any[]) : []);
+  if (problem) throw Object.assign(new Error(`FORM_PATTERN_INVALID:${problem.label}`), { userMessage: `Pattern on "${problem.label}": ${problem.problem}` });
+}
+
 // UI/UX plan B5. The builder and the CRM placement tab each save their own part of the form.
 // This used to replace the whole stored config on every save (with {} when no config was sent),
 // so whichever editor saved last silently undid the other. Now only the config keys a request
@@ -320,6 +341,7 @@ export async function getFormForTenant(user: TenantUser, formId: string) {
 // FORM_VERSION_CONFLICT if the form changed since that version was loaded.
 export async function updateFormForTenant(user: TenantUser, formId: string, payload: Record<string, unknown>) {
   await assertFeatureEnabled(user.tenantId, "formBuilderEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  assertFormAdmin(user);
   const hasConfig = !!payload.config && typeof payload.config === "object";
   const config = hasConfig ? (payload.config as Record<string, unknown>) : {};
   const updatePayload: Record<string, unknown> = { updatedAt: new Date().toISOString() };
@@ -331,12 +353,13 @@ export async function updateFormForTenant(user: TenantUser, formId: string, payl
   if (payload.isActive !== undefined) updatePayload.isActive = payload.isActive;
   if (config.submitButtonText !== undefined) updatePayload.submitButtonText = config.submitButtonText;
   if (config.successMessage !== undefined) updatePayload.successMessage = config.successMessage;
-  if (config.redirectUrl !== undefined) updatePayload.redirectUrl = config.redirectUrl;
+  if (config.redirectUrl !== undefined) updatePayload.redirectUrl = normalizeFormRedirectUrl(config.redirectUrl);
   if (config.spamProtection !== undefined) updatePayload.spamProtection = config.spamProtection;
   if (config.rateLimit !== undefined) updatePayload.rateLimit = config.rateLimit;
   if (config.duplicateAction !== undefined) updatePayload.duplicateAction = config.duplicateAction;
   if (config.theme !== undefined) updatePayload.theme = config.theme;
 
+  if (config.fields !== undefined || payload.fields !== undefined) assertFormPatternsSafe(config.fields ?? payload.fields);
   const tenant = tenantWhere(user, 2);
   return withTransaction(user, async (client) => {
     const current = await queryOne<{ config: unknown; updatedAt: string }>(
@@ -355,6 +378,9 @@ export async function updateFormForTenant(user: TenantUser, formId: string, payl
     }
     if (hasConfig) {
       const { fields: _ignoredFields, ...formConfig } = config;
+      for (const key of FORM_IGNORED_CONFIG_KEYS) delete (formConfig as Record<string, unknown>)[key];
+      // The config copy is what the public form reads (formatFormRecord spreads it over the column).
+      if ("redirectUrl" in formConfig) formConfig.redirectUrl = updatePayload.redirectUrl ?? null;
       const stored = current.config && typeof current.config === "object" ? (current.config as Record<string, unknown>) : {};
       updatePayload.config = jsonbParam({ ...stored, ...formConfig });
     }
@@ -373,13 +399,16 @@ export async function updateFormForTenant(user: TenantUser, formId: string, payl
 // --- Builder save model (decision 29) ---------------------------------------------------------
 // Drafted: the fields and the form's content settings. Not drafted (they apply at once, as
 // before): on/off, and where and to whom the form appears inside the CRM.
+// "Notification emails" never sent anything, so it is not a setting for now. Saves and drafts
+// ignore it; a value already stored is kept untouched.
+const FORM_IGNORED_CONFIG_KEYS = ["notificationEmails"];
 const FORM_LIVE_CONFIG_KEYS = ["placements", "placementRules", "visibilityMode", "visibleUserIds", "visibleTeamIds", "visibleSalesGroupIds", "isActive", "fields"];
 const FORM_CONFIG_COLUMNS = ["submitButtonText", "successMessage", "redirectUrl", "spamProtection", "rateLimit", "duplicateAction", "theme"] as const;
 type FormContent = { fields: unknown[]; config: Record<string, unknown> };
 
 function formContentOf(input: Record<string, any>): FormContent {
   const source = input.config && typeof input.config === "object" ? input.config : {};
-  const config = Object.fromEntries(Object.entries(source).filter(([key]) => !FORM_LIVE_CONFIG_KEYS.includes(key)));
+  const config = Object.fromEntries(Object.entries(source).filter(([key]) => !FORM_LIVE_CONFIG_KEYS.includes(key) && !FORM_IGNORED_CONFIG_KEYS.includes(key)));
   const fields = Array.isArray(input.fields) ? input.fields : Array.isArray(source.fields) ? source.fields : [];
   return { fields, config };
 }
@@ -407,6 +436,7 @@ async function lockFormForUser(user: TenantUser, formId: string, client: Queryab
 
 export async function saveFormDraftForTenant(user: TenantUser, formId: string, input: Record<string, unknown>) {
   await assertFeatureEnabled(user.tenantId, "formBuilderEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  assertFormAdmin(user);
   return withTransaction(user, async (client) => {
     const current = await lockFormForUser(user, formId, client);
     const content = formContentOf(input);
@@ -422,6 +452,7 @@ export async function saveFormDraftForTenant(user: TenantUser, formId: string, i
 
 export async function discardFormDraftForTenant(user: TenantUser, formId: string) {
   await assertFeatureEnabled(user.tenantId, "formBuilderEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  assertFormAdmin(user);
   const row = await queryOne<any>(
     `update "Form" set draft = null, "draftUpdatedAt" = null, "draftUpdatedBy" = null
      where id = $1 and "tenantId" = $2 and "deletedAt" is null and "publishedVersion" > 0 returning ${FORM_COLUMNS}`,
@@ -431,16 +462,36 @@ export async function discardFormDraftForTenant(user: TenantUser, formId: string
   return formatFormRecord(row, 0);
 }
 
+// A lead-status question may offer only this workspace's statuses. Archived ones count, so a form
+// published before a status was archived can still be republished (the builder marks them).
+// A workspace that has no status rows yet uses the built-in ones and isn't checked.
+async function assertFormStatusOptionsKnown(tenantId: string | null, fields: unknown[], client?: Queryable) {
+  const statusFields = (fields as any[]).filter((field) => field?.mapping === "lead.status");
+  if (!tenantId || !statusFields.length) return;
+  const keys = new Set((await query<{ key: string }>(`select key from "LeadStatusDefinition" where "tenantId" = $1`, [tenantId], client)).map((row) => row.key));
+  if (!keys.size) return;
+  for (const field of statusFields) {
+    for (const option of formFieldOptions(field)) {
+      if (!keys.has(option.value) && !keys.has(leadStatusKey(option.value))) throw new Error(`FORM_STATUS_OPTION_UNKNOWN:${option.value}`);
+    }
+  }
+}
+
 // Publish: the draft's fields and settings become the public form, as the next version. Settings
 // are merged onto the current config, so placements saved in the meantime are kept.
 export async function publishFormForTenant(user: TenantUser, formId: string, notes?: string | null) {
   await assertFeatureEnabled(user.tenantId, "formBuilderEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  assertFormAdmin(user);
   return withTransaction(user, async (client) => {
     const current = await lockFormForUser(user, formId, client);
     const version = Number(current.publishedVersion ?? 0) + 1;
     if (!current.draft && version > 1) throw new Error("FORM_NOTHING_TO_PUBLISH");
     const content = current.draft ? formContentOf(current.draft) : formContentOf(formatFormRecord(current, 0));
     if (!content.fields.length) throw new Error("FORM_HAS_NO_FIELDS");
+    assertFormPatternsSafe(content.fields);
+    await assertFormStatusOptionsKnown(user.tenantId, content.fields, client);
+    // A draft may hold a half-typed address; what goes live must be https.
+    if ("redirectUrl" in content.config) content.config = { ...content.config, redirectUrl: normalizeFormRedirectUrl(content.config.redirectUrl) };
     const stored = current.config && typeof current.config === "object" ? current.config : {};
     const update: Record<string, unknown> = {
       fields: jsonbParam(content.fields),
@@ -476,16 +527,17 @@ export async function listFormVersionsForTenant(user: TenantUser, formId: string
 
 export async function restoreFormVersionAsDraftForTenant(user: TenantUser, formId: string, version: number) {
   await assertFeatureEnabled(user.tenantId, "formBuilderEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  assertFormAdmin(user);
   const snapshot = await queryOne<any>(`select fields, config from "FormVersion" where "tenantId" = $1 and "formId" = $2 and version = $3`, [user.tenantId, formId, version]);
   if (!snapshot) throw new Error("FORM_VERSION_NOT_FOUND");
   return saveFormDraftForTenant(user, formId, { fields: snapshot.fields, config: snapshot.config });
 }
 
 export async function archiveFormForTenant(user: TenantUser, formId: string) {
+  assertFormAdmin(user);
   const tenant = tenantWhere(user, 2);
   const current = await queryOne<{ createdBy: string | null }>(`select "createdBy" from "Form" where id = $1 and ${tenant.sql} and "deletedAt" is null`, [formId, ...tenant.values]);
   if (!current) throw new Error("FORM_NOT_FOUND");
-  assertCreatorOrAdmin(user, current.createdBy);
   const row = await queryOne<any>(
     `update "Form" set "deletedAt" = now(), "deletedBy" = $${tenant.values.length + 2}
      where id = $1 and ${tenant.sql} and "deletedAt" is null returning id, name, "deletedAt"`,
@@ -496,10 +548,10 @@ export async function archiveFormForTenant(user: TenantUser, formId: string) {
 }
 
 export async function restoreFormForTenant(user: TenantUser, formId: string) {
+  assertFormAdmin(user);
   const tenant = tenantWhere(user, 2);
   const current = await queryOne<{ createdBy: string | null }>(`select "createdBy" from "Form" where id = $1 and ${tenant.sql} and "deletedAt" is not null`, [formId, ...tenant.values]);
   if (!current) throw new Error("FORM_NOT_FOUND");
-  assertCreatorOrAdmin(user, current.createdBy);
   const row = await queryOne<any>(
     `update "Form" set "deletedAt" = null, "deletedBy" = null, "updatedAt" = now()
      where id = $1 and ${tenant.sql} and "deletedAt" is not null returning ${FORM_COLUMNS}`,
@@ -511,10 +563,10 @@ export async function restoreFormForTenant(user: TenantUser, formId: string) {
 
 // Permanent delete, only for an archived form; its submissions go with it.
 export async function deleteFormForTenant(user: TenantUser, formId: string) {
+  assertFormAdmin(user);
   const tenant = tenantWhere(user, 2);
   const existing = await queryOne<any>(`select id, "deletedAt", "createdBy" from "Form" where id = $1 and ${tenant.sql}`, [formId, ...tenant.values]);
   if (!existing) throw new Error("FORM_NOT_FOUND");
-  assertCreatorOrAdmin(user, existing.createdBy);
   if (!existing.deletedAt) throw new Error("FORM_NOT_ARCHIVED");
   await execute(`delete from "Form" where id = $1 and ${tenant.sql} and "deletedAt" is not null`, [formId, ...tenant.values]);
 }
@@ -538,6 +590,33 @@ async function getPublicFormRow(identifier: string) {
   );
 }
 
+// What a visitor's browser gets: the published fields and the settings the public renderer uses,
+// never the draft, who made the form, owner/visibility ids, placements or limits.
+function publicFormView(form: ReturnType<typeof formatFormRecord>, fields: unknown[], defaultPhoneCountry: string) {
+  const config = form.config as Record<string, any>;
+  return {
+    id: form.id,
+    slug: form.slug,
+    name: form.name,
+    description: form.description,
+    isActive: form.isActive,
+    config: {
+      fields,
+      tabs: config.tabs,
+      sections: config.sections,
+      useMultiStep: config.useMultiStep,
+      showSectionNames: config.showSectionNames,
+      layoutColumns: config.layoutColumns,
+      submitButtonText: config.submitButtonText ?? "Submit",
+      successMessage: config.successMessage ?? null,
+      redirectUrl: safeFormRedirectUrl(config.redirectUrl),
+      theme: config.theme ?? "default",
+      customCss: typeof config.customCss === "string" ? config.customCss : "",
+      defaultPhoneCountry,
+    },
+  };
+}
+
 export async function getPublicForm(identifier: string) {
   const form = await getPublicFormRow(identifier);
   if (!form) return null;
@@ -545,11 +624,11 @@ export async function getPublicForm(identifier: string) {
   // is refused the same way in submitPublicForm).
   if (form.tenantId && !(await isFeatureEnabledForTenant(form.tenantId, "formBuilderEnabled"))) return null;
   const formatted = formatFormRecord(form, 0);
+  let fields: unknown[] = Array.isArray(formatted.config?.fields) ? formatted.config.fields : [];
   if (form.tenantId && !(await isFeatureEnabledForTenant(form.tenantId, "opportunityEnabled"))) {
-    const fields = Array.isArray(formatted.config?.fields) ? formatted.config.fields : [];
-    formatted.config = { ...formatted.config, fields: fields.filter((field: any) => field?.sourceModule !== "opportunity") };
+    fields = fields.filter((field: any) => field?.sourceModule !== "opportunity");
   }
-  return formatted;
+  return publicFormView(formatted, fields, await getTenantPhoneCountry(form.tenantId));
 }
 
 // Drop-off telemetry: beaconed by the public renderer on mount and on every tab/step change
@@ -568,205 +647,423 @@ export async function recordFormProgressEvent(identifier: string, input: { sessi
   ).catch(() => undefined);
 }
 
-export async function submitPublicForm(identifier: string, payload: Record<string, unknown>) {
-  // A new enquiry's voice bot call is queued once the lead is committed (the queue reads it).
-  const enquiry: { pending: { tenantId: string; lead: { id: string; source?: unknown } } | null } = { pending: null };
-  const submitted = await withTransaction({ id: "public-form", tenantId: null }, async (client) => {
-    const formRow = await getPublicFormRow(identifier);
-    if (!formRow) throw new Error("FORM_NOT_FOUND");
-    const form = formatFormRecord(formRow, 0);
-    if (!form.isActive) throw new Error("FORM_INACTIVE");
-    if (!formRow.tenantId) throw new Error("FORM_NOT_FOUND");
+// Every write of a submission happens on its own transaction, assignment included (on the same
+// connection, so the uncommitted lead is visible to it) and the durable webhook outbox rows.
+// Whatever opens its own connection -- automations, app events, NBA refresh, report rollups,
+// attribution and the voice bot enquiry call -- is collected in `afterCommit` and runs once the
+// records are committed, so a rolled-back submission fires nothing.
+// Records a submission is attached to. Set only by the signed-in contextual fill
+// (submitContextualForm), after lib/server/form-fills.ts has checked the user can open each one.
+// The public endpoint never accepts record ids.
+export type FormSubmissionLink = { leadId: string | null; opportunityId: string | null; activityId: string | null };
 
-    const configuredRateLimit = Number(form.config?.rateLimit) || 10;
-    const rateLimitResult = await checkRateLimit({
-      key: `form-submit:${form.id}`,
-      limit: configuredRateLimit,
-      windowSeconds: 60 * 60,
+type FormSubmissionWrite = {
+  unit: CreateUnitOfWork;
+  form: ReturnType<typeof formatFormRecord>;
+  tenantId: string;
+  payload: Record<string, unknown>;
+  opportunityModuleEnabled: boolean;
+  link: FormSubmissionLink;
+  // Who the writes are attributed to (audit, activity, automations): the signed-in user, or for a
+  // public submission the form's default owner / an active user (resolveFormActorId).
+  actorId: string | null;
+  // "Lead"."createdBy": the signed-in user; null for a public submission.
+  leadCreatedBy: string | null;
+  // Owner of a task from the form when its lead has none: the signed-in user; none for a public one.
+  fallbackTaskOwnerId: string | null;
+  // Signed-in fills only: whether the user may open a lead found by the answers' email. A lead they
+  // can't open counts as no match. Public submissions leave it out (the form's own email match).
+  canOpenLead?: (leadId: string) => Promise<boolean>;
+};
+
+// What reaches writeFormSubmission is the published form's answers, checked with the rules the
+// browser uses (lib/forms/form-schema.ts): required answers present, types and options right,
+// lengths within limits, the phone in the CRM's format. A question hidden by a condition, or by a
+// module that is off (as getPublicForm hides it), is neither required nor saved. UTM tags are kept
+// for attribution; every other key is dropped. Runs before the transaction (it reads the
+// workspace's phone country).
+async function validatedFormAnswers(
+  form: ReturnType<typeof formatFormRecord>,
+  payload: Record<string, unknown>,
+  tenantId: string,
+  opportunityModuleEnabled: boolean,
+) {
+  const config = (form.config ?? {}) as Record<string, any>;
+  const fields = (Array.isArray(config.fields) ? config.fields : []).filter((field: any) => opportunityModuleEnabled || field?.sourceModule !== "opportunity");
+  const layout: FormLayout = { fields, tabs: config.tabs, sections: config.sections };
+  const checked = checkFormSubmission(layout, payload, { phoneCountry: await getTenantPhoneCountry(tenantId), phone: strictPhoneCheck });
+  if (!checked.ok) throw new FormValidationError(checked.fieldErrors);
+  return { ...checked.answers, ...cleanUtmParams(payload) };
+}
+
+// What a form does when the person is already a lead.
+export const FORM_DUPLICATE_ACTIONS = ["CREATE", "UPDATE", "SKIP"] as const;
+export type FormDuplicateAction = (typeof FORM_DUPLICATE_ACTIONS)[number];
+export function formDuplicateAction(value: unknown): FormDuplicateAction {
+  return FORM_DUPLICATE_ACTIONS.find((action) => action === value) ?? "CREATE";
+}
+
+// `matchedBy` is written for people ("email", or `the duplicate rule "Same email"`). `blocking`:
+// the matching rule is a BLOCK rule, so the trigger would refuse a second lead.
+type FormDuplicate = { id: string; matchedBy: string; blocking: boolean };
+
+// The lead a submission duplicates. The workspace's enabled lead rules (Settings, Duplicates)
+// decide, read and matched as the lead_duplicate_rules trigger does: BLOCK rules first, then by
+// id; a rule applies only if the submission has all its fields; merged and deleted leads never
+// match; the oldest matching lead wins. With no enabled rule: the email, and the phone only when
+// there is no email (a phone still waiting for review never matches). A lead the caller may not
+// open (signed-in fills) counts as no match, so it is never updated or revealed. Every query uses
+// the expression indexes of migration 0117.
+async function findFormDuplicateLead(
+  tenantId: string,
+  candidate: Record<string, unknown>,
+  client: Queryable,
+  canOpenLead?: (leadId: string) => Promise<boolean>,
+): Promise<FormDuplicate | null> {
+  const rules = await query<{ id: string; name: string; fields: string[]; action: string }>(
+    `select id, name, fields, action from "DuplicateRule"
+      where "tenantId" = $1 and entity = 'Lead' and enabled
+      order by (action = 'BLOCK') desc, id`,
+    [tenantId],
+    client,
+  );
+  const visible = async (id: string | undefined) => !!id && (!canOpenLead || (await canOpenLead(id)));
+  const oldestMatch = async (conditions: string[], values: unknown[], extra = "") =>
+    queryOne<{ id: string }>(
+      `select t.id from "Lead" t /* form-duplicate-match */
+        where t."tenantId" = $1 and t."mergedIntoId" is null and t."deletedAt" is null and ${conditions.join(" and ")}${extra}
+        order by t."createdAt" asc limit 1`,
+      [tenantId, ...values],
+      client,
+    );
+  if (rules.length) {
+    for (const rule of rules) {
+      const key = duplicateRuleKey(candidate, rule.fields);
+      if (!key) continue;
+      const row = await oldestMatch(rule.fields.map((field, index) => `${duplicateFieldSql(field)} = $${index + 2}`), key);
+      if (row?.id && (await visible(row.id))) return { id: row.id, matchedBy: `the duplicate rule "${rule.name}"`, blocking: rule.action === "BLOCK" };
+    }
+    return null;
+  }
+  const identity = formLeadIdentity({ email: candidate.email as string | null, phone: candidate.phone as string | null });
+  if (identity.emailKey) {
+    const row = await oldestMatch([`${duplicateFieldSql("email")} = $2`], [identity.emailKey]);
+    return row?.id && (await visible(row.id)) ? { id: row.id, matchedBy: "email", blocking: false } : null;
+  }
+  if (identity.phoneDigits) {
+    const row = await oldestMatch([`${duplicateFieldSql("phone")} = $2`], [identity.phoneDigits], ` and t."phoneReviewReason" is null`);
+    return row?.id && (await visible(row.id)) ? { id: row.id, matchedBy: "phone", blocking: false } : null;
+  }
+  return null;
+}
+
+// Everything one submission writes, on the caller's transaction; follow-up work goes to
+// unit.afterCommit.
+async function writeFormSubmission(input: FormSubmissionWrite) {
+  const { unit, form, tenantId, payload, link } = input;
+  const client = unit.tx;
+  const afterCommit = unit.afterCommit;
+  const user = { id: "public-form", tenantId };
+  const source: ChangeSource = { kind: "WEB_FORM", id: form.id, label: form.name };
+  // Automations started by the submission name themselves; assignment names its rule.
+  const actor = { id: input.actorId ?? "public-form", tenantId, changeSource: source };
+  const moduleData = splitFormPayloadByModule(form, payload);
+  // Answers to this form's fields only; never raw payload keys.
+  const leadData = moduleData.lead;
+  const warnings: string[] = [];
+  const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+
+  const rawPhone = leadData.phone ?? leadData.Phone;
+  let phoneParts: { phone: string | null; phoneCountryCode: string | null; phoneNational: string | null } = { phone: null, phoneCountryCode: null, phoneNational: null };
+  if (rawPhone !== undefined) phoneParts = await tenantPhoneColumns(tenantId, rawPhone, client);
+
+  const email = text(leadData.email) ?? text(leadData.Email);
+  let leadId: string | null = link.leadId;
+  // A fill on an existing lead, opportunity or activity never makes a new lead.
+  const mayCreateLead = !link.leadId && !link.opportunityId && !link.activityId;
+  // When the answers match an existing lead:
+  //   CREATE -- a new lead anyway; the submission is marked as a duplicate of the existing one.
+  //   UPDATE -- the existing lead gets this form's safe fields.
+  //   SKIP   -- the existing lead is left exactly as it is; the submission and anything else the
+  //             form creates (opportunity, activity, task) are attached to it.
+  // UPDATE and SKIP also note the submission on the existing lead's timeline.
+  // The workspace's duplicate rules decide what "already a lead" means. They see the lead this
+  // submission would create: the same values the lead_duplicate_rules trigger checks on insert
+  // (source FORM, the first open status).
+  const duplicateAction = formDuplicateAction(form.config?.duplicateAction ?? (form as Record<string, unknown>).duplicateAction);
+  const newLeadName = text(leadData.name) ?? text(leadData.Name) ?? "Website Lead";
+  const newLeadStatus = mayCreateLead ? await resolveLeadStatusForWrite(tenantId, null, null, client) : null;
+  const duplicate = mayCreateLead
+    ? await findFormDuplicateLead(tenantId, { name: newLeadName, email, phone: phoneParts.phone, company: text(leadData.company), source: "FORM", status: newLeadStatus }, client, input.canOpenLead)
+    : null;
+  // "Create a new lead" can't create one that a BLOCK rule forbids (the trigger would refuse the
+  // insert and lose the enquiry): the existing lead is kept instead, as with Skip.
+  const createBlocked = duplicateAction === "CREATE" && duplicate?.blocking === true;
+  if (duplicate && (duplicateAction !== "CREATE" || createBlocked)) leadId = duplicate.id;
+
+  const now = new Date().toISOString();
+  if (!leadId && mayCreateLead) {
+    const objectId = await getObjectId(user, "lead", client);
+    const newLeadScore = ruleScoreForLead(await loadActiveLeadScoringRules(tenantId, client), {
+      name: newLeadName, email, phone: phoneParts.phone, company: text(leadData.company), source: "FORM", status: newLeadStatus,
     });
-    if (!rateLimitResult.allowed) throw new Error("RATE_LIMITED");
-    const tenantId = formRow.tenantId as string;
-    await assertFeatureEnabled(tenantId, "formBuilderEnabled");
-    const user = { id: "public-form", tenantId };
-    // No real logged-in user submits a public form; resolve a real actor once so the
-    // AuditLog/Activity writes below (which require a real "User" row, see
-    // resolveFormActorId's comment) have someone real to attribute to.
-    const actorId = await resolveFormActorId(tenantId, formRow, client);
-    const context = payload._context && typeof payload._context === "object" ? (payload._context as Record<string, unknown>) : {};
-    const moduleData = splitFormPayloadByModule(form, payload);
-    const leadData = { ...payload, ...moduleData.lead };
-    const warnings: string[] = [];
+    const createdLead = await insertReturning<any>("Lead", {
+      id: randomUUID(),
+      tenantId,
+      objectId,
+      name: newLeadName,
+      email,
+      phone: phoneParts.phone,
+      phoneCountryCode: phoneParts.phoneCountryCode,
+      phoneNational: phoneParts.phoneNational,
+      company: text(leadData.company),
+      source: "FORM",
+      // The tenant's first Open status (tenant-configurable).
+      status: newLeadStatus,
+      score: newLeadScore,
+      tags: [],
+      createdBy: input.leadCreatedBy,
+      createdAt: now,
+      updatedAt: now,
+    }, 'id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId"', client);
+    leadId = createdLead.id;
+    // Answers mapped to the lead's custom fields ("lead.<key>").
+    await saveCustomFieldValues(tenantId, "LEAD", createdLead.id, null, moduleData.lead, client, { skipInvalid: true });
 
-    let leadId: string | null = typeof context.leadId === "string" ? context.leadId : null;
-    const email = typeof leadData.email === "string" ? leadData.email : typeof leadData.Email === "string" ? leadData.Email : null;
-    if (!leadId && email) {
-      const existingLead = await queryOne<any>(
-        'select id, name, email, "ownerId" from "Lead" where "tenantId" = $1 and email = $2 limit 1',
-        [tenantId, email],
-        client,
-      );
-      if (existingLead?.id) leadId = existingLead.id;
+    await createFormAuditLog(client, { tenantId, actorId: input.actorId, action: "CREATE", entityType: "LEAD", entityId: createdLead.id, after: createdLead, source });
+    // A failing assignment or outbox write undoes only itself (savepoint); the enquiry is kept.
+    const distribution = await bestEffort(client, "form_lead_distribution", () => distributeRecord(actor, "LEAD", createdLead.id, createdLead, unit));
+    const ownerId = distribution?.assignedUserId ?? createdLead.ownerId ?? null;
+    const leadWithOwner = { ...createdLead, ownerId };
+    await bestEffort(client, "form_lead_webhook", (c) => enqueueWebhookEvent(tenantId, "LEAD_CREATED", leadWithOwner, c));
+    afterCommit.push(() => runLeadCreatedAfterCommit(actor, leadWithOwner, { enquiryCall: true }));
+  } else if (duplicate && duplicateAction === "UPDATE") {
+    // The visitor hasn't proven they own this lead. Only this form's answers are written; status
+    // and source never; a phone the lead already has is never replaced (that would redirect the
+    // institution's calls and messages). The email is the match key, so it never changes.
+    const existing = await queryOne<{ name: string | null; email: string | null; phone: string | null; company: string | null }>(
+      'select name, email, phone, company from "Lead" where "tenantId" = $1 and id = $2 for update',
+      [tenantId, leadId],
+      client,
+    );
+    const updatePayload: Record<string, unknown> = { updatedAt: now };
+    const name = text(leadData.name) ?? text(leadData.Name);
+    if (name) updatePayload.name = name;
+    const company = text(leadData.company);
+    if (company) updatePayload.company = company;
+    if (phoneParts.phone && !text(existing?.phone)) {
+      updatePayload.phone = phoneParts.phone;
+      updatePayload.phoneCountryCode = phoneParts.phoneCountryCode;
+      updatePayload.phoneNational = phoneParts.phoneNational;
+      updatePayload.phoneReviewReason = null;
     }
-
-    const now = new Date().toISOString();
-    if (!leadId) {
-      const objectId = await getObjectId(user, "lead", client);
-      const createdLead = await insertReturning<any>("Lead", {
-        id: randomUUID(),
-        tenantId,
-        objectId,
-        name: String((leadData.name ?? leadData.Name ?? "Website Lead") as string),
-        email,
-        phone: typeof leadData.phone === "string" ? leadData.phone : typeof leadData.Phone === "string" ? leadData.Phone : null,
-        company: typeof leadData.company === "string" ? leadData.company : null,
-        source: "FORM",
-        // The tenant's first Open status (tenant-configurable, UI/UX plan decision 6).
-        status: await resolveLeadStatusForWrite(tenantId, null, null, client),
-        score: 0,
-        tags: [],
-        createdBy: null,
-        createdAt: now,
-        updatedAt: now,
-      }, 'id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId"', client);
-      leadId = createdLead.id;
-      // Answers mapped to the lead's custom fields ("lead.<key>").
-      await saveCustomFieldValues(tenantId, "LEAD", createdLead.id, null, moduleData.lead, client, { skipInvalid: true });
-
-      await createFormAuditLog(tenantId, actorId, "CREATE", "LEAD", createdLead.id, createdLead, client);
-      const leadDistribution = await distributeRecord(user, "LEAD", createdLead.id, createdLead).catch(() => null);
-      const leadWithOwner = leadDistribution?.assignedUserId ? { ...createdLead, ownerId: leadDistribution.assignedUserId } : createdLead;
-      await runAutomationsForEvent({ id: actorId ?? "public-form", tenantId }, "LEAD_CREATED", "LEAD", createdLead.id, leadWithOwner).catch(() => undefined);
-      enquiry.pending = { tenantId, lead: createdLead };
-    } else if (form.config?.duplicateAction === "UPDATE") {
-      const updatePayload: Record<string, unknown> = { updatedAt: now };
-      for (const key of ["name", "email", "phone", "company", "source", "status"]) {
-        if (leadData[key] !== undefined && leadData[key] !== "") updatePayload[key] = leadData[key];
-      }
-      // A submitted status must be one of the tenant's statuses; an unknown one is ignored so a
-      // public submission never fails over it.
-      if (updatePayload.status !== undefined) {
-        const resolved = await resolveLeadStatusForWrite(tenantId, updatePayload.status, null, client).catch(() => null);
-        if (resolved) updatePayload.status = resolved;
-        else delete updatePayload.status;
-      }
-      await updateReturning("Lead", updatePayload, 'where "tenantId" = $1 and id = $2', [tenantId, leadId], "id", client);
-      await saveCustomFieldValues(tenantId, "LEAD", leadId, null, moduleData.lead, client, { skipInvalid: true });
+    const customBefore = (await loadCustomFieldValues(tenantId, "LEAD", [duplicate.id], client)).get(duplicate.id) ?? {};
+    let updated = existing;
+    if (Object.keys(updatePayload).length > 1) {
+      // A BLOCK duplicate rule can refuse this update (it would make the lead a duplicate of
+      // another one); the lead then stays as it was and the submission is still saved.
+      const updateLeadId = leadId;
+      updated = (await bestEffort(client, "form_duplicate_update", (c) => updateReturning<any>("Lead", updatePayload, 'where "tenantId" = $1 and id = $2', [tenantId, updateLeadId], "name, email, phone, company", c))) ?? existing;
     }
+    await saveCustomFieldValues(tenantId, "LEAD", duplicate.id, null, moduleData.lead, client, { skipInvalid: true });
+    // Scores are rules only, so a changed name, company or phone must re-score the lead.
+    await refreshLeadRuleScore(tenantId, duplicate.id, client);
+    const customAfter = (await loadCustomFieldValues(tenantId, "LEAD", [duplicate.id], client)).get(duplicate.id) ?? {};
+    const diff: Record<string, { before: unknown; after: unknown }> = {};
+    for (const key of ["name", "email", "phone", "company"] as const) {
+      if ((existing?.[key] ?? null) !== (updated?.[key] ?? null)) diff[key] = { before: existing?.[key] ?? null, after: updated?.[key] ?? null };
+    }
+    for (const key of new Set([...Object.keys(customBefore), ...Object.keys(customAfter)])) {
+      if (JSON.stringify(customBefore[key] ?? null) !== JSON.stringify(customAfter[key] ?? null)) diff[`customFields.${key}`] = { before: customBefore[key] ?? null, after: customAfter[key] ?? null };
+    }
+    if (Object.keys(diff).length) {
+      await createFormAuditLog(client, {
+        tenantId, actorId: input.actorId, action: "UPDATE", entityType: "LEAD", entityId: duplicate.id,
+        before: { ...existing, customFields: customBefore }, after: { ...updated, customFields: customAfter }, diff, source,
+      });
+    }
+  }
+  if (duplicate && (duplicateAction !== "CREATE" || createBlocked)) {
+    // On the existing lead's timeline. Best effort: a failure never loses the submission.
+    const action = createBlocked ? "CREATE_BLOCKED" : (duplicateAction as "UPDATE" | "SKIP");
+    const note = { tenantId, leadId: duplicate.id, actorId: input.actorId, formName: String(form.name ?? "Form"), action, matchedBy: duplicate.matchedBy, source } as const;
+    await bestEffort(client, "form_duplicate_timeline", (c) => logFormSubmissionOnLead(note, c));
+  }
 
-    // Unauthenticated public submit -- the only real enforcement boundary for a
-    // tenant-disabled Opportunities module here, since the builder/placement UI only
-    // hides this cosmetically for authenticated authors.
-    const opportunityModuleEnabled = await isFeatureEnabledForTenant(tenantId, "opportunityEnabled");
-    const opportunityResult = opportunityModuleEnabled
-      ? await upsertOpportunityFromFormModule({
-          tenantId,
-          leadId,
-          opportunityId: typeof context.opportunityId === "string" ? context.opportunityId : null,
-          actorId,
-          data: moduleData.opportunity,
-          client,
-        })
+  let opportunityId: string | null = link.opportunityId;
+  if (!opportunityId) {
+    const opportunityResult = input.opportunityModuleEnabled
+      ? await createOpportunityFromFormModule({ tenantId, leadId, actorId: input.actorId, createdBy: input.leadCreatedBy, data: moduleData.opportunity, unit, source })
       : {
           id: null as string | null,
-          warning: Object.keys(moduleData.opportunity ?? {}).length
+          warning: Object.keys(moduleData.opportunity).length
             ? "Opportunities is disabled for this tenant; opportunity data on this form was not saved."
             : undefined,
         };
-    const opportunityId = opportunityResult.id;
+    opportunityId = opportunityResult.id;
     if (opportunityResult.warning) warnings.push(opportunityResult.warning);
+  }
 
-    const activityResult = await upsertActivityFromFormModule({
-      tenantId,
-      leadId,
-      activityId: typeof context.activityId === "string" ? context.activityId : null,
-      opportunityId,
-      actorId,
-      data: moduleData.activity,
-      client,
-    });
+  if (!link.activityId) {
+    const activityResult = await createActivityFromFormModule({ tenantId, leadId, opportunityId, actorId: input.actorId, data: moduleData.activity, unit, source });
     if (activityResult.warning) warnings.push(activityResult.warning);
+  }
 
-    await upsertTaskFromFormModule({
-      tenantId,
-      leadId,
-      opportunityId,
-      activityId: typeof context.activityId === "string" ? context.activityId : null,
-      ownerId: typeof context.ownerId === "string" ? context.ownerId : await resolveLeadOwnerId(tenantId, leadId, client),
-      actorId,
-      data: moduleData.task,
-      client,
-    });
-
-    const utmParams = Object.fromEntries(Object.entries(payload).filter(([key]) => key.startsWith("utm_")));
-    await insertReturning("FormSubmission", {
-      id: randomUUID(),
-      tenantId,
-      formId: form.id,
-      leadId,
-      opportunityId,
-      data: { ...payload, _modules: moduleData, leadId, opportunityId },
-      utmParams: Object.keys(utmParams).length ? utmParams : null,
-      ipAddress: null,
-      userAgent: null,
-      referrer: null,
-      status: "PROCESSED",
-      spamScore: 0,
-      isDuplicate: false,
-      duplicateLeadId: null,
-      errorMessage: null,
-    }, "id", client);
-
-    if (Object.keys(utmParams).length && leadId) {
-      await recordAttributionTouch(user, {
-        recordType: "LEAD",
-        recordId: leadId,
-        source: typeof utmParams.utm_source === "string" ? utmParams.utm_source : null,
-        medium: typeof utmParams.utm_medium === "string" ? utmParams.utm_medium : null,
-        campaign: typeof utmParams.utm_campaign === "string" ? utmParams.utm_campaign : null,
-        channel: "FORM_SUBMISSION",
-        metadata: { formId: form.id },
-      }).catch(() => undefined);
-    }
-
-    return { success: true, leadId, opportunityId, warnings };
+  await upsertTaskFromFormModule({
+    tenantId,
+    leadId,
+    opportunityId,
+    activityId: link.activityId,
+    // Read on this transaction, so it sees the owner just assigned above.
+    ownerId: (await resolveLeadOwnerId(tenantId, leadId, client)) ?? input.fallbackTaskOwnerId,
+    actorId: input.actorId,
+    source,
+    data: moduleData.task,
+    unit,
   });
-  if (enquiry.pending) await queueEnquiryCall(enquiry.pending.tenantId, enquiry.pending.lead);
+
+  const utmParams = cleanUtmParams(payload);
+  await insertReturning("FormSubmission", {
+    id: randomUUID(),
+    tenantId,
+    formId: form.id,
+    leadId,
+    opportunityId,
+    data: { ...formAnswersOnly(form, payload), _modules: moduleData, leadId, opportunityId },
+    utmParams: Object.keys(utmParams).length ? utmParams : null,
+    ipAddress: null,
+    userAgent: null,
+    referrer: null,
+    status: "PROCESSED",
+    spamScore: 0,
+    // True whenever the person was already a lead, whatever the form then did.
+    isDuplicate: duplicate !== null,
+    duplicateLeadId: duplicate?.id ?? null,
+    errorMessage: null,
+  }, "id", client);
+
+  if (Object.keys(utmParams).length && leadId) {
+    const touchLeadId = leadId;
+    afterCommit.push(() => recordAttributionTouch(user, {
+      recordType: "LEAD",
+      recordId: touchLeadId,
+      source: typeof utmParams.utm_source === "string" ? utmParams.utm_source : null,
+      medium: typeof utmParams.utm_medium === "string" ? utmParams.utm_medium : null,
+      campaign: typeof utmParams.utm_campaign === "string" ? utmParams.utm_campaign : null,
+      channel: "FORM_SUBMISSION",
+      metadata: { formId: form.id },
+    }));
+  }
+
+  return { success: true, leadId, opportunityId, warnings };
+}
+
+// Committed: the follow-up work, in the order it was collected. One failing never stops the rest.
+async function runAfterCommit(afterCommit: CreateUnitOfWork["afterCommit"]) {
+  for (const hook of afterCommit) await hook().catch((error) => console.error("Form submission follow-up failed", error));
+}
+
+// Public submit (/f/{id}): unauthenticated. `_context` and every key that isn't a field on the
+// form are ignored.
+// The form's "Rate limit" is per visitor (IP) per hour, so one person can't use the form up for
+// everyone; this ceiling per form still caps a flood from many addresses.
+export const FORM_SUBMIT_CEILING_PER_HOUR = 2000;
+
+function honeypotFilled(value: unknown) {
+  return typeof value === "string" ? value.trim() !== "" : value !== undefined && value !== null && value !== false;
+}
+
+export async function submitPublicForm(identifier: string, payload: Record<string, unknown>, meta: { ip?: string | null } = {}) {
+  const formRow = await getPublicFormRow(identifier);
+  if (!formRow) throw new Error("FORM_NOT_FOUND");
+  const form = formatFormRecord(formRow, 0);
+  if (!form.isActive) throw new Error("FORM_INACTIVE");
+  if (!formRow.tenantId) throw new Error("FORM_NOT_FOUND");
+  const tenantId = formRow.tenantId as string;
+
+  const perVisitorLimit = Math.min(Math.max(Math.trunc(Number(form.config?.rateLimit)) || 10, 1), 1000);
+  const ip = typeof meta.ip === "string" && meta.ip && meta.ip !== "unknown" ? meta.ip.slice(0, 64) : null;
+  if (ip) {
+    const visitor = await checkRateLimit({ key: `form-submit:${form.id}:ip:${ip}`, limit: perVisitorLimit, windowSeconds: 60 * 60 });
+    if (!visitor.allowed) throw new Error("RATE_LIMITED");
+  }
+  const ceiling = await checkRateLimit({ key: `form-submit:${form.id}`, limit: FORM_SUBMIT_CEILING_PER_HOUR, windowSeconds: 60 * 60 });
+  if (!ceiling.allowed) throw new Error("RATE_LIMITED");
+  await assertFeatureEnabled(tenantId, "formBuilderEnabled");
+
+  // With Spam Protection on (the default), a filled-in honeypot field means a form-filling bot.
+  // Nothing is created; the post is kept as a SPAM submission for the form's stats, and the bot
+  // gets the same answer a person would.
+  if (form.config?.spamProtection !== false && honeypotFilled(payload[FORM_HONEYPOT_FIELD])) {
+    await execute(
+      `insert into "FormSubmission" (id, "tenantId", "formId", "leadId", "opportunityId", data, "utmParams", "ipAddress", "userAgent", referrer, status, "spamScore", "isDuplicate", "duplicateLeadId", "errorMessage")
+       values ($1, $2, $3, null, null, $4, null, null, null, null, 'SPAM', 100, false, null, 'Honeypot field filled in')`,
+      [randomUUID(), tenantId, form.id, jsonbParam({ reason: "HONEYPOT" })],
+    );
+    return { success: true, leadId: null as string | null, opportunityId: null as string | null, warnings: [] as string[] };
+  }
+  // Read before the transaction starts: nothing may take a second pooled connection while the
+  // transaction holds one. Unauthenticated public submit -- the only real enforcement boundary for
+  // a tenant-disabled Opportunities module here, since the builder/placement UI only hides this
+  // cosmetically for authenticated authors.
+  const opportunityModuleEnabled = await isFeatureEnabledForTenant(tenantId, "opportunityEnabled");
+  // Checked against the published form before anything is written.
+  const answers = await validatedFormAnswers(form, payload, tenantId, opportunityModuleEnabled);
+
+  const afterCommit: CreateUnitOfWork["afterCommit"] = [];
+  const submitted = await withTransaction({ id: "public-form", tenantId }, async (client) => {
+    // No real logged-in user submits a public form; resolve a real actor once so the
+    // AuditLog/Activity writes (which require a real "User" row, see resolveFormActorId's
+    // comment) have someone real to attribute to.
+    const actorId = await resolveFormActorId(tenantId, formRow, client);
+    return writeFormSubmission({
+      unit: { tx: client, afterCommit },
+      form,
+      tenantId,
+      payload: answers,
+      opportunityModuleEnabled,
+      link: { leadId: null, opportunityId: null, activityId: null },
+      actorId,
+      leadCreatedBy: null,
+      fallbackTaskOwnerId: null,
+    });
+  });
+  await runAfterCommit(afterCommit);
   return submitted;
 }
 
-function splitFormPayloadByModule(form: any, payload: Record<string, unknown>) {
-  const output: Record<"lead" | "opportunity" | "activity" | "task", Record<string, unknown>> = {
-    lead: {},
-    opportunity: {},
-    activity: {},
-    task: {},
-  };
+// A signed-in fill of a form shown on a record (contextual forms panel, POST /api/form-fills).
+// lib/server/form-fills.ts has already checked that the user may use this form there and can open
+// every linked record. The writes are attributed to the user.
+export async function submitContextualForm(user: { id: string; tenantId: string }, formId: string, payload: Record<string, unknown>, link: FormSubmissionLink, canOpenLead: (leadId: string) => Promise<boolean> = async () => false) {
+  await assertFeatureEnabled(user.tenantId, "formBuilderEnabled");
+  const formRow = await queryOne<any>(
+    `select ${FORM_COLUMNS}, "tenantId" from "Form" where id = $1 and "tenantId" = $2 and "deletedAt" is null limit 1`,
+    [formId, user.tenantId],
+  );
+  if (!formRow) throw new Error("FORM_NOT_FOUND");
+  const form = formatFormRecord(formRow, 0);
+  const opportunityModuleEnabled = await isFeatureEnabledForTenant(user.tenantId, "opportunityEnabled");
+  // The same check as the public form (the panel runs it too).
+  const answers = await validatedFormAnswers(form, payload, user.tenantId, opportunityModuleEnabled);
 
-  for (const field of form.config?.fields ?? []) {
-    const rawValue = payload[field.mapping] ?? payload[field.label] ?? payload[field.id];
-    if (rawValue === undefined || rawValue === "") continue;
-    const sourceModule = String(field.sourceModule ?? field.module ?? "").toLowerCase();
-    const mapping = String(field.mapping ?? "");
-    const [moduleFromMapping, fieldFromMapping] = mapping.includes(".") ? mapping.split(".", 2) : ["", mapping];
-    const moduleName = (sourceModule || moduleFromMapping || "lead").toLowerCase();
-    const fieldName = fieldFromMapping || mapping || field.label;
-    if (moduleName === "opportunity" || moduleName === "activity" || moduleName === "lead" || moduleName === "task") {
-      output[moduleName][fieldName] = rawValue;
-      // Opportunity Type is now resolved purely from the real, end-user-facing selector field's
-      // submitted value (mapping "opportunity.opportunityTypeId", handled by the basic mapping
-      // resolution above) -- authoring-time `field.opportunityTypeId` tags are scoped to the
-      // builder canvas only and must never leak into the runtime-selected type.
-      if (moduleName === "activity" && field.activityTypeId) output.activity.typeId = field.activityTypeId;
-    }
-  }
-
-  for (const [key, value] of Object.entries(payload)) {
-    if (!key.includes(".") || value === undefined || value === "") continue;
-    const [moduleName, fieldName] = key.split(".", 2);
-    if ((moduleName === "lead" || moduleName === "opportunity" || moduleName === "activity" || moduleName === "task") && fieldName) output[moduleName][fieldName] = value;
-  }
-
-  return output;
+  const afterCommit: CreateUnitOfWork["afterCommit"] = [];
+  const submitted = await withTransaction(user, (client) =>
+    writeFormSubmission({
+      unit: { tx: client, afterCommit },
+      form,
+      tenantId: user.tenantId,
+      payload: answers,
+      opportunityModuleEnabled,
+      link,
+      actorId: user.id,
+      leadCreatedBy: user.id,
+      fallbackTaskOwnerId: user.id,
+      canOpenLead,
+    }),
+  );
+  await runAfterCommit(afterCommit);
+  return submitted;
 }
 
 async function resolveLeadOwnerId(tenantId: string, leadId: string | null, client?: Queryable) {
@@ -775,40 +1072,32 @@ async function resolveLeadOwnerId(tenantId: string, leadId: string | null, clien
   return lead?.ownerId ?? null;
 }
 
-async function upsertOpportunityFromFormModule(input: {
+async function createOpportunityFromFormModule(input: {
+  source: ChangeSource;
   tenantId: string;
   leadId: string | null;
-  opportunityId: string | null;
   actorId: string | null;
+  createdBy: string | null;
   data: Record<string, unknown>;
-  client?: Queryable;
+  unit: CreateUnitOfWork;
 }): Promise<{ id: string | null; warning?: string }> {
+  const client = input.unit.tx;
   if (!input.leadId || Object.keys(input.data).length === 0) return { id: null };
-  if (input.opportunityId) {
-    const updatePayload: Record<string, unknown> = { updatedAt: new Date().toISOString() };
-    for (const key of ["title", "amount", "expectedCloseDate", "priority", "stageId", "opportunityTypeId"]) {
-      if (input.data[key] !== undefined && input.data[key] !== "") updatePayload[key] = key === "amount" ? Number(input.data[key]) : input.data[key];
-    }
-    const updatedOpportunity = await updateReturning<{ opportunityTypeId: string | null }>("Opportunity", updatePayload, 'where "tenantId" = $1 and id = $2', [input.tenantId, input.opportunityId], '"opportunityTypeId"', input.client);
-    await saveCustomFieldValues(input.tenantId, "OPPORTUNITY", input.opportunityId, updatedOpportunity.opportunityTypeId, input.data, input.client, { skipInvalid: true });
-    return { id: input.opportunityId };
-  }
 
   const user = { id: "public-form", tenantId: input.tenantId };
-  const [objectId, types] = await Promise.all([
-    getObjectId(user, "opportunity", input.client),
-    query<any>(
-      `select ot.id,
-        coalesce(json_agg(json_build_object('id', sd.id, 'name', sd.name) order by sd."order") filter (where sd.id is not null), '[]') as stages
-       from "OpportunityType" ot
-       left join "StageDefinition" sd on sd."opportunityTypeId" = ot.id and sd."tenantId" = ot."tenantId"
-       where ot."tenantId" = $1 and ot."isActive" = true
-       group by ot.id
-       order by ot."createdAt" asc`,
-      [input.tenantId],
-      input.client,
-    ),
-  ]);
+  // Sequential: one connection runs one query at a time.
+  const objectId = await getObjectId(user, "opportunity", client);
+  const types = await query<any>(
+    `select ot.id,
+      coalesce(json_agg(json_build_object('id', sd.id, 'name', sd.name) order by sd."order") filter (where sd.id is not null), '[]') as stages
+     from "OpportunityType" ot
+     left join "StageDefinition" sd on sd."opportunityTypeId" = ot.id and sd."tenantId" = ot."tenantId"
+     where ot."tenantId" = $1 and ot."isActive" = true
+     group by ot.id
+     order by ot."createdAt" asc`,
+    [input.tenantId],
+    client,
+  );
   if (types.length === 0) {
     return { id: null, warning: "The Lead was created, but no Opportunity could be added: this tenant has no active Opportunity Type configured." };
   }
@@ -831,51 +1120,40 @@ async function upsertOpportunityFromFormModule(input: {
     priority: input.data.priority ?? "MEDIUM",
     tags: [],
     ownerId: null,
-    createdBy: null,
+    createdBy: input.createdBy,
     createdAt: now,
     updatedAt: now,
-  }, "*", input.client);
+  }, "*", client);
   // Answers mapped to the opportunity's custom fields, including its type's own.
-  await saveCustomFieldValues(input.tenantId, "OPPORTUNITY", opportunity.id, selectedType.id, input.data, input.client, { skipInvalid: true });
+  await saveCustomFieldValues(input.tenantId, "OPPORTUNITY", opportunity.id, selectedType.id, input.data, client, { skipInvalid: true });
 
-  await createFormAuditLog(input.tenantId, input.actorId, "CREATE", "OPPORTUNITY", opportunity.id, opportunity, input.client);
-  const distribution = await distributeRecord(user, "OPPORTUNITY", opportunity.id, opportunity).catch(() => null);
+  await createFormAuditLog(client, { tenantId: input.tenantId, actorId: input.actorId, action: "CREATE", entityType: "OPPORTUNITY", entityId: opportunity.id, after: opportunity, source: input.source });
+  const actor = { id: input.actorId ?? "public-form", tenantId: input.tenantId };
+  const distribution = await bestEffort(client, "form_opportunity_distribution", () => distributeRecord(actor, "OPPORTUNITY", opportunity.id, opportunity, input.unit));
   const opportunityWithOwner = distribution?.assignedUserId ? { ...opportunity, ownerId: distribution.assignedUserId } : opportunity;
-  await runAutomationsForEvent({ id: input.actorId ?? "public-form", tenantId: input.tenantId }, "OPPORTUNITY_CREATED", "OPPORTUNITY", opportunity.id, opportunityWithOwner).catch(() => undefined);
+  await bestEffort(client, "form_opportunity_webhook", (c) => enqueueWebhookEvent(input.tenantId, "OPPORTUNITY_CREATED", opportunityWithOwner, c));
+  input.unit.afterCommit.push(async () => {
+    await runAutomationsForEvent(actor, "OPPORTUNITY_CREATED", "OPPORTUNITY", opportunity.id, opportunityWithOwner).catch(() => undefined);
+    await enqueueAppEvent(input.tenantId, "OPPORTUNITY_CREATED", opportunityWithOwner).catch(() => undefined);
+  });
 
   return { id: opportunity.id as string };
 }
 
-async function upsertActivityFromFormModule(input: {
+async function createActivityFromFormModule(input: {
+  source: ChangeSource;
   tenantId: string;
   leadId: string | null;
-  activityId: string | null;
   opportunityId: string | null;
   actorId: string | null;
   data: Record<string, unknown>;
-  client?: Queryable;
+  unit: CreateUnitOfWork;
 }): Promise<{ id: string | null; warning?: string }> {
+  const client = input.unit.tx;
   if (!input.leadId || Object.keys(input.data).length === 0) return { id: null };
-  if (input.activityId) {
-    const updatePayload: Record<string, unknown> = { updatedAt: new Date().toISOString() };
-    for (const key of ["typeId", "outcome", "notes", "dueAt", "opportunityId"]) {
-      const value = key === "opportunityId" ? input.opportunityId : input.data[key];
-      if (value !== undefined && value !== "") updatePayload[key] = value;
-    }
-    // A form can't change a system activity (a call or sent message), or turn one into one; the
-    // submission is still saved, with a warning.
-    const updated = await updateReturning("Activity", updatePayload,
-      `where "tenantId" = $1 and id = $2
-         and not exists (select 1 from "ActivityType" t where t.id = "Activity"."typeId" and t."isSystem")
-         and ($3::text is null or not exists (select 1 from "ActivityType" t where t.id = $3 and t."isSystem"))`,
-      [input.tenantId, input.activityId, updatePayload.typeId ? String(updatePayload.typeId) : null], "id", input.client)
-      .catch((error) => { if (error instanceof Error && error.message === "ACTIVITY_NOT_FOUND") return null; throw error; });
-    if (!updated) return { id: null, warning: "The activity wasn't updated: it doesn't exist or was logged by the CRM itself." };
-    return { id: input.activityId };
-  }
 
   const user = { id: "public-form", tenantId: input.tenantId };
-  const objectId = await getObjectId(user, "activity", input.client);
+  const objectId = await getObjectId(user, "activity", client);
   // System activity types (calls, sent messages, voice bots) are logged by the CRM only, so a
   // form can't create one; the default is the first active type a person could pick.
   const type = await queryOne<any>(
@@ -883,7 +1161,7 @@ async function upsertActivityFromFormModule(input: {
       ? 'select id from "ActivityType" where "tenantId" = $1 and id = $2 and "isSystem" = false'
       : 'select id from "ActivityType" where "tenantId" = $1 and "isActive" = true and "isSystem" = false order by "order" asc limit 1',
     input.data.typeId ? [input.tenantId, String(input.data.typeId)] : [input.tenantId],
-    input.client,
+    client,
   );
   if (!type?.id) return { id: null, warning: input.data.typeId ? "This form's activity type is logged by the CRM itself and can't be used by a form; no activity was created." : undefined };
 
@@ -912,22 +1190,26 @@ async function upsertActivityFromFormModule(input: {
     recurrenceRule: null,
     seriesId: null,
     createdBy: input.actorId,
+    createdSource: input.source,
     createdAt: now,
     updatedAt: now,
-  }, "*", input.client);
-  await saveCustomFieldValues(input.tenantId, "ACTIVITY", activity.id, type.id, input.data, input.client, { skipInvalid: true });
+  }, "*", client);
+  await saveCustomFieldValues(input.tenantId, "ACTIVITY", activity.id, type.id, input.data, client, { skipInvalid: true });
 
-  await createFormAuditLog(input.tenantId, input.actorId, "CREATE", "ACTIVITY", activity.id, activity, input.client);
+  await createFormAuditLog(client, { tenantId: input.tenantId, actorId: input.actorId, action: "CREATE", entityType: "ACTIVITY", entityId: activity.id, after: activity, source: input.source });
   const automationUser = { id: input.actorId, tenantId: input.tenantId };
-  await runAutomationsForEvent(automationUser, "ACTIVITY_CREATED", "ACTIVITY", activity.id, activity).catch(() => undefined);
-  if (activity.opportunityId) {
-    await runAutomationsForEvent(automationUser, "ACTIVITY_CREATED_ON_OPPORTUNITY", "ACTIVITY", activity.id, activity).catch(() => undefined);
-  }
+  input.unit.afterCommit.push(async () => {
+    await runAutomationsForEvent(automationUser, "ACTIVITY_CREATED", "ACTIVITY", activity.id, activity).catch(() => undefined);
+    if (activity.opportunityId) {
+      await runAutomationsForEvent(automationUser, "ACTIVITY_CREATED_ON_OPPORTUNITY", "ACTIVITY", activity.id, activity).catch(() => undefined);
+    }
+  });
 
   return { id: activity.id as string };
 }
 
 async function upsertTaskFromFormModule(input: {
+  source: ChangeSource;
   tenantId: string;
   leadId: string | null;
   opportunityId: string | null;
@@ -935,9 +1217,10 @@ async function upsertTaskFromFormModule(input: {
   ownerId: string | null;
   actorId: string | null;
   data: Record<string, unknown>;
-  client?: Queryable;
+  unit: CreateUnitOfWork;
 }) {
   if (!input.ownerId || Object.keys(input.data).length === 0) return null;
+  const client = input.unit.tx;
   const now = new Date().toISOString();
   const task = await insertReturning<any>("Task", {
     id: randomUUID(),
@@ -958,19 +1241,21 @@ async function upsertTaskFromFormModule(input: {
     metadata: { source: "FORM" },
     createdAt: now,
     updatedAt: now,
-  }, "*", input.client);
+  }, "*", client);
 
-  await createFormAuditLog(input.tenantId, input.actorId, "CREATE", "TASK", task.id, task, input.client);
+  await createFormAuditLog(client, { tenantId: input.tenantId, actorId: input.actorId, action: "CREATE", entityType: "TASK", entityId: task.id, after: task, source: input.source });
   // Mirrors emitTaskAutomation's exact naming/behavior (tasks-postgres.ts): both events fire
   // independently when a Task is linked to both an Opportunity and its parent Lead.
   const automationUser = { id: input.actorId ?? "public-form", tenantId: input.tenantId };
   const baseRecord = { ...task, taskId: task.id, leadId: task.leadId ?? null, opportunityId: task.opportunityId ?? null, activityId: task.activityId ?? null };
-  if (task.opportunityId) {
-    await runAutomationsForEvent(automationUser, "TASK_CREATED_ON_OPPORTUNITY", "TASK", task.id, baseRecord).catch(() => undefined);
-  }
-  if (task.leadId) {
-    await runAutomationsForEvent(automationUser, "TASK_CREATED_ON_LEAD", "TASK", task.id, baseRecord).catch(() => undefined);
-  }
+  input.unit.afterCommit.push(async () => {
+    if (task.opportunityId) {
+      await runAutomationsForEvent(automationUser, "TASK_CREATED_ON_OPPORTUNITY", "TASK", task.id, baseRecord).catch(() => undefined);
+    }
+    if (task.leadId) {
+      await runAutomationsForEvent(automationUser, "TASK_CREATED_ON_LEAD", "TASK", task.id, baseRecord).catch(() => undefined);
+    }
+  });
 
   return task.id;
 }
@@ -1010,7 +1295,7 @@ export async function getFormSubmissionsForTenant(user: TenantUser, formId: stri
     [formId, ...tenant.values],
   );
   const rows = await query<any>(
-    `select id, "createdAt", status, "spamScore", data, "leadId"
+    `select id, "createdAt", status, "spamScore", data, "leadId", "isDuplicate", "duplicateLeadId"
      from "FormSubmission"
      where "formId" = $1 and ${tenant.sql}
      order by "createdAt" desc
@@ -1051,9 +1336,9 @@ export async function exportFormSubmissionsForTenant(user: TenantUser, formId: s
         item.spamScore ?? "",
         item.lead?.name ?? "",
         item.lead?.email ?? "",
-        JSON.stringify(item.data).replace(/"/g, '""'),
+        JSON.stringify(item.data),
       ]
-        .map((value) => `"${String(value ?? "")}"`)
+        .map(csvQuotedCell)
         .join(",")
     ),
   ].join("\n");

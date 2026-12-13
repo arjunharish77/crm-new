@@ -6,6 +6,7 @@ import { writePrivateFile } from "@/lib/storage/file-storage";
 import { upsertFileObjectForTenant } from "@/lib/repositories/files-postgres";
 import { base64DecodedLength, checkAttachment } from "@/lib/storage/attachment-policy";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { systemActor } from "@/lib/server/system-actor";
 
 type TenantUser = {
   id: string;
@@ -95,7 +96,7 @@ async function captureInboundAttachments(tenantId: string, caseId: string, comme
     const buffer = Buffer.from(attachment.base64, "base64");
     const storageKey = `cases/${tenantId}/${caseId}/${randomUUID()}-${check.fileName}`;
     const written = await writePrivateFile(storageKey, buffer, { bucket: "case-attachments", contentType: check.contentType });
-    const fileObject = await upsertFileObjectForTenant({ id: "system", tenantId }, {
+    const fileObject = await upsertFileObjectForTenant(systemActor(tenantId), {
       bucket: written.bucket, storageKey: written.storageKey, storageDriver: written.driver,
       originalFilename: check.fileName, contentType: written.contentType, byteSize: written.byteSize,
       checksum: written.checksum, entityType: "CASE", entityId: caseId, visibility: "TENANT",
@@ -152,7 +153,7 @@ export async function captureInboundCaseMessage(tenantId: string, input: Capture
     [tenantId, threadKey],
   );
 
-  const systemUser = { id: "system", tenantId };
+  const systemUser = systemActor(tenantId);
   let caseId: string;
   let commentId: string | null = null;
   let created = false;
@@ -235,7 +236,7 @@ async function sendAutoAcknowledgement(tenantId: string, caseId: string, macroId
 
   const { renderTemplate, queueCommunicationForTenant } = await import("@/lib/server/communications");
   const body = renderTemplate(macro.bodyTemplate, { caseNumber: caseRow.caseNumber, subject: caseRow.subject, requesterName: "" });
-  await queueCommunicationForTenant({ id: "system", tenantId }, {
+  await queueCommunicationForTenant(systemActor(tenantId), {
     channel: macro.channel, recipient: input.fromAddress, subject: `Re: ${caseRow.subject} [#${caseRow.caseNumber}]`, body,
     sourceType: "CASE_AUTO_ACK", sourceId: caseId, entityType: "CASE", entityId: caseId,
   });

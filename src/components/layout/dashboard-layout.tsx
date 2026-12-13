@@ -13,6 +13,7 @@ import { KeyboardShortcutsProvider } from "@/lib/keyboard-shortcuts";
 import { PageTitleProvider } from "@/components/app-states/page-title";
 import { storageGet, storageSet } from "@/lib/storage";
 import { useAuth } from "@/providers/auth-provider";
+import { AgentPanelDock } from "@/components/telephony/agent-panel-dock";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
     const [mounted, setMounted] = React.useState(false);
@@ -98,6 +99,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                         ) : children}
                     </div>
                 </main>
+                <AgentPanelDock />
             </div>
             </PageTitleProvider>
         </KeyboardShortcutsProvider>

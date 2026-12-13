@@ -1,10 +1,37 @@
+import { formatPhone, formatPhonePayload, isPhoneFormat } from "@/lib/phone";
+import { recordPhoneTokens } from "@/lib/server/phone-tokens";
+import { renderTokens } from "@/lib/phone-token-names";
 import { randomUUID } from "crypto";
-import { execute, query, queryOne, jsonbParam, queryAsSystem, type Queryable } from "@/lib/db/query";
-import { withAdvisoryLock, withTransaction } from "@/lib/db/transaction";
+import { webhookDeliveryMode, webhookMethod, webhookStepProblem, type WebhookStepProblem } from "@/lib/automation-webhook-step";
+import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
+import { automationWebhookRequest, callAutomationWebhook } from "@/lib/server/automation-webhook";
+import { getTenantPhoneCountry, tenantPhoneColumns } from "@/lib/server/phone";
+import { execute, query, queryOne, jsonbParam, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
+import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
+import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
+import { bestEffort } from "@/lib/db/transaction-safety";
 import { getTenantTimeZone, normalizeTenantTimeZone } from "@/lib/server/date-format";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
-import { checkRateLimitWithAlert } from "@/lib/server/rate-limit";
+import { checkRateLimit, checkRateLimitWithAlert } from "@/lib/server/rate-limit";
 import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
+import { assertWorkflowLeadStatusesKnown } from "@/lib/server/automation-status-check";
+import { loadCustomFieldValues, saveCustomFieldValues, type CustomFieldObject } from "@/lib/repositories/custom-field-values-postgres";
+import { writeAuditRow } from "@/lib/server/audit-write";
+import { normalizePhoneConditionValues } from "@/lib/phone-filters";
+import { refreshLeadRuleScore } from "@/lib/server/lead-rule-score";
+import { cleanSource, type ChangeSource } from "@/lib/change-source";
+import { automationChangeSource } from "@/lib/server/change-source-lookup";
+import { isSystemActor } from "@/lib/server/system-actor";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
+import {
+  AutomationFieldNotWritableError,
+  assertEngineWritableColumn,
+  isStepWritableStandardField,
+  normalizeAutomationField,
+  quoteIdent,
+  type AutomationRecordTable,
+  type AutomationWritableTable,
+} from "@/lib/server/automation-writable-fields";
 
 type TenantUser = {
   id: string;
@@ -12,9 +39,47 @@ type TenantUser = {
   name?: string | null;
   email?: string | null;
   isPlatformAdmin?: boolean;
+  apiKeyId?: string;
+  changeSource?: ChangeSource | null;
 };
 
-const AUTOMATION_COLUMNS = 'id, name, description, trigger, workflow, "isActive", "createdAt", "updatedAt", "tenantId", "deletedAt", draft, "draftUpdatedAt", "publishedVersion", "publishedAt", "createdBy"';
+// Work that must wait until a run's transaction has committed (automations fired by a
+// distribute step, for example). Dropped if the run fails and rolls back.
+export type AfterCommitTasks = CreateUnitOfWork["afterCommit"];
+
+async function runAfterCommit(tasks: AfterCommitTasks) {
+  for (const task of tasks) {
+    await task().catch((error) => console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_AFTER_COMMIT_FAILED", error: error instanceof Error ? error.message : String(error) })));
+  }
+}
+
+// A "wait for the response" webhook step the workflow loop reached: the loop stops there,
+// runAutomationInSegments commits what ran so far, makes the call with no transaction open, and
+// carries on from resumeNodeIds in a new transaction if it succeeded.
+// remainingNodeIds is the rest of the loop's queue (parallel branches), checkpointed with the
+// webhook so a crash during the call doesn't drop them on retry.
+export type PendingWebhookCall = { nodeId: string; nodeData: Record<string, unknown>; resumeNodeIds: string[]; remainingNodeIds: string[] };
+
+// The run a step belongs to; a "wait" call's x-webhook-id is `${idempotencyBase}:${stepId}`.
+export type AutomationRunRef = { executionId: string | null; idempotencyBase: string };
+
+// A step that stops the run without having written anything (a failed "wait" webhook inside "Run
+// another automation"). The segment runner catches it inside the transaction and commits the
+// earlier steps' changes instead of rolling them back.
+export class AutomationRunStoppedError extends Error {
+  constructor(code: string) {
+    super(code);
+    this.name = "AutomationRunStoppedError";
+  }
+}
+
+// The body a webhook step sends: the triggering record, phones formatted as the step says.
+export async function buildAutomationWebhookPayload(user: TenantUser, entityType: string, entityId: string, record: Record<string, unknown>, nodeData: Record<string, unknown>, client?: Queryable): Promise<Record<string, unknown>> {
+  const format = isPhoneFormat(nodeData.phoneFormat) ? nodeData.phoneFormat : "DASHED";
+  return { entityType, entityId, record: formatPhonePayload(record, format, await getTenantPhoneCountry(user.tenantId, client), { withFormats: true }) };
+}
+
+const AUTOMATION_COLUMNS ='id, name, description, trigger, workflow, "isActive", "createdAt", "updatedAt", "tenantId", "deletedAt", draft, "draftUpdatedAt", "publishedVersion", "publishedAt", "createdBy"';
 
 // Archive, restore and delete for good: the person who created it, or an admin (decided
 // 2026-10-03). An item with no recorded creator (made before this was tracked) is admin-only.
@@ -59,12 +124,7 @@ async function getObjectId(user: TenantUser, objectName: string, client?: Querya
 }
 
 async function createAuditLog(user: TenantUser, action: string, entityType: string, entityId: string, before: unknown, after: unknown, diff: unknown, client?: Queryable) {
-  await execute(
-    `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, null, $10)`,
-    [randomUUID(), user.tenantId, user.id, action, entityType, entityId, before, after, diff, new Date().toISOString()],
-    client,
-  );
+  await writeAuditRow(user, { action, entityType, entityId, before, after, diff }, client);
 }
 
 function valueAtPath(record: Record<string, unknown>, field: string) {
@@ -87,10 +147,10 @@ function valueAtPath(record: Record<string, unknown>, field: string) {
       return valueAtPath(record, parts.slice(1).join("."));
     }
   }
-  if (scoringAliases[field]) return valueAtPath(record, scoringAliases[field]);
+  if (Object.hasOwn(scoringAliases, field)) return valueAtPath(record, scoringAliases[field]);
   return field.split(".").reduce<unknown>((current, key) => {
     if (!current || typeof current !== "object") return undefined;
-    return (current as Record<string, unknown>)[key];
+    return Object.hasOwn(current, key) ? (current as Record<string, unknown>)[key] : undefined;
   }, record);
 }
 
@@ -280,26 +340,163 @@ function triggerMatches(trigger: Record<string, unknown>, eventType: string, rec
   return conditions.every((condition) => automationConditionMatches(record, condition as Record<string, unknown>));
 }
 
-function normalizePatchField(field: string) {
-  return field.replace(/^(lead|opportunity|activity)\./, "");
-}
-
-async function updateTable(table: "Lead" | "Opportunity" | "Activity" | "Task", tenantId: string | null, id: string, patch: Record<string, unknown>, client?: Queryable) {
+async function updateTable(table: AutomationWritableTable, tenantId: string | null, id: string, patch: Record<string, unknown>, client?: Queryable) {
+  // Only allow-listed columns, checked before anything is derived from them.
+  for (const column of Object.keys(patch)) {
+    if (patch[column] !== undefined) assertEngineWritableColumn(table, column);
+  }
+  if (table === "Lead") {
+    // The parts follow the phone; a step can never set them on its own.
+    const { phoneCountryCode: _countryCode, phoneNational: _national, ...rest } = patch;
+    patch = rest.phone !== undefined
+      ? { ...rest, ...(await tenantPhoneColumns(tenantId, rest.phone, client)), phoneReviewReason: null }
+      : rest;
+  }
   // Lead status is one of the tenant's statuses (UI/UX plan decision 6), matched by key or label.
   // An unknown one fails this step (LEAD_STATUS_UNKNOWN) instead of storing a stray value.
   if (table === "Lead" && patch.status !== undefined) {
     patch = { ...patch, status: await resolveLeadStatusForWrite(tenantId, patch.status, null, client) };
   }
   const columns = Object.keys(patch).filter((key) => patch[key] !== undefined);
-  if (!columns.length) return;
+  if (!columns.length) return 0;
   const values = columns.map((column) => patch[column]);
-  const assignments = columns.map((column, index) => `"${column}" = $${index + 1}`).join(", ");
+  const assignments = columns.map((column, index) => `${quoteIdent(column)} = $${index + 1}`).join(", ");
   const tenantSql = tenantId ? `"tenantId" = $${columns.length + 2}` : '"tenantId" is null';
-  await execute(
-    `update "${table}" set ${assignments} where id = $${columns.length + 1} and ${tenantSql}`,
+  return execute(
+    `update ${quoteIdent(table)} set ${assignments} where id = $${columns.length + 1} and ${tenantSql}`,
     tenantId ? [...values, id, tenantId] : [...values, id],
     client,
   );
+}
+
+const CUSTOM_FIELD_OBJECT: Record<AutomationRecordTable, CustomFieldObject> = { Lead: "LEAD", Opportunity: "OPPORTUNITY", Activity: "ACTIVITY" };
+const RECORD_TYPE_COLUMN: Record<AutomationRecordTable, string | null> = { Lead: null, Opportunity: '"opportunityTypeId"', Activity: '"typeId"' };
+
+// An update step's field changes: allow-listed standard fields go into the record's row, anything
+// else must be a custom field of that record (CustomFieldValue, validated by type), and the change
+// is audited -- all on the run's own transaction client.
+async function applyAutomationFieldUpdates(
+  user: TenantUser,
+  table: AutomationRecordTable,
+  targetId: string,
+  updates: Array<Record<string, unknown>>,
+  automationId: string | null,
+  client?: Queryable,
+) {
+  const standard: Record<string, unknown> = {};
+  const custom: Record<string, unknown> = {};
+  for (const update of updates) {
+    const field = normalizeAutomationField(String(update.field ?? ""));
+    if (!field) continue;
+    const value = update.value ?? null;
+    if (isStepWritableStandardField(table, field)) standard[field] = value;
+    else custom[field] = value;
+  }
+  const customKeys = Object.keys(custom);
+  if (!Object.keys(standard).length && !customKeys.length) return;
+  // Custom keys are validated before anything is written, so a refused field writes nothing.
+  let typeId: string | null = null;
+  if (customKeys.length) {
+    if (!user.tenantId) throw new AutomationFieldNotWritableError(table, customKeys[0]);
+    const row = await queryOne<{ id: string; typeId: string | null }>(
+      `select id, ${RECORD_TYPE_COLUMN[table] ?? "null"} as "typeId" from ${quoteIdent(table)} where id = $1 and "tenantId" = $2 limit 1`,
+      [targetId, user.tenantId],
+      client,
+    );
+    if (!row) return; // the record is gone (deleted or merged): nothing to update
+    typeId = row.typeId;
+  }
+  const saved = await auditedRecordUpdate({ user, automationId, client }, table, targetId, standard, customKeys.length ? { values: custom, typeId } : null);
+  const notWritable = customKeys.find((key) => !saved.includes(key));
+  if (notWritable) throw new AutomationFieldNotWritableError(table, notWritable);
+}
+
+const AUDIT_ENTITY = { Lead: "LEAD", Opportunity: "OPPORTUNITY", Activity: "ACTIVITY", Task: "TASK" } as const;
+const CUSTOM_OBJECT = { Lead: "LEAD", Opportunity: "OPPORTUNITY", Activity: "ACTIVITY" } as const;
+const NOT_HISTORY = new Set(["updatedAt", "updatedBy", "updatedSource", "phoneReviewReason"]);
+
+function auditValue(value: unknown) {
+  return value instanceof Date ? value.toISOString() : value ?? null;
+}
+
+// An automation's write to a record, audited like a person's save: the row is locked, old and new
+// values of the fields it touched (standard and custom) go into one UPDATE audit row under
+// resolveAutomationActor, with the run's source. Nothing changed, no row.
+export async function auditedRecordUpdate(
+  ctx: { user: TenantUser; automationId: string | null; client?: Queryable },
+  table: keyof typeof AUDIT_ENTITY,
+  id: string,
+  patch: Record<string, unknown>,
+  custom?: { values: Record<string, unknown>; typeId: string | null } | null,
+) {
+  const { user, client } = ctx;
+  if (!user.tenantId) return [];
+  // NO KEY UPDATE serialises writers like FOR UPDATE but doesn't block the key-share lock a
+  // foreign-key insert (list member, case) takes on the lead.
+  const read = (lock: boolean) =>
+    queryOne<any>(`select * from ${quoteIdent(table)} where id = $1 and "tenantId" = $2${lock ? " for no key update" : ""}`, [id, user.tenantId], client);
+  const before = await read(true);
+  if (!before) return [];
+  const object = table === "Task" ? null : CUSTOM_OBJECT[table];
+  const loadCustom = async (): Promise<Record<string, unknown>> =>
+    object ? ((await loadCustomFieldValues(user.tenantId!, object, [id], client)).get(id) as Record<string, unknown> | undefined) ?? {} : {};
+  const customBefore = custom && object ? await loadCustom() : {};
+  const saved = custom && object ? await saveCustomFieldValues(user.tenantId, object, id, custom.typeId, custom.values, client) : [];
+  const customAfter = custom && object ? await loadCustom() : {};
+  const source = cleanSource(user.changeSource);
+  const columns = Object.keys(patch).filter((key) => patch[key] !== undefined && !NOT_HISTORY.has(key));
+  if (columns.length || saved.length) {
+    await updateTable(table, user.tenantId, id, {
+      ...patch,
+      updatedAt: new Date().toISOString(),
+      ...(table === "Activity" ? { updatedBy: null, updatedSource: source } : {}),
+    }, client);
+  }
+  const after = columns.length ? await read(false) : before;
+  const diff: Record<string, { before: unknown; after: unknown }> = {};
+  for (const column of columns) {
+    if (JSON.stringify(auditValue(before[column])) !== JSON.stringify(auditValue(after?.[column]))) {
+      diff[column] = { before: auditValue(before[column]), after: auditValue(after?.[column]) };
+    }
+  }
+  for (const key of new Set([...Object.keys(customBefore), ...Object.keys(customAfter)])) {
+    const was = customBefore[key] ?? null;
+    const now = customAfter[key] ?? null;
+    if (JSON.stringify(was) !== JSON.stringify(now)) diff[`customFields.${key}`] = { before: was, after: now };
+  }
+  if (Object.keys(diff).length) {
+    const actor = await resolveAutomationActor(user, ctx.automationId, client);
+    const snapshot = (row: any, values: Record<string, unknown>) => ({ ...Object.fromEntries(columns.map((column) => [column, auditValue(row?.[column])])), customFields: values });
+    await createAuditLog({ ...actor, changeSource: source }, "UPDATE", AUDIT_ENTITY[table], id, snapshot(before, customBefore), snapshot(after, customAfter), diff, client);
+  }
+  return saved;
+}
+
+// The user an automation's own audit rows are attributed to. Runs started without a real user
+// (public form submissions, provider webhooks, SLA timers, the worker) would break the foreign
+// key from AuditLog to "User". Falls back to the automation's author, then to the workspace's
+// first user.
+export async function resolveAutomationActor(user: TenantUser, automationId: string | null, client?: Queryable): Promise<TenantUser> {
+  if (!user.tenantId) return user;
+  const row = await queryOne<{ id: string | null }>(
+    `select coalesce(
+       (select id from "User" where id = $1 and "tenantId" = $3),
+       (select a."createdBy" from "AutomationV2" a join "User" u on u.id = a."createdBy" where a.id = $2 and a."tenantId" = $3),
+       (select id from "User" where "tenantId" = $3 order by "createdAt" asc limit 1)
+     ) as id`,
+    [user.id, automationId, user.tenantId],
+    client,
+  );
+  return row?.id && row.id !== user.id ? { ...user, id: row.id } : user;
+}
+
+// The triggering record as it is now in this run's transaction (earlier steps may have changed the
+// owner, stage, amount...), over the copy taken when the event fired.
+async function loadCurrentRecord(user: TenantUser, entityType: string, entityId: string, record: Record<string, unknown>, client?: Queryable) {
+  const table = ({ LEAD: '"Lead"', OPPORTUNITY: '"Opportunity"', ACTIVITY: '"Activity"' } as Record<string, string>)[entityType];
+  if (!table || !user.tenantId) return record;
+  const row = await queryOne<Record<string, unknown>>(`select * from ${table} where id = $1 and "tenantId" = $2 limit 1`, [entityId, user.tenantId], client);
+  return row ? { ...record, ...row } : record;
 }
 
 async function executeAutomationAction(
@@ -308,49 +505,104 @@ async function executeAutomationAction(
   entityId: string,
   record: Record<string, unknown>,
   nodeData: Record<string, unknown>,
-  _triggerEventType = "AUTOMATION",
+  triggerEventType = "AUTOMATION",
   client?: Queryable,
   visitedAutomationIds?: Set<string>,
   automationId: string | null = null,
-) {
+  afterCommit?: AfterCommitTasks,
+  run?: AutomationRunRef & { nodeId?: string },
+): Promise<unknown> {
   const type = String(nodeData.type ?? "");
-  if (["trigger", "branch", "delay", "wait", "wait_until_activity", "split_test"].includes(type)) return;
+  // A node without a type is a plain step (older workflows have them): nothing to do.
+  if (!type || ["trigger", "branch", "delay", "wait", "wait_until_activity", "split_test"].includes(type)) return;
 
   if (type === "update_field" || type === "update_lead" || type === "update_opportunity") {
     const updates = Array.isArray(nodeData.updates) ? nodeData.updates as Array<Record<string, unknown>> : nodeData.field ? [{ field: nodeData.field, value: nodeData.value }] : [];
-    const table = type === "update_opportunity" ? "Opportunity" : type === "update_lead" ? "Lead" : entityType === "OPPORTUNITY" ? "Opportunity" : "Lead";
-    const targetId = table === "Lead" && entityType === "OPPORTUNITY" ? String(record.leadId ?? "") : entityId;
+    const table: AutomationRecordTable = type === "update_opportunity" ? "Opportunity" : type === "update_lead" ? "Lead" : entityType === "OPPORTUNITY" ? "Opportunity" : "Lead";
+    // The lead of a non-lead record (an opportunity's, an activity's or a task's lead).
+    const targetId = table === "Lead"
+      ? entityType === "LEAD" ? entityId : String(record.leadId ?? "")
+      : entityId;
     if (!targetId) return;
-    const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
-    for (const update of updates) {
-      const field = String(update.field ?? "");
-      if (field) patch[normalizePatchField(field)] = update.value ?? null;
-    }
-    if (Object.keys(patch).length > 1) await updateTable(table, user.tenantId, targetId, patch, client);
+    await applyAutomationFieldUpdates(user, table, targetId, updates, automationId, client);
+    // Scores are rules only: a field the rules read may have changed.
+    if (table === "Lead") await refreshLeadRuleScore(user.tenantId, targetId, client);
     return;
+  }
+
+  if (type === "distribute_lead" || type === "distribute_opportunity") {
+    const target = type === "distribute_lead" ? "LEAD" : "OPPORTUNITY";
+    const targetId = entityType === target ? entityId : String((target === "LEAD" ? record.leadId : record.opportunityId) ?? "");
+    if (!targetId || !user.tenantId) return;
+    // The current row, so rules see changes made by earlier steps of this run.
+    const current = await queryOne<Record<string, unknown>>(
+      `select * from ${target === "LEAD" ? '"Lead"' : '"Opportunity"'} where id = $1 and "tenantId" = $2 limit 1`,
+      [targetId, user.tenantId],
+      client,
+    );
+    if (!current) return;
+    // Dynamic import: distribution-engine.ts imports this file.
+    const { distributeRecord } = await import("@/lib/server/distribution-engine");
+    // Shares the run's transaction (a second connection would wait on row locks this run holds)
+    // and defers the "distribution succeeded/failed" automations until the run has committed.
+    const result = await distributeRecord(user, target, targetId, current, { tx: client as TransactionClient, afterCommit: afterCommit ?? [] });
+    return result.assignedUserId ? `Assigned to ${result.assignedUserId}` : `Not assigned (${result.reason})`;
+  }
+
+  if (type === "calculate_commission") {
+    const opportunityId = entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "");
+    if (!opportunityId || !user.tenantId) return;
+    // The current row: amount, owner and stage as earlier steps of this run left them.
+    const opportunity = await queryOne<Record<string, any>>(
+      'select * from "Opportunity" where id = $1 and "tenantId" = $2 limit 1',
+      [opportunityId, user.tenantId],
+      client,
+    );
+    if (!opportunity) return;
+    // Dynamic import: commission.ts imports crm.ts, which imports this file.
+    const { calculateAndRecordCommissionForOpportunity } = await import("@/lib/server/commission");
+    const actor = await resolveAutomationActor(user, automationId, client);
+    const entry = await calculateAndRecordCommissionForOpportunity(actor, opportunity, triggerEventType, { client });
+    return entry ? `Commission recorded: ${entry.commissionAmount}` : "No commission recorded (not a partner's deal, no matching rule, already recorded, or Payouts is off)";
+  }
+
+  if (type === "award_points" || type === "evaluate_badges") {
+    if (!user.tenantId) return;
+    if (!(await isFeatureEnabledForTenant(user.tenantId, "gamificationEnabled"))) return "Skipped (Gamification is off)";
+    const current = await loadCurrentRecord(user, entityType, entityId, record, client);
+    const actor = await resolveAutomationActor(user, automationId, client);
+    // Dynamic imports: gamification.ts and badges.ts import crm.ts, which imports this file.
+    if (type === "award_points") {
+      const { awardPointsForEvent } = await import("@/lib/server/gamification");
+      const entries = await awardPointsForEvent(actor, entityType, current, triggerEventType, { client });
+      const total = entries.reduce((sum: number, entry: any) => sum + Number(entry?.points ?? 0), 0);
+      return entries.length ? `Points awarded: ${total}` : "No points awarded";
+    }
+    const { resolveTargetUserId } = await import("@/lib/server/gamification");
+    const targetUserId = resolveTargetUserId(entityType, current as Record<string, any>);
+    if (!targetUserId) return "No badge (the record has no owner)";
+    const partner = await queryOne<{ id: string }>('select id from "PartnerProfile" where "tenantId" = $1 and "userId" = $2 limit 1', [user.tenantId, targetUserId], client);
+    const { evaluateBadgesForEvent } = await import("@/lib/server/badges");
+    const earned = await evaluateBadgesForEvent(actor, targetUserId, !!partner, triggerEventType, new Date(), { client });
+    return earned.length ? `Badges earned: ${earned.map((item: any) => item.badge?.name ?? item.badgeId).join(", ")}` : "No new badge";
   }
 
   if (type === "update_activity") {
     const updates = Array.isArray(nodeData.updates) ? nodeData.updates as Array<Record<string, unknown>> : nodeData.field ? [{ field: nodeData.field, value: nodeData.value }] : [];
-    const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
-    for (const update of updates) {
-      const field = String(update.field ?? "");
-      if (field) patch[normalizePatchField(field)] = update.value ?? null;
-    }
-    if (Object.keys(patch).length > 1) await updateTable("Activity", user.tenantId, entityId, patch, client);
+    await applyAutomationFieldUpdates(user, "Activity", entityId, updates, automationId, client);
     return;
   }
 
   if (type === "clear_field") {
     const field = String(nodeData.field ?? "");
     if (!field) return;
-    const table = field.startsWith("opportunity.") ? "Opportunity" : field.startsWith("activity.") ? "Activity" : "Lead";
+    const table: AutomationRecordTable = field.startsWith("opportunity.") ? "Opportunity" : field.startsWith("activity.") ? "Activity" : "Lead";
     const targetId = table === "Opportunity"
       ? entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "")
       : table === "Activity"
         ? entityType === "ACTIVITY" ? entityId : String(record.activityId ?? "")
         : entityType === "LEAD" ? entityId : String(record.leadId ?? "");
-    if (targetId) await updateTable(table, user.tenantId, targetId, { [normalizePatchField(field)]: null, updatedAt: new Date().toISOString() }, client);
+    if (targetId) await applyAutomationFieldUpdates(user, table, targetId, [{ field, value: null }], automationId, client);
     return;
   }
 
@@ -363,8 +615,8 @@ async function executeAutomationAction(
     const now = new Date().toISOString();
     await execute(
       `insert into "Activity"
-       (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt")
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, null, 'PENDING', null, false, null, null, $10, $11, $11)`,
+       (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt", "createdSource")
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, null, 'PENDING', null, false, null, null, $10, $11, $11, $12)`,
       [
         randomUUID(),
         user.tenantId,
@@ -375,8 +627,9 @@ async function executeAutomationAction(
         nodeData.outcome ?? null,
         nodeData.notes ?? nodeData.subject ?? null,
         nodeData.dueAt ?? null,
-        user.id,
+        (await resolveAutomationActor(user, automationId, client)).id,
         now,
+        cleanSource(user.changeSource),
       ],
       client,
     );
@@ -389,14 +642,14 @@ async function executeAutomationAction(
     const target = String(nodeData.target ?? "current");
     const table = target === "opportunity" || (target === "current" && entityType === "OPPORTUNITY") ? "Opportunity" : "Lead";
     const targetId = table === "Opportunity" ? entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "") : entityType === "LEAD" ? entityId : String(record.leadId ?? "");
-    if (targetId) await updateTable(table, user.tenantId, targetId, { ownerId, updatedAt: new Date().toISOString() }, client);
+    if (targetId) await auditedRecordUpdate({ user, automationId, client }, table, targetId, { ownerId });
     return;
   }
 
   if (type === "change_stage") {
     const stageId = String(nodeData.stageId ?? "");
     const targetId = entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "");
-    if (stageId && targetId) await updateTable("Opportunity", user.tenantId, targetId, { stageId, updatedAt: new Date().toISOString() }, client);
+    if (stageId && targetId) await auditedRecordUpdate({ user, automationId, client }, "Opportunity", targetId, { stageId });
     return;
   }
 
@@ -445,11 +698,21 @@ async function executeAutomationAction(
   if (type === "add_opportunity") {
     const leadId = entityType === "LEAD" ? entityId : String(record.leadId ?? "");
     if (!leadId || !nodeData.opportunityTypeId) return;
+    // B19: an opportunity needs a stage (the column is required, so this step used to fail every
+    // run). Use the step's stage when it is one of this type's open stages, else the type's first.
+    const stage = await queryOne<{ id: string }>(
+      `select s.id from "StageDefinition" s join "OpportunityType" t on t.id = s."opportunityTypeId" and t."tenantId" = s."tenantId"
+       where s."tenantId" = $1 and s."opportunityTypeId" = $2 and s."archivedAt" is null
+       order by (s.id = $3) desc, s."order" asc limit 1`,
+      [user.tenantId, nodeData.opportunityTypeId, String(nodeData.stageId ?? "")],
+      client,
+    );
+    if (!stage) throw new Error("AUTOMATION_OPPORTUNITY_TYPE_HAS_NO_STAGE");
     const now = new Date().toISOString();
     await execute(
       `insert into "Opportunity"
        (id, "tenantId", "objectId", "leadId", "opportunityTypeId", "stageId", title, amount, "expectedCloseDate", priority, tags, "ownerId", "createdBy", "createdAt", "updatedAt")
-       values ($1, $2, $3, $4, $5, null, $6, $7, null, $8, '{}', null, $9, $10, $10)`,
+       values ($1, $2, $3, $4, $5, $11, $6, $7, null, $8, '{}', null, $9, $10, $10)`,
       [
         randomUUID(),
         user.tenantId,
@@ -461,6 +724,7 @@ async function executeAutomationAction(
         nodeData.priority ?? "MEDIUM",
         user.id,
         now,
+        stage.id,
       ],
       client,
     );
@@ -478,7 +742,7 @@ async function executeAutomationAction(
     );
     const tags = Array.isArray(row?.tags) ? row.tags : [];
     const nextTags = type === "remove_tag" ? tags.filter((tag: string) => String(tag) !== tagValue) : [...new Set([...tags, tagValue])];
-    await updateTable("Lead", user.tenantId, targetId, { tags: nextTags, updatedAt: new Date().toISOString() }, client);
+    await auditedRecordUpdate({ user, automationId, client }, "Lead", targetId, { tags: nextTags });
     return;
   }
 
@@ -492,9 +756,30 @@ async function executeAutomationAction(
   // divergent code path. Dynamic import to avoid a circular import (crm.ts imports this file as
   // pgAutomations), the same pattern this file's own call_app_action branch and crm.ts's NBA-
   // widget branch already use.
-  if ((type === "add_to_list" || type === "remove_from_list") && nodeData.listId) {
+  if (type === "add_to_list" || type === "remove_from_list") {
     const leadId = entityType === "LEAD" ? entityId : String(record.leadId ?? "");
-    if (!leadId || !user.tenantId) return;
+    if (!nodeData.listId || !leadId || !user.tenantId) return;
+    const listId = String(nodeData.listId);
+    // In a run: same connection and transaction as the lead writes (a second connection waits on
+    // the row lock the run holds). Automations the add triggers start after the run commits.
+    if (client && afterCommit) {
+      const { addLeadsToStaticListOnClient, removeLeadFromLeadListForTenant: removeOnClient } = await import("@/lib/repositories/lead-lists-postgres");
+      const { createAuditLog } = await import("@/lib/server/crm");
+      if (type === "add_to_list") {
+        const added = await bestEffort(client, "automation_list_add", async (c) => {
+          const ids = await addLeadsToStaticListOnClient(user, listId, [leadId], c!);
+          if (ids.length) await createAuditLog(user, "UPDATE", "LEAD_LIST", listId, null, null, { addedLeadIds: ids }, c as never);
+          return ids;
+        });
+        if (added?.length) afterCommit.push(() => runAutomationsForEvent(user, "LEAD_ADDED_TO_LIST", "LEAD", leadId, { id: leadId, leadId, listId }).then(() => undefined));
+      } else {
+        await bestEffort(client, "automation_list_remove", async (c) => {
+          await removeOnClient(user, listId, leadId, c);
+          await createAuditLog(user, "UPDATE", "LEAD_LIST", listId, null, null, { removedLeadId: leadId }, c as never);
+        });
+      }
+      return;
+    }
     const { addLeadsToLeadListForTenant, removeLeadFromLeadListForTenant } = await import("@/lib/server/crm");
     if (type === "add_to_list") {
       await addLeadsToLeadListForTenant(user, String(nodeData.listId), [leadId]).catch(() => undefined);
@@ -504,17 +789,8 @@ async function executeAutomationAction(
     return;
   }
 
-  if (type === "increment_score") {
-    const targetId = entityType === "LEAD" ? entityId : String(record.leadId ?? "");
-    if (!targetId) return;
-    const row = await queryOne<any>(
-      `select score from "Lead" where id = $1 and ${user.tenantId ? '"tenantId" = $2' : '"tenantId" is null'} limit 1`,
-      user.tenantId ? [targetId, user.tenantId] : [targetId],
-      client,
-    );
-    await updateTable("Lead", user.tenantId, targetId, { score: Number(row?.score ?? 0) + Number(nodeData.value ?? 0), updatedAt: new Date().toISOString() }, client);
-    return;
-  }
+  // Lead scores come from scoring rules only; a saved step of this retired type fails loudly.
+  if (type === "increment_score") throw new Error("AUTOMATION_STEP_RETIRED:increment_score");
 
   if (type === "create_task") {
     const title = String(nodeData.title ?? "Automation task").trim();
@@ -638,15 +914,39 @@ async function executeAutomationAction(
         if (["title", "description", "status", "priority", "ownerId", "dueAt", "reminderAt"].includes(field)) patch[field] = update.value ?? null;
       }
     }
-    if (Object.keys(patch).length > 1) await updateTable("Task", user.tenantId, targetId, patch, client);
+    if (Object.keys(patch).length > 1) await auditedRecordUpdate({ user, automationId, client }, "Task", targetId, patch);
     return;
   }
 
   if (type === "send_email") {
     const channel = String(nodeData.channel ?? "EMAIL").toUpperCase();
     const recipient = String(nodeData.to ?? (channel === "EMAIL" ? record.email : record.phone) ?? "").trim();
-    const body = String(nodeData.message ?? nodeData.body ?? "").trim();
-    if (!["EMAIL", "WHATSAPP", "SMS"].includes(channel) || !recipient || !body) return;
+    const rawBody = String(nodeData.message ?? nodeData.body ?? "").trim();
+    if (!["EMAIL", "WHATSAPP", "SMS"].includes(channel) || !recipient || !rawBody) return;
+    // Merge the lead's and owner's values into the step text; only the phone tokens and the four
+    // text tokens below resolve, everything else stays literal. Email is sent as text/plain, so bodies are not escaped.
+    const lead = (entityType === "LEAD" ? record : (record.lead as Record<string, any> | null | undefined)) ?? null;
+    const opportunity = entityType === "OPPORTUNITY" ? record : null;
+    const ownerId = lead?.ownerId ?? opportunity?.ownerId;
+    const ownerName = ownerId && user.tenantId
+      ? (await queryOne<{ name: string | null }>('select name from "User" where "tenantId" = $1 and id = $2', [user.tenantId, ownerId], client))?.name ?? ""
+      : "";
+    const mergeTokens: Record<string, unknown> = {
+      ...(user.tenantId ? await recordPhoneTokens(user.tenantId, { lead, opportunity }, { client }) : {}),
+      "lead.name": lead?.name ?? "", "lead.email": lead?.email ?? "", "lead.company": lead?.company ?? "", "owner.name": ownerName,
+    };
+    // Tokens outside the known set stay as typed rather than vanishing.
+    const mergeText = (text: string, escape: "html" | "header" | "none") => {
+      const tokens = { ...mergeTokens };
+      for (const match of text.matchAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*(?:\|[^{}]*)?\}\}/g)) {
+        if (!Object.prototype.hasOwnProperty.call(tokens, match[1])) tokens[match[1]] = match[0];
+      }
+      return renderTokens(text, tokens, { escape });
+    };
+    const merge = (text: string) => mergeText(text, "none");
+    // A subject is plain text: values keep their characters, only line breaks are removed.
+    const mergeSubject = (text: string) => mergeText(text, "header");
+    const body = merge(rawBody);
     // Routed through the same consent/suppression checks every other send path uses
     // (queueCommunicationForTenant) instead of a raw insert -- this node previously
     // inserted 'QUEUED' unconditionally, so an automation (including every Marketing
@@ -661,13 +961,14 @@ async function executeAutomationAction(
     const fallbackChannel = String(nodeData.fallbackChannel ?? "").toUpperCase();
     const fallbackCondition = String(nodeData.fallbackCondition ?? "BLOCKED_OR_FAILED");
     const fallbackRecipient = String(nodeData.fallbackTo ?? (fallbackChannel === "EMAIL" ? record.email : record.phone) ?? "").trim();
+    const mergeFallback = (text: string) => mergeText(text, "none");
     const fallback =
       ["EMAIL", "WHATSAPP", "SMS"].includes(fallbackChannel) && fallbackRecipient && nodeData.fallbackMessage
         ? {
             channel: fallbackChannel as "EMAIL" | "WHATSAPP" | "SMS",
             recipient: fallbackRecipient,
-            subject: (nodeData.fallbackSubject as string | undefined) ?? null,
-            body: String(nodeData.fallbackMessage),
+            subject: nodeData.fallbackSubject ? mergeText(String(nodeData.fallbackSubject), "header") : null,
+            body: mergeFallback(String(nodeData.fallbackMessage)),
             delayMinutes: Number(nodeData.fallbackDelayMinutes ?? 0),
             // "BLOCKED_OR_FAILED" (default) fires immediately if the primary send is
             // suppressed/fatigue-capped, AND (separately) from the delayed FAILED-branch path
@@ -690,7 +991,7 @@ async function executeAutomationAction(
       {
         channel: channel as "EMAIL" | "WHATSAPP" | "SMS",
         recipient,
-        subject: (nodeData.subject as string | undefined) ?? null,
+        subject: nodeData.subject ? mergeSubject(String(nodeData.subject)) : null,
         body,
         sourceType: "AUTOMATION",
         sourceId: entityId,
@@ -736,7 +1037,9 @@ async function executeAutomationAction(
   if (type === "create_case") {
     const cases = await import("@/lib/repositories/cases-postgres");
     const subject = String(nodeData.subject ?? "").trim() || `Case from automation (${entityType} ${entityId})`;
-    await cases.createCaseForTenant(user, {
+    // createCaseForTenant owns its transaction and fires the case automations, so in a run it
+    // starts after the run commits (a failure was already swallowed; a rolled-back run makes none).
+    const create = () => cases.createCaseForTenant(user, {
       subject,
       description: nodeData.description ? String(nodeData.description) : null,
       typeId: nodeData.typeId ? String(nodeData.typeId) : null,
@@ -747,7 +1050,9 @@ async function executeAutomationAction(
       requesterName: record.name ? String(record.name) : (record.title ? String(record.title) : null),
       requesterEmail: record.email ? String(record.email) : null,
       requesterPhone: record.phone ? String(record.phone) : null,
-    }).catch(() => undefined);
+    });
+    if (client && afterCommit) afterCommit.push(() => create().then(() => undefined));
+    else await create().catch(() => undefined);
     return;
   }
 
@@ -806,11 +1111,13 @@ async function executeAutomationAction(
       ? `We've received your request "${caseRow.subject}" (Case #${caseRow.caseNumber}) and will get back to you shortly.`
       : `Update on Case #${caseRow.caseNumber}: ${caseRow.subject}`);
     const { queueCommunicationForTenant } = await import("@/lib/server/communications");
-    await queueCommunicationForTenant(user, {
+    // Best effort: a failed acknowledgement never fails the case automation, and the savepoint
+    // keeps its failure from aborting the run's transaction.
+    await bestEffort(client, "case_automation_message", (c) => queueCommunicationForTenant(user, {
       channel, recipient, subject: `Case #${caseRow.caseNumber}: ${caseRow.subject}`, body,
       sourceType: type === "send_case_acknowledgement" ? "CASE_AUTO_ACK" : "CASE_AUTOMATION_RESPONSE",
       sourceId: entityId, entityType: "CASE", entityId,
-    }, client).catch(() => undefined);
+    }, c));
     return;
   }
 
@@ -858,12 +1165,29 @@ async function executeAutomationAction(
     return;
   }
 
-  if (type === "webhook" && nodeData.url) {
-    await fetch(String(nodeData.url), {
-      method: String(nodeData.method ?? "POST"),
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ entityType, entityId, record }),
-    });
+  // A top-level "wait for the response" webhook never gets here: executeAutomationWorkflow pauses
+  // before it and runAutomationInSegments makes the call with no transaction open. It does get
+  // here inside "Run another automation" (the sub-automation runs within the parent's step, so it
+  // can't pause): the call is made in place -- still safeOutboundFetch, still at most 10 s -- and
+  // a failure stops the run without rolling back the earlier steps (AutomationRunStoppedError).
+  if (type === "webhook") {
+    if (!String(nodeData.url ?? "").trim()) return;
+    const payload = await buildAutomationWebhookPayload(user, entityType, entityId, record, nodeData, client);
+    // "Send in the background": the delivery row is written on the run's transaction (nothing is
+    // sent if the run rolls back); the outbox worker sends it after commit and retries. The run
+    // carries on.
+    if (webhookDeliveryMode(nodeData) === "background") {
+      if (!user.tenantId) return;
+      const { enqueueAutomationWebhookDelivery } = await import("@/lib/server/webhook-outbox");
+      const deliveryId = await enqueueAutomationWebhookDelivery({
+        tenantId: user.tenantId, automationId, executionId: run?.executionId ?? null, nodeId: run?.nodeId ?? null,
+        url: String(nodeData.url).trim(), method: webhookMethod(nodeData), payload,
+      }, client);
+      return `Queued for background delivery (${deliveryId})`;
+    }
+    const attempt = await callAutomationWebhook(automationWebhookRequest(nodeData, payload, `${run?.idempotencyBase ?? randomUUID()}:${run?.nodeId ?? "webhook"}`));
+    if (!attempt.ok) throw new AutomationRunStoppedError(attempt.code ?? "AUTOMATION_WEBHOOK_FAILED");
+    return `HTTP ${attempt.status}`;
   }
 
   // App-backed automation action node. nodeData.input values are static by default; a value
@@ -872,18 +1196,24 @@ async function executeAutomationAction(
   // partial-string templating avoids the JSON-escaping class of bug a raw string .replace()
   // would have here (a record value containing a `"` or `\` could otherwise corrupt the
   // outbound JSON body).
-  if (type === "call_app_action" && nodeData.appId && nodeData.actionKey && user.tenantId) {
+  if (type === "call_app_action") {
+    if (!nodeData.appId || !nodeData.actionKey || !user.tenantId) return;
     const rawInput = (nodeData.input && typeof nodeData.input === "object" ? nodeData.input : {}) as Record<string, unknown>;
     const resolvedInput: Record<string, unknown> = {};
+    const phoneTokens = await recordPhoneTokens(user.tenantId, { lead: entityType === "LEAD" ? record : (record.lead as Record<string, any> | null | undefined) ?? null, opportunity: entityType === "OPPORTUNITY" ? record : null }, { defaultFormat: isPhoneFormat(nodeData.phoneFormat) ? nodeData.phoneFormat : "DASHED", client });
     for (const [key, value] of Object.entries(rawInput)) {
-      const match = typeof value === "string" ? value.match(/^\{\{(.+)\}\}$/) : null;
-      resolvedInput[key] = match ? valueAtPath(record, match[1].trim()) : value;
+      const match = typeof value === "string" ? value.match(/^\{\{\s*(.+?)\s*\}\}$/) : null;
+      const path = match?.[1];
+      if (path && Object.prototype.hasOwnProperty.call(phoneTokens, path)) { resolvedInput[key] = phoneTokens[path]; continue; }
+      resolvedInput[key] = path ? valueAtPath(record, path) : value;
+      if (path && /(^|\.)phone$/.test(path) && isPhoneFormat(nodeData.phoneFormat)) resolvedInput[key] = formatPhone(resolvedInput[key], nodeData.phoneFormat);
     }
     // Dynamic import to avoid a circular import -- marketplace-postgres.ts imports
     // createAuditLog from crm.ts, which itself imports this file (same pattern crm.ts's own
     // NBA-widget branch uses to reach back into next-best-action.ts).
     const { invokeAppAction } = await import("@/lib/repositories/marketplace-postgres");
     await invokeAppAction(user, String(nodeData.appId), String(nodeData.actionKey), resolvedInput, automationId).catch(() => undefined);
+    return;
   }
 
   if (type === "run_automation") {
@@ -905,7 +1235,12 @@ async function executeAutomationAction(
     const nextVisited = new Set(visitedAutomationIds ?? []);
     nextVisited.add(targetId);
     const startedAt = new Date().toISOString();
-    const log = await executeAutomationWorkflow(user, targetAutomation, entityType, entityId, record, "LIVE", { client, visitedAutomationIds: nextVisited });
+    const log = await executeAutomationWorkflow(user, targetAutomation, entityType, entityId, record, "LIVE", {
+      client,
+      visitedAutomationIds: nextVisited,
+      afterCommit,
+      run: { executionId: run?.executionId ?? null, idempotencyBase: `${run?.idempotencyBase ?? randomUUID()}:${targetId}` },
+    });
     const waiting = log.some((step) => step.status === "WAITING");
     await execute(
       `insert into "AutomationExecution"
@@ -916,6 +1251,9 @@ async function executeAutomationAction(
     );
     return;
   }
+
+  // A step type with no handler fails the run; it must never "complete" having done nothing.
+  throw new Error(`AUTOMATION_STEP_NOT_IMPLEMENTED:${type}`);
 }
 
 async function scheduleAutomationResume(
@@ -992,11 +1330,16 @@ export async function executeAutomationWorkflow(
   entityId: string,
   record: Record<string, unknown>,
   mode: "LIVE" | "TEST",
-  options: { startNodeIds?: string[]; resumeJobId?: string; client?: Queryable; visitedAutomationIds?: Set<string> } = {},
+  options: { startNodeIds?: string[]; resumeJobId?: string; client?: Queryable; visitedAutomationIds?: Set<string>; afterCommit?: AfterCommitTasks; segment?: { pause: PendingWebhookCall | null }; visitedNodeIds?: Set<string>; run?: AutomationRunRef } = {},
 ) {
   const visitedAutomationIds = options.visitedAutomationIds ?? new Set<string>([automation.id]);
+  // Everything this run writes (record fields, activities, tasks, messages) is shown as made by
+  // this automation or journey, not by the user it runs under.
+  user = { ...user, changeSource: (await automationChangeSource(user.tenantId, automation, options.client)) ?? user.changeSource ?? null };
+  const run: AutomationRunRef = options.run ?? { executionId: null, idempotencyBase: randomUUID() };
   record = await attachLatestLeadActivity(user, entityType, entityId, record, options.client);
-  const workflow = (automation.workflow ?? {}) as { nodes?: any[]; edges?: any[]; config?: Record<string, unknown> };
+  // Typed phone values in conditions are converted once, so every evaluator below sees stored-format values.
+  const workflow = normalizePhoneConditionValues(automation.workflow ?? {}, await getTenantPhoneCountry(user.tenantId, options.client)) as { nodes?: any[]; edges?: any[]; config?: Record<string, unknown> };
   const nodes = Array.isArray(workflow.nodes) ? workflow.nodes : [];
   const edges = Array.isArray(workflow.edges) ? workflow.edges : [];
   const config = (workflow.config ?? {}) as Record<string, unknown>;
@@ -1018,7 +1361,9 @@ export async function executeAutomationWorkflow(
   }
   const firstNode = nodes.find((node) => node.data?.type === "trigger") ?? nodes[0];
   const queue = options.startNodeIds?.length ? [...options.startNodeIds] : firstNode ? [firstNode.id] : [];
-  const visited = new Set<string>();
+  // Carried across the segments of one run, so a step that ran before a "wait" webhook doesn't
+  // run again after it.
+  const visited = options.visitedNodeIds ?? new Set<string>();
   const log: Array<Record<string, unknown>> = [];
   const maxSteps = Math.max(1, Math.min(500, Number(config.maxStepsPerRun ?? 100)));
 
@@ -1096,9 +1441,26 @@ export async function executeAutomationWorkflow(
         stepLog.status = "TEST_WAIT_SKIPPED";
         queue.push(...nextNodeIds);
       }
+    } else if (nodeType === "webhook" && mode === "LIVE" && options.segment && webhookDeliveryMode(nodeData) === "wait" && String(nodeData.url ?? "").trim()) {
+      // Stop here. The run commits what it did so far, then the call is made with no transaction
+      // open; the remaining queue and this step's next steps continue if the call succeeds.
+      stepLog.status = "CALLING";
+      log.push(stepLog);
+      const nextNodeIds = automationNextEdges(edges, node.id, record, nodeData).map((edge) => edge.target);
+      options.segment.pause = { nodeId: node.id, nodeData, resumeNodeIds: [...new Set([...queue, ...nextNodeIds])], remainingNodeIds: [...new Set(queue)] };
+      return log;
     } else {
       if (mode === "LIVE") {
-        await executeAutomationAction(user, entityType, entityId, record, nodeData, String((automation.trigger as Record<string, unknown> | undefined)?.type ?? "AUTOMATION"), options.client, visitedAutomationIds, automation.id ?? null);
+        try {
+          const outcome = await executeAutomationAction(user, entityType, entityId, record, nodeData, String((automation.trigger as Record<string, unknown> | undefined)?.type ?? "AUTOMATION"), options.client, visitedAutomationIds, automation.id ?? null, options.afterCommit, { ...run, nodeId: node.id });
+          if (outcome !== undefined) stepLog.result = outcome;
+        } catch (error) {
+          // The run fails; its step log shows how far it got and which step failed.
+          stepLog.status = "FAILED";
+          stepLog.error = error instanceof Error ? error.message : String(error);
+          log.push(stepLog);
+          throw Object.assign(error instanceof Error ? error : new Error(String(error)), { automationLog: log });
+        }
       }
       queue.push(...automationNextEdges(edges, node.id, record, nodeData).map((edge) => edge.target));
     }
@@ -1141,15 +1503,26 @@ export async function getAutomationForTenant(user: TenantUser, id: string) {
   );
 }
 
+// Types the workflow loop in executeAutomationWorkflow handles itself (branching, waiting,
+// stopping, voice bot calls); every other type in AUTOMATION_NODE_TYPES is an action that
+// executeAutomationAction must handle.
+export const AUTOMATION_FLOW_NODE_TYPES: ReadonlySet<string> = new Set([
+  "trigger", "branch", "condition", "if_else", "compare", "multi_if_else", "split_test",
+  "delay", "wait", "wait_until_activity", "stop", "call_with_voice_bot",
+]);
+
 // Step types a workflow may contain (voice bot plan wave A): every step the builder offers plus
 // older names still found in saved workflows. A workflow with any other step can't be saved or
 // published; before, it was stored and the step silently did nothing.
+// Step types the builder no longer offers and the engine refuses to run.
+export const AUTOMATION_RETIRED_STEP_TYPES: ReadonlySet<string> = new Set(["increment_score"]);
+
 export const AUTOMATION_NODE_TYPES: ReadonlySet<string> = new Set([
   "trigger", "condition", "if_else", "multi_if_else", "compare", "branch", "split_test", "wait", "delay", "wait_until_activity", "stop",
   "update_lead", "update_opportunity", "update_activity", "update_field", "clear_field", "add_activity", "create_activity", "add_opportunity",
   "distribute_lead", "distribute_opportunity", "assign_owner", "change_stage", "share_opportunity", "stop_share_opportunity",
   "calculate_commission", "award_points", "evaluate_badges", "tag_lead", "remove_tag", "add_to_list", "remove_from_list", "star_lead",
-  "increment_score", "create_task", "apply_task_playbook", "update_task", "assign_task", "reschedule_task", "complete_task",
+  "create_task", "apply_task_playbook", "update_task", "assign_task", "reschedule_task", "complete_task",
   "notify_user", "send_email", "webhook", "run_automation", "call_app_action", "call_with_voice_bot",
   "assign_case", "add_case_comment", "create_case", "update_case", "escalate_case", "send_case_acknowledgement", "send_case_response",
   "pause_case_sla", "resume_case_sla", "apply_case_macro", "add_case_to_queue", "close_case", "reopen_case",
@@ -1162,6 +1535,90 @@ export function assertWorkflowStepsSupported(workflow: unknown) {
     // A node without a type is a plain step (the runner skips it), as older workflows have.
     if (type === undefined || type === null || type === "") continue;
     if (typeof type !== "string" || !AUTOMATION_NODE_TYPES.has(type)) throw new Error("AUTOMATION_STEP_UNSUPPORTED");
+  }
+}
+
+// Only workspace admins make an automation live: publish it, create it live, change the trigger
+// or workflow it runs, or switch it on. An automation acts on every record in the workspace
+// whatever its author can see, and a webhook step can send every new lead off-platform. Anyone
+// with Automations write access can still build and save drafts. Every admin also has
+// integrations access, so no separate check is needed for webhook / app-action steps.
+export function assertCanPublishAutomations(user: TenantUser) {
+  const candidate = user as TenantUser & { isTenantAdmin?: boolean };
+  if (candidate.isTenantAdmin || candidate.isPlatformAdmin) return;
+  throw new Error("AUTOMATION_PUBLISH_FORBIDDEN");
+}
+
+// The fields an update/clear step names must be ones automations may write -- an allow-listed
+// standard field or one of the tenant's active custom fields for that record. Checked when a
+// workflow goes live (create without asDraft, update of the workflow, publish); draft autosave
+// stays unchecked because a draft is work in progress. A literal owner id (not a {{token}}) in
+// an owner change must be an active, non-partner user of the workspace.
+const UPDATE_STEP_TABLES: Record<string, AutomationRecordTable[]> = {
+  update_lead: ["Lead"],
+  update_opportunity: ["Opportunity"],
+  update_activity: ["Activity"],
+  // Lead or opportunity, whichever record the run is about.
+  update_field: ["Lead", "Opportunity"],
+};
+
+export async function assertWorkflowFieldsWritable(tenantId: string | null, workflow: unknown, client?: Queryable) {
+  const nodes = workflow && typeof workflow === "object" && Array.isArray((workflow as any).nodes) ? (workflow as any).nodes : [];
+  const checks: Array<{ tables: AutomationRecordTable[]; field: string }> = [];
+  const literalOwners = new Map<string, AutomationRecordTable>();
+  const noteOwner = (value: unknown, table: AutomationRecordTable) => {
+    if (typeof value === "string" && value.trim() && !value.includes("{{")) literalOwners.set(value.trim(), table);
+  };
+  for (const node of nodes) {
+    const data = (node?.data ?? {}) as Record<string, unknown>;
+    const type = String(data.type ?? "");
+    if (UPDATE_STEP_TABLES[type]) {
+      const updates = Array.isArray(data.updates) ? data.updates as Array<Record<string, unknown>> : data.field ? [{ field: data.field, value: data.value }] : [];
+      for (const update of updates) {
+        const field = normalizeAutomationField(String(update.field ?? ""));
+        if (!field) continue;
+        checks.push({ tables: UPDATE_STEP_TABLES[type], field });
+        if (field === "ownerId") noteOwner(update.value, UPDATE_STEP_TABLES[type][0]);
+      }
+    } else if (type === "clear_field" && data.field) {
+      const raw = String(data.field);
+      const table: AutomationRecordTable = raw.startsWith("opportunity.") ? "Opportunity" : raw.startsWith("activity.") ? "Activity" : "Lead";
+      checks.push({ tables: [table], field: normalizeAutomationField(raw) });
+    } else if (type === "assign_owner") {
+      noteOwner(data.ownerId, "Lead");
+    }
+  }
+  const needsCustom = checks.filter((check) => !check.tables.some((table) => isStepWritableStandardField(table, check.field)));
+  if (needsCustom.length) {
+    const customKeys = new Map<AutomationRecordTable, Set<string>>([["Lead", new Set()], ["Opportunity", new Set()], ["Activity", new Set()]]);
+    if (tenantId) {
+      const rows = await query<{ object: string; key: string }>(
+        `select od.name as object, fd.key
+           from "FieldDefinition" fd
+           join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId"
+          where fd."tenantId" = $1 and fd."isCustom" = true and fd."deletedAt" is null and fd."isActive" = true`,
+        [tenantId],
+        client,
+      );
+      const tableFor: Record<string, AutomationRecordTable> = { lead: "Lead", opportunity: "Opportunity", activity: "Activity" };
+      for (const row of rows ?? []) if (tableFor[row.object]) customKeys.get(tableFor[row.object])!.add(row.key);
+    }
+    for (const check of needsCustom) {
+      if (!check.tables.some((table) => customKeys.get(table)!.has(check.field))) throw new AutomationFieldNotWritableError(check.tables[0], check.field);
+    }
+  }
+  if (literalOwners.size && tenantId) {
+    const ids = [...literalOwners.keys()];
+    const eligible = await query<{ id: string }>(
+      `select u.id from "User" u left join "Role" r on r.id = u."roleId"
+        where u."tenantId" = $1 and u.id = any($2::text[]) and u."deletedAt" is null and u.status = 'ACTIVE'
+          and coalesce(r.permissions->>'isPartnerRole','false') <> 'true'`,
+      [tenantId, ids],
+      client,
+    );
+    const ok = new Set((eligible ?? []).map((row) => row.id));
+    const bad = ids.find((id) => !ok.has(id));
+    if (bad) throw new AutomationFieldNotWritableError(literalOwners.get(bad)!, "ownerId");
   }
 }
 
@@ -1200,16 +1657,55 @@ async function recordAutomationVersion(user: TenantUser, automationId: string, v
   );
 }
 
+// A webhook step needs a full http(s) address outside our network, a known method and a known
+// delivery mode. Checked when a workflow goes live (create without asDraft, publish, live
+// workflow update), like the field check; drafts stay unchecked. The address is checked again
+// right before every call (it can start resolving somewhere else).
+export class AutomationWebhookStepInvalidError extends Error {
+  readonly nodeId: string;
+  readonly problem: WebhookStepProblem | "UNSAFE_URL";
+  constructor(nodeId: string, problem: WebhookStepProblem | "UNSAFE_URL") {
+    super(`AUTOMATION_WEBHOOK_STEP_INVALID:${problem}`);
+    this.name = "AutomationWebhookStepInvalidError";
+    this.nodeId = nodeId;
+    this.problem = problem;
+  }
+}
+
+export async function assertWebhookStepsValid(workflow: unknown) {
+  const nodes = workflow && typeof workflow === "object" && Array.isArray((workflow as any).nodes) ? (workflow as any).nodes : [];
+  for (const node of nodes) {
+    const data = (node?.data ?? {}) as Record<string, unknown>;
+    if (data.type !== "webhook") continue;
+    const nodeId = String(node?.id ?? "");
+    const problem = webhookStepProblem(data);
+    if (problem) throw new AutomationWebhookStepInvalidError(nodeId, problem);
+    try {
+      await assertSafeOutboundUrl(String(data.url).trim());
+    } catch {
+      throw new AutomationWebhookStepInvalidError(nodeId, "UNSAFE_URL");
+    }
+  }
+}
+
 // `asDraft` (the builder): a new automation starts as an unpublished draft and stays off until
 // published. Other callers (journeys, the API, apps) create a live automation as before, which
 // is recorded as version 1.
 export async function createAutomationForTenant(user: TenantUser, payload: Record<string, unknown>) {
   await assertFeatureEnabled(user.tenantId, "automationEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   const asDraft = payload.asDraft === true;
+  // Journeys create their automation switched off (isActive: false); switching it on is checked
+  // in updateAutomationForTenant.
+  if (!asDraft && payload.isActive !== false) assertCanPublishAutomations(user);
   return withTransaction(user, async (client) => {
     const now = new Date().toISOString();
     const definition = definitionOf(payload);
     assertWorkflowStepsSupported(definition.workflow);
+    if (!asDraft) {
+      await assertWorkflowFieldsWritable(user.tenantId, definition.workflow, client);
+      await assertWorkflowLeadStatusesKnown(user.tenantId, definition.trigger, definition.workflow, client);
+      await assertWebhookStepsValid(definition.workflow);
+    }
     const row = await queryOne<any>(
       `insert into "AutomationV2" (id, "tenantId", name, description, trigger, steps, workflow, "isActive", "createdAt", "updatedAt", draft, "draftUpdatedAt", "draftUpdatedBy", "publishedVersion", "publishedAt", "createdBy")
        values ($1, $2, $3, $4, $5, null, $6, $7, $8, $8, $9, $10, $11, $12, $13, $14)
@@ -1234,7 +1730,7 @@ export async function createAutomationForTenant(user: TenantUser, payload: Recor
     );
     if (!row) throw new Error("AUTOMATION_INSERT_FAILED");
     if (!asDraft) await recordAutomationVersion(user, row.id, 1, definitionOf(row), null, client);
-    await createAuditLog(user, "CREATE", "AUTOMATION", row.id, null, row, null, client).catch(() => undefined);
+    await createAuditLog(user, "CREATE", "AUTOMATION", row.id, null, row, null, client);
     return row;
   });
 }
@@ -1271,6 +1767,7 @@ export async function discardAutomationDraftForTenant(user: TenantUser, id: stri
 // Publish: the draft becomes what runs, as the next version. Validated first.
 export async function publishAutomationForTenant(user: TenantUser, id: string, notes?: string | null) {
   await assertFeatureEnabled(user.tenantId, "automationEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  assertCanPublishAutomations(user);
   return withTransaction(user, async (client) => {
     const existing = await queryOne<any>(
       `select ${AUTOMATION_COLUMNS} from "AutomationV2" where id = $1 and "tenantId" = $2 for update`,
@@ -1285,6 +1782,9 @@ export async function publishAutomationForTenant(user: TenantUser, id: string, n
     if (typeof definition.trigger.type !== "string" || !definition.trigger.type) throw new Error("AUTOMATION_TRIGGER_REQUIRED");
     if (!Array.isArray((definition.workflow as any).nodes)) throw new Error("AUTOMATION_WORKFLOW_INVALID");
     assertWorkflowStepsSupported(definition.workflow);
+    await assertWorkflowFieldsWritable(user.tenantId, definition.workflow, client);
+    await assertWorkflowLeadStatusesKnown(user.tenantId, definition.trigger, definition.workflow, client);
+    await assertWebhookStepsValid(definition.workflow);
     const version = Number(existing.publishedVersion ?? 0) + 1;
     const row = await queryOne<any>(
       `update "AutomationV2"
@@ -1295,7 +1795,7 @@ export async function publishAutomationForTenant(user: TenantUser, id: string, n
       client,
     );
     await recordAutomationVersion(user, id, version, definition, notes?.trim() || null, client);
-    await createAuditLog(user, "PUBLISH", "AUTOMATION", id, definitionOf(existing), definition, { version }, client).catch(() => undefined);
+    await createAuditLog(user, "PUBLISH", "AUTOMATION", id, definitionOf(existing), definition, { version }, client);
     return row;
   });
 }
@@ -1324,14 +1824,30 @@ export async function restoreAutomationVersionAsDraftForTenant(user: TenantUser,
   return saveAutomationDraftForTenant(user, id, snapshot);
 }
 
-export async function updateAutomationForTenant(user: TenantUser, id: string, payload: Record<string, unknown>) {
+// `options.publishChecked`: the caller already checked who may make this live (journeys allow
+// Marketing = Full as well as admins), so the admin-only rule is not applied again.
+export async function updateAutomationForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: { publishChecked?: boolean } = {}) {
   await assertFeatureEnabled(user.tenantId, "automationEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   return withTransaction(user, async (client) => {
     const existing = await getAutomationForTenant(user, id);
     if (!existing) throw new Error("AUTOMATION_NOT_FOUND");
     if (existing.deletedAt) throw new Error("AUTOMATION_ARCHIVED");
+    // Switching on, or changing what runs, makes the automation live. Renaming and switching off
+    // don't. A full-object PATCH that sends the same trigger/workflow back isn't a change.
+    const switchesOn = payload.isActive === true && existing.isActive !== true;
+    const changesWhatRuns =
+      (payload.trigger !== undefined && canonicalJson(payload.trigger) !== canonicalJson(existing.trigger)) ||
+      (payload.workflow !== undefined && canonicalJson(payload.workflow) !== canonicalJson(existing.workflow));
+    if ((switchesOn || changesWhatRuns) && !options.publishChecked) assertCanPublishAutomations(user);
     if (payload.isActive === true && Number(existing.publishedVersion ?? 0) === 0) throw new Error("AUTOMATION_NOT_PUBLISHED");
-    if (payload.workflow !== undefined) assertWorkflowStepsSupported(payload.workflow);
+    if (payload.workflow !== undefined) {
+      assertWorkflowStepsSupported(payload.workflow);
+      await assertWorkflowFieldsWritable(user.tenantId, payload.workflow, client);
+      // Only when this save changes what runs or switches it on: renaming or switching off an older
+      // automation that still names a retired status stays possible.
+      if (changesWhatRuns || switchesOn) await assertWorkflowLeadStatusesKnown(user.tenantId, payload.trigger ?? existing.trigger, payload.workflow, client);
+      await assertWebhookStepsValid(payload.workflow);
+    }
     const patch = {
       name: payload.name,
       description: payload.description,
@@ -1360,7 +1876,7 @@ export async function updateAutomationForTenant(user: TenantUser, id: string, pa
       await recordAutomationVersion(user, row.id, version, definitionOf(row), "Changed outside the builder", client);
       row.publishedVersion = version;
     }
-    await createAuditLog(user, "UPDATE", "AUTOMATION", row.id, existing, row, Object.keys(diff).length ? diff : null, client).catch(() => undefined);
+    await createAuditLog(user, "UPDATE", "AUTOMATION", row.id, existing, row, Object.keys(diff).length ? diff : null, client);
     return row;
   });
 }
@@ -1434,10 +1950,14 @@ export async function purgeArchivedAutomations(limit = 200) {
 export async function listAutomationExecutionsForTenant(user: TenantUser, automationId: string) {
   const tenant = tenantWhere(user, 2);
   return query<any>(
-    `select id, status, "entityType", "entityId", "executionLog", "startedAt", "completedAt", error
-     from "AutomationExecution"
-     where "automationId" = $1 and ${tenant.sql}
-     order by "startedAt" desc
+    `select e.id, e.status, e."entityType", e."entityId", e."executionLog", e."startedAt", e."completedAt", e.error,
+            coalesce((select jsonb_agg(jsonb_build_object(
+                        'id', w.id, 'nodeId', w."automationNodeId", 'status', w.status, 'attempts', w."retryCount",
+                        'error', w.error, 'nextRetryAt', w."nextRetryAt", 'attemptLog', w."attemptLog") order by w."createdAt")
+                       from "WebhookOutbox" w where w."automationExecutionId" = e.id and w."tenantId" = e."tenantId"), '[]'::jsonb) as "webhookDeliveries"
+     from "AutomationExecution" e
+     where e."automationId" = $1 and e.${tenant.sql}
+     order by e."startedAt" desc
      limit 50`,
     [automationId, ...tenant.values],
   );
@@ -1469,6 +1989,231 @@ export async function testAutomationForTenant(user: TenantUser, automationId: st
   return { success: true, log };
 }
 
+type AutomationExecutionRow = {
+  id: string; tenantId: string | null; automationId: string; entityType: string; entityId: string;
+  context: Record<string, unknown>; log: Record<string, unknown>; workflow: unknown; startedAt: string;
+};
+
+// One run-history row per run, under the id chosen when the run started: a run that pauses at a
+// "wait" webhook is saved as RUNNING, then updated with how it ended. executionLog sits at index 7
+// here and at index 6 in the FAILED writer.
+async function saveAutomationExecution(
+  row: AutomationExecutionRow & { status: "RUNNING" | "WAITING" | "COMPLETED" | "QUEUED" | "CANCELLED" | "SKIPPED"; error?: string | null },
+  client?: Queryable,
+) {
+  const finished = row.status === "COMPLETED" || row.status === "CANCELLED" || row.status === "SKIPPED";
+  await execute(
+    `insert into "AutomationExecution"
+      (id, "tenantId", "automationId", status, "entityType", "entityId", context, "executionLog", "workflowSnapshot", "startedAt", "completedAt", error)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     on conflict (id) do update set
+       status = excluded.status,
+       context = coalesce("AutomationExecution".context, '{}'::jsonb) || coalesce(excluded.context, '{}'::jsonb),
+       "executionLog" = excluded."executionLog",
+       "workflowSnapshot" = coalesce(excluded."workflowSnapshot", "AutomationExecution"."workflowSnapshot"),
+       "startedAt" = excluded."startedAt",
+       "completedAt" = excluded."completedAt",
+       error = excluded.error`,
+    [row.id, row.tenantId, row.automationId, row.status, row.entityType, row.entityId, row.context, row.log, row.workflow, row.startedAt, finished ? new Date().toISOString() : null, row.error ?? null],
+    client,
+  );
+}
+
+async function saveFailedAutomationExecution(row: AutomationExecutionRow & { error: string }, client?: Queryable) {
+  await execute(
+    `insert into "AutomationExecution"
+      (id, "tenantId", "automationId", status, "entityType", "entityId", context, "executionLog", "workflowSnapshot", "startedAt", "completedAt", error)
+     values ($1, $2, $3, 'FAILED', $4, $5, $6, $7, $8, $9, $10, $11)
+     on conflict (id) do update set
+       status = 'FAILED',
+       context = coalesce("AutomationExecution".context, '{}'::jsonb) || coalesce(excluded.context, '{}'::jsonb),
+       "executionLog" = excluded."executionLog",
+       "workflowSnapshot" = coalesce(excluded."workflowSnapshot", "AutomationExecution"."workflowSnapshot"),
+       "completedAt" = excluded."completedAt",
+       error = excluded.error`,
+    [row.id, row.tenantId, row.automationId, row.entityType, row.entityId, row.context, row.log, row.workflow, row.startedAt, new Date().toISOString(), row.error.slice(0, 2000)],
+    client,
+  );
+}
+
+type AutomationRunStatus = "RUNNING" | "WAITING" | "COMPLETED" | "FAILED";
+
+// For a resumed delayed step: `beforeCommit` runs inside each segment's transaction (the queue
+// row's fence and checkpoint; it throws AUTOMATION_QUEUE_LEASE_LOST to roll the segment back);
+// `afterCall` runs after a successful "wait" call (checkpoint past the webhook; false = the claim
+// was lost); `afterStop` runs after a failed "wait" call (no retry: the run stopped as designed).
+export type AutomationRunHooks = {
+  beforeCommit?: (client: Queryable | undefined, state: { status: AutomationRunStatus; checkpoint: string[] | null; error: string | null }) => Promise<void>;
+  afterCall?: (resumeNodeIds: string[]) => Promise<boolean>;
+  afterStop?: (error: string) => Promise<void>;
+};
+
+export type AutomationRunOutcome = {
+  status: "COMPLETED" | "WAITING" | "FAILED" | "LEASE_LOST";
+  error: string | null;
+  log: Array<Record<string, unknown>>;
+  // FAILED only: true when the failing segment was rolled back (a database error or a failing
+  // step); false when the run stopped at a "wait" webhook and kept everything before it.
+  rolledBack: boolean;
+};
+
+// Runs one automation for one record. The run is cut into segments at each top-level "wait for
+// the response" webhook: a segment runs in its own transaction and commits; the call is made with
+// no transaction open; the next segment carries on after it. A failed call ends the run as FAILED
+// at that step and keeps every committed segment. A segment that fails (database error, failing
+// step) rolls back only itself. Writes the run-history row in every case.
+export async function runAutomationInSegments(input: {
+  user: TenantUser;
+  automation: any;
+  entityType: string;
+  entityId: string;
+  record: Record<string, unknown>;
+  executionId: string;
+  context: Record<string, unknown>;
+  logExtra?: Record<string, unknown>;
+  startNodeIds?: string[];
+  resumeJobId?: string;
+  idempotencyBase?: string;
+  // Identity the segments' transactions run as (default: the user).
+  transactionUser?: TenantUser;
+  hooks?: AutomationRunHooks;
+}): Promise<AutomationRunOutcome> {
+  const { automation, hooks } = input;
+  // B18: a run the system started (delivery events, SLA timers, survey answers, inbound cases)
+  // acts as the automation's author, else the workspace's first user -- the rule its audit rows
+  // and activities already used -- so steps never write the "system" label into a User column.
+  // Writes still show this automation as their source (executeAutomationWorkflow).
+  const user = isSystemActor(input.user) && input.user.tenantId
+    ? await runWithTenantContext({ tenantId: input.user.tenantId, userId: null, roleId: null }, () => resolveAutomationActor(input.user, automation.id))
+    : input.user;
+  // One place that keeps a suspended workspace from running any automation, whatever started it.
+  if (user.tenantId) {
+    const tenant = await queryOneAsSystem<{ status: string }>('select status from "Tenant" where id = $1', [user.tenantId]);
+    if (tenant?.status && tenant.status !== "ACTIVE") return { status: "FAILED", error: "TENANT_NOT_ACTIVE", log: [], rolledBack: false };
+  }
+  const txUser = input.transactionUser ?? user;
+  const run: AutomationRunRef = { executionId: input.executionId, idempotencyBase: input.idempotencyBase ?? input.executionId };
+  const base: AutomationExecutionRow = {
+    id: input.executionId, tenantId: user.tenantId, automationId: automation.id, entityType: input.entityType, entityId: input.entityId,
+    context: input.context, log: {}, workflow: automation.workflow ?? null, startedAt: new Date().toISOString(),
+  };
+  const logOf = (steps: Array<Record<string, unknown>>) => ({ steps, ...(input.logExtra ?? {}) });
+  const log: Array<Record<string, unknown>> = [];
+  const visitedNodeIds = new Set<string>();
+  let startNodeIds = input.startNodeIds;
+  let resumed = false;
+
+  for (;;) {
+    const segment: { pause: PendingWebhookCall | null } = { pause: null };
+    const afterCommit: AfterCommitTasks = [];
+    // Assigned inside the transaction callback (an object, so TypeScript doesn't narrow it away).
+    const state: { steps: Array<Record<string, unknown>>; stopped: string | null } = { steps: [], stopped: null };
+    try {
+      await withTransaction(txUser, async (client) => {
+        // After a webhook with no next steps there is nothing left to run: just finish the run.
+        if (!(resumed && !startNodeIds?.length)) {
+          try {
+            state.steps = await executeAutomationWorkflow(user, automation, input.entityType, input.entityId, input.record, "LIVE", {
+              startNodeIds, resumeJobId: input.resumeJobId, client, afterCommit, segment, visitedNodeIds, run,
+            });
+          } catch (error) {
+            if (!(error instanceof AutomationRunStoppedError)) throw error;
+            // Nothing was written by the stopping step: commit what the earlier steps did.
+            state.steps = (error as { automationLog?: Array<Record<string, unknown>> }).automationLog ?? [];
+            state.stopped = error.message;
+          }
+        }
+        const steps = [...log, ...state.steps];
+        const status: AutomationRunStatus = state.stopped ? "FAILED" : segment.pause ? "RUNNING" : steps.some((step) => step.status === "WAITING") ? "WAITING" : "COMPLETED";
+        await hooks?.beforeCommit?.(client, { status, checkpoint: segment.pause ? [segment.pause.nodeId, ...segment.pause.remainingNodeIds] : null, error: state.stopped });
+        if (state.stopped) await saveFailedAutomationExecution({ ...base, log: logOf(steps), error: state.stopped }, client);
+        else await saveAutomationExecution({ ...base, status: status as "RUNNING" | "WAITING" | "COMPLETED", log: logOf(steps) }, client);
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Automation failed";
+      if (message === "AUTOMATION_QUEUE_LEASE_LOST") return { status: "LEASE_LOST", error: message, log, rolledBack: true };
+      // This segment rolled back; the segments before it stay committed.
+      const steps = [...log, ...((error as { automationLog?: Array<Record<string, unknown>> } | null)?.automationLog ?? state.steps)];
+      await withTransaction(txUser, (client) => saveFailedAutomationExecution({ ...base, log: logOf(steps), error: message }, client));
+      return { status: "FAILED", error: message, log: steps, rolledBack: true };
+    }
+    log.push(...state.steps);
+    await runAfterCommit(afterCommit);
+    if (state.stopped) return { status: "FAILED", error: state.stopped, log, rolledBack: false };
+    const pause = segment.pause;
+    if (!pause) return { status: log.some((step) => step.status === "WAITING") ? "WAITING" : "COMPLETED", error: null, log, rolledBack: false };
+
+    // The call: no transaction open, no pooled connection held, at most 10 s.
+    const payload = await buildAutomationWebhookPayload(user, input.entityType, input.entityId, input.record, pause.nodeData);
+    const attempt = await callAutomationWebhook(automationWebhookRequest(pause.nodeData, payload, `${run.idempotencyBase}:${pause.nodeId}`));
+    const callStep = log[log.length - 1]; // the CALLING step the loop stopped at
+    if (attempt.ok) {
+      callStep.status = "COMPLETED";
+      callStep.result = `HTTP ${attempt.status}`;
+    } else {
+      const code = attempt.code ?? "AUTOMATION_WEBHOOK_FAILED";
+      callStep.status = "FAILED";
+      callStep.error = code;
+      await withTransaction(txUser, (client) => saveFailedAutomationExecution({ ...base, log: logOf(log), error: code }, client));
+      await hooks?.afterStop?.(code);
+      return { status: "FAILED", error: code, log, rolledBack: false };
+    }
+    if (hooks?.afterCall && !(await hooks.afterCall(pause.resumeNodeIds))) {
+      return { status: "LEASE_LOST", error: "AUTOMATION_QUEUE_LEASE_LOST", log, rolledBack: false };
+    }
+    startNodeIds = pause.resumeNodeIds;
+    resumed = true;
+  }
+}
+
+// A run that threw out of runAutomationInSegments (not a step failure: that is an outcome). Record
+// it as FAILED for that one run so the caller's loop carries on with the next item.
+async function recordRunnerCrash(user: TenantUser, automation: any, entityType: string, entityId: string, executionId: string, context: Record<string, unknown>, error: unknown) {
+  const message = error instanceof Error ? error.message : "Automation failed";
+  console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_RUN_CRASHED", automationId: automation.id, entityType, entityId, error: message }));
+  await withTransaction(user, (client) => saveFailedAutomationExecution({
+    id: executionId, tenantId: user.tenantId, automationId: automation.id, entityType, entityId, context, log: { steps: [] },
+    workflow: automation.workflow ?? null, startedAt: new Date().toISOString(), error: message,
+  }, client)).catch(() => undefined);
+  return message;
+}
+
+// A workspace may start at most this many automation events a minute. Above it the event is not
+// skipped: it is queued, with a QUEUED run in each matching automation's history, and
+// processAutomationEventBacklog runs it shortly after, in the order the events happened, from the
+// same per-minute budget.
+export const AUTOMATION_EVENTS_PER_MINUTE = 1000;
+export const AUTOMATION_BACKLOG_LEASE_MS = 10 * 60 * 1000;
+// A workspace's waiting events are capped, so a runaway loop can't grow the table without limit.
+// Past the cap an event is dropped and logged, as every event over the limit used to be.
+export const AUTOMATION_BACKLOG_MAX_WAITING = 50_000;
+const automationRateKey = (tenantId: string) => `automation:tenant:${tenantId}`;
+
+async function matchingAutomations(tenantId: string, eventType: string, record: Record<string, unknown>) {
+  const automations = await query<any>(
+    `select id, name, trigger, workflow, "isActive"
+     from "AutomationV2"
+     where "tenantId" = $1 and "isActive" = true and "deletedAt" is null and "publishedVersion" > 0`,
+    [tenantId],
+  );
+  const country = await getTenantPhoneCountry(tenantId);
+  return automations.filter((automation) => triggerMatches(normalizePhoneConditionValues((automation.trigger ?? {}) as Record<string, unknown>, country), eventType, record));
+}
+
+// The per-automation workflow-safety cap (maxExecutionsPerRecord). A queued run is waiting for its
+// turn, not a run yet, so it doesn't count.
+async function recordRunCapReached(tenantId: string, automation: any, entityType: string, entityId: string) {
+  const workflowConfig = ((automation.workflow ?? {}) as { config?: Record<string, unknown> }).config ?? {};
+  const maxExecutionsPerRecord = Math.max(1, Math.min(100, Number(workflowConfig.maxExecutionsPerRecord ?? 10)));
+  const previous = await queryOne<{ count: number }>(
+    `select count(*)::int as count
+     from "AutomationExecution"
+     where "tenantId" = $1 and "automationId" = $2 and "entityType" = $3 and "entityId" = $4 and status <> 'QUEUED'`,
+    [tenantId, automation.id, entityType, entityId],
+  );
+  return (previous?.count ?? 0) >= maxExecutionsPerRecord;
+}
+
 export async function runAutomationsForEvent(user: TenantUser, eventType: string, entityType: string, entityId: string, record: Record<string, unknown>) {
   if (!user.tenantId) return [];
   // Every call site is a fire-and-forget `.catch(() => undefined)` from another repository's
@@ -1478,72 +2223,226 @@ export async function runAutomationsForEvent(user: TenantUser, eventType: string
   // graceful no-op for the same reason.
   if (!(await isFeatureEnabledForTenant(user.tenantId, "automationEnabled"))) return [];
 
-  // "Automation/job throttling" -- a tenant-wide ceiling on how many triggering EVENTS get
-  // matched against automations per minute, distinct from the existing per-automation
-  // maxExecutionsPerRecord cap below (a workflow-safety guard against one record re-triggering
-  // the same automation forever, not a throughput limit). 1000/min is generous enough that a
-  // real bulk import (hundreds of leads created in a burst) doesn't trip it, but catches a
-  // runaway loop or scripted abuse hammering this tenant's automation triggers. Same
-  // fire-and-forget philosophy as the feature-flag check above: every caller already
-  // `.catch(() => undefined)`s this function, so a skipped batch here is silent, not an error.
-  const throttle = await checkRateLimitWithAlert({
-    key: `automation:tenant:${user.tenantId}`,
-    limit: 1000,
-    windowSeconds: 60,
-    tenantId: user.tenantId,
-    category: "AUTOMATION",
-    detail: `tenant ${user.tenantId}, event ${eventType}`,
-  });
-  if (!throttle.allowed) return [];
+  const matched = await matchingAutomations(user.tenantId, eventType, record);
+  if (!matched.length) return [];
 
-  const automations = await query<any>(
-    `select id, name, trigger, workflow, "isActive"
-     from "AutomationV2"
-     where "tenantId" = $1 and "isActive" = true and "deletedAt" is null and "publishedVersion" > 0`,
+  // While this workspace has queued events, a new one queues behind them, so events still run in
+  // the order they happened. Otherwise the per-minute budget decides.
+  const backlog = await query<{ pending: boolean }>(
+    `select exists (select 1 from "AutomationEventBacklog" where "tenantId" = $1 and status in ('PENDING', 'PROCESSING')) as pending`,
     [user.tenantId],
   );
-  const matched = automations.filter((automation) => triggerMatches((automation.trigger ?? {}) as Record<string, unknown>, eventType, record));
+  let mustQueue = backlog?.[0]?.pending === true;
+  if (!mustQueue) {
+    const throttle = await checkRateLimitWithAlert({
+      key: automationRateKey(user.tenantId),
+      limit: AUTOMATION_EVENTS_PER_MINUTE,
+      windowSeconds: 60,
+      tenantId: user.tenantId,
+      category: "AUTOMATION",
+      detail: `tenant ${user.tenantId}, event ${eventType}`,
+    });
+    mustQueue = !throttle.allowed;
+  }
+  if (mustQueue) return enqueueMatchedAutomationEvent(user, eventType, entityType, entityId, record, matched);
+
   const results = [];
   for (const automation of matched) {
-    const workflowConfig = ((automation.workflow ?? {}) as { config?: Record<string, unknown> }).config ?? {};
-    const maxExecutionsPerRecord = Math.max(1, Math.min(100, Number(workflowConfig.maxExecutionsPerRecord ?? 10)));
-    const previousExecutions = await queryOne<{ count: number }>(
-      `select count(*)::int as count
-       from "AutomationExecution"
-       where "tenantId" = $1 and "automationId" = $2 and "entityType" = $3 and "entityId" = $4`,
-      [user.tenantId, automation.id, entityType, entityId],
-    );
-    if ((previousExecutions?.count ?? 0) >= maxExecutionsPerRecord) {
+    if (await recordRunCapReached(user.tenantId, automation, entityType, entityId)) {
       results.push({ automationId: automation.id, status: "SKIPPED", reason: "MAX_EXECUTIONS_PER_RECORD" });
       continue;
     }
-    const startedAt = new Date().toISOString();
-    const log: Array<Record<string, unknown>> = [];
+    const executionId = randomUUID();
     try {
-      await withTransaction(user, async (client) => {
-        log.push(...await executeAutomationWorkflow(user, automation, entityType, entityId, record, "LIVE", { client }));
-        const waiting = log.some((step) => step.status === "WAITING");
-        await execute(
-          `insert into "AutomationExecution"
-            (id, "tenantId", "automationId", status, "entityType", "entityId", context, "executionLog", "workflowSnapshot", "startedAt", "completedAt", error)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, null)`,
-          [randomUUID(), user.tenantId, automation.id, waiting ? "WAITING" : "COMPLETED", entityType, entityId, { eventType }, { steps: log }, automation.workflow, startedAt, waiting ? null : new Date().toISOString()],
-          client,
-        );
-      });
-      results.push({ automationId: automation.id, status: log.some((step) => step.status === "WAITING") ? "WAITING" : "COMPLETED" });
+      const outcome = await runAutomationInSegments({ user, automation, entityType, entityId, record, executionId, context: { eventType } });
+      results.push(outcome.status === "FAILED"
+        ? { automationId: automation.id, status: "FAILED", error: outcome.error }
+        : { automationId: automation.id, status: outcome.status });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Automation failed";
-      await execute(
-        `insert into "AutomationExecution"
-          (id, "tenantId", "automationId", status, "entityType", "entityId", context, "executionLog", "workflowSnapshot", "startedAt", "completedAt", error)
-         values ($1, $2, $3, 'FAILED', $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [randomUUID(), user.tenantId, automation.id, entityType, entityId, { eventType }, { steps: log }, automation.workflow, startedAt, new Date().toISOString(), message],
-      );
-      results.push({ automationId: automation.id, status: "FAILED", error: message });
+      results.push({ automationId: automation.id, status: "FAILED", error: await recordRunnerCrash(user, automation, entityType, entityId, executionId, { eventType }, error) });
     }
   }
   return results;
+}
+
+// One backlog row for the event, and a QUEUED run-history row per matched automation (the ids the
+// worker later runs into), in one transaction.
+async function enqueueMatchedAutomationEvent(user: TenantUser, eventType: string, entityType: string, entityId: string, record: Record<string, unknown>, matched: any[]) {
+  const waiting = await queryOne<{ count: number }>(
+    `select count(*)::int as count from (select 1 from "AutomationEventBacklog" where "tenantId" = $1 and status in ('PENDING', 'PROCESSING') limit ${AUTOMATION_BACKLOG_MAX_WAITING}) w`,
+    [user.tenantId],
+  );
+  if ((waiting?.count ?? 0) >= AUTOMATION_BACKLOG_MAX_WAITING) {
+    console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_BACKLOG_FULL", tenantId: user.tenantId, eventType }));
+    return matched.map((automation) => ({ automationId: String(automation.id), status: "SKIPPED", reason: "AUTOMATION_BACKLOG_FULL" }));
+  }
+  const executions = matched.map((automation) => ({ automationId: String(automation.id), executionId: randomUUID() }));
+  const queuedAt = new Date().toISOString();
+  await withTransaction(user, async (client) => {
+    await execute(
+      `insert into "AutomationEventBacklog" (id, "tenantId", actor, "eventType", "entityType", "entityId", record, executions, status, attempts, "createdAt")
+       values ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', 0, now())`,
+      [randomUUID(), user.tenantId, { id: user.id, tenantId: user.tenantId, name: user.name ?? null, email: user.email ?? null }, eventType, entityType, entityId, jsonbParam(record), jsonbParam(executions)],
+      client,
+    );
+    for (const item of executions) {
+      await saveAutomationExecution({
+        id: item.executionId, tenantId: user.tenantId, automationId: item.automationId, entityType, entityId, status: "QUEUED",
+        context: { eventType, queuedBy: "TENANT_EVENT_RATE_LIMIT", queuedAt }, log: { steps: [] }, workflow: null, startedAt: queuedAt,
+      }, client);
+    }
+  });
+  return executions.map((item) => ({ automationId: item.automationId, status: "QUEUED", reason: "TENANT_EVENT_RATE_LIMIT" }));
+}
+
+// Queues an event without trying to run it now (the smoke test; later, an import option to run
+// its automations afterwards).
+export async function queueAutomationEvent(user: TenantUser, eventType: string, entityType: string, entityId: string, record: Record<string, unknown>) {
+  if (!user.tenantId) return [];
+  const matched = await matchingAutomations(user.tenantId, eventType, record);
+  return matched.length ? enqueueMatchedAutomationEvent(user, eventType, entityType, entityId, record, matched) : [];
+}
+
+type BacklogEvent = {
+  id: string;
+  tenantId: string;
+  actor: TenantUser;
+  eventType: string;
+  entityType: string;
+  entityId: string;
+  record: Record<string, unknown> | null;
+  executions: Array<{ automationId: string; executionId: string }> | null;
+  attempts: number;
+};
+
+// Worker job automation.processEventBacklog (every 15 s). Workspaces take turns, the one waiting
+// longest first: up to sliceSize events from each, round after round, until maxEvents. Each event
+// first takes a slot from the workspace's per-minute budget (shared with live events); when it is
+// used up the workspace waits for the next tick.
+export async function processAutomationEventBacklog(options: { tenantId?: string; maxEvents?: number; sliceSize?: number } = {}) {
+  const maxEvents = options.maxEvents ?? 600;
+  const sliceSize = options.sliceSize ?? 25;
+  const tenants = await queryAsSystem<{ tenantId: string }>(
+    `select b."tenantId"
+       from "AutomationEventBacklog" b
+       join "Tenant" t on t.id = b."tenantId" and t.status = 'ACTIVE'
+      where (b.status = 'PENDING' or (b.status = 'PROCESSING' and b."leaseExpiresAt" <= now()))${options.tenantId ? ' and b."tenantId" = $1' : ""}
+      group by b."tenantId"
+      order by min(b.seq) asc`,
+    options.tenantId ? [options.tenantId] : [],
+  );
+  let active = tenants.map((row) => row.tenantId);
+  let processed = 0;
+  let failed = 0;
+  while (active.length && processed + failed < maxEvents) {
+    const stillWaiting: string[] = [];
+    for (const tenantId of active) {
+      let taken = 0;
+      while (taken < sliceSize && processed + failed < maxEvents) {
+        const budget = await checkRateLimit({ key: automationRateKey(tenantId), limit: AUTOMATION_EVENTS_PER_MINUTE, windowSeconds: 60 });
+        if (!budget.allowed) break;
+        const event = await claimBacklogEvent(tenantId);
+        if (!event) break;
+        taken += 1;
+        // An error here leaves the event PROCESSING under its lease: this workspace waits (the
+        // oldest event stays the oldest) and the event is retried when the lease runs out.
+        const ok = await runBacklogEvent(event).catch((error) => {
+          console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_BACKLOG_EVENT_CRASHED", tenantId, eventId: event.id, error: error instanceof Error ? error.message : String(error) }));
+          return false;
+        });
+        if (ok) processed += 1;
+        else failed += 1;
+      }
+      if (taken === sliceSize) stillWaiting.push(tenantId);
+      if (processed + failed >= maxEvents) break;
+    }
+    active = stillWaiting;
+  }
+  return { processed, failed };
+}
+
+// Claims the workspace's OLDEST unfinished event, and only if no other worker holds it: events of
+// one workspace run one at a time, in order. Two workers racing for the same row: Postgres re-checks
+// the status/lease condition under the row lock, so only one update matches.
+async function claimBacklogEvent(tenantId: string) {
+  return queryOneAsSystem<BacklogEvent>(
+    `update "AutomationEventBacklog" b
+        set status = 'PROCESSING', attempts = b.attempts + 1, "leaseExpiresAt" = $2
+      where b.id = (select id from "AutomationEventBacklog"
+                     where "tenantId" = $1 and status in ('PENDING', 'PROCESSING')
+                     order by seq asc limit 1)
+        and (b.status = 'PENDING' or b."leaseExpiresAt" <= now())
+      returning b.id, b."tenantId", b.actor, b."eventType", b."entityType", b."entityId", b.record, b.executions, b.attempts`,
+    [tenantId, new Date(Date.now() + AUTOMATION_BACKLOG_LEASE_MS).toISOString()],
+  );
+}
+
+// Runs each automation the event matched, into the QUEUED run row made when it was queued. A run
+// that crashes is recorded as FAILED for that automation only; the others still run.
+async function runBacklogEvent(event: BacklogEvent): Promise<boolean> {
+  const user: TenantUser = { ...event.actor, tenantId: event.tenantId };
+  const executions = Array.isArray(event.executions) ? event.executions : [];
+  const finish = (error: string | null) => executeAsSystem(
+    `update "AutomationEventBacklog" set status = 'DONE', "processedAt" = now(), "leaseExpiresAt" = null, "lastError" = $2 where id = $1`,
+    [event.id, error],
+  );
+  if (event.attempts > AUTOMATION_QUEUE_MAX_ATTEMPTS) {
+    // The worker kept stopping while running this event: close what is still queued, visibly.
+    for (const item of executions) {
+      await executeAsSystem(
+        `update "AutomationExecution" set status = 'FAILED', "completedAt" = now(), error = 'AUTOMATION_QUEUE_ABANDONED' where id = $1 and status = 'QUEUED'`,
+        [item.executionId],
+      );
+    }
+    await finish("AUTOMATION_QUEUE_ABANDONED");
+    return false;
+  }
+  const automationsOn = await isFeatureEnabledForTenant(event.tenantId, "automationEnabled");
+  let allOk = true;
+  for (const item of executions) {
+    // Already run on an earlier try of this event (the worker stopped part-way through it).
+    const current = await queryOneAsSystem<{ status: string }>(`select status from "AutomationExecution" where id = $1`, [item.executionId]);
+    if (current && current.status !== "QUEUED") continue;
+    const automation = automationsOn
+      ? await queryOneAsSystem<any>(
+          `select id, name, trigger, workflow, "isActive" from "AutomationV2"
+            where id = $1 and "tenantId" = $2 and "isActive" = true and "deletedAt" is null and "publishedVersion" > 0`,
+          [item.automationId, event.tenantId],
+        )
+      : null;
+    const closeAs = (status: "CANCELLED" | "SKIPPED", error: string) => saveAutomationExecution({
+      id: item.executionId, tenantId: event.tenantId, automationId: item.automationId, entityType: event.entityType, entityId: event.entityId,
+      status, context: { closedFromQueue: true }, log: { steps: [] }, workflow: null, startedAt: new Date().toISOString(), error,
+    });
+    if (!automation) {
+      await closeAs("CANCELLED", "AUTOMATION_NOT_ACTIVE");
+      continue;
+    }
+    if (await recordRunCapReached(event.tenantId, automation, event.entityType, event.entityId)) {
+      await closeAs("SKIPPED", "MAX_EXECUTIONS_PER_RECORD");
+      continue;
+    }
+    // Claim the run before starting it: if this event's lease lapsed and another worker took it,
+    // only one of them gets to run this execution.
+    const claimed = await queryAsSystem<{ id: string }>(
+      `update "AutomationExecution" set status = 'RUNNING' where id = $1 and status = 'QUEUED' returning id`,
+      [item.executionId],
+    );
+    if (claimed && claimed.length === 0 && current) continue;
+    const context = { eventType: event.eventType, ranFromQueue: true };
+    try {
+      const outcome = await runAutomationInSegments({
+        user, automation, entityType: event.entityType, entityId: event.entityId, record: event.record ?? {},
+        executionId: item.executionId, context,
+      });
+      if (outcome.status === "FAILED") allOk = false;
+    } catch (error) {
+      allOk = false;
+      await recordRunnerCrash(user, automation, event.entityType, event.entityId, item.executionId, context, error);
+    }
+  }
+  await finish(allOk ? null : "One or more automations failed; see their run history");
+  return allOk;
 }
 
 // Manual bulk enrollment: runs an Automation's own workflow steps directly for a batch of
@@ -1589,30 +2488,13 @@ export async function enrollRecordsInAutomation(
       errors.push({ recordId: id, message: "Record not found" });
       continue;
     }
-    const startedAt = new Date().toISOString();
-    const log: Array<Record<string, unknown>> = [];
+    const executionId = randomUUID();
     try {
-      await withTransaction(user, async (client) => {
-        log.push(...await executeAutomationWorkflow(user, automation, entityType, id, record, "LIVE", { client }));
-        const waiting = log.some((step) => step.status === "WAITING");
-        await execute(
-          `insert into "AutomationExecution"
-            (id, "tenantId", "automationId", status, "entityType", "entityId", context, "executionLog", "workflowSnapshot", "startedAt", "completedAt", error)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, null)`,
-          [randomUUID(), user.tenantId, automation.id, waiting ? "WAITING" : "COMPLETED", entityType, id, { manualEnrollment: true, jobId }, { steps: log }, automation.workflow, startedAt, waiting ? null : new Date().toISOString()],
-          client,
-        );
-      });
-      succeeded += 1;
+      const outcome = await runAutomationInSegments({ user, automation, entityType, entityId: id, record, executionId, context: { manualEnrollment: true, jobId } });
+      if (outcome.status === "FAILED") errors.push({ recordId: id, message: outcome.error ?? "Automation failed" });
+      else succeeded += 1;
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Automation failed";
-      await execute(
-        `insert into "AutomationExecution"
-          (id, "tenantId", "automationId", status, "entityType", "entityId", context, "executionLog", "workflowSnapshot", "startedAt", "completedAt", error)
-         values ($1, $2, $3, 'FAILED', $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [randomUUID(), user.tenantId, automation.id, entityType, id, { manualEnrollment: true, jobId }, { steps: log }, automation.workflow, startedAt, new Date().toISOString(), message],
-      );
-      errors.push({ recordId: id, message });
+      errors.push({ recordId: id, message: await recordRunnerCrash(user, automation, entityType, id, executionId, { manualEnrollment: true, jobId }, error) });
     }
   }
 
@@ -1661,66 +2543,137 @@ async function resolveAutomationJobUser(job: any, fallbackUser?: TenantUser, cli
 // platform-wide sweep, no tenantId, no ambient context at all -- BACKGROUND_JOB, disposition
 // B). Rather than converting the whole shared function (which would incorrectly bypass RLS for
 // the normal per-tenant caller), only the no-tenantId/worker-sweep branch uses the system pool.
+// How long a claim on a delayed step is honoured before another worker may take it over
+// (a run is at most a few hundred steps with 10 s webhook calls; this is far above that).
+export const AUTOMATION_QUEUE_LEASE_MS = 10 * 60 * 1000;
+export const AUTOMATION_QUEUE_MAX_ATTEMPTS = 3;
+
 async function processDueAutomationJobsInternal(input: { tenantId?: string; fallbackUser?: TenantUser; limit: number }) {
+  const scoped = Boolean(input.tenantId);
+  const readMany = scoped ? query : queryAsSystem;
+  const readOne = scoped ? queryOne : queryOneAsSystem;
+  const write = scoped ? execute : executeAsSystem;
+  // Runs paused at a "wait" webhook are RUNNING between segments; one that stays RUNNING for 15
+  // minutes lost its process. Worker sweep only (system pool, stale RUNNING rows only).
+  if (!scoped) {
+    await executeAsSystem(
+      `update "AutomationExecution" set status = 'FAILED', error = 'AUTOMATION_RUN_INTERRUPTED', "completedAt" = now()
+        where status = 'RUNNING' and "startedAt" < now() - interval '15 minutes'
+          and "tenantId" in (select id from "Tenant" where status = 'ACTIVE')`,
+    ).catch((error) => console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_STALE_RUN_SWEEP_FAILED", error: error instanceof Error ? error.message : String(error) })));
+  }
   const values: unknown[] = [new Date().toISOString(), input.limit];
-  const tenantClause = input.tenantId ? ' and "tenantId" = $3' : "";
-  if (input.tenantId) values.push(input.tenantId);
-  const jobs = await (input.tenantId ? query : queryAsSystem)<any>(
-    `select id, "tenantId", "userId", "automationId", "entityType", "entityId", record, "resumeNodeIds", attempts
-     from "AutomationQueue"
-     where status = 'PENDING' and "runAt" <= $1${tenantClause}
-     order by "runAt" asc
-     limit $2`,
+  const tenantClause = scoped ? ' and q."tenantId" = $3' : "";
+  if (scoped) values.push(input.tenantId);
+  // Due: waiting steps whose time has come, and claims whose lease ran out. A suspended
+  // workspace's steps wait until it is reactivated.
+  const due = await readMany<{ id: string }>(
+    `select q.id from "AutomationQueue" q
+      join "Tenant" t on t.id = q."tenantId" and t.status = 'ACTIVE'
+      where ((q.status = 'PENDING' and q."runAt" <= $1) or (q.status = 'RUNNING' and q."leaseExpiresAt" <= $1))${tenantClause}
+      order by q."runAt" asc
+      limit $2`,
     values,
   );
   let processed = 0;
   let failed = 0;
-  for (const job of jobs) {
-    await withTransaction({ id: "automation-worker", tenantId: job.tenantId }, async (client) => {
-      const locked = await withAdvisoryLock(client, `automation-queue:${job.id}`, async () => true);
-      if (!locked) return;
-      const user = await resolveAutomationJobUser(job, input.fallbackUser, client);
-      const automation = await getAutomationForTenant(user, job.automationId);
-      if (!automation || !automation.isActive) {
-        await execute('update "AutomationQueue" set status = $1, "updatedAt" = $2 where id = $3', ["CANCELLED", new Date().toISOString(), job.id], client);
-        return;
-      }
-      // A tenant that disabled Automations after this job was already queued -- cancel rather
-      // than execute a workflow they no longer have access to, or silently drop the job.
-      if (!(await isFeatureEnabledForTenant(job.tenantId, "automationEnabled"))) {
-        await execute('update "AutomationQueue" set status = $1, "updatedAt" = $2 where id = $3', ["CANCELLED", new Date().toISOString(), job.id], client);
-        return;
-      }
-      const startedAt = new Date().toISOString();
-      try {
-        await execute('update "AutomationQueue" set status = $1, attempts = $2, "updatedAt" = $3 where id = $4', ["RUNNING", Number(job.attempts ?? 0) + 1, new Date().toISOString(), job.id], client);
-        const log = await executeAutomationWorkflow(user, automation, job.entityType, job.entityId, (job.record ?? {}) as Record<string, unknown>, "LIVE", {
-          startNodeIds: Array.isArray(job.resumeNodeIds) ? job.resumeNodeIds : [],
-          resumeJobId: job.id,
-          client,
-        });
-        const waiting = log.some((step) => step.status === "WAITING");
-        await execute(
+  for (const { id } of due) {
+    // Atomic claim: of two callers that read the same row, only one update matches.
+    const job = await readOne<any>(
+      `update "AutomationQueue"
+          set status = 'RUNNING', attempts = attempts + 1, "leaseExpiresAt" = $2, "updatedAt" = now()
+        where id = $1
+          and ((status = 'PENDING' and "runAt" <= now()) or (status = 'RUNNING' and "leaseExpiresAt" <= now()))
+        returning id, "tenantId", "userId", "automationId", "entityType", "entityId", record, "resumeNodeIds", attempts`,
+      [id, new Date(Date.now() + AUTOMATION_QUEUE_LEASE_MS).toISOString()],
+    );
+    if (!job) continue;
+    const attempts = Number(job.attempts);
+    const retry = attempts < AUTOMATION_QUEUE_MAX_ATTEMPTS;
+    // Every queue write below is fenced: it only applies while this worker still holds the claim
+    // (attempts is the fencing token).
+    const FENCE = "where id = $1 and status = 'RUNNING' and attempts = $2";
+
+    // The queue row's outcome after a failed run, in its own statement: the run's transaction is
+    // gone. The run-history row was already written by runAutomationInSegments.
+    const recordQueueFailure = async (message: string) => (await write(
+      `update "AutomationQueue" set status = $1, "lastError" = $2, "runAt" = coalesce($3::timestamptz, "runAt"), "leaseExpiresAt" = null, "updatedAt" = now()
+        where id = $4 and status = 'RUNNING' and attempts = $5`,
+      [retry ? "PENDING" : "FAILED", message.slice(0, 2000), retry ? new Date(Date.now() + attempts * attempts * 60_000).toISOString() : null, job.id, attempts],
+    )) > 0;
+
+    if (attempts > AUTOMATION_QUEUE_MAX_ATTEMPTS) {
+      // Its claims kept running out (the process died during the run each time).
+      const message = "AUTOMATION_QUEUE_ABANDONED: the step stopped before finishing too many times";
+      if (await recordQueueFailure(message)) {
+        await write(
           `insert into "AutomationExecution"
             (id, "tenantId", "automationId", status, "entityType", "entityId", context, "executionLog", "workflowSnapshot", "startedAt", "completedAt", error)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, null)`,
-          [randomUUID(), user.tenantId, automation.id, waiting ? "WAITING" : "COMPLETED", job.entityType, job.entityId, { mode: "RESUME", queueId: job.id }, { steps: log, mode: "RESUME" }, automation.workflow, startedAt, waiting ? null : new Date().toISOString()],
-          client,
-        );
-        await execute('update "AutomationQueue" set status = $1, "updatedAt" = $2 where id = $3', ["COMPLETED", new Date().toISOString(), job.id], client);
-        processed += 1;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Automation resume failed";
-        const attempts = Number(job.attempts ?? 0) + 1;
-        const shouldRetry = attempts < 3;
-        await execute(
-          `update "AutomationQueue" set status = $1, "lastError" = $2, "runAt" = $3, "updatedAt" = $4 where id = $5`,
-          [shouldRetry ? "PENDING" : "FAILED", message, shouldRetry ? new Date(Date.now() + attempts * attempts * 60_000).toISOString() : null, new Date().toISOString(), job.id],
-          client,
+           values ($1, $2, $3, 'FAILED', $4, $5, $6, $7, null, now(), now(), $8)`,
+          [randomUUID(), job.tenantId, job.automationId, job.entityType, job.entityId, { mode: "RESUME", queueId: job.id, attempt: attempts, willRetry: false }, { steps: [], mode: "RESUME" }, message],
         );
         failed += 1;
       }
-    });
+      continue;
+    }
+
+    const workerUser: TenantUser = { id: "automation-worker", tenantId: job.tenantId };
+    const user = await withTransaction(workerUser, (client) => resolveAutomationJobUser(job, input.fallbackUser, client));
+    const automation = await getAutomationForTenant(user, job.automationId);
+    // Archived, switched off, or the tenant turned Automations off since the step was queued:
+    // cancel rather than run a workflow they no longer want, or drop it silently.
+    if (!automation || !automation.isActive || automation.deletedAt || !(await isFeatureEnabledForTenant(job.tenantId, "automationEnabled"))) {
+      await write(`update "AutomationQueue" set status = $1, "leaseExpiresAt" = null, "updatedAt" = now() where id = $2 and status = 'RUNNING' and attempts = $3`, ["CANCELLED", job.id, attempts]);
+      continue;
+    }
+
+    const executionId = randomUUID();
+    let outcome: AutomationRunOutcome;
+    try {
+      outcome = await runAutomationInSegments({
+        user, automation, entityType: job.entityType, entityId: job.entityId, record: (job.record ?? {}) as Record<string, unknown>,
+        executionId,
+        context: { mode: "RESUME", queueId: job.id, attempt: attempts, willRetry: retry },
+        logExtra: { mode: "RESUME" },
+        startNodeIds: Array.isArray(job.resumeNodeIds) ? job.resumeNodeIds : [],
+        resumeJobId: job.id,
+        idempotencyBase: `queue:${job.id}`,
+        transactionUser: workerUser,
+        hooks: {
+          beforeCommit: async (client, state) => {
+            const rows = state.status === "RUNNING"
+              // Paused at a "wait" webhook: if this worker dies during the call, the retry starts at the webhook.
+              ? await execute(`update "AutomationQueue" set "resumeNodeIds" = $3, "updatedAt" = now() ${FENCE}`, [job.id, attempts, jsonbParam(state.checkpoint)], client)
+              : state.status === "FAILED"
+                ? await execute(`update "AutomationQueue" set status = 'FAILED', "lastError" = $3, "leaseExpiresAt" = null, "updatedAt" = now() ${FENCE}`, [job.id, attempts, String(state.error).slice(0, 2000)], client)
+                : await execute(`update "AutomationQueue" set status = 'COMPLETED', "lastError" = null, "leaseExpiresAt" = null, "updatedAt" = now() where id = $1 and status = 'RUNNING' and attempts = $2`, [job.id, attempts], client);
+            // Someone else owns the row now (a journey cancelled it, or the claim was taken over).
+            if (!rows) throw new Error("AUTOMATION_QUEUE_LEASE_LOST");
+          },
+          // Past the webhook: a later retry starts after it, never repeating committed steps.
+          afterCall: async (resumeNodeIds) => (await write(
+            `update "AutomationQueue" set "resumeNodeIds" = $3, "leaseExpiresAt" = $4, "updatedAt" = now() ${FENCE}`,
+            [job.id, attempts, jsonbParam(resumeNodeIds), new Date(Date.now() + AUTOMATION_QUEUE_LEASE_MS).toISOString()],
+          )) > 0,
+          // A failed "wait" webhook ends the run as designed: no retry.
+          afterStop: async (error) => {
+            await write(`update "AutomationQueue" set status = 'FAILED', "lastError" = $3, "leaseExpiresAt" = null, "updatedAt" = now() ${FENCE}`, [job.id, attempts, error.slice(0, 2000)]);
+          },
+        },
+      });
+    } catch (error) {
+      // One job's error must not abort the batch: record it for this row and go on.
+      const message = await recordRunnerCrash(user, automation, job.entityType, job.entityId, executionId, { mode: "RESUME", queueId: job.id, attempt: attempts, willRetry: retry }, error);
+      if (await recordQueueFailure(message).catch(() => false)) failed += 1;
+      continue;
+    }
+    if (outcome.status === "LEASE_LOST") continue;
+    if (outcome.status === "FAILED") {
+      // A rolled-back failure is retried with back-off; a stop at a webhook is not.
+      if (!outcome.rolledBack || (await recordQueueFailure(outcome.error ?? "Automation resume failed"))) failed += 1;
+      continue;
+    }
+    processed += 1;
   }
   return { processed, failed };
 }

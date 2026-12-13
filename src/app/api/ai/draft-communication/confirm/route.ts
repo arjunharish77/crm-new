@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
-import { confirmAndSendAiDraft } from "@/lib/server/ai-assistant";
+import { AiProviderError, confirmAndSendAiDraft } from "@/lib/server/ai-assistant";
 
 // The human-confirmed send -- body/subject here are whatever the user actually edited to,
 // never the raw AI variant automatically. Routes through a PrivilegedActionRequest instead of
@@ -28,6 +28,10 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("AI Copilot module is disabled for this tenant");
+    if (error instanceof Error && (error.message === "RECORD_NOT_FOUND" || error.message === "RECORD_TYPE_NOT_SENDABLE")) {
+      return NextResponse.json({ message: "Record not found" }, { status: 404 });
+    }
+    if (error instanceof AiProviderError) return badRequest(error.message);
     return serverError("Failed to send AI-drafted communication", error);
   }
 }

@@ -10,6 +10,7 @@ import {
   getMyAvailabilityForTenant,
   setMyAvailabilityStatus,
   listAgentAvailabilityForTenant,
+  isWithinWorkingHours,
   supervisorUpdateAgentAvailability,
 } from "@/lib/server/agent-availability";
 
@@ -93,6 +94,19 @@ describe("agent availability and capacity", () => {
       expect(sam.status).toBe("OFFLINE");
       expect(sam.callsToday).toBe(0);
       expect(sam.isOverCallCap).toBe(false);
+    });
+  });
+
+  describe("isWithinWorkingHours", () => {
+    const hours = { enabled: true, start: "09:00", end: "18:00" };
+    it("uses the workspace time zone (IST), not the server clock", () => {
+      expect(isWithinWorkingHours(new Date("2026-12-03T04:00:00.000Z"), hours, "Asia/Kolkata")).toBe(true); // 09:30 IST
+      expect(isWithinWorkingHours(new Date("2026-12-03T13:00:00.000Z"), hours, "Asia/Kolkata")).toBe(false); // 18:30 IST
+      expect(isWithinWorkingHours(new Date("2026-12-03T10:00:00.000Z"), hours, "Asia/Kolkata")).toBe(true); // 15:30 IST
+    });
+    it("treats no configured hours as always available", () => {
+      expect(isWithinWorkingHours(new Date(), undefined, "Asia/Kolkata")).toBe(true);
+      expect(isWithinWorkingHours(new Date(), { enabled: false }, "Asia/Kolkata")).toBe(true);
     });
   });
 

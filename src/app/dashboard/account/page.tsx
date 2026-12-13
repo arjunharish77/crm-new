@@ -8,6 +8,7 @@ import { useAuth } from "@/providers/auth-provider";
 import { PageHeader } from "@/components/layout/page-header";
 import { Section, DescriptionList } from "@/components/common/section";
 import { Button } from "@/components/ui/button";
+import { PhoneInput } from "@/components/common/phone-input";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isValidUserPhone, USER_PHONE_ERROR } from "@/lib/user-phone";
@@ -58,8 +59,8 @@ export default function AccountProfilePage() {
                     </div>
                     <div className="space-y-1.5">
                         <Label htmlFor="profile-phone">Phone for CRM calls (optional)</Label>
-                        <Input id="profile-phone" type="tel" inputMode="tel" autoComplete="tel" value={phone} maxLength={32} onChange={(event) => setPhone(event.target.value)} placeholder="+91 98765 43210" aria-invalid={!!error || undefined} aria-describedby={error ? "profile-name-error" : "profile-phone-help"} />
-                        <p id="profile-phone-help" className="text-xs text-muted-foreground">Use the country code when possible. A local number uses the phone system’s default country code when dialed.</p>
+                        <PhoneInput id="profile-phone" value={phone} onChange={setPhone} aria-invalid={!!error || undefined} aria-describedby={error ? "profile-name-error" : "profile-phone-help"} />
+                        <p id="profile-phone-help" className="text-xs text-muted-foreground">Use the country code when possible. A local number uses the workspace’s default country.</p>
                     </div>
                     {error ? <p id="profile-name-error" role="alert" className="text-sm text-destructive">{error}</p> : null}
                     <div className="flex gap-2">

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { submitPublicForm } from "@/lib/server/crm";
+import { clientIpFromRequest } from "@/lib/server/rate-limit";
 import { badRequest, serverError, tooManyRequests } from "@/lib/server/http";
 
 export async function POST(
@@ -10,7 +11,7 @@ export async function POST(
     const { identifier } = await params;
     const body = await request.json().catch(() => null);
     if (!body) return badRequest("Submission payload is required");
-    const result = await submitPublicForm(identifier, body);
+    const result = await submitPublicForm(identifier, body, { ip: clientIpFromRequest(request) });
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof Error && error.message === "FORM_NOT_FOUND") {

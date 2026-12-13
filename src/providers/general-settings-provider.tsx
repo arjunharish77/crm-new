@@ -13,9 +13,8 @@ export function GeneralSettingsProvider({ children }: { children: React.ReactNod
         let mounted = true;
         if (isLoading || !isAuthenticated) return;
 
-        // "Timezone/locale display inherited from tenant unless overridden" (gap checklist
-        // Module 10's user workspace personalization item) -- the tenant's own general settings
-        // stay the base, and this user's own personalization override (if set) wins per-field.
+        // The workspace's general settings are the base; only the time zone can be overridden
+        // per person. Amounts always use the workspace currency.
         Promise.all([
             apiFetch("/settings/general").catch(() => null),
             apiFetch("/settings/personalization").catch(() => null),
@@ -26,7 +25,8 @@ export function GeneralSettingsProvider({ children }: { children: React.ReactNod
                 timezone: personalization?.timezoneOverride || tenantSettings.timezone,
                 dateFormat: tenantSettings.dateFormat,
                 language: tenantSettings.language,
-                currency: personalization?.currencyOverride || tenantSettings.currency,
+                currency: tenantSettings.currency,
+                phoneDisplayFormat: tenantSettings.phoneDisplayFormat,
             });
         });
 

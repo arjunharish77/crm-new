@@ -1,11 +1,21 @@
 import { type TenantProvisioningInput, resolveTenantProvisioning, effectiveTenantFeatures, type PlatformModuleOption } from "@/lib/tenant-provisioning";
+import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
+import type { AppUserContext } from "@/lib/db/context";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
 import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
-import { assertSeatAvailable, lockTenantSeats } from "@/lib/server/usage-limits";
+import { assertSeatAvailable, evaluateSeatUsageThresholds, lockTenantSeats, UsageLimitError } from "@/lib/server/usage-limits";
+import { withUserManagementContext, type UserManagementActor } from "@/lib/server/user-management-context";
 import { seedDefaultLeadStatuses } from "@/lib/repositories/lead-statuses-postgres";
-import { userPhoneForStorage } from "@/lib/user-phone";
+import { tenantPhoneColumns } from "@/lib/server/phone";
+import { platformUnavailableModules } from "@/lib/server/platform-modules";
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
+import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
+import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
+import { withClient } from "@/lib/db/pool";
+import { assertCommitted } from "@/lib/db/transaction-safety";
+import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
 
 type RoleInput = {
   name: string;
@@ -30,6 +40,7 @@ type CreateUserInput = {
   email: string;
   phone?: string | null;
   password: string;
+  status?: "ACTIVE" | "INACTIVE";
   roleId: string;
   permissionTemplateId?: string;
   teamId?: string;
@@ -211,42 +222,58 @@ export async function bootstrapPlatformAdmin(input: { name: string; email: strin
   const passwordHash = await bcrypt.hash(input.password, 10);
   const now = new Date().toISOString();
 
-  await withTransaction(null, async (tx) => {
-    // S10: two setup requests racing each other used to both pass the check above. The lock and
-    // the re-check inside the transaction let only the first one create an admin.
-    await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", ["platform-bootstrap"]);
-    const existing = await tx.query('select id from "PlatformAdmin" where "isActive" = true limit 1');
-    if (existing.rows.length) throw new Error("BOOTSTRAP_ALREADY_COMPLETE");
-    await insertReturning("Role", {
-      id: roleId,
-      tenantId: null,
-      name: "Super Admin",
-      description: "Platform administrator with full access",
-      permissions: { modules: { leads: "full", opportunities: "full", activities: "full", admin: "full" }, recordAccess: "ALL", platform: true },
-      createdAt: now,
-      updatedAt: now,
-    }, "id", tx);
-    await insertReturning("User", {
-      id: userId,
-      tenantId: null,
-      email: input.email.toLowerCase(),
-      name: input.name,
-      password: passwordHash,
-      status: "ACTIVE",
-      roleId,
-      passwordChangedAt: now,
-      createdAt: now,
-      updatedAt: now,
-    }, "id", tx);
-    await insertReturning("PlatformAdmin", {
-      id: platformAdminId,
-      userId,
-      permissions: { tenants: true, users: true, roles: true, billing: true },
-      canImpersonate: true,
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-    }, "id", tx);
+  // Fixed-purpose platform bootstrap: there is no tenant or saved actor yet. This private
+  // body never accepts arbitrary SQL/callbacks and is not a tenant/service execution API.
+  // HTTP callers retain the setup-token guard; trusted CI callers retain the one-time guard.
+  await withClient(async (tx) => {
+    await tx.query("begin");
+    try {
+      await tx.query("select set_config('app.tenant_id','',true),set_config('app.user_id','',true),set_config('app.role_id','',true)");
+      // S10: two setup requests racing each other used to both pass the check above. The lock and
+      // the re-check inside the transaction let only the first one create an admin.
+      await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", ["platform-bootstrap"]);
+      const existing = await tx.query('select id from "PlatformAdmin" where "isActive" = true limit 1');
+      if (existing.rows.length) throw new Error("BOOTSTRAP_ALREADY_COMPLETE");
+      // Use this same platform client: ordinary null-tenant RLS reads cannot see global policy.
+      const policy = await getEffectiveSecurityPolicy(null, tx);
+      const { validatePasswordStrength, PasswordPolicyError } = await import("@/lib/server/password-policy");
+      const errors = validatePasswordStrength(input.password, policy);
+      if (errors.length) throw new PasswordPolicyError(errors);
+      await insertReturning("Role", {
+        id: roleId,
+        tenantId: null,
+        name: "Super Admin",
+        description: "Platform administrator with full access",
+        permissions: { modules: { leads: "full", opportunities: "full", activities: "full", admin: "full" }, recordAccess: "ALL", platform: true },
+        createdAt: now,
+        updatedAt: now,
+      }, "id", tx);
+      await insertReturning("User", {
+        id: userId,
+        tenantId: null,
+        email: input.email.toLowerCase(),
+        name: input.name,
+        password: passwordHash,
+        status: "ACTIVE",
+        roleId,
+        passwordChangedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      }, "id", tx);
+      await insertReturning("PlatformAdmin", {
+        id: platformAdminId,
+        userId,
+        permissions: { tenants: true, users: true, roles: true, billing: true },
+        canImpersonate: true,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      }, "id", tx);
+      assertCommitted(await tx.query("commit"));
+    } catch (error) {
+      await tx.query("rollback");
+      throw error;
+    }
   });
 }
 
@@ -300,7 +327,12 @@ export async function getCurrentUserById(userId: string) {
         [String(userRecord.tenantId)],
       )
     : [];
-  const moduleEntitlements = Object.fromEntries(moduleEntitlementRows.map((row) => [row.moduleKey, row.status]));
+  // Unbuilt and platform-off modules read as DISABLED everywhere (module-availability.ts).
+  const moduleAvailability = platformUnavailableModules();
+  const moduleEntitlements = {
+    ...Object.fromEntries(moduleEntitlementRows.map((row) => [row.moduleKey, row.status])),
+    ...Object.fromEntries(Object.keys(moduleAvailability).map((key) => [key, "DISABLED"])),
+  };
 
   let salesGroupTemplateIds: string[] = [];
   const groupIds = salesGroupMemberships.map((member) => member.groupId).filter(Boolean);
@@ -342,9 +374,11 @@ export async function getCurrentUserById(userId: string) {
     isPlatformAdmin: !!platformAdminRecord,
     platformAdminId: platformAdminRecord?.id ?? null,
     isPartner: !!rolePermissions?.isPartnerRole,
-    isTenantAdmin: rolePermissions?.recordAccess === "ALL" || rolePermissions?.modules?.admin === "full",
+    // Only Admin & Settings at Full makes an admin; "All records" is visibility only.
+    isTenantAdmin: isTenantAdminPermissions(rolePermissions),
     features: effectiveTenantFeatures({...DEFAULT_TENANT_FEATURE_FLAGS,...tenantFeatureRecord},moduleEntitlements),
     moduleEntitlements,
+    moduleAvailability,
     // Shown in the header and account menu instead of the raw tenant id (UI/UX plan §11.6 M).
     tenantName: tenantRecord?.name ?? null,
     tenantStatus: tenantRecord?.status ?? "ACTIVE",
@@ -390,25 +424,25 @@ export async function listTenantUsers(tenantId: string | null) {
 // assign a roleId/teamId/managerId/permissionTemplateId belonging to a DIFFERENT tenant to a
 // user -- the User row's own update was tenant-scoped, but the referenced ids never were.
 // Every reference actually supplied in the input is checked here before the write proceeds.
-async function assertUserReferencesBelongToTenant(tenantId: string, input: { roleId?: string; teamId?: string; managerId?: string; permissionTemplateId?: string }) {
+async function assertUserReferencesBelongToTenant(tenantId: string, input: { roleId?: string; teamId?: string; managerId?: string; permissionTemplateId?: string }, client?: Queryable) {
   const checks: Promise<void>[] = [];
   if (input.roleId) {
     checks.push(
-      queryOne('select id from "Role" where "tenantId" = $1 and id = $2 limit 1', [tenantId, input.roleId]).then((row) => {
+      queryOne('select id from "Role" where "tenantId" = $1 and id = $2 limit 1', [tenantId, input.roleId], client).then((row) => {
         if (!row) throw new Error("ROLE_NOT_FOUND_FOR_TENANT");
       }),
     );
   }
   if (input.teamId) {
     checks.push(
-      queryOne('select id from "Team" where "tenantId"::text = $1 and id::text = $2 limit 1', [tenantId, input.teamId]).then((row) => {
+      queryOne('select id from "Team" where "tenantId"::text = $1 and id::text = $2 limit 1', [tenantId, input.teamId], client).then((row) => {
         if (!row) throw new Error("TEAM_NOT_FOUND_FOR_TENANT");
       }),
     );
   }
   if (input.managerId) {
     checks.push(
-      queryOne('select id from "User" where "tenantId"::text = $1 and id::text = $2 limit 1', [tenantId, input.managerId]).then((row) => {
+      queryOne('select id from "User" where "tenantId"::text = $1 and id::text = $2 limit 1', [tenantId, input.managerId], client).then((row) => {
         if (!row) throw new Error("MANAGER_NOT_FOUND_FOR_TENANT");
       }),
     );
@@ -416,7 +450,7 @@ async function assertUserReferencesBelongToTenant(tenantId: string, input: { rol
   const templateId = asUuidOrNull(input.permissionTemplateId);
   if (templateId) {
     checks.push(
-      queryOne('select id from "PermissionTemplate" where "tenantId"::text = $1 and id::text = $2 limit 1', [tenantId, templateId]).then((row) => {
+      queryOne('select id from "PermissionTemplate" where "tenantId"::text = $1 and id::text = $2 limit 1', [tenantId, templateId], client).then((row) => {
         if (!row) throw new Error("PERMISSION_TEMPLATE_NOT_FOUND_FOR_TENANT");
       }),
     );
@@ -424,41 +458,61 @@ async function assertUserReferencesBelongToTenant(tenantId: string, input: { rol
   await Promise.all(checks);
 }
 
-export async function createTenantScopedUser(tenantId: string, input: CreateUserInput) {
-  const phone = input.phone === undefined ? null : userPhoneForStorage(input.phone);
-  await assertUserReferencesBelongToTenant(tenantId, input);
-  const now = new Date().toISOString();
-  const passwordHash = await bcrypt.hash(input.password, 10);
-  const row = {
-    id: randomUUID(),
-    tenantId,
-    email: input.email.toLowerCase(),
-    name: input.name,
-    phone,
-    password: passwordHash,
-    status: "ACTIVE",
-    roleId: input.roleId,
-    permissionTemplateId: asUuidOrNull(input.permissionTemplateId),
-    teamId: input.teamId || null,
-    managerId: input.managerId || null,
-    skills: input.skills ?? null,
-    passwordChangedAt: now,
-    createdAt: now,
-    updatedAt: now,
-  };
-  // Seat limits (Module 21): the tenant seat lock serializes this check with every other user
-  // creation/activation, so two admins cannot both take the last seat.
-  return withTransaction(null, async (tx) => {
-    await lockTenantSeats(tx, tenantId);
-    await assertSeatAvailable(tx, tenantId, { roleId: input.roleId, becomesActive: true });
-    return insertReturning("User", row, 'id, name, email, phone, status, "roleId", "permissionTemplateId", "managerId", "teamId", skills, "createdAt"', tx);
+// Composition reuses the existing user/seat writer, never opens a nested transaction.
+// A supplied unit must actually belong to this actor and tenant in both runtime modes.
+async function runUserWrite<T>(context: AppUserContext, unit: CreateUnitOfWork | undefined, work: (tx: TransactionClient) => Promise<T>) {
+  if (!unit) return withTransaction(context, work);
+  const scope = (await unit.tx.query("select nullif(current_setting('app.tenant_id',true),'') as tenant, nullif(current_setting('app.user_id',true),'') as actor")).rows[0];
+  if (scope?.tenant !== context.tenantId || scope?.actor !== context.id) throw new Error("USER_WRITE_CLIENT_SCOPE_INVALID");
+  return work(unit.tx);
+}
+
+export async function createTenantScopedUser(tenantId: string, input: CreateUserInput, actor?: UserManagementActor, unit?: CreateUnitOfWork) {
+  return withUserManagementContext(tenantId, actor, async (context) => {
+    if (input.status !== undefined && input.status !== "ACTIVE" && input.status !== "INACTIVE") throw new Error("INVALID_USER_STATUS");
+    const now = new Date().toISOString();
+    const passwordHash = await bcrypt.hash(input.password, 10);
+    const row = {
+      id: randomUUID(),
+      tenantId,
+      email: input.email.toLowerCase(),
+      name: input.name,
+      password: passwordHash,
+      status: input.status ?? "ACTIVE",
+      roleId: input.roleId,
+      permissionTemplateId: asUuidOrNull(input.permissionTemplateId),
+      teamId: input.teamId || null,
+      managerId: input.managerId || null,
+      skills: input.skills ?? null,
+      passwordChangedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+    // Seat limits (Module 21): the tenant seat lock serializes this check with every other user
+    // creation/activation, so two admins cannot both take the last seat.
+    try {
+      const created = await runUserWrite(context, unit, async (tx) => {
+        await lockTenantSeats(tx, tenantId);
+        await assertUserReferencesBelongToTenant(tenantId, input, tx);
+        const phone = input.phone === undefined ? { phone: null, phoneCountryCode: null, phoneNational: null } : await tenantPhoneColumns(tenantId, input.phone, tx);
+        await assertSeatAvailable(tx, tenantId, { roleId: input.roleId, becomesActive: row.status === "ACTIVE" });
+        return insertReturning("User", { ...row, ...phone }, 'id, name, email, phone, status, "roleId", "permissionTemplateId", "managerId", "teamId", skills, "createdAt"', tx);
+      });
+      if (unit) unit.afterCommit.push(() => evaluateSeatUsageThresholds(tenantId).catch(() => undefined));
+      else await evaluateSeatUsageThresholds(tenantId).catch(() => undefined);
+      return created;
+    } catch (error) {
+      if (!unit && error instanceof UsageLimitError) await evaluateSeatUsageThresholds(tenantId).catch(() => undefined);
+      throw error;
+    }
   });
 }
 
-export async function getTenantScopedUserPermissionSummary(tenantId: string, userId: string) {
+export async function getTenantScopedUserPermissionSummary(tenantId: string, userId: string, client?: Queryable) {
   return queryOne<{ id: string; roleId: string | null; permissionTemplateId: string | null }>(
     'select id, "roleId", "permissionTemplateId" from "User" where "tenantId"::text = $1 and id::text = $2 limit 1',
     [tenantId, userId],
+    client,
   );
 }
 
@@ -467,39 +521,49 @@ export async function getTenantScopedUserPermissionSummary(tenantId: string, use
 // undefined-only filter never caught them -- patching just `isAvailableForAssignment` silently
 // wiped team/manager/skills on every call. Now only a field the caller actually supplied is
 // ever included; an explicit empty string ("") still means "clear it", omission does not.
-export async function updateTenantScopedUser(tenantId: string, userId: string, input: UpdateUserInput) {
-  await assertUserReferencesBelongToTenant(tenantId, input);
-  const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
-  if (input.name !== undefined) patch.name = input.name;
-  if (input.phone !== undefined) patch.phone = userPhoneForStorage(input.phone);
-  if (input.roleId !== undefined) patch.roleId = input.roleId;
-  if (input.permissionTemplateId !== undefined) patch.permissionTemplateId = asUuidOrNull(input.permissionTemplateId);
-  if (input.teamId !== undefined) patch.teamId = input.teamId || null;
-  if (input.managerId !== undefined) patch.managerId = input.managerId || null;
-  if (input.skills !== undefined) patch.skills = input.skills;
-  if (input.status !== undefined) patch.status = input.status;
-  if (input.isAvailableForAssignment !== undefined) patch.isAvailableForAssignment = input.isAvailableForAssignment;
-  const returning = 'id, name, email, phone, status, "roleId", "permissionTemplateId", "managerId", "teamId", skills, "isAvailableForAssignment", "createdAt"';
-  if (input.status === undefined && input.roleId === undefined) {
-    return updateReturning("User", patch, 'where "tenantId"::text = $1 and id::text = $2', [tenantId, userId], returning);
-  }
-  // Reactivation or a role change can consume a seat (internal <-> partner): same seat lock and
-  // limit check as creation, against the user's resulting role and status.
-  return withTransaction(null, async (tx) => {
-    await lockTenantSeats(tx, tenantId);
-    const previous = (await tx.query<{ roleId: string | null; status: string | null; deletedAt: string | null }>(
-      'select "roleId", status, "deletedAt" from "User" where "tenantId"::text = $1 and id::text = $2 for update',
-      [tenantId, userId],
-    )).rows[0];
-    if (previous) {
-      const nextStatus = input.status !== undefined ? input.status : previous.status;
-      await assertSeatAvailable(tx, tenantId, {
-        roleId: input.roleId !== undefined ? input.roleId : previous.roleId,
-        becomesActive: !previous.deletedAt && (nextStatus ?? "ACTIVE") === "ACTIVE",
-        previous: { roleId: previous.roleId, active: !previous.deletedAt && (previous.status ?? "ACTIVE") === "ACTIVE" },
+export async function updateTenantScopedUser(tenantId: string, userId: string, input: UpdateUserInput, actor?: UserManagementActor, unit?: CreateUnitOfWork) {
+  return withUserManagementContext(tenantId, actor, async (context) => {
+    const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+    if (input.name !== undefined) patch.name = input.name;
+    if (input.roleId !== undefined) patch.roleId = input.roleId;
+    if (input.permissionTemplateId !== undefined) patch.permissionTemplateId = asUuidOrNull(input.permissionTemplateId);
+    if (input.teamId !== undefined) patch.teamId = input.teamId || null;
+    if (input.managerId !== undefined) patch.managerId = input.managerId || null;
+    if (input.skills !== undefined) patch.skills = input.skills;
+    if (input.status !== undefined) patch.status = input.status;
+    if (input.isAvailableForAssignment !== undefined) patch.isAvailableForAssignment = input.isAvailableForAssignment;
+    const returning = 'id, name, email, phone, status, "roleId", "permissionTemplateId", "managerId", "teamId", skills, "isAvailableForAssignment", "createdAt"';
+    // Reactivation or a role change can consume a seat (internal <-> partner): same seat lock and
+    // limit check as creation, against the user's resulting role and status.
+    const changesSeat = input.status !== undefined || input.roleId !== undefined;
+    try {
+      const updated = await runUserWrite(context, unit, async (tx) => {
+        if (changesSeat) await lockTenantSeats(tx, tenantId);
+        await assertUserReferencesBelongToTenant(tenantId, input, tx);
+        if (input.phone !== undefined) Object.assign(patch, await tenantPhoneColumns(tenantId, input.phone, tx));
+        const previous = (await tx.query<{ roleId: string | null; status: string | null; deletedAt: string | null }>(
+          'select "roleId", status, "deletedAt" from "User" where "tenantId"::text = $1 and id::text = $2 for update',
+          [tenantId, userId],
+        )).rows[0];
+        if (previous && changesSeat) {
+          const nextStatus = input.status !== undefined ? input.status : previous.status;
+          await assertSeatAvailable(tx, tenantId, {
+            roleId: input.roleId !== undefined ? input.roleId : previous.roleId,
+            becomesActive: !previous.deletedAt && (nextStatus ?? "ACTIVE") === "ACTIVE",
+            previous: { roleId: previous.roleId, active: !previous.deletedAt && (previous.status ?? "ACTIVE") === "ACTIVE" },
+          });
+        }
+        return updateReturning("User", patch, 'where "tenantId"::text = $1 and id::text = $2', [tenantId, userId], returning, tx);
       });
+      if (changesSeat) {
+        if (unit) unit.afterCommit.push(() => evaluateSeatUsageThresholds(tenantId).catch(() => undefined));
+        else await evaluateSeatUsageThresholds(tenantId).catch(() => undefined);
+      }
+      return updated;
+    } catch (error) {
+      if (!unit && error instanceof UsageLimitError) await evaluateSeatUsageThresholds(tenantId).catch(() => undefined);
+      throw error;
     }
-    return updateReturning("User", patch, 'where "tenantId"::text = $1 and id::text = $2', [tenantId, userId], returning, tx);
   });
 }
 
@@ -674,15 +738,29 @@ async function seedDefaultOpportunityType(tenantId: string, objectId: string, tx
   }
 }
 
-export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { id: string }) {
-  const tenantId = randomUUID();
+export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { id: string }, options: { tenantId?: string } = {}) {
+  const parent = getTenantContext();
+  // Existing context-free owner demo/CI scripts may omit an actor. This is not an HTTP
+  // provisioning credential, and cannot be used from a request or restricted execution.
+  if (!actor && (process.env.ENFORCE_TENANT_RLS === "true" || parent?.userId || parent?.tenantId || parent?.requestScoped)) {
+    throw new Error("FORBIDDEN");
+  }
+  const saved = actor ? await requireSavedPlatformAdmin(actor) : null;
+  // A fixed id only for the demo workspace script (scripts/demo/people.ts).
+  const tenantId = options.tenantId ?? randomUUID();
   const roleId = randomUUID();
   const userId = randomUUID();
   const passwordHash = await bcrypt.hash(input.adminPassword, 10);
   const now = new Date().toISOString();
   const plan = (input.plan ?? "PRO").toUpperCase();
 
-  await withTransaction(null, async (tx) => {
+  const context = { id: saved?.id ?? "", tenantId, roleId: saved?.roleId ?? null };
+  await runWithTenantContext({ tenantId, userId: saved?.id ?? null, roleId: context.roleId, requestId: parent?.requestId ?? null }, () => withTransaction(context, async (tx) => {
+    // Hashing or waiting for a connection may outlive the creator's authority.
+    const recheck = async () => {
+      if (actor) await requireSavedPlatformAdmin(actor, process.env.ENFORCE_TENANT_RLS === "true" ? undefined : tx);
+    };
+    await recheck();
     const catalog=await query<PlatformModuleOption>('select "key", name, category, "isCore" from "PlatformModule" order by "key"',[],tx);
     const selection=resolveTenantProvisioning(catalog,input);
     await insertReturning("Tenant", { id: tenantId, name: input.name, status: "ACTIVE", plan, createdAt: now, updatedAt: now }, "id", tx);
@@ -730,7 +808,9 @@ export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { 
     }
     const objectIds = await createCoreObjectDefinitions(tenantId, tx);
     await seedDefaultOpportunityType(tenantId, objectIds.opportunityObjectId, tx);
-  });
+    // A revocation committed while a seed write waited must roll back the new tenant too.
+    await recheck();
+  }));
 
   return { tenantId, userId };
 }
@@ -739,23 +819,32 @@ export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { 
 // suspend/unsuspend routes and the privileged-action-request approval flow, both of which act
 // on a tenantId OTHER than the calling admin's own ambient (typically null) one.
 export async function changeTenantStatus(tenantId: string, status: "ACTIVE" | "SUSPENDED") {
-  const updated = await executeAsSystem('update "Tenant" set status = $1 where id = $2', [status, tenantId]);
+  // "suspendedAt" is when the current suspension started: suspending an already suspended
+  // workspace keeps the original start; reactivating clears it.
+  const updated = await executeAsSystem(
+    `update "Tenant"
+     set status = $1::text,
+         "suspendedAt" = case when $1::text = 'SUSPENDED' then coalesce("suspendedAt", now()) else null end
+     where id = $2`,
+    [status, tenantId],
+  );
   if (!updated) throw new Error("TENANT_NOT_FOUND");
 }
 
-export async function getTenantFeatureFlags(tenantId: string): Promise<TenantFeatureFlags> {
+export async function getTenantFeatureFlags(tenantId: string, client?: Queryable): Promise<TenantFeatureFlags> {
   const row = await queryOne<Partial<TenantFeatureFlags>>(
     'select "opportunityEnabled", "automationEnabled", "salesGroupsEnabled", "formBuilderEnabled", "advancedReporting", "apiAccessEnabled", "payoutsEnabled", "gamificationEnabled" from "TenantFeature" where "tenantId" = $1 limit 1',
     [tenantId],
+    client,
   );
   return { ...DEFAULT_TENANT_FEATURE_FLAGS, ...(row ?? {}) };
 }
 
-export async function updateTenantFeatureFlags(tenantId: string, flags: Partial<TenantFeatureFlags>) {
+export async function updateTenantFeatureFlags(tenantId: string, flags: Partial<TenantFeatureFlags>, client?: Queryable) {
   const patch = Object.fromEntries(Object.entries(flags).filter(([, value]) => typeof value === "boolean"));
-  const existing = await queryOne<{ id: string }>('select id from "TenantFeature" where "tenantId" = $1 limit 1', [tenantId]);
+  const existing = await queryOne<{ id: string }>('select id from "TenantFeature" where "tenantId" = $1 limit 1', [tenantId], client);
   if (existing) {
-    await updateReturning("TenantFeature", { ...patch, updatedAt: new Date().toISOString() }, 'where "tenantId" = $1', [tenantId], "id");
+    await updateReturning("TenantFeature", { ...patch, updatedAt: new Date().toISOString() }, 'where "tenantId" = $1', [tenantId], "id", client);
   } else {
     await insertReturning("TenantFeature", {
       id: randomUUID(),
@@ -765,9 +854,9 @@ export async function updateTenantFeatureFlags(tenantId: string, flags: Partial<
       ...patch,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-    }, "id");
+    }, "id", client);
   }
-  return getTenantFeatureFlags(tenantId);
+  return getTenantFeatureFlags(tenantId, client);
 }
 
 // WP07 (F04): CROSS_TENANT_ADMIN, disposition B -- only reachable from
