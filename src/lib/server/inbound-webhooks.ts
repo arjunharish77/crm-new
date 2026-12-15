@@ -2,8 +2,26 @@ import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-ent
 import { randomUUID, randomBytes, createHmac, timingSafeEqual } from "crypto";
 import { query, queryOne, queryOneAsSystem, execute, jsonbParam } from "@/lib/db/query";
 import { createAuditLog, createLeadForTenant } from "@/lib/server/crm";
+import { ALL_FLAGS_EDITABLE, parseApiFlagFields } from "@/lib/contact-flag-intake";
+import { prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
-import { readStoredSecret, sealSecret } from "@/lib/server/secret-encryption";
+import { readStoredSecret, resealStoredSecretOrNull, sealSecret, type SecretContext } from "@/lib/server/secret-encryption";
+import { credentialRef } from "@/lib/server/secret-locations";
+import { recordSecretReveal } from "@/lib/server/secret-access";
+
+// G5: the signing secrets are sealed for their workspace (AAD); ref names the IntegrationSetting row.
+function inboundSecretContext(tenantId: string, settingId?: string | null): SecretContext {
+  return { purpose: "inbound_webhook.secret", tenantId, ref: credentialRef("inbound_webhook.secret", settingId) };
+}
+// Verification treats an unreadable secret as "not configured"; the failure itself is recorded
+// (DECRYPT_FAILED + platform alert) by the crypto module.
+function openInboundSecretOrNull(value: string | null | undefined, ctx: SecretContext) {
+  try {
+    return readStoredSecret(value, ctx);
+  } catch {
+    return null;
+  }
+}
 
 type TenantUser = {
   id: string;
@@ -18,11 +36,15 @@ type InboundWebhookConfig = {
   currentSecret: string;
   previousSecret?: string | null;
   previousSecretExpiresAt?: string | null;
+  // Not a secret: when the current secret was created or rotated (G5 §3.6 lastChangedAt).
+  secretChangedAt?: string | null;
 };
 
+type InboundWebhookSettingRow = { id: string; config: InboundWebhookConfig; isActive: boolean; updatedAt?: string | Date | null };
+
 async function getInboundWebhookSetting(tenantId: string) {
-  return queryOne<{ id: string; config: InboundWebhookConfig; isActive: boolean }>(
-    `select id, config, "isActive" from "IntegrationSetting" where type = 'INBOUND_WEBHOOK' and "tenantId" = $1 limit 1`,
+  return queryOne<InboundWebhookSettingRow>(
+    `select id, config, "isActive", "updatedAt" from "IntegrationSetting" where type = 'INBOUND_WEBHOOK' and "tenantId" = $1 limit 1`,
     [tenantId],
   );
 }
@@ -39,53 +61,101 @@ async function getInboundWebhookCredential(tenantId: string) {
   );
 }
 
-async function ensureInboundWebhookSetting(tenantId: string) {
-  const existing = await getInboundWebhookSetting(tenantId);
-  if (existing) return existing;
-  const now = new Date().toISOString();
-  const config: InboundWebhookConfig = { currentSecret: sealSecret(randomBytes(24).toString("hex")), previousSecret: null, previousSecretExpiresAt: null };
-  const created = await queryOne<{ id: string; config: InboundWebhookConfig; isActive: boolean }>(
-    `insert into "IntegrationSetting" (id, "tenantId", type, config, "isActive", "createdAt", "updatedAt")
-     values ($1, $2, 'INBOUND_WEBHOOK', $3, true, $4, $4)
-     returning id, config, "isActive"`,
-    [randomUUID(), tenantId, config, now],
-  );
-  if (!created) throw new Error("INBOUND_WEBHOOK_SETTING_CREATE_FAILED");
-  return created;
+function isoOrNull(value: unknown): string | null {
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === "string" && value ? value : null;
 }
 
-// Admin-facing read: returns the live secret so the admin can copy it into the sending tool.
-// Stored encrypted.
+// G5 §3.6 rule 1: what the settings screen may see. Never the secret or its ciphertext.
+function inboundSettingsForBrowser(setting: InboundWebhookSettingRow | null) {
+  const configured = !!setting?.config?.currentSecret;
+  return {
+    configured,
+    lastChangedAt: configured ? isoOrNull(setting?.config?.secretChangedAt) ?? isoOrNull(setting?.updatedAt) : null,
+    hasPreviousSecret: !!setting?.config?.previousSecret,
+    previousSecretExpiresAt: setting?.config?.previousSecretExpiresAt ?? null,
+    isActive: setting?.isActive ?? false,
+  };
+}
+
+// Admin-facing read (G5 §3.6): `configured` and `lastChangedAt` only. The secret is shown in clear
+// once by the create/rotate call, and afterwards only through the audited reveal. A read no longer
+// creates a secret: "Create secret" on the screen does that, so the admin sees it once.
 export async function getInboundWebhookSettingsForTenant(user: TenantUser) {
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   await assertTenantModule(user, "DATA_PLATFORM");
-  const setting = await ensureInboundWebhookSetting(user.tenantId);
-  return {
-    currentSecret: readStoredSecret(setting.config.currentSecret),
-    hasPreviousSecret: !!setting.config.previousSecret,
-    previousSecretExpiresAt: setting.config.previousSecretExpiresAt ?? null,
-    isActive: setting.isActive,
-  };
+  return inboundSettingsForBrowser(await getInboundWebhookSetting(user.tenantId));
 }
 
+// Writes the REVEAL rows (SecretAccess + tenant AuditLog) for a display of the secret. Throws a
+// stable code, so callers never show the secret unaudited.
+async function recordInboundSecretReveal(user: TenantUser & { tenantId: string }, settingId: string, reason: "create" | "rotate" | "reveal") {
+  try {
+    await recordSecretReveal({ actor: user, purpose: "inbound_webhook.secret", tenantId: user.tenantId, rowId: settingId, field: "currentSecret", reason });
+  } catch (error) {
+    throw new Error("INBOUND_WEBHOOK_REVEAL_AUDIT_FAILED", { cause: error });
+  }
+}
+
+// Creates the signing secret (when there is none) or rotates it. The answer is the only time the
+// new secret is returned without pressing Reveal, so it is audited as REVEAL (reason create or
+// rotate). If that audit row can't be written this throws INBOUND_WEBHOOK_REVEAL_AUDIT_FAILED; the
+// new secret stands and Reveal shows it later.
 export async function rotateInboundWebhookSecret(user: TenantUser) {
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
+  const tenantId = user.tenantId;
   await assertTenantModule(user, "DATA_PLATFORM");
-  const setting = await ensureInboundWebhookSetting(user.tenantId);
+  const existing = await getInboundWebhookSetting(tenantId);
   const now = new Date();
   const freshSecret = randomBytes(24).toString("hex");
-  const nextConfig: InboundWebhookConfig = {
-    currentSecret: sealSecret(freshSecret),
-    previousSecret: setting.config.currentSecret ? sealSecret(setting.config.currentSecret) : null,
-    previousSecretExpiresAt: new Date(now.getTime() + ROTATION_GRACE_MS).toISOString(),
-  };
-  const updated = await queryOne<{ id: string; config: InboundWebhookConfig; isActive: boolean }>(
-    `update "IntegrationSetting" set config = $1, "updatedAt" = $2 where id = $3 returning id, config, "isActive"`,
-    [nextConfig, now.toISOString(), setting.id],
-  );
-  if (!updated) throw new Error("INBOUND_WEBHOOK_ROTATE_FAILED");
-  await createAuditLog(user, "UPDATE", "INBOUND_WEBHOOK_SECRET", setting.id, null, null, { action: "rotate" });
-  return { currentSecret: freshSecret, hasPreviousSecret: true, previousSecretExpiresAt: nextConfig.previousSecretExpiresAt, isActive: updated.isActive };
+  let saved: InboundWebhookSettingRow | null;
+  let reason: "create" | "rotate";
+  if (!existing) {
+    const id = randomUUID();
+    const config: InboundWebhookConfig = { currentSecret: sealSecret(freshSecret, inboundSecretContext(tenantId, id)), previousSecret: null, previousSecretExpiresAt: null, secretChangedAt: now.toISOString() };
+    saved = await queryOne<InboundWebhookSettingRow>(
+      `insert into "IntegrationSetting" (id, "tenantId", type, config, "isActive", "createdAt", "updatedAt")
+       values ($1, $2, 'INBOUND_WEBHOOK', $3, true, $4, $4)
+       returning id, config, "isActive", "updatedAt"`,
+      [id, tenantId, config, now.toISOString()],
+    );
+    if (!saved) throw new Error("INBOUND_WEBHOOK_SETTING_CREATE_FAILED");
+    reason = "create";
+    await createAuditLog(user, "CREATE", "INBOUND_WEBHOOK_SECRET", saved.id, null, null, { action: "create" });
+  } else {
+    // G5: the outgoing secret is opened and re-sealed under the current key, never copied as ciphertext.
+    const ctx = inboundSecretContext(tenantId, existing.id);
+    const nextConfig: InboundWebhookConfig = {
+      currentSecret: sealSecret(freshSecret, ctx),
+      previousSecret: existing.config.currentSecret ? resealStoredSecretOrNull(existing.config.currentSecret, ctx) : null,
+      previousSecretExpiresAt: new Date(now.getTime() + ROTATION_GRACE_MS).toISOString(),
+      secretChangedAt: now.toISOString(),
+    };
+    saved = await queryOne<InboundWebhookSettingRow>(
+      `update "IntegrationSetting" set config = $1, "updatedAt" = $2 where id = $3 returning id, config, "isActive", "updatedAt"`,
+      [nextConfig, now.toISOString(), existing.id],
+    );
+    if (!saved) throw new Error("INBOUND_WEBHOOK_ROTATE_FAILED");
+    reason = "rotate";
+    await createAuditLog(user, "UPDATE", "INBOUND_WEBHOOK_SECRET", existing.id, null, null, { action: "rotate" });
+  }
+  await recordInboundSecretReveal({ ...user, tenantId }, saved.id, reason);
+  return { ...inboundSettingsForBrowser(saved), currentSecret: freshSecret, created: reason === "create" };
+}
+
+// The audited Reveal: the current signing secret in clear, for the admin to paste into the sending
+// tool. Access and the rate limit are checked by the route; the REVEAL rows are written before the
+// value is returned, and a failure to write them means no value.
+export async function revealInboundWebhookSecret(user: TenantUser): Promise<{ currentSecret: string; lastChangedAt: string | null }> {
+  if (!user.tenantId) throw new Error("TENANT_REQUIRED");
+  const tenantId = user.tenantId;
+  await assertTenantModule(user, "DATA_PLATFORM");
+  const setting = await getInboundWebhookSetting(tenantId);
+  if (!setting?.config?.currentSecret) throw new Error("INBOUND_WEBHOOK_SECRET_NOT_SET");
+  const currentSecret = openInboundSecretOrNull(setting.config.currentSecret, inboundSecretContext(tenantId, setting.id));
+  if (!currentSecret) throw new Error("INBOUND_WEBHOOK_SECRET_UNREADABLE");
+  await recordInboundSecretReveal({ ...user, tenantId }, setting.id, "reveal");
+  return { currentSecret, lastChangedAt: inboundSettingsForBrowser(setting).lastChangedAt };
 }
 
 function hmacHex(secret: string, payload: string) {
@@ -124,14 +194,15 @@ async function resolveInboundWebhookRequest(
   if (!/^[0-9a-f]{64}$/i.test(headers.signature)) return { ok: false, reason: "INVALID_SIGNATURE" };
   const setting = await getInboundWebhookCredential(tenantId);
   if (!setting?.isActive || setting.tenantId !== tenantId) return { ok: false, reason: "NOT_CONFIGURED" };
-  const currentSecret = readStoredSecret(setting.config.currentSecret);
+  const ctx = inboundSecretContext(tenantId);
+  const currentSecret = openInboundSecretOrNull(setting.config.currentSecret, ctx);
   if (!currentSecret) return { ok: false, reason: "NOT_CONFIGURED" };
 
   const signedPayload = `${headers.timestamp}.${rawBody}`;
   const expectedCurrent = hmacHex(currentSecret, signedPayload);
   if (safeEqualHex(expectedCurrent, headers.signature)) return { ok: true, mode: "hmac", tenantId: setting.tenantId };
 
-  const previousSecret = readStoredSecret(setting.config.previousSecret);
+  const previousSecret = openInboundSecretOrNull(setting.config.previousSecret, ctx);
   const previousExpiresAt = setting.config.previousSecretExpiresAt ? new Date(setting.config.previousSecretExpiresAt).getTime() : 0;
   if (previousSecret && previousExpiresAt > Date.now()) {
     const expectedPrevious = hmacHex(previousSecret, signedPayload);
@@ -166,6 +237,9 @@ export function validateInboundLeadPayload(body: any): string | null {
     return "email must be a valid email address";
   }
   if (body.phone !== undefined && body.phone !== null && typeof body.phone !== "string") return "phone must be a string";
+  // P3 WP-3M: the do-not-contact flags are optional JSON booleans (null / omitted = false for a new lead).
+  const flags = parseApiFlagFields(body);
+  if (flags.invalid.length) return `${flags.invalid.join(", ")} must be true or false`;
   return null;
 }
 
@@ -221,7 +295,12 @@ export async function captureInboundLead(tenantId: string, body: any, idempotenc
   }
 
   try {
-    const lead = await createLeadForTenant({ ...owner, changeSource: { kind: "INBOUND_WEBHOOK", label: "Inbound webhook" } } as any, { ...body, source: body.source ?? "Inbound Webhook" });
+    // P3 WP-3M: the signed inbound webhook is a workspace credential set up by an admin, so it may send the
+    // four do-not-contact flags (validated above). History: USER (the webhook's actor), sourceRef inbound-webhook.
+    const flags = prepareApiFlagIntake(body, ALL_FLAGS_EDITABLE, { source: "USER", actor: { kind: "USER", userId: owner.id }, sourceRef: "inbound-webhook" });
+    const created = await createLeadForTenant({ ...owner, changeSource: { kind: "INBOUND_WEBHOOK", label: "Inbound webhook" } } as any, { ...body, source: body.source ?? "Inbound Webhook" }, undefined, flags.ok && flags.intake ? { contactFlags: flags.intake } : undefined);
+    const contactFlagResults = flags.ok ? flags.results() : null;
+    const lead = contactFlagResults ? { ...created, contactFlagResults } : created;
     await recordInboundWebhookEvent({ tenantId, idempotencyKey, status: "ACCEPTED", payload: body, leadId: lead.id });
     return { duplicate: false, leadId: lead.id, lead };
   } catch (error) {
@@ -264,10 +343,12 @@ export async function retryInboundWebhookEvent(user: TenantUser, eventId: string
 export async function sendTestInboundWebhookPayload(user: TenantUser, payload: Record<string, unknown>) {
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   await assertTenantModule(user, "DATA_PLATFORM");
-  const setting = await ensureInboundWebhookSetting(user.tenantId);
+  // No silent create: a secret nobody has seen would be useless to the caller (G5 §3.6).
+  const setting = await getInboundWebhookSetting(user.tenantId);
+  if (!setting?.config?.currentSecret) throw new Error("INBOUND_WEBHOOK_SECRET_MISSING");
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const rawBody = JSON.stringify(payload);
-  const secret = readStoredSecret(setting.config.currentSecret);
+  const secret = readStoredSecret(setting.config.currentSecret, inboundSecretContext(user.tenantId, setting.id));
   if (!secret) throw new Error("INBOUND_WEBHOOK_SECRET_MISSING");
   const signature = hmacHex(secret, `${timestamp}.${rawBody}`);
 

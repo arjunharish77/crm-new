@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ form: vi.fn(), survey: vi.fn() }));
 vi.mock("@/lib/server/crm", () => ({ getPublicForm: mocks.form }));
+vi.mock("@/lib/server/public-form-context", () => ({ withPublicFormContext: (_identifier: string, work: () => Promise<unknown>) => work() }));
+vi.mock("@/lib/server/tenant-branding-read", () => ({ findBrandingForPublicForm: async () => null, publicBranding: vi.fn() }));
 vi.mock("@/lib/repositories/case-survey-postgres", () => ({ getCaseSurveyForPublic: mocks.survey, submitCaseSurveyResponse: vi.fn() }));
 
 beforeEach(() => vi.resetAllMocks());

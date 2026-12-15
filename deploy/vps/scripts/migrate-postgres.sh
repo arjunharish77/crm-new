@@ -11,4 +11,4 @@ COMPOSE_FILE="$VPS_DIR/docker-compose.yml"
 MODE="--upgrade"
 if [ "${1:-}" = "--bootstrap" ]; then MODE=""; fi
 
-docker compose -f "$COMPOSE_FILE" --env-file "$VPS_DIR/.env" run --rm --no-deps web node scripts/db-migrate-local.js $MODE
+docker compose -f "$COMPOSE_FILE" --env-file "$VPS_DIR/.env" --profile ops run --rm --no-deps migrate node scripts/db-migrate-local.js $MODE

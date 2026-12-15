@@ -46,6 +46,8 @@ export const TRIGGER_TYPES = [
     { value: "COMMUNICATION_BOUNCED", label: "Message bounced", scope: "communication" },
     { value: "COMMUNICATION_FAILED", label: "Message failed", scope: "communication" },
     { value: "COMMUNICATION_UNSUBSCRIBED", label: "Unsubscribed", scope: "communication" },
+    // P3 WP-3N: email (Unnatify email / SES) engagement triggers are durable (automation-engagement.ts).
+    { value: "COMMUNICATION_COMPLAINED", label: "Marked as spam", scope: "communication" },
     { value: "REGULAR_INTERVAL", label: "At regular intervals", scope: "lead" },
     { value: "MANUAL", label: "Manual trigger", scope: "lead" },
     { value: "CASE_CREATED", label: "New case", scope: "case" },

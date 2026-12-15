@@ -28,6 +28,11 @@ const FK_SQL = `select kcu.table_name as "table", kcu.column_name as "column", (
   where tc.constraint_type = 'FOREIGN KEY' and tc.table_schema = 'public'`;
 
 // Removes the demo workspace and everything in it -- and nothing else.
+// `directUrl` must be the tables' owner: the append-only ledgers' triggers are disabled for a moment,
+// which only the owner (or a superuser) may do. After the restricted-login release (phase B B2-6) the
+// app login isn't the owner any more, so on the VPS run the reset through the `migrate` compose
+// service, whose DIRECT_DATABASE_URL is the owner login from .env.db-admin
+// (docs/runbooks/RESTRICTED_LOGIN_RELEASE.md, "What changes for other work").
 export async function wipeDemoWorkspace(directUrl: string, workspace: DemoWorkspace, log: (line: string) => void = () => undefined): Promise<{ wiped: boolean; rows: number; files: number }> {
     const client = new Client({ connectionString: directUrl });
     await client.connect();

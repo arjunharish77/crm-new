@@ -1,0 +1,199 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`plain-text part > matches WP-3B's text for the seeded starters (and keeps tokens) 1`] = `
+"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+<title></title>
+<style>:root{color-scheme:light only;supported-color-schemes:light only}body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}@media only screen and (max-width:620px){.comm-container{width:100%!important;max-width:100%!important}.comm-stack{display:block!important;width:100%!important;max-width:100%!important;box-sizing:border-box}.comm-img{max-width:100%!important;height:auto!important}}</style>
+</head>
+<body style="margin:0;padding:0;width:100%;background-color:#f1f3f4;">
+<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:#f1f3f4;">Our latest news</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f3f4" style="width:100%;background-color:#f1f3f4;">
+<tr><td align="center" style="padding:24px 12px;background-color:#f1f3f4;">
+<table role="presentation" class="comm-container" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:600px;max-width:600px;background-color:#ffffff;color:#202124;">
+<tr><td align="left" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><h1 style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:28px;line-height:36px;color:#202124;font-weight:bold;text-align:left;">Our latest news</h1></td></tr>
+<tr><td align="left" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><div style="text-align:left;"><p style="margin:0 0 12px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124">Hi {{lead_name}},</p><p style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124">Here is what is new this month.</p></div></td></tr>
+<tr><td align="center" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:center;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto;"><tr><td align="center" bgcolor="#1a73e8" style="border-radius:4px;background-color:#1a73e8;"><a href="https://example.com/news" style="display:inline-block;padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:4px;background-color:#1a73e8;text-align:center;">Read more</a></td></tr></table></td></tr>
+<tr><td align="left" style="padding:16px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr><td style="border-top:1px solid #dadce0;font-size:1px;line-height:1px;height:1px;">&nbsp;</td></tr></table></td></tr>
+<tr><td align="center" style="padding:24px 24px;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;"><p style="margin:0 0 8px 0;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;"><a ses:no-track href="{{system.unsubscribe_url}}" style="color:#202124;text-decoration:underline;">Unsubscribe</a> &middot; <a ses:no-track href="{{system.preference_url}}" style="color:#202124;text-decoration:underline;">Email preferences</a></p><p style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;">{{system.postal_address}}</p></td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+"
+`;
+
+exports[`plain-text part > matches WP-3B's text for the seeded starters (and keeps tokens) 2`] = `
+"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+<title></title>
+<style>:root{color-scheme:light only;supported-color-schemes:light only}body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}@media only screen and (max-width:620px){.comm-container{width:100%!important;max-width:100%!important}.comm-stack{display:block!important;width:100%!important;max-width:100%!important;box-sizing:border-box}.comm-img{max-width:100%!important;height:auto!important}}</style>
+</head>
+<body style="margin:0;padding:0;width:100%;background-color:#f1f3f4;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f3f4" style="width:100%;background-color:#f1f3f4;">
+<tr><td align="center" style="padding:24px 12px;background-color:#f1f3f4;">
+<table role="presentation" class="comm-container" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:600px;max-width:600px;background-color:#ffffff;color:#202124;">
+<tr><td align="center" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:center;"><h1 style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:28px;line-height:36px;color:#202124;font-weight:bold;text-align:center;">You are invited</h1></td></tr>
+<tr><td align="left" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><div style="text-align:left;"><p style="margin:0 0 12px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124">Hi {{lead_name}}, join us for our next event.</p><ul style="margin:0;padding:0 0 0 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124"><li style="margin:0 0 4px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124">Date: add the date</li><li style="margin:0 0 4px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124">Place: add the place or link</li></ul></div></td></tr>
+<tr><td align="center" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:center;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto;"><tr><td align="center" bgcolor="#1a73e8" style="border-radius:4px;background-color:#1a73e8;"><a href="https://example.com/register" style="display:inline-block;padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:4px;background-color:#1a73e8;text-align:center;">Register</a></td></tr></table></td></tr>
+<tr><td style="height:24px;line-height:24px;font-size:1px;">&nbsp;</td></tr>
+<tr><td align="center" style="padding:24px 24px;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;"><p style="margin:0 0 8px 0;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;"><a ses:no-track href="{{system.unsubscribe_url}}" style="color:#202124;text-decoration:underline;">Unsubscribe</a> &middot; <a ses:no-track href="{{system.preference_url}}" style="color:#202124;text-decoration:underline;">Email preferences</a></p><p style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;">{{system.postal_address}}</p></td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+"
+`;
+
+exports[`renderer snapshots > block: button 1`] = `"<tr><td align="left" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" align="left" style="margin:0;width:100%;"><tr><td align="center" bgcolor="#0b8043" style="border-radius:4px;background-color:#0b8043;"><a href="https://example.com/buy" style="display:block;padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:4px;background-color:#0b8043;text-align:center;">Buy now</a></td></tr></table></td></tr>"`;
+
+exports[`renderer snapshots > block: columns 1`] = `"<tr><td style="padding:4px 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr><td class="comm-stack" width="40%" valign="top" style="width:40%;padding:0 8px;vertical-align:top;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr><td align="center" style="padding:8px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:center;"><img src="https://cdn.example/a.png" alt="A" width="204" border="0" class="comm-img" style="display:block;margin:0 auto;border:0;outline:none;text-decoration:none;width:100%;max-width:204px;height:auto;"></td></tr></table></td><td class="comm-stack" width="60%" valign="top" style="width:60%;padding:0 8px;vertical-align:top;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr><td align="left" style="padding:8px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><div style="text-align:left;"><p style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124">Right column</p></div></td></tr></table></td></tr></table></td></tr>"`;
+
+exports[`renderer snapshots > block: custom_html 1`] = `"<tr><td align="left" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><p style="color:#333333">Custom <b>HTML</b></p></td></tr>"`;
+
+exports[`renderer snapshots > block: decorativeImage 1`] = `"<tr><td align="center" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:center;"><img src="https://cdn.example/line.png" alt="" width="552" border="0" class="comm-img" style="display:block;margin:0 auto;border:0;outline:none;text-decoration:none;width:100%;max-width:552px;height:auto;"></td></tr>"`;
+
+exports[`renderer snapshots > block: divider 1`] = `"<tr><td align="left" style="padding:8px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr><td style="border-top:2px solid #cccccc;font-size:1px;line-height:1px;height:1px;">&nbsp;</td></tr></table></td></tr>"`;
+
+exports[`renderer snapshots > block: footer 1`] = `"<tr><td align="center" style="padding:24px 24px;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;"><p style="margin:0 0 8px 0;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;">Sent by {{tenant}} to {{system.postal_address}}</p><p style="margin:0 0 8px 0;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;"><a ses:no-track href="{{system.unsubscribe_url}}" style="color:#202124;text-decoration:underline;">Unsubscribe</a> &middot; <a ses:no-track href="{{system.preference_url}}" style="color:#202124;text-decoration:underline;">Email preferences</a></p><p style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;">{{system.postal_address}}</p></td></tr>"`;
+
+exports[`renderer snapshots > block: heading 1`] = `"<tr><td align="center" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:center;"><h2 style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:22px;line-height:30px;color:#202124;font-weight:bold;text-align:center;">Big <em>news</em></h2></td></tr>"`;
+
+exports[`renderer snapshots > block: image 1`] = `"<tr><td align="right" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:right;"><a ses:no-track href="https://example.com/" style="text-decoration:none;"><img src="https://cdn.example/hero.png" alt="Hero for {{first_name}}" width="300" border="0" class="comm-img" style="display:block;margin:0 0 0 auto;border:0;outline:none;text-decoration:none;width:100%;max-width:300px;height:auto;"></a></td></tr>"`;
+
+exports[`renderer snapshots > block: social 1`] = `"<tr><td align="center" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:center;"><p style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:14px;line-height:22px;color:#202124;text-align:center;"><a href="https://linkedin.com/company/x" style="color:#1a73e8;text-decoration:underline;">LinkedIn</a> &middot; <a href="https://x.com/x" style="color:#1a73e8;text-decoration:underline;">X</a></p></td></tr>"`;
+
+exports[`renderer snapshots > block: spacer 1`] = `"<tr><td style="height:32px;line-height:32px;font-size:1px;">&nbsp;</td></tr>"`;
+
+exports[`renderer snapshots > block: text 1`] = `"<tr><td align="left" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><div style="text-align:left;"><p style="margin:0 0 12px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124">Hello {{first_name}}<br /><strong><u>bold</u></strong></p><h3 style="margin:0 0 12px 0;font-family:Arial, Helvetica, sans-serif;font-size:18px;line-height:26px;color:#202124;font-weight:bold">Sub</h3><ul style="margin:0 0 12px 0;padding:0 0 0 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124"><li style="margin:0 0 4px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124">one</li><li style="margin:0 0 4px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124"><s>two</s></li></ul><ol style="margin:0 0 12px 0;padding:0 0 0 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124"><li style="margin:0 0 4px 0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124"><a href="https://example.com/a?u={{first_name}}" style="color:#1a73e8;text-decoration:underline">Visit <strong>us</strong></a></li></ol><p style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124"> </p></div></td></tr>"`;
+
+exports[`renderer snapshots > custom-HTML template: sanitized again at render, in the shell without the container 1`] = `
+"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+<title></title>
+<style>:root{color-scheme:light only;supported-color-schemes:light only}body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}@media only screen and (max-width:620px){.comm-container{width:100%!important;max-width:100%!important}.comm-stack{display:block!important;width:100%!important;max-width:100%!important;box-sizing:border-box}.comm-img{max-width:100%!important;height:auto!important}}</style>
+</head>
+<body style="margin:0;padding:0;width:100%;background-color:#ffffff;">
+<div><p>Hello {{first_name}}</p><a href="{{system.unsubscribe_url}}">Unsub</a></div>
+</body>
+</html>
+"
+`;
+
+exports[`renderer snapshots > full document (every block type, custom settings) 1`] = `
+"<!DOCTYPE html>
+<html lang="en-IN" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+<title></title>
+<style>:root{color-scheme:light only;supported-color-schemes:light only}body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}@media only screen and (max-width:620px){.comm-container{width:100%!important;max-width:100%!important}.comm-stack{display:block!important;width:100%!important;max-width:100%!important;box-sizing:border-box}.comm-img{max-width:100%!important;height:auto!important}}</style>
+</head>
+<body style="margin:0;padding:0;width:100%;background-color:#eeeeee;">
+<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:#eeeeee;">Read {this} first</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eeeeee" style="width:100%;background-color:#eeeeee;">
+<tr><td align="center" style="padding:24px 12px;background-color:#eeeeee;">
+<table role="presentation" class="comm-container" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#fafafa" style="width:600px;max-width:600px;background-color:#fafafa;color:#111111;">
+<tr><td align="center" style="padding:12px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:center;"><h2 style="margin:0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:22px;line-height:30px;color:#111111;font-weight:bold;text-align:center;">Big <em>news</em></h2></td></tr>
+<tr><td align="left" style="padding:12px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:left;"><div style="text-align:left;"><p style="margin:0 0 12px 0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111">Hello {{first_name}}<br /><strong><u>bold</u></strong></p><h3 style="margin:0 0 12px 0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:18px;line-height:26px;color:#111111;font-weight:bold">Sub</h3><ul style="margin:0 0 12px 0;padding:0 0 0 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111"><li style="margin:0 0 4px 0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111">one</li><li style="margin:0 0 4px 0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111"><s>two</s></li></ul><ol style="margin:0 0 12px 0;padding:0 0 0 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111"><li style="margin:0 0 4px 0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111"><a href="https://example.com/a?u={{first_name}}" style="color:#0b57d0;text-decoration:underline">Visit <strong>us</strong></a></li></ol><p style="margin:0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111"> </p></div></td></tr>
+<tr><td align="right" style="padding:12px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:right;"><a ses:no-track href="https://example.com/" style="text-decoration:none;"><img src="https://cdn.example/hero.png" alt="Hero for {{first_name}}" width="300" border="0" class="comm-img" style="display:block;margin:0 0 0 auto;border:0;outline:none;text-decoration:none;width:100%;max-width:300px;height:auto;"></a></td></tr>
+<tr><td align="center" style="padding:12px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:center;"><img src="https://cdn.example/line.png" alt="" width="552" border="0" class="comm-img" style="display:block;margin:0 auto;border:0;outline:none;text-decoration:none;width:100%;max-width:552px;height:auto;"></td></tr>
+<tr><td align="left" style="padding:12px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:left;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" align="left" style="margin:0;width:100%;"><tr><td align="center" bgcolor="#0b8043" style="border-radius:4px;background-color:#0b8043;"><a href="https://example.com/buy" style="display:block;padding:12px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:4px;background-color:#0b8043;text-align:center;">Buy now</a></td></tr></table></td></tr>
+<tr><td align="left" style="padding:8px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:left;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr><td style="border-top:2px solid #cccccc;font-size:1px;line-height:1px;height:1px;">&nbsp;</td></tr></table></td></tr>
+<tr><td style="height:32px;line-height:32px;font-size:1px;">&nbsp;</td></tr>
+<tr><td align="center" style="padding:12px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:center;"><p style="margin:0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:14px;line-height:22px;color:#111111;text-align:center;"><a href="https://linkedin.com/company/x" style="color:#0b57d0;text-decoration:underline;">LinkedIn</a> &middot; <a href="https://x.com/x" style="color:#0b57d0;text-decoration:underline;">X</a></p></td></tr>
+<tr><td align="left" style="padding:12px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:left;"><p style="color:#333333">Custom <b>HTML</b></p></td></tr>
+<tr><td style="padding:4px 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr><td class="comm-stack" width="40%" valign="top" style="width:40%;padding:0 8px;vertical-align:top;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr><td align="center" style="padding:8px 0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:center;"><img src="https://cdn.example/a.png" alt="A" width="204" border="0" class="comm-img" style="display:block;margin:0 auto;border:0;outline:none;text-decoration:none;width:100%;max-width:204px;height:auto;"></td></tr></table></td><td class="comm-stack" width="60%" valign="top" style="width:60%;padding:0 8px;vertical-align:top;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr><td align="left" style="padding:8px 0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111;text-align:left;"><div style="text-align:left;"><p style="margin:0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:16px;line-height:24px;color:#111111">Right column</p></div></td></tr></table></td></tr></table></td></tr>
+<tr><td align="center" style="padding:24px 24px;font-family:Georgia, 'Times New Roman', Times, serif;font-size:12px;line-height:18px;color:#111111;text-align:center;"><p style="margin:0 0 8px 0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:12px;line-height:18px;color:#111111;text-align:center;">Sent by {{tenant}} to {{system.postal_address}}</p><p style="margin:0 0 8px 0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:12px;line-height:18px;color:#111111;text-align:center;"><a ses:no-track href="{{system.unsubscribe_url}}" style="color:#111111;text-decoration:underline;">Unsubscribe</a> &middot; <a ses:no-track href="{{system.preference_url}}" style="color:#111111;text-decoration:underline;">Email preferences</a></p><p style="margin:0;font-family:Georgia, 'Times New Roman', Times, serif;font-size:12px;line-height:18px;color:#111111;text-align:center;">{{system.postal_address}}</p></td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+"
+`;
+
+exports[`renderer snapshots > full document (every block type, custom settings) 2`] = `
+"Big news
+
+Hello {{first_name}}
+bold
+
+Sub
+
+- one
+- two
+
+1. Visit us (https://example.com/a?u={{first_name}})
+
+
+
+[Hero for {{first_name}}] https://example.com/
+
+Buy now: https://example.com/buy
+
+----------
+
+linkedin: https://linkedin.com/company/x
+x: https://x.com/x
+
+Custom HTML
+
+[A]
+Right column
+
+Sent by {{tenant}} to {{system.postal_address}}
+Unsubscribe: {{system.unsubscribe_url}}
+Email preferences: {{system.preference_url}}
+{{system.postal_address}}
+"
+`;
+
+exports[`renderer snapshots > rich-text template, with the compliance footer for marketing only 1`] = `
+"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+<title></title>
+<style>:root{color-scheme:light only;supported-color-schemes:light only}body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}@media only screen and (max-width:620px){.comm-container{width:100%!important;max-width:100%!important}.comm-stack{display:block!important;width:100%!important;max-width:100%!important;box-sizing:border-box}.comm-img{max-width:100%!important;height:auto!important}}</style>
+</head>
+<body style="margin:0;padding:0;width:100%;background-color:#f1f3f4;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f3f4" style="width:100%;background-color:#f1f3f4;">
+<tr><td align="center" style="padding:24px 12px;background-color:#f1f3f4;">
+<table role="presentation" class="comm-container" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:600px;max-width:600px;background-color:#ffffff;color:#202124;">
+<tr><td align="left" style="padding:12px 24px;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124;text-align:left;"><p style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:16px;line-height:24px;color:#202124">Hi there</p></td></tr>
+<tr><td align="center" style="padding:24px 24px;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;"><p style="margin:0 0 8px 0;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;"><a ses:no-track href="{{system.unsubscribe_url}}" style="color:#202124;text-decoration:underline;">Unsubscribe</a> &middot; <a ses:no-track href="{{system.preference_url}}" style="color:#202124;text-decoration:underline;">Email preferences</a></p><p style="margin:0;font-family:Arial, Helvetica, sans-serif;font-size:12px;line-height:18px;color:#202124;text-align:center;">{{system.postal_address}}</p></td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+"
+`;

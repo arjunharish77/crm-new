@@ -13,6 +13,12 @@ It describes the **working tree**. All of this work is uncommitted, and the owne
 
 A separate workstream, **Communications phase 0**, has its own handoff: [docs/communications-phase-0/AGENT_HANDOFF.md](../communications-phase-0/AGENT_HANDOFF.md). It owns migrations 0165–0167, plus API-key, SCIM, auth/password, module-switch, worker and `scripts/lib/*` changes. Its changes are part of the tree; never revert them. **Communications is now the priority stream** and is run by the same agent (NEXT_AGENT_PROMPT.md prompt A); this stream works only when Communications is blocked or waiting on the owner.
 
+**2026-12-13 (Communications status pointer):** P1 and P2 are being built locally. They use migrations 0171–0179 (0174 unused), and 0183 is reserved. Nothing is committed: the owner commits only after Communications P0–P3 are built. See [P1 handoff](../communications-p1/HANDOFF.md), [P2 handoff](../communications-p2/HANDOFF.md) and [P3](../communications-p3/), and run `ls migrations | tail -5` before taking a migration number.
+
+**2026-12-15 (Communications status pointer):** Communications P0–P3 are implemented locally and locally tested (migrations 0171–0205; 0174 and 0192 unused), reviewed once per phase with the fixes not re-reviewed, and the final CI-like gate passed locally with the CI job emulated. Nothing is committed or deployed. Before the single commit the owner runs the move-aside `npm ci` (lockfile pins `unzipper` 0.12.5). See [P0 handoff](../communications-phase-0/AGENT_HANDOFF.md), [PROGRESS P0-43](../communications-phase-0/PROGRESS.md) and the [P3 handoff](../communications-p3/HANDOFF.md) open items.
+
+**2026-12-14 — approved UI/branding parallel slice:** tenant logos, branded login links and one tenant-owned CRM subdomain per tenant are implemented locally, plus Workspace profile reflow/date-contract cleanup. This owner-approved priority is separate from the active Communications stream. Read [TENANT_BRANDING_HANDOFF.md](../TENANT_BRANDING_HANDOFF.md) for exact files, 185 focused passing tests, 26/27 native PG16 checks, browser evidence and shared release blockers. Migration 0198 was applied only in a disposable fixture; no normal-dev/VPS/DNS/Git change. Custom-domain production activation remains pending. Preserve the other agent's analytics work. Latest type/build/migration retries pass; Reports/provider-secret test failures still need that owner's resolution.
+
 ---
 
 ## 1. Resume safely (do this first)
@@ -173,7 +179,7 @@ This is subagent-driven development, adapted to these rules (no git writes, no w
 - **Caddy:** pin the Caddy image version, and redeploy Caddy after T11 (for the agent panel frame). Run the plan's curl IP check before any customer enables the allowlist.
 - **Before the next deploy (with the B1 backup service):** run `docker compose version` on the VPS; it must be **2.24 or later**. The compose file now uses `env_file: {path, required: false}`, which older Compose can't parse, and that would break every compose command.
 - **During the migration deploy, stop web and worker.**
-- **After deploy, run once:** `npx tsx scripts/encrypt-secrets-at-rest.ts` (dry run first), then `npx tsx scripts/recompute-rule-scores.ts`.
+- **After deploy, run once:** `npx tsx scripts/encrypt-secrets-at-rest.ts` (dry run first), then `npx tsx scripts/recompute-rule-scores.ts`. (Since G5, 13 Dec 2026: this alias of `scripts/secrets-rewrap.ts` is a dry run unless `--apply` is given; after the G5 release use `secrets-rewrap.ts` per docs/runbooks/SECRET_KEYS.md.)
 - **Platform admins** must enrol two-factor. Locally only, `ALLOW_PLATFORM_ADMIN_WITHOUT_MFA=true` waives it.
 - **Locally:** run `npm ci` with the owner's move-aside routine, so `undici` 7.30.2 and nodemailer 10.6.x match the lockfile.
 

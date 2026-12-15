@@ -271,7 +271,7 @@ describe("runSyncForInstall", () => {
       .mockResolvedValueOnce({ installId: "install-1", syncDirection: "CRM_TO_APP", enabledModules: ["leads"], lastSyncedAt: "2026-01-01T00:00:00.000Z" })
       .mockResolvedValueOnce({ tenantId: "tenant-a", appId: "app-1" })
       .mockResolvedValueOnce({ webhookUrl: "https://example.com/sync", name: "Test App" })
-      .mockResolvedValueOnce({ signingSecret: encryptSecretAtRest("sign-1") })
+      .mockResolvedValueOnce({ signingSecret: encryptSecretAtRest("sign-1", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) })
       .mockResolvedValueOnce(null); // incrementSyncCount existing-row lookup
     dbMocks.query
       .mockResolvedValueOnce([]) // field mappings for leads

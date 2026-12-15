@@ -33,8 +33,15 @@ export const RECOMMENDED_SETTINGS: Rule[] = [
 export function checkSettings(env: Record<string, string | undefined> = process.env, process_: "web" | "worker" = "web") {
   const errors: string[] = [];
   const warnings: string[] = [];
+  // G5 (G5_CREDENTIAL_CONTRACT.md §3.3): production reads the master keys from the keyring file
+  // named by SECRET_KEYRING_FILE (secret-keyring.ts checks its content and mode at start-up). With
+  // the file, MARKETPLACE_SECRET_ENCRYPTION_KEY is no longer needed (its value moves into the file
+  // as legacyV1); without it (development, CI) the env key is still required.
+  const keyringFile = env.SECRET_KEYRING_FILE?.trim();
+  if (!keyringFile && env.NODE_ENV === "production") errors.push("SECRET_KEYRING_FILE is missing (needed for the stored-secret keyring, G5)");
   for (const rule of REQUIRED_SETTINGS) {
     const value = env[rule.name]?.trim();
+    if (!value && rule.name === "MARKETPLACE_SECRET_ENCRYPTION_KEY" && keyringFile) continue;
     if (!value) errors.push(`${rule.name} is missing (needed for ${rule.why})`);
     else {
       const problem = rule.valid?.(value);

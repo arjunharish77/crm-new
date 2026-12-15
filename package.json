@@ -46,10 +46,18 @@
     "lockfile:check": "node scripts/check-lockfile.js",
     "lockfile:update": "bash scripts/update-lockfile.sh",
     "env:check": "node scripts/check-env-documented.js",
-    "lint:crm": "eslint src tests scripts"
+    "lint:crm": "eslint src tests scripts apps/communications packages/communication-contracts",
+    "typecheck:comm": "tsc --noEmit -p apps/communications/tsconfig.json",
+    "test:comm": "vitest run tests/communications-service tests/communication-contracts.test.ts tests/comm-service-signature.test.ts",
+    "comm:service": "tsx --tsconfig apps/communications/tsconfig.json apps/communications/src/main.ts",
+    "comm:credential-check": "tsx --tsconfig apps/communications/tsconfig.json apps/communications/src/ops/credential-check.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1179.0",
+    "@aws-sdk/client-sesv2": "3.1179.0",
+    "@aws-sdk/client-sqs": "3.1179.0",
+    "@aws-sdk/client-sts": "3.1179.0",
+    "@aws-sdk/credential-provider-ini": "3.973.35",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
@@ -74,6 +82,10 @@
     "@sentry/nextjs": "^11.4.0",
     "@sentry/node": "^11.4.0",
     "@tanstack/react-table": "^8.21.3",
+    "@tiptap/core": "3.35.1",
+    "@tiptap/pm": "3.35.1",
+    "@tiptap/react": "3.35.1",
+    "@tiptap/starter-kit": "3.35.1",
     "bcryptjs": "^3.0.2",
     "bullmq": "^5.69.1",
     "class-variance-authority": "^0.7.1",
@@ -104,8 +116,11 @@
     "react-hook-form": "^7.71.1",
     "reactflow": "^11.11.4",
     "recharts": "^3.7.0",
+    "sanitize-html": "2.18.2",
+    "sharp": "0.35.5",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.4.0",
+    "tldts": "7.6.3",
     "undici": "7.30.2",
     "zod": "^4.6.7"
   },
@@ -120,6 +135,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
+    "@types/sanitize-html": "2.16.2",
     "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
@@ -134,7 +150,9 @@
   "packageManager": "npm@11.21.3",
   "overrides": {
     "exceljs": {
+      "unzipper": "^0.12.5",
       "uuid": "^11.1.1"
-    }
+    },
+    "tldts-core": "7.6.3"
   }
 }

@@ -46,6 +46,7 @@ const BLOCK_MESSAGES: Record<string, string> = {
     STOP_LIST: "This number asked for no bot calls.",
     SUPPRESSED: "The number is on the do-not-call list.",
     OPTED_OUT: "The person opted out of calls.",
+    DO_NOT_CALL: "The lead is marked Do not Call.",
     RECORD_GONE: "The lead or opportunity no longer exists, or was merged.",
     BOT_NOT_LIVE: "The bot isn't live.",
     BOT_ARCHIVED: "The bot was archived.",
@@ -367,7 +368,7 @@ export async function placeVoiceBotCall(call: CallRow) {
         metadata: { source: "plivo", voiceBotCallId: call.id, voiceBotId: bot.id, voiceBotName: bot.name, voiceBotKeepAudio: bot.config.keepAudio, trigger: call.trigger },
     }, { id: actor.id, tenantId: call.tenantId });
     const callLog = await queryOneAsSystem<{ id: string }>(`select id from "TelephonyCallLog" where "tenantId" = $1 and provider = 'plivo' and "callId" = $2`, [call.tenantId, call.id]);
-    const { authId, authToken } = plivoCredentials(config);
+    const { authId, authToken } = plivoCredentials(config, call.tenantId);
     const response = await fetch(`https://api.plivo.com/v1/Account/${encodeURIComponent(authId)}/Call/`, {
         method: "POST",
         headers: { Authorization: `Basic ${Buffer.from(`${authId}:${authToken}`).toString("base64")}`, "Content-Type": "application/json" },
@@ -456,7 +457,7 @@ export async function handleBotMachine(tenantId: string, config: PlivoConfig, fo
     await executeAsSystem(`update "VoiceBotCall" set status = 'MACHINE', "answeredAt" = null, "updatedAt" = now() where id = $1 and status in ('DIALING', 'IN_PROGRESS')`, [call.id]);
     const uuid = form.get("CallUUID") ?? call.plivoCallUuid;
     if (!uuid) return;
-    const { authId, authToken } = plivoCredentials(config);
+    const { authId, authToken } = plivoCredentials(config, tenantId);
     await fetch(`https://api.plivo.com/v1/Account/${encodeURIComponent(authId)}/Call/${encodeURIComponent(uuid)}/`, {
         method: "DELETE",
         headers: { Authorization: `Basic ${Buffer.from(`${authId}:${authToken}`).toString("base64")}` },
@@ -526,7 +527,7 @@ export async function requestVoiceBotTransfer(sessionId: string, input: { reason
     }
     await executeAsSystem(`update "VoiceBotCall" set transfer = $2, "updatedAt" = now() where id = $1`,
         [call.id, JSON.stringify({ status: "RINGING", reason: String(input.reason ?? "").slice(0, 200), targets, index: 0, at: new Date().toISOString() })]);
-    const { authId, authToken } = plivoCredentials(config);
+    const { authId, authToken } = plivoCredentials(config, session.tenantId);
     const response = await fetch(`https://api.plivo.com/v1/Account/${encodeURIComponent(authId)}/Call/${encodeURIComponent(call.plivoCallUuid)}/`, {
         method: "POST",
         headers: { Authorization: `Basic ${Buffer.from(`${authId}:${authToken}`).toString("base64")}`, "Content-Type": "application/json" },
@@ -1077,7 +1078,7 @@ async function callChainEnded(tenantId: string, callId: string, result: { status
         );
     }
     if (links.campaignMemberId) {
-        const doNotCall = result.stopListed || result.outcome === "do_not_call" || ["STOP_LIST", "SUPPRESSED", "OPTED_OUT"].includes(result.blockedReason ?? "");
+        const doNotCall = result.stopListed || result.outcome === "do_not_call" || ["STOP_LIST", "SUPPRESSED", "OPTED_OUT", "DO_NOT_CALL"].includes(result.blockedReason ?? "");
         const status = doNotCall ? "DO_NOT_CALL" : result.status === "COMPLETED" ? "COMPLETED" : "EXHAUSTED";
         await executeAsSystem(`update "CallCampaignMember" set status = $3, "updatedAt" = now() where id = $1 and "tenantId" = $2`, [links.campaignMemberId, tenantId, status]);
     }

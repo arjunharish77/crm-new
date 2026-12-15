@@ -35,6 +35,11 @@ vi.mock("@/lib/server/admin", () => ({
 }));
 vi.mock("@/lib/server/security-policy", () => ({ getEffectiveSecurityPolicy: vi.fn(async () => ({})) }));
 vi.mock("@/lib/server/password-policy", () => ({ validatePasswordStrength: vi.fn(() => []) }));
+// WP-10: the user, the temporary-password flag and its audit row commit in one transaction
+// (user-onboarding.ts); a fake transaction client stands in for the database here.
+const fakeTx = vi.hoisted(() => ({ query: vi.fn(async () => ({ rows: [] })) }));
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: vi.fn(async (_context: unknown, work: (tx: unknown) => unknown) => work(fakeTx)) }));
+vi.mock("@/lib/server/crm", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 
 import { signAuthToken } from "@/lib/server/auth";
 import { PATCH } from "@/app/api/users/[id]/route";
@@ -70,7 +75,9 @@ describe("user creation authorization and actor threading", () => {
   it("uses the authenticated admin tenant/actor rather than body claims", async () => {
     fixtures.getUser.mockResolvedValue(fixtures.tenantAdminUser);
     expect((await createUser(await request(fixtures.tenantAdminUser.id, input))).status).toBe(200);
-    expect(fixtures.createUser).toHaveBeenCalledWith("tenant-1", expect.any(Object), expect.objectContaining({ id: "admin-1", tenantId: "tenant-1", isPlatformAdmin: false }));
+    expect(fixtures.createUser).toHaveBeenCalledWith("tenant-1", expect.objectContaining({ mustChangePassword: true }), expect.objectContaining({ id: "admin-1", tenantId: "tenant-1", isPlatformAdmin: false }), expect.objectContaining({ tx: fakeTx }));
+    // Body claims never reach the writer.
+    expect(JSON.stringify(fixtures.createUser.mock.calls[0][1])).not.toContain("forged-tenant");
   });
 });
 

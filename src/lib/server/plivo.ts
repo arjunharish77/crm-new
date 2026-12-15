@@ -58,16 +58,23 @@ export async function getActivePlivoConfig(tenantId: string): Promise<PlivoConfi
   );
   if (!row?.isActive || String(row.config?.provider).toLowerCase() !== "plivo") throw new Error("PLIVO_NOT_ACTIVE");
   if (!row.config.plivoAuthId || !row.config.plivoAuthTokenEncrypted) throw new Error("PLIVO_CREDENTIALS_MISSING");
-  return { ...row.config, plivoDefaultCountryCode: getCountryCallingCode(await getTenantPhoneCountry(tenantId)) };
+  const config: PlivoConfig = { ...row.config, plivoDefaultCountryCode: getCountryCallingCode(await getTenantPhoneCountry(tenantId)) };
+  configTenant.set(config, tenantId);
+  return config;
 }
 
-function token(config: PlivoConfig) {
-  return decryptSecretAtRest(config.plivoAuthTokenEncrypted!);
+// G5: the token is sealed for its workspace (AAD). A config loaded by getActivePlivoConfig carries
+// its workspace here (not in the object, so it is never saved back); other callers pass tenantId.
+const configTenant = new WeakMap<object, string>();
+
+function token(config: PlivoConfig, tenantId?: string | null) {
+  const scope = tenantId ?? configTenant.get(config) ?? null;
+  return decryptSecretAtRest(config.plivoAuthTokenEncrypted!, { purpose: "telephony.plivo_auth_token", tenantId: scope });
 }
 
 // For the voice bot service, which hangs up the calls it holds (voice bot wave E).
-export function plivoCredentials(config: PlivoConfig) {
-  return { authId: config.plivoAuthId!, authToken: token(config) };
+export function plivoCredentials(config: PlivoConfig, tenantId?: string | null) {
+  return { authId: config.plivoAuthId!, authToken: token(config, tenantId) };
 }
 
 // ---- Signature V3 -------------------------------------------------------------------------------
@@ -115,7 +122,7 @@ export async function verifyPlivoRequest(request: Request, tenantId: string, par
   const requestUrl = new URL(request.url);
   const signedUrl = new URL(requestUrl.pathname + requestUrl.search, publicPlivoBaseUrl()).toString();
   const nonce = request.headers.get("x-plivo-signature-v3-nonce");
-  const verified = verifyPlivoV3Signature(signedUrl, params, nonce, request.headers.get("x-plivo-signature-v3"), token(config));
+  const verified = verifyPlivoV3Signature(signedUrl, params, nonce, request.headers.get("x-plivo-signature-v3"), token(config, tenantId));
   return { verified, config, nonce };
 }
 
@@ -234,7 +241,7 @@ export async function startPlivoCall(tenantId: string, config: PlivoConfig, agen
   const authId = config.plivoAuthId!;
   const response = await fetch(`https://api.plivo.com/v1/Account/${encodeURIComponent(authId)}/Call/`, {
     method: "POST",
-    headers: { Authorization: `Basic ${Buffer.from(`${authId}:${token(config)}`).toString("base64")}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Basic ${Buffer.from(`${authId}:${token(config, tenantId)}`).toString("base64")}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from, to,
       answer_url: plivoCallbackUrl(tenantId, "answer", { callId, flow: "outbound" }), answer_method: "POST",
@@ -436,7 +443,7 @@ export async function savePlivoRecording(tenantId: string, params: URLSearchPara
   }
   const authId = config.plivoAuthId!;
   const mediaUrl = `https://media.plivo.com/v1/Account/${encodeURIComponent(authId)}/Recording/${encodeURIComponent(recordingId)}.mp3`;
-  const response = await fetch(mediaUrl, { headers: { Authorization: `Basic ${Buffer.from(`${authId}:${token(config)}`).toString("base64")}` }, signal: AbortSignal.timeout(30000) });
+  const response = await fetch(mediaUrl, { headers: { Authorization: `Basic ${Buffer.from(`${authId}:${token(config, tenantId)}`).toString("base64")}` }, signal: AbortSignal.timeout(30000) });
   if (!response.ok) throw new Error(`PLIVO_RECORDING_FETCH_FAILED:${response.status}`);
   const maxBytes = 500 * 1024 * 1024;
   if (Number(response.headers.get("content-length") ?? 0) > maxBytes) throw new Error("PLIVO_RECORDING_TOO_LARGE");

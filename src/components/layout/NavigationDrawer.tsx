@@ -36,6 +36,12 @@ import {
     UsersRound,
     WandSparkles,
     AudioLines,
+    AtSign,
+    Globe,
+    LayoutTemplate,
+    ListTodo,
+    Mail,
+    MailSearch,
 } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import { apiFetch } from '@/lib/api';
@@ -46,7 +52,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { useModuleAccess } from '@/hooks/use-module-access';
 import { voiceBotAccess } from '@/lib/voice-bot-access-level';
-import { BrandLogo, BrandMark } from '@/components/brand/brand-logo';
+import { WorkspaceBrand } from '@/components/brand/tenant-brand';
+import { useCommunicationsAccess } from '@/hooks/use-communications-access';
+import { COMMUNICATIONS_SECTIONS, type CommunicationsSectionKey } from '@/lib/communications-navigation';
 
 const drawerWidth = 240;
 const railWidth = 64;
@@ -57,6 +65,9 @@ const MAIN_NAV_GROUPS = [
     { title: "Sales", paths: ["/dashboard/leads", "/dashboard/opportunities", "/dashboard/applications", "/dashboard/lists", "/dashboard/views"] },
     { title: "Service", paths: ["/dashboard/cases", "/dashboard/call-center", "/dashboard/voice-bots"] },
     { title: "Marketing & automation", paths: ["/dashboard/marketing", "/dashboard/forms", "/dashboard/automations-v2"] },
+    // Communications P3 WP-3O (P3-Q17): email campaigns, templates, senders, domains, reports and the
+    // setup checklist. Journeys stay under Marketing.
+    { title: "Communications", paths: COMMUNICATIONS_SECTIONS.map((section) => section.href) },
     { title: "Insights", paths: ["/dashboard/reports", "/dashboard/leaderboard", "/dashboard/payouts"] },
 ];
 
@@ -72,7 +83,11 @@ export function NavigationDrawer({ open, isMobile, toggleDrawer }: { open: boole
     const pathname = usePathname();
     const { user } = useAuth();
 
-    const [openGroups, setOpenGroups] = React.useState<string[]>(["My work", "Sales"]);
+    // The group holding the current page starts open too (also on the server render), not only after the effect.
+    const [openGroups, setOpenGroups] = React.useState<string[]>(() => {
+        const activeGroup = MAIN_NAV_GROUPS.find(group => group.paths.some(path => pathname === path || (path !== "/dashboard" && pathname?.startsWith(path + "/"))));
+        return activeGroup && !["My work", "Sales"].includes(activeGroup.title) ? ["My work", "Sales", activeGroup.title] : ["My work", "Sales"];
+    });
     React.useEffect(() => {
         const activeGroup = MAIN_NAV_GROUPS.find(group => group.paths.some(path => pathname === path || (path !== "/dashboard" && pathname.startsWith(path + "/"))));
         if (activeGroup) setOpenGroups(current => current.includes(activeGroup.title) ? current : [...current, activeGroup.title]);
@@ -105,6 +120,20 @@ export function NavigationDrawer({ open, isMobile, toggleDrawer }: { open: boole
     // enabled, since the page itself already gates each tab set separately.
     const marketingEnabled = useModuleEnabled('MARKETING');
     const journeyOrchestrationEnabled = useModuleEnabled('JOURNEY_ORCHESTRATION');
+    // Communications P3 WP-3O: each section follows the feature keys and this person's Communications
+    // actions (GET /api/communications/entitlements), the same rules the APIs enforce.
+    const { access: communicationsAccess } = useCommunicationsAccess();
+    const communicationsIcons: Record<CommunicationsSectionKey, React.ReactNode> = {
+        campaigns: <Mail className="size-5" />,
+        templates: <LayoutTemplate className="size-5" />,
+        senders: <AtSign className="size-5" />,
+        domains: <Globe className="size-5" />,
+        reports: <MailSearch className="size-5" />,
+        setup: <ListTodo className="size-5" />,
+    };
+    const communicationsNavigation: NavItem[] = isPartner ? [] : COMMUNICATIONS_SECTIONS.map((section) => ({
+        name: section.navName, href: section.href, icon: communicationsIcons[section.key], enabled: communicationsAccess[section.key],
+    }));
 
     React.useEffect(() => {
         if (!isPartner) return;
@@ -144,6 +173,7 @@ export function NavigationDrawer({ open, isMobile, toggleDrawer }: { open: boole
             { name: 'Reports', href: '/dashboard/reports', icon: <BarChart3 className="size-5" />, enabled: user?.features?.advancedReporting !== false && can('reports') },
             { name: 'Leaderboard', href: '/dashboard/leaderboard', icon: <Trophy className="size-5" />, enabled: user?.features?.gamificationEnabled !== false },
             { name: 'Payouts', href: '/dashboard/payouts', icon: <BadgeDollarSign className="size-5" />, enabled: canSeePayouts && (user?.features?.payoutsEnabled !== false || user?.features?.gamificationEnabled !== false) },
+            ...communicationsNavigation,
         ];
 
     // Settings is for admins (decision 8); everyone has My account in the account menu.
@@ -241,8 +271,8 @@ export function NavigationDrawer({ open, isMobile, toggleDrawer }: { open: boole
             <div className="flex min-h-14 items-center justify-between px-3">
                 {(open || isMobile) ? (
                     <>
-                        <Link href="/dashboard" className="flex items-center rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            <BrandLogo className="h-7" title="Unnatify home" />
+                        <Link href="/dashboard" className="flex min-w-0 flex-1 items-center rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <WorkspaceBrand className="h-7" />
                         </Link>
                         <Button variant="ghost" size="icon-sm" onClick={toggleDrawer} aria-label="Collapse navigation">
                             <ChevronLeft className="size-5" />
@@ -252,7 +282,7 @@ export function NavigationDrawer({ open, isMobile, toggleDrawer }: { open: boole
                     <div className="flex w-full justify-center">
                         {/* The mark; on hover or focus it turns into the expand arrow. */}
                         <Button variant="ghost" size="icon" onClick={toggleDrawer} aria-label="Expand navigation" className="group">
-                            <BrandMark className="size-7 group-hover:hidden group-focus-visible:hidden" />
+                            <WorkspaceBrand compact className="size-7 group-hover:hidden group-focus-visible:hidden" />
                             <ChevronRight className="hidden size-5 group-hover:block group-focus-visible:block" />
                         </Button>
                     </div>

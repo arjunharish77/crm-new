@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { NextResponse } from "next/server";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import {
@@ -59,7 +60,7 @@ export async function POST(request: Request) {
       return badRequest("Opportunities is not enabled for this workspace");
     }
 
-    console.error("Opportunity create failed", error);
+    console.error("Opportunity create failed", redactForLog(error));
     return serverError("Failed to create opportunity", error);
   }
 }

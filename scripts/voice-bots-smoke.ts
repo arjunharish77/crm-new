@@ -24,6 +24,7 @@ import { createLeadForTenant } from "../src/lib/repositories/leads-postgres";
 import { createOpportunityForTenant } from "../src/lib/repositories/opportunities-postgres";
 import { createCustomFieldForTenant } from "../src/lib/server/admin-modules";
 import { DEFAULT_VOICE_BOT_CONFIG } from "../src/lib/voice-bot-config";
+import { isSealedForCurrentWrite } from "../src/lib/server/secret-encryption";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -123,10 +124,12 @@ async function main() {
         equal((await listVoiceBotHolidays(user)).map((holiday) => [holiday.date, holiday.label]), [["2026-11-08", "Diwali (renamed)"]], "a date is listed once");
 
         // ---- Provider keys and Claude budget ---------------------------------------------------------------
-        const saved = await saveVoiceProviderSettings(tenantId, userId, { groqKey: "gsk_smoke_1234567890", claudeMonthlyCapUsd: 10 });
+        // G5 §3.6: a hint (last 4) only for keys of at least 16 characters, only for a named viewer, audited as REVEAL.
+        const saved = await saveVoiceProviderSettings(tenantId, userId, { groqKey: "gsk_smoke_1234567890", claudeMonthlyCapUsd: 10 }, { id: userId, tenantId });
         equal([saved.groq.configured, saved.groq.keyHint, saved.claude.monthlyCapUsd], [true, "…7890", 10], "a key is saved, shown only by its last four characters");
+        equal((await getVoiceProviderSettings(tenantId)).groq.keyHint, null, "no hint without a named viewer");
         const stored = (await q(`select config->>'groqKey' as key from "VoiceProviderSettings" where "tenantId" = $1`, [tenantId])).rows[0].key;
-        check(stored.startsWith("v1:") && !stored.includes("gsk_smoke"), "and stored encrypted");
+        check(isSealedForCurrentWrite(stored) && !stored.includes("gsk_smoke"), "and sealed under the current key");
         equal(await providerKey(tenantId, "groq"), "gsk_smoke_1234567890", "the server can read it back");
         check(!JSON.stringify(await getVoiceProviderSettings(tenantId)).includes("gsk_smoke"), "the settings never include it");
         await recordProviderUsage(tenantId, "claude", { botId: bot.id, costMicroUsd: 6_000_000 });

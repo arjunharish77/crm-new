@@ -1,12 +1,14 @@
 // The phone system settings screen's draft: what the form holds, how it is read from the server
 // response, and what is sent back. Pure and client-safe, so it is unit-tested without a browser.
 import {
-  normalizeCallUpdateFieldMap, normalizeStatusMappings, normalizeTeamTelephony, normalizeUserAgentMappings, telephonyProviderKind, telephonyRequestType,
-  type CallUpdateFieldMap, type StatusMapping, type TeamTelephony, type TelephonyProviderKind, type UserAgentMapping,
+  normalizeCallUpdateFieldMap, normalizeStatusMappings, normalizeTeamTelephony, normalizeUserAgentMappings, telephonyProviderKind, telephonyRequestType, TELEPHONY_SECRET_KEPT,
+  type CallUpdateFieldMap, type StatusMapping, type TeamTelephony, type TelephonyHeaderRow, type TelephonyProviderKind, type UserAgentMapping,
 } from "@/lib/telephony-config";
 import { panelErrors, popupUrlError, teamRowErrors } from "./panel-teams-helpers";
 
-export type HeaderRow = { key: string; value: string };
+// A saved header's value never reaches the browser (G5 Q4): it is held as TELEPHONY_SECRET_KEPT
+// with savedKey = the name it was saved under, and sent back like that to keep it.
+export type HeaderRow = TelephonyHeaderRow;
 
 export type TelephonyDraft = {
   providerKind: TelephonyProviderKind | null;
@@ -60,9 +62,11 @@ export type TelephonyDraft = {
   callingQuietHours: { enabled: boolean; start: string; end: string };
   recordingRetentionDays: string;
   defaultCallQueueTeamId: string;
-  // Display only: the server owns these and they are never sent back.
-  webhookSecret: string;
-  previousWebhookSecret: string | null;
+  // Display only: the server owns these and they are never sent back. The signing secret itself is
+  // never in the draft: only whether one exists and when it last changed.
+  hasWebhookSecret: boolean;
+  webhookSecretChangedAt: string | null;
+  hasPreviousWebhookSecret: boolean;
   previousWebhookSecretExpiresAt: string | null;
   callUpdateUrl: string | null;
   routingLookupUrl: string | null;
@@ -75,8 +79,18 @@ export const DEFAULT_CLICK_TO_CALL_TEMPLATE = '{"agent":"{{agent.phone.national}
 export const DEFAULT_DISPOSITION_TEMPLATE = '{"callId":"{{call.providerId}}","disposition":"{{disposition.name}}","notes":"{{disposition.notes}}","reference":"{{call.id}}"}';
 
 const text = (value: unknown, fallback = "") => (value === undefined || value === null ? fallback : String(value));
+// Any saved value is held as the kept marker, never as text: even if an older server answer carried
+// a real value it can't show up in the form, and Save still keeps it.
 const headerRows = (raw: unknown): HeaderRow[] =>
-  Array.isArray(raw) ? raw.filter((row) => row && typeof row === "object").map((row) => ({ key: text((row as Record<string, unknown>).key), value: text((row as Record<string, unknown>).value) })) : [];
+  Array.isArray(raw)
+    ? raw.filter((row) => row && typeof row === "object").map((row) => {
+        const record = row as Record<string, unknown>;
+        const key = text(record.key);
+        const kept = record.configured === true || (typeof record.value === "string" && record.value !== "");
+        return kept ? { key, value: TELEPHONY_SECRET_KEPT, savedKey: key } : { key, value: "" };
+      })
+    : [];
+const secretState = (raw: unknown) => (raw && typeof raw === "object" ? raw as { configured?: unknown; lastChangedAt?: unknown } : {});
 
 export function draftFromServer(response: TelephonyServerResponse): TelephonyDraft {
   const config = response?.config ?? {};
@@ -135,8 +149,9 @@ export function draftFromServer(response: TelephonyServerResponse): TelephonyDra
     callingQuietHours: { enabled: quiet.enabled === undefined ? true : Boolean(quiet.enabled), start: text(quiet.start, "21:00"), end: text(quiet.end, "09:00") },
     recordingRetentionDays: retention === undefined || retention === null ? "" : String(retention),
     defaultCallQueueTeamId: text(config.defaultCallQueueTeamId),
-    webhookSecret: text(config.webhookSecret),
-    previousWebhookSecret: config.previousWebhookSecret ? String(config.previousWebhookSecret) : null,
+    hasWebhookSecret: secretState(config.webhookSecret).configured === true,
+    webhookSecretChangedAt: typeof secretState(config.webhookSecret).lastChangedAt === "string" ? String(secretState(config.webhookSecret).lastChangedAt) : null,
+    hasPreviousWebhookSecret: secretState(config.previousWebhookSecret).configured === true,
     previousWebhookSecretExpiresAt: config.previousWebhookSecretExpiresAt ? String(config.previousWebhookSecretExpiresAt) : null,
     callUpdateUrl: response?.callUpdateUrl ?? null,
     routingLookupUrl: response?.routingLookupUrl ?? null,
@@ -147,7 +162,7 @@ const isBlankMapping = (row: UserAgentMapping) => !row.userId.trim() && !row.pho
 
 // Fields the server owns or only shows, plus the screen-only panel switch: sending them back would
 // be ignored at best.
-const NEVER_SENT = ["webhookSecret", "previousWebhookSecret", "previousWebhookSecretExpiresAt", "hasPlivoAuthToken", "hasConnectorApiKey", "callUpdateUrl", "routingLookupUrl", "providerKind", "customProviderName", "agentPanelEnabled"] as const;
+const NEVER_SENT = ["hasWebhookSecret", "webhookSecretChangedAt", "hasPreviousWebhookSecret", "previousWebhookSecretExpiresAt", "hasPlivoAuthToken", "hasConnectorApiKey", "callUpdateUrl", "routingLookupUrl", "providerKind", "customProviderName", "agentPanelEnabled"] as const;
 
 export function draftToPayload(draft: TelephonyDraft): Record<string, unknown> {
   const rest: Record<string, unknown> = { ...draft };
@@ -160,9 +175,17 @@ export function draftToPayload(draft: TelephonyDraft): Record<string, unknown> {
     ...(draft.providerKind === "custom" ? { customProviderName: draft.customProviderName.trim() } : {}),
     // A blank row is just an "Add agent" click; a half-filled one goes to the server, which says what is missing.
     userAgentMappings: draft.userAgentMappings.filter((row) => !isBlankMapping(row)).map((row) => ({ userId: row.userId.trim(), phoneNumber: row.phoneNumber.trim(), agentId: row.agentId.trim() })),
-    clickToCallHeaders: draft.clickToCallHeaders.filter((row) => row.key.trim() || row.value.trim()),
-    callDispositionHeaders: draft.callDispositionHeaders.filter((row) => row.key.trim() || row.value.trim()),
+    clickToCallHeaders: headersPayload(draft.clickToCallHeaders),
+    callDispositionHeaders: headersPayload(draft.callDispositionHeaders),
   };
+}
+
+// A kept row goes back as the marker plus the name it was saved under (so a renamed row keeps its
+// value); a typed row goes back as typed. Blank rows are dropped.
+function headersPayload(rows: HeaderRow[]): HeaderRow[] {
+  return rows
+    .filter((row) => row.key.trim() || row.value.trim())
+    .map((row) => (row.value === TELEPHONY_SECRET_KEPT && row.savedKey ? { key: row.key, value: row.value, savedKey: row.savedKey } : { key: row.key, value: row.value }));
 }
 
 const lastTen = (value: string) => value.replace(/\D/g, "").slice(-10);
@@ -189,6 +212,11 @@ export function validateTelephonyDraft(draft: TelephonyDraft): string[] {
     else seen.set(row.userId, index);
   });
   problems.push(...panelPopupTeamProblems(draft));
+  for (const [label, rows] of [["Click-to-call", draft.clickToCallHeaders], ["Outcome", draft.callDispositionHeaders]] as const) {
+    rows.forEach((row, index) => {
+      if (row.value === TELEPHONY_SECRET_KEPT && !row.savedKey) problems.push(`${label} header, row ${index + 1}: ${TELEPHONY_SECRET_KEPT} can't be used as a value. Type the real value.`);
+    });
+  }
   return problems;
 }
 

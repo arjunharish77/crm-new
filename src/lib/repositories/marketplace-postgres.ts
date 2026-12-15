@@ -3,7 +3,19 @@ import { execute, query, queryOne, jsonbParam, executeAsSystem, queryAsSystem, q
 import { DatabaseError } from "@/lib/db/errors";
 import { createAuditLog } from "@/lib/server/crm";
 import { assertModuleEnabled } from "@/lib/server/module-entitlements";
-import { encryptSecretAtRest } from "@/lib/server/secret-encryption";
+import { encryptSecretAtRest, resealStoredSecretOrNull, type SecretContext } from "@/lib/server/secret-encryption";
+import { credentialRef } from "@/lib/server/secret-locations";
+import { recordSecretReveal, type SecretAuditActor } from "@/lib/server/secret-access";
+
+// G5: app secrets are sealed for the installing workspace (AAD). Each one-time display of a
+// generated secret is recorded as a REVEAL (contract §3.5/§3.6).
+const appSecretContext = (tenantId: string, rowId?: string | null): SecretContext => ({ purpose: "marketplace.app_secret", tenantId, ref: credentialRef("marketplace.app_secret", rowId) });
+const appSigningContext = (tenantId: string, rowId?: string | null): SecretContext => ({ purpose: "marketplace.signing_secret", tenantId, ref: credentialRef("marketplace.signing_secret", rowId) });
+async function recordAppSecretReveal(actor: SecretAuditActor, tenantId: string, rowId: string, fields: Array<"secret" | "signingSecret">, reason: "create" | "rotate", auditLog = true) {
+  for (const field of fields) {
+    await recordSecretReveal({ actor, tenantId, rowId, field, reason, auditLog, purpose: field === "secret" ? "marketplace.app_secret" : "marketplace.signing_secret" });
+  }
+}
 import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { APP_SIGNING_COLUMNS, appSignatureHeaders, type AppSigningRow } from "@/lib/server/app-signing";
 import { recordPlatformAuditBestEffort } from "@/lib/server/platform-audit";
@@ -167,9 +179,10 @@ export async function registerMarketplaceApp(
 
   const secret = randomBytes(24).toString("hex");
   const signingSecret = randomBytes(24).toString("hex");
+  const secretRowId = randomUUID();
   await execute(
     `insert into "TenantAppSecret" (id, "tenantId", "appId", secret, "signingSecret", "createdAt") values ($1, $2, $3, $4, $5, $6)`,
-    [randomUUID(), tenantId, appId, encryptSecretAtRest(secret), encryptSecretAtRest(signingSecret), now],
+    [secretRowId, tenantId, appId, encryptSecretAtRest(secret, appSecretContext(tenantId, secretRowId)), encryptSecretAtRest(signingSecret, appSigningContext(tenantId, secretRowId)), now],
   );
 
   const install = await queryOne<any>(
@@ -183,6 +196,7 @@ export async function registerMarketplaceApp(
 
   // secret/signingSecret returned here are the real PLAINTEXT values, shown once to the
   // registering admin -- everything at rest (the row just inserted above) is ciphertext.
+  await recordAppSecretReveal(user as SecretAuditActor, tenantId, secretRowId, ["secret", "signingSecret"], "create");
   return { app, install, secret, signingSecret };
 }
 
@@ -620,9 +634,10 @@ export async function requestInstallOfPublishedApp(user: TenantUser, appId: stri
 
   const secret = randomBytes(24).toString("hex");
   const signingSecret = randomBytes(24).toString("hex");
+  const secretRowId = randomUUID();
   await execute(
     `insert into "TenantAppSecret" (id, "tenantId", "appId", secret, "signingSecret", "createdAt") values ($1, $2, $3, $4, $5, $6)`,
-    [randomUUID(), tenantId, appId, encryptSecretAtRest(secret), encryptSecretAtRest(signingSecret), now],
+    [secretRowId, tenantId, appId, encryptSecretAtRest(secret, appSecretContext(tenantId, secretRowId)), encryptSecretAtRest(signingSecret, appSigningContext(tenantId, secretRowId)), now],
   );
 
   for (const eventType of (app.eventSubscriptions as string[]) ?? []) {
@@ -634,6 +649,7 @@ export async function requestInstallOfPublishedApp(user: TenantUser, appId: stri
   }
 
   await createAuditLog(user as any, "REQUEST_INSTALL", "TENANT_APP_INSTALL", install.id, null, install, { appId }).catch(() => undefined);
+  await recordAppSecretReveal(user as SecretAuditActor, tenantId, secretRowId, ["secret", "signingSecret"], "create");
   return { install, secret, signingSecret };
 }
 
@@ -1022,19 +1038,20 @@ export async function rotateAppSecret(user: TenantUser, appId: string) {
 
   const now = new Date();
   const secret = randomBytes(24).toString("hex");
-  // existing.secret is already ciphertext (fetched via SECRET_COLUMNS above) -- moved into
-  // previousSecret as-is, no decrypt/re-encrypt round trip needed for the value that isn't changing.
+  // G5: the outgoing secret is opened and re-sealed under the current key as it moves to
+  // previousSecret (never copied as ciphertext); an unreadable one is dropped, not kept.
   const updated = await queryOne<any>(
     `update "TenantAppSecret"
      set secret = $1, "previousSecret" = $2, "previousSecretExpiresAt" = $3, "lastRotatedAt" = $4, "rotatedBy" = $5
      where id = $6
      returning ${SECRET_COLUMNS}`,
-    [encryptSecretAtRest(secret), existing.secret, new Date(now.getTime() + ROTATION_GRACE_MS).toISOString(), now.toISOString(), user.id, existing.id],
+    [encryptSecretAtRest(secret, appSecretContext(tenantId, existing.id)), resealStoredSecretOrNull(existing.secret, appSecretContext(tenantId, existing.id)), new Date(now.getTime() + ROTATION_GRACE_MS).toISOString(), now.toISOString(), user.id, existing.id],
   );
   if (!updated) throw new Error("APP_SECRET_ROTATE_FAILED");
   await createAuditLog(user as any, "ROTATE", "TENANT_APP_SECRET", existing.id, null, null, { appId }).catch(() => undefined);
   // Only the new API secret: the webhook signing secret doesn't change here and isn't returned
   // again (it has its own rotation, rotateAppSigningSecret).
+  await recordAppSecretReveal(user as SecretAuditActor, tenantId, existing.id, ["secret"], "rotate");
   return { secret, lastRotatedAt: updated.lastRotatedAt };
 }
 
@@ -1052,10 +1069,11 @@ export async function rotateAppSigningSecret(user: TenantUser, appId: string) {
     `update "TenantAppSecret"
      set "signingSecret" = $1, "previousSigningSecret" = $2, "previousSigningSecretExpiresAt" = $3, "signingSecretRotatedAt" = $4
      where id = $5 returning id`,
-    [encryptSecretAtRest(signingSecret), existing.signingSecret, previousValidUntil, now.toISOString(), existing.id],
+    [encryptSecretAtRest(signingSecret, appSigningContext(tenantId, existing.id)), resealStoredSecretOrNull(existing.signingSecret, appSigningContext(tenantId, existing.id)), previousValidUntil, now.toISOString(), existing.id],
   );
   if (!updated) throw new Error("APP_SECRET_ROTATE_FAILED");
   await createAuditLog(user as any, "ROTATE_SIGNING_SECRET", "TENANT_APP_SECRET", existing.id, null, null, { appId }).catch(() => undefined);
+  await recordAppSecretReveal(user as SecretAuditActor, tenantId, existing.id, ["signingSecret"], "rotate");
   return { signingSecret, previousValidUntil };
 }
 
@@ -1150,11 +1168,13 @@ export async function rotateAppSecretAsPlatformAdmin(platformAdminUser: { id: st
      set secret = $1, "previousSecret" = $2, "previousSecretExpiresAt" = $3, "lastRotatedAt" = $4, "rotatedBy" = $5
      where id = $6
      returning ${SECRET_COLUMNS}`,
-    [encryptSecretAtRest(secret), existing.secret, new Date(now.getTime() + ROTATION_GRACE_MS).toISOString(), now.toISOString(), platformAdminUser.id, existing.id],
+    [encryptSecretAtRest(secret, appSecretContext(tenantId, existing.id)), resealStoredSecretOrNull(existing.secret, appSecretContext(tenantId, existing.id)), new Date(now.getTime() + ROTATION_GRACE_MS).toISOString(), now.toISOString(), platformAdminUser.id, existing.id],
   );
   if (!updated) throw new Error("APP_SECRET_ROTATE_FAILED");
   await recordMarketplacePlatformDecision(platformAdminUser.id, { action: "MARKETPLACE_APP_SECRET_ROTATED", targetType: "TENANT_APP_SECRET", targetId: existing.id, tenantId, metadata: { appId } },
     { tenantId, action: "PLATFORM_ADMIN_ROTATE_SECRET", entityType: "TENANT_APP_SECRET", entityId: existing.id, diff: { appId } });
+  // The platform decision above is the audit row; the access log gets the one-time display.
+  await recordAppSecretReveal({ id: platformAdminUser.id, tenantId: null, isPlatformAdmin: true }, tenantId, existing.id, ["secret"], "rotate", false);
   return { secret };
 }
 
@@ -1509,7 +1529,7 @@ export async function invokeAppAction(user: TenantUser, appId: string, actionKey
   const rawBody = JSON.stringify({ type: "action", actionKey, tenantId, input });
   try {
     const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": `action:${actionKey}` };
-    Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
+    Object.assign(headers, appSignatureHeaders(signingRow, tenantId, timestamp, rawBody));
     const response = await safeOutboundFetch(app.webhookUrl, { method: "POST", headers, body: rawBody }, { timeoutMs: APP_CALL_TIMEOUT_MS, maxResponseBytes: APP_ACTION_MAX_RESPONSE_BYTES });
     const responseBody = response.text.slice(0, 2000);
     if (!response.ok) {
@@ -1694,7 +1714,7 @@ export async function getAppReportData(user: TenantUser, appId: string, reportKe
   let errorMessage: string | null = null;
   try {
     const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": `report:${reportKey}` };
-    Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
+    Object.assign(headers, appSignatureHeaders(signingRow, tenantId, timestamp, rawBody));
     const response = await safeOutboundFetch(report.webhookUrl, { method: "POST", headers, body: rawBody }, { timeoutMs: APP_CALL_TIMEOUT_MS, maxResponseBytes: APP_REPORT_MAX_RESPONSE_BYTES });
     const body = response.ok && !response.truncated ? parseJsonOrNull(response.text) : null;
     if (!response.ok) {

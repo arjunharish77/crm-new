@@ -21,7 +21,7 @@ import { RecordHistory } from "@/components/governance/record-history";
 import { RelatedTasksPanel } from "@/components/tasks/related-tasks-panel";
 import { ApplyPlaybookDialog } from "@/components/tasks/apply-playbook-dialog";
 import { CommunicationEventsPanel } from "@/components/communications/communication-events-panel";
-import { ConsentCard } from "@/components/communications/consent-card";
+import { ContactFlagsCard } from "@/components/leads/contact-flags-card";
 import { CreateCaseButton } from "@/components/cases/create-case-button";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { canUseApplications } from "@/lib/application-access";
@@ -302,6 +302,7 @@ export default function OpportunityDetailPage() {
                                 </div>
                             ) : <p className="text-sm text-muted-foreground">No linked lead.</p>}
                         </section>
+                        {lead ? <ContactFlagsCard entityType="OPPORTUNITY" entityId={opportunity.id} /> : null}
                         <div className="p-2"><CallScriptPanel recordType="OPPORTUNITY" recordId={opportunity.id} /></div>
                     </Card>
                     <NextBestActionPanel recordType="OPPORTUNITY" recordId={opportunity.id} />
@@ -364,7 +365,6 @@ export default function OpportunityDetailPage() {
 
                             {tab === "communications" && (
                                 <div className="space-y-4">
-                                    <ConsentCard entityType="OPPORTUNITY" entityId={opportunity.id} />
                                     <CommunicationEventsPanel entityType="OPPORTUNITY" entityId={opportunity.id} />
                                     <CallRecordingsPanel entityType="OPPORTUNITY" entityId={opportunity.id} />
                                 </div>

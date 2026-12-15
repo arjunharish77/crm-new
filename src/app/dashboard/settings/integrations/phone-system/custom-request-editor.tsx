@@ -1,5 +1,4 @@
 "use client";
-import { useRef } from "react";
 import { Info } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Label } from "@/components/ui/label";
@@ -8,14 +7,12 @@ import { TELEPHONY_TOKEN_HELP } from "@/lib/phone-token-names";
 import { FieldInput } from "../integrations-shared";
 import { DISPOSITION_TOKEN_ROWS } from "./custom-connector-helpers";
 import { RequestFields } from "./request-fields";
-import type { DraftPatch, HeaderRow, TelephonyDraft } from "./telephony-draft";
+import type { DraftPatch, TelephonyDraft } from "./telephony-draft";
 
 // The custom connector's click-to-call request and the after-the-call outcome request.
-// Header values saved earlier stay masked and are kept unless replaced; the baseline is what was
-// loaded when this editor appeared.
+// Header values saved earlier never reach the screen (G5 Q4): they stay masked and are kept
+// unless replaced.
 export function CustomRequestEditor({ draft, onChange }: { draft: TelephonyDraft; onChange: DraftPatch }) {
-  const clickBaseline = useRef<HeaderRow[]>(draft.clickToCallHeaders);
-  const pushBaseline = useRef<HeaderRow[]>(draft.callDispositionHeaders);
   return (
     <div className="min-w-0 space-y-6">
       <section aria-labelledby="custom-click-heading" className="min-w-0 space-y-4 rounded-lg border p-4">
@@ -27,7 +24,6 @@ export function CustomRequestEditor({ draft, onChange }: { draft: TelephonyDraft
           idPrefix="click-to-call"
           templateLabel="Body or fields"
           values={{ url: draft.clickToCallUrl, method: draft.clickToCallMethod, requestType: draft.clickToCallRequestType, template: draft.clickToCallTemplate, headers: draft.clickToCallHeaders }}
-          baseline={clickBaseline.current}
           tokenRows={TELEPHONY_TOKEN_HELP}
           onChange={(patch) => onChange({
             ...(patch.url !== undefined ? { clickToCallUrl: patch.url } : {}),
@@ -74,7 +70,6 @@ export function CustomRequestEditor({ draft, onChange }: { draft: TelephonyDraft
               idPrefix="outcome-push"
               templateLabel="Body or fields"
               values={{ url: draft.callDispositionUrl, method: draft.callDispositionMethod, requestType: draft.callDispositionRequestType, template: draft.callDispositionTemplate, headers: draft.callDispositionHeaders }}
-              baseline={pushBaseline.current}
               tokenRows={[...DISPOSITION_TOKEN_ROWS, ...TELEPHONY_TOKEN_HELP]}
               onChange={(patch) => onChange({
                 ...(patch.url !== undefined ? { callDispositionUrl: patch.url } : {}),

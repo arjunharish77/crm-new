@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { draftFromServer, draftToPayload, validateTelephonyDraft, type TelephonyDraft } from "./phone-system/telephony-draft";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { secretBagChanges } from "@/lib/secret-bag";
 import { ACTIVE_IMPORT_STATUSES, CallLog, CommunicationChannel, CommunicationOutboxItem, CommunicationProvider, CommunicationTemplate, ConnectorHealthCheck, DEFAULT_EXTERNAL_INTEGRATION, ExternalIntegration, IMPORT_FIELDS, ImportJob, ImportPreview, ImportTemplate, InboundWebhookEvent, InboundWebhookSettings, Webhook, WebhookDelivery, parseCsv } from "./integrations-shared";
 
 // The Integrations settings page's state and handlers, moved here from page.tsx unchanged so the
@@ -97,7 +98,6 @@ export function useIntegrationsSettings() {
     const [doNotCallList, setDoNotCallList] = useState<Array<{ id: string; address: string; reason: string | null; createdAt: string }>>([]);
     const [teams, setTeams] = useState<Array<{ id: string; name: string }>>([]);
     const [newDoNotCallNumber, setNewDoNotCallNumber] = useState('');
-    const [showTelephonySecret, setShowTelephonySecret] = useState(false);
     const [callLogs, setCallLogs] = useState<CallLog[]>([]);
     const [externalIntegrations, setExternalIntegrations] = useState<ExternalIntegration[]>([]);
     const [externalIntegrationDraft, setExternalIntegrationDraft] = useState<ExternalIntegration>(DEFAULT_EXTERNAL_INTEGRATION);
@@ -109,7 +109,9 @@ export function useIntegrationsSettings() {
     const [inboundSettings, setInboundSettings] = useState<InboundWebhookSettings | null>(null);
     const [inboundEvents, setInboundEvents] = useState<InboundWebhookEvent[]>([]);
     const [rotatingInboundSecret, setRotatingInboundSecret] = useState(false);
-    const [showInboundSecret, setShowInboundSecret] = useState(false);
+    // G5 §3.6: a messaging connector's full webhook URL while it is on screen (one-time display after
+    // create/replace, or after Reveal). Never stored in the provider list.
+    const [shownProviderWebhook, setShownProviderWebhook] = useState<{ providerId: string; value: string; once: boolean } | null>(null);
     const [testPayload, setTestPayload] = useState('{\n  "name": "Test Lead",\n  "email": "test@example.com"\n}');
     const [testingInbound, setTestingInbound] = useState(false);
     const [testResult, setTestResult] = useState<any>(null);
@@ -230,18 +232,37 @@ export function useIntegrationsSettings() {
         }
     };
 
-    const handleRotateInboundSecret = async () => {
-        if (!(await confirm({ title: "Rotate the inbound webhook secret?", description: "The old secret keeps working for 24 hours so you can update callers.", confirmLabel: "Rotate secret" }))) return;
+    // G5 §3.6: create/rotate returns the new secret once. It goes to the lead-capture block's own
+    // state (shown once, hidden on leave), never into inboundSettings.
+    const handleRotateInboundSecret = async (): Promise<string | null> => {
+        const creating = !inboundSettings?.configured;
+        const ok = await confirm(creating
+            ? { title: "Create the inbound webhook signing secret?", description: "It is shown once, so have the sending tool's settings open to paste it in.", confirmLabel: "Create secret" }
+            : { title: "Rotate the inbound webhook secret?", description: "The old secret keeps working for 24 hours so you can update callers. The new one is shown once.", confirmLabel: "Rotate secret" });
+        if (!ok) return null;
         setRotatingInboundSecret(true);
         try {
-            const settings = await apiFetch<InboundWebhookSettings>('/integrations/inbound/settings/rotate', { method: 'POST' });
-            setInboundSettings(settings);
-            setShowInboundSecret(true);
-            toast.success('Secret rotated');
-        } catch {
-            toast.error('Failed to rotate secret');
+            const { currentSecret, ...flags } = await apiFetch<InboundWebhookSettings & { currentSecret: string; created?: boolean }>('/integrations/inbound/settings/rotate', { method: 'POST' });
+            setInboundSettings({ configured: true, lastChangedAt: flags.lastChangedAt ?? null, hasPreviousSecret: flags.hasPreviousSecret, previousSecretExpiresAt: flags.previousSecretExpiresAt ?? null, isActive: flags.isActive });
+            toast.success(creating ? 'Signing secret created' : 'Secret rotated');
+            return currentSecret;
+        } catch (error: any) {
+            toast.error(error?.message || (creating ? 'Failed to create the signing secret' : 'Failed to rotate secret'));
+            fetchInboundWebhookData();
+            return null;
         } finally {
             setRotatingInboundSecret(false);
+        }
+    };
+
+    const handleRevealInboundSecret = async (): Promise<string | null> => {
+        if (!(await confirm({ title: "Reveal the inbound webhook signing secret?", description: "Anyone who sees it can send leads and case messages into this workspace. The reveal is recorded in the audit log with your name.", confirmLabel: "Reveal secret" }))) return null;
+        try {
+            const result = await apiFetch<{ currentSecret: string }>('/integrations/inbound/settings/reveal', { method: 'POST' });
+            return result.currentSecret;
+        } catch (error: any) {
+            toast.error(error?.status === 429 ? 'Too many reveals. Wait a minute and try again.' : error?.message || 'Failed to reveal the signing secret');
+            return null;
         }
     };
 
@@ -517,39 +538,73 @@ export function useIntegrationsSettings() {
         }
     };
 
-    const handleRotateTelephonySecret = async () => {
-        if (!(await confirm({ title: "Rotate the phone system webhook secret?", description: "The old secret keeps working for 24 hours so you can update your provider.", confirmLabel: "Rotate secret" }))) return;
+    // Creates or rotates the signing secret and hands the new one to the Call updates tab, which
+    // shows it once (G5 Q4). The secret is never put in the draft or kept here.
+    const handleRotateTelephonySecret = async (): Promise<string | null> => {
+        const creating = !telephony.hasWebhookSecret;
+        const ok = await confirm(creating
+            ? { title: "Create the phone system webhook signing secret?", description: "It is shown once, so have your provider's settings open to paste it in.", confirmLabel: "Create secret" }
+            : { title: "Rotate the phone system webhook secret?", description: "The old secret keeps working for 24 hours so you can update your provider. The new one is shown once.", confirmLabel: "Rotate secret" });
+        if (!ok) return null;
         setRotatingTelephonySecret(true);
         try {
-            const result = await apiFetch<{ webhookSecret: string; hasPreviousSecret: boolean; previousWebhookSecretExpiresAt: string | null }>(
+            const result = await apiFetch<{ webhookSecret: string; hasPreviousSecret: boolean; previousWebhookSecretExpiresAt: string | null; webhookSecretChangedAt?: string | null }>(
                 '/integrations/telephony/webhook-secret/rotate',
                 { method: 'POST' },
             );
-            setTelephony((current) => ({
-                ...current,
-                webhookSecret: result.webhookSecret,
-                previousWebhookSecret: result.hasPreviousSecret ? 'set' : null,
+            const flags = {
+                hasWebhookSecret: true,
+                webhookSecretChangedAt: result.webhookSecretChangedAt ?? null,
+                hasPreviousWebhookSecret: result.hasPreviousSecret,
                 previousWebhookSecretExpiresAt: result.previousWebhookSecretExpiresAt,
-            }));
-            setShowTelephonySecret(true);
-            toast.success('Webhook secret rotated');
-        } catch {
-            toast.error('Failed to rotate webhook secret -- save telephony settings once first if this is the first time');
+            };
+            setTelephony((current) => ({ ...current, ...flags }));
+            setSavedTelephony((current) => ({ ...current, ...flags }));
+            toast.success(creating ? 'Webhook signing secret created' : 'Webhook secret rotated');
+            return result.webhookSecret;
+        } catch (error: any) {
+            toast.error(error?.status === 429 ? 'Too many rotations. Wait a minute and try again.' : creating ? 'Failed to create the webhook secret -- save the phone system once first' : 'Failed to rotate webhook secret');
+            return null;
         } finally {
             setRotatingTelephonySecret(false);
         }
     };
 
-    const handleRotateCallUpdateUrl = async () => {
-        if (!(await confirm({ title: "Get a new call-update URL?", description: "The old call-update URL and routing lookup URL stop working at once. Update your dialler with the new ones.", confirmLabel: "Get new URL" }))) return;
+    // The audited Reveal (G5 Q4): asks first, and every reveal is written to the audit log.
+    const handleRevealTelephonySecret = async (): Promise<string | null> => {
+        if (!(await confirm({ title: "Reveal the webhook signing secret?", description: "Anyone who sees it can sign call updates for this workspace. The reveal is recorded in the audit log with your name.", confirmLabel: "Reveal secret" }))) return null;
+        try {
+            const result = await apiFetch<{ webhookSecret: string }>('/integrations/telephony/webhook-secret/reveal', { method: 'POST' });
+            return result.webhookSecret;
+        } catch (error: any) {
+            toast.error(error?.status === 429 ? 'Too many reveals. Wait a minute and try again.' : error?.message || 'Failed to reveal the webhook secret');
+            return null;
+        }
+    };
+
+    // "Get a new URL": hands the new URLs to the Call updates tab, which shows them once (G5 review
+    // fix 7). They are never put in the draft, which only holds the masked URLs from the server.
+    const handleRotateCallUpdateUrl = async (): Promise<{ callUpdateUrl: string; routingLookupUrl: string | null } | null> => {
+        if (!(await confirm({ title: "Get a new call-update URL?", description: "The old call-update URL and routing lookup URL stop working at once. The new ones are shown once: update your dialler with them.", confirmLabel: "Get new URL" }))) return null;
         try {
             const result = await apiFetch<{ callUpdateUrl: string; routingLookupUrl?: string }>('/integrations/telephony/call-update-token/rotate', { method: 'POST' });
-            const urls = { callUpdateUrl: result.callUpdateUrl, routingLookupUrl: result.routingLookupUrl ?? null };
-            setTelephony((current) => ({ ...current, ...urls }));
-            setSavedTelephony((current) => ({ ...current, ...urls }));
             toast.success('New call-update URL ready');
+            return { callUpdateUrl: result.callUpdateUrl, routingLookupUrl: result.routingLookupUrl ?? null };
         } catch (error: any) {
-            toast.error(error?.message || 'Failed to get a new call-update URL');
+            toast.error(error?.status === 429 ? 'Too many new URLs. Wait a minute and try again.' : error?.message || 'Failed to get a new call-update URL');
+            return null;
+        }
+    };
+
+    // The audited reveal of the private URLs: asks first; each reveal is written to the audit log.
+    const handleRevealCallUpdateUrls = async (): Promise<{ callUpdateUrl: string; routingLookupUrl: string | null } | null> => {
+        if (!(await confirm({ title: "Reveal the private call-update URLs?", description: "Anyone with these addresses can post call updates and look up callers for this workspace. The reveal is recorded in the audit log with your name.", confirmLabel: "Reveal URLs" }))) return null;
+        try {
+            const result = await apiFetch<{ callUpdateUrl: string; routingLookupUrl?: string }>('/integrations/telephony/call-update-token/reveal', { method: 'POST' });
+            return { callUpdateUrl: result.callUpdateUrl, routingLookupUrl: result.routingLookupUrl ?? null };
+        } catch (error: any) {
+            toast.error(error?.status === 429 ? 'Too many reveals. Wait a minute and try again.' : error?.message || 'Failed to reveal the call-update URL');
+            return null;
         }
     };
 
@@ -625,10 +680,14 @@ export function useIntegrationsSettings() {
     const handleSaveCommunicationProvider = async () => {
         setSavingCommunication(true);
         try {
-            const saved = await apiFetch('/communications/providers', {
+            const { webhookUrl: createdWebhookUrl, ...saved } = await apiFetch('/communications/providers', {
                 method: 'PUT',
-                body: JSON.stringify({ ...communicationProvider, config: communicationProvider.publicConfig }),
+                // G5 §3.6: saved secret keys are shown as "********"; send only typed/changed keys (or {}),
+                // so the server keeps every other stored value.
+                body: JSON.stringify({ ...communicationProvider, config: communicationProvider.publicConfig, secretConfig: secretBagChanges(communicationProvider.secretConfig) }),
             });
+            // A new connector's webhook URL comes back once; it is shown in the list row, not kept.
+            if (createdWebhookUrl && saved.id) setShownProviderWebhook({ providerId: saved.id, value: createdWebhookUrl, once: true });
             setCommunicationProviders((current) => [
                 { ...saved, publicConfig: saved.config ?? saved.publicConfig ?? {} },
                 ...current.filter((provider) => provider.id !== saved.id && !(provider.channel === saved.channel && provider.name === saved.name)),
@@ -793,6 +852,7 @@ export function useIntegrationsSettings() {
         savedTelephony,
         savingTelephony,
         handleRotateCallUpdateUrl,
+        handleRevealCallUpdateUrls,
         telephonyProblems,
         workspaceUsers,
         workspaceUsersError,
@@ -806,8 +866,6 @@ export function useIntegrationsSettings() {
         setTeams,
         newDoNotCallNumber,
         setNewDoNotCallNumber,
-        showTelephonySecret,
-        setShowTelephonySecret,
         callLogs,
         setCallLogs,
         externalIntegrations,
@@ -830,8 +888,6 @@ export function useIntegrationsSettings() {
         setInboundEvents,
         rotatingInboundSecret,
         setRotatingInboundSecret,
-        showInboundSecret,
-        setShowInboundSecret,
         testPayload,
         setTestPayload,
         testingInbound,
@@ -845,6 +901,9 @@ export function useIntegrationsSettings() {
         fetchConnectorHealth,
         fetchInboundWebhookData,
         handleRotateInboundSecret,
+        handleRevealInboundSecret,
+        shownProviderWebhook,
+        setShownProviderWebhook,
         handleSendTestPayload,
         handleRetryInboundEvent,
         handleAddWebhook,
@@ -866,6 +925,7 @@ export function useIntegrationsSettings() {
         downloadTemplate,
         handleSaveTelephony,
         handleRotateTelephonySecret,
+        handleRevealTelephonySecret,
         handleAddDoNotCallNumber,
         handleRemoveDoNotCallNumber,
         selectCommunicationChannel,

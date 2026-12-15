@@ -36,7 +36,7 @@ import { authenticateApiKeyRequest, createApiKeyForTenant, rotateApiKeyForTenant
 const user = { id: "user-1", tenantId: "tenant-a" };
 const ctx = { method: "GET", path: "/api/v1/leads", rawBody: "" };
 const row = (overrides: Record<string, unknown> = {}) => ({
-  id: "key-1", tenantId: "tenant-a", name: "Key", secret: encryptSecretAtRest("current-secret"), previousSecret: null, previousSecretExpiresAt: null,
+  id: "key-1", tenantId: "tenant-a", name: "Key", secret: encryptSecretAtRest("current-secret", { purpose: "api_key.secret", tenantId: "tenant-1" }), previousSecret: null, previousSecretExpiresAt: null,
   permissions: { leads: "full" }, ipAllowlist: null, rateLimitPerMinute: 60, expiresAt: null, lastUsedAt: null, lastUsedIp: null,
   isActive: true, revokedAt: null, createdBy: "user-1", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", tenantStatus: "ACTIVE", ...overrides,
 });
@@ -52,15 +52,15 @@ describe("API key secrets at rest", () => {
     const created = await createApiKeyForTenant(user, { name: "Key" });
     const storedSecret = dbMocks.queryOne.mock.calls[0][1][3];
     expect(isEncryptedSecret(storedSecret)).toBe(true);
-    expect(decryptSecretAtRest(storedSecret)).toBe(created.secret);
+    expect(decryptSecretAtRest(storedSecret, { purpose: "api_key.secret", tenantId: "tenant-1" })).toBe(created.secret);
   });
 
   it("rotate encrypts both the new secret and a legacy plain-text outgoing one", async () => {
     dbMocks.queryOne.mockResolvedValueOnce(row({ secret: "legacy-plain" })).mockResolvedValueOnce(row());
     const rotated = await rotateApiKeyForTenant(user, "key-1");
     const [newSecret, previousSecret] = dbMocks.queryOne.mock.calls[1][1];
-    expect(decryptSecretAtRest(newSecret)).toBe(rotated.secret);
-    expect(decryptSecretAtRest(previousSecret)).toBe("legacy-plain");
+    expect(decryptSecretAtRest(newSecret, { purpose: "api_key.secret", tenantId: "tenant-1" })).toBe(rotated.secret);
+    expect(decryptSecretAtRest(previousSecret, { purpose: "api_key.secret", tenantId: "tenant-1" })).toBe("legacy-plain");
   });
 
   it("bearer mode works against an encrypted secret", async () => {
@@ -70,7 +70,7 @@ describe("API key secrets at rest", () => {
   });
 
   it("bearer mode rejects the ciphertext itself as a secret", async () => {
-    const stored = encryptSecretAtRest("current-secret");
+    const stored = encryptSecretAtRest("current-secret", { purpose: "api_key.secret", tenantId: "tenant-1" });
     dbMocks.queryOne.mockResolvedValueOnce(row({ secret: stored }));
     const request = new Request("http://localhost/api/v1/leads", { headers: { authorization: `Bearer key-1.${stored}` } });
     await expect(authenticateApiKeyRequest(request, ctx)).rejects.toMatchObject({ reason: "INVALID_SECRET" });
@@ -79,7 +79,7 @@ describe("API key secrets at rest", () => {
   it("signed mode works against an encrypted secret and an encrypted previous secret", async () => {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = createHmac("sha256", "old-secret").update(`${timestamp}.GET./api/v1/leads.`).digest("hex");
-    dbMocks.queryOne.mockResolvedValueOnce(row({ previousSecret: encryptSecretAtRest("old-secret"), previousSecretExpiresAt: new Date(Date.now() + 60_000).toISOString() }));
+    dbMocks.queryOne.mockResolvedValueOnce(row({ previousSecret: encryptSecretAtRest("old-secret", { purpose: "api_key.secret", tenantId: "tenant-1" }), previousSecretExpiresAt: new Date(Date.now() + 60_000).toISOString() }));
     const request = new Request("http://localhost/api/v1/leads", { headers: { "x-api-key-id": "key-1", "x-api-timestamp": timestamp, "x-api-signature": signature } });
     await expect(authenticateApiKeyRequest(request, ctx)).resolves.toMatchObject({ mode: "signed" });
   });

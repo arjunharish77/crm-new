@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { recordFormProgressEvent } from "@/lib/server/crm";
+import { withPublicFormContext } from "@/lib/server/public-form-context";
 
 // Fire-and-forget telemetry beacon (see public-form-renderer.tsx) -- always returns success
 // even on a malformed/missing body so a lost beacon (very common with navigator.sendBeacon
@@ -12,11 +13,11 @@ export async function POST(
   const { identifier } = await params;
   const body = await request.json().catch(() => null);
   if (body?.sessionId && body?.tabId) {
-    await recordFormProgressEvent(identifier, {
+    await withPublicFormContext(identifier, () => recordFormProgressEvent(identifier, {
       sessionId: String(body.sessionId),
       tabId: String(body.tabId),
       tabIndex: Number(body.tabIndex) || 0,
-    }).catch(() => undefined);
+    })).catch(() => undefined);
   }
   return NextResponse.json({ success: true });
 }

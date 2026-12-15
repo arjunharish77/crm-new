@@ -12,7 +12,9 @@ import { requireTenantId } from "@/lib/server/tenant-guard";
 import { getRecordContactAddresses, recipientMatchesRecord } from "@/lib/server/record-contacts";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
-import { decryptSecretAtRest, encryptSecretAtRest } from "@/lib/server/secret-encryption";
+import { decryptSecretAtRest, encryptSecretAtRest, looksSealedSecret, type SecretContext } from "@/lib/server/secret-encryption";
+import { credentialRef } from "@/lib/server/secret-locations";
+import { mergeSecretBag } from "@/lib/server/secret-bag-merge";
 
 type Channel = "EMAIL" | "WHATSAPP" | "SMS";
 
@@ -70,22 +72,26 @@ export async function getAiProviderSettingsForTenant(user: TenantUser) {
 // The API key (and any other secret value) is stored encrypted, like the Plivo token (voice bot
 // plan §10; it used to be plain text in the database). "********" is the redacted value the
 // settings screen shows; sent back unchanged it keeps the stored secret.
-const ENCRYPTED_PREFIX = "v1:";
+// G5: each value is sealed for its workspace (AAD); the settings row is keyed by workspace.
+function aiSecretContext(tenantId: string): SecretContext {
+  return { purpose: "ai_provider.secret_config", tenantId, ref: credentialRef("ai_provider.secret_config", tenantId) };
+}
 
-function encryptSecretConfig(input: unknown) {
+function encryptSecretConfig(input: unknown, tenantId: string) {
   if (!input || typeof input !== "object") return {};
   const entries = Object.entries(input as Record<string, unknown>)
     .filter(([, value]) => typeof value === "string" && value !== "" && value !== "********")
-    .map(([key, value]) => [key, encryptSecretAtRest(String(value))]);
+    .map(([key, value]) => [key, encryptSecretAtRest(String(value), aiSecretContext(tenantId))]);
   return Object.fromEntries(entries);
 }
 
-function decryptSecretConfig(stored: unknown) {
+function decryptSecretConfig(stored: unknown, tenantId: string) {
   if (!stored || typeof stored !== "object") return { config: {}, hadPlainText: false };
   let hadPlainText = false;
   const config = Object.fromEntries(Object.entries(stored as Record<string, unknown>).map(([key, value]) => {
     const text = String(value ?? "");
-    if (text.startsWith(ENCRYPTED_PREFIX)) return [key, decryptSecretAtRest(text)];
+    // Any v<n>: value is sealed (G5 review M1): a malformed one fails to open, never reads as plain text.
+    if (looksSealedSecret(text)) return [key, decryptSecretAtRest(text, aiSecretContext(tenantId))];
     hadPlainText = true;
     return [key, text];
   }));
@@ -97,9 +103,9 @@ function decryptSecretConfig(stored: unknown) {
 async function getRawAiProviderSettings(tenantId: string) {
   const row = await queryOne<any>(`select ${SETTINGS_COLUMNS} from "AiProviderSettings" where "tenantId" = $1`, [tenantId]);
   if (!row) return DEFAULT_SETTINGS;
-  const { config, hadPlainText } = decryptSecretConfig(row.secretConfig);
+  const { config, hadPlainText } = decryptSecretConfig(row.secretConfig, tenantId);
   if (hadPlainText) {
-    await execute(`update "AiProviderSettings" set "secretConfig" = $1 where "tenantId" = $2`, [encryptSecretConfig(config), tenantId]).catch(() => undefined);
+    await execute(`update "AiProviderSettings" set "secretConfig" = $1 where "tenantId" = $2`, [encryptSecretConfig(config, tenantId), tenantId]).catch(() => undefined);
   }
   return { ...row, secretConfig: config };
 }
@@ -113,6 +119,12 @@ export async function upsertAiProviderSettingsForTenant(user: TenantUser, input:
   const tenantId = requireTenantId(user);
   await assertModuleEnabled(tenantId, "AI_COPILOT", { isPlatformAdmin: user.isPlatformAdmin });
   const now = new Date().toISOString();
+  // G5 §3.6 kept-value protocol: merged into the stored values key by key ("********", "" or an
+  // absent key keeps the stored value, null removes it, a "********" with nothing stored is refused),
+  // so changing one key never drops the others and the marker is never stored.
+  const hasSecretInput = !!input.secretConfig && typeof input.secretConfig === "object" && Object.values(input.secretConfig as Record<string, unknown>).some((value) => value !== undefined && value !== "");
+  const storedRow = hasSecretInput ? await queryOne<{ secretConfig: unknown }>(`select "secretConfig" from "AiProviderSettings" where "tenantId" = $1`, [tenantId]) : null;
+  const secretMerge = mergeSecretBag(input.secretConfig, () => decryptSecretConfig(storedRow?.secretConfig, tenantId).config, { emptyMeans: "keep" });
 
   await execute(
     `insert into "AiProviderSettings"
@@ -121,10 +133,8 @@ export async function upsertAiProviderSettingsForTenant(user: TenantUser, input:
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14,$14)
      on conflict ("tenantId") do update set
        enabled = $2, "providerMode" = $3, "endpointUrl" = $4, model = $5,
-       -- An empty {} submission (i.e. a redacted round-trip the UI never modified) preserves
-       -- the real stored secret instead of wiping it -- same convention as
-       -- CommunicationProviderConfig's upsert.
-       "secretConfig" = case when $6::jsonb = '{}'::jsonb then "AiProviderSettings"."secretConfig" else $6::jsonb end,
+       -- $15 = false: no secret key changed (e.g. a redacted round trip), keep the stored values.
+       "secretConfig" = case when $15::boolean then $6::jsonb else "AiProviderSettings"."secretConfig" end,
        "maxTokensPerRequest" = $7, "timeoutMs" = $8, "dailySpendLimitUsd" = $9, "monthlySpendLimitUsd" = $10,
        "allowedModules" = $11, "approvalRequiredForExternalSends" = $12, "updatedBy" = $13, "updatedAt" = $14`,
     [
@@ -133,7 +143,7 @@ export async function upsertAiProviderSettingsForTenant(user: TenantUser, input:
       input.providerMode ? String(input.providerMode) : "DISABLED",
       input.endpointUrl ? String(input.endpointUrl) : null,
       input.model ? String(input.model) : null,
-      encryptSecretConfig(input.secretConfig),
+      secretMerge.changed ? encryptSecretConfig(secretMerge.bag, tenantId) : {},
       Number(input.maxTokensPerRequest) > 0 ? Math.min(AI_MAX_TOKENS_PER_REQUEST, Math.floor(Number(input.maxTokensPerRequest))) : 1024,
       Number(input.timeoutMs) > 0 ? Math.min(AI_MAX_TIMEOUT_MS, Math.floor(Number(input.timeoutMs))) : 30000,
       input.dailySpendLimitUsd != null && input.dailySpendLimitUsd !== "" ? Number(input.dailySpendLimitUsd) : null,
@@ -142,10 +152,17 @@ export async function upsertAiProviderSettingsForTenant(user: TenantUser, input:
       input.approvalRequiredForExternalSends === true,
       user.id,
       now,
+      secretMerge.changed,
     ],
   );
 
   await createAuditLog(user, "UPDATE", "AI_PROVIDER_SETTINGS", tenantId, null, null, { providerMode: input.providerMode }).catch(() => undefined);
+  // G5 §3.5: the replaced secret fields, by name only.
+  const changedSecretFields = secretMerge.changedKeys;
+  if (changedSecretFields.length) {
+    const { recordCredentialChange } = await import("@/lib/server/secret-access");
+    await recordCredentialChange({ actor: user, purpose: "ai_provider.secret_config", tenantId, rowId: tenantId, fields: changedSecretFields }).catch(() => undefined);
+  }
   return getAiProviderSettingsForTenant(user);
 }
 

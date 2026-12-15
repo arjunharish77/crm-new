@@ -130,7 +130,7 @@ describe("campaign launch: one transaction per recipient", () => {
     for (const [, , tx] of queueMock.mock.calls) expect(tx).toBeDefined();
     // The unique key is what makes a repeat a no-op.
     const insertSql = String(queryOneMock.mock.calls.find(([sql]) => String(sql).includes('insert into "MarketingCampaignRecipient"'))?.[0]);
-    expect(insertSql).toContain('on conflict ("campaignId", "entityType", "entityId", "stepOrder") do nothing');
+    expect(insertSql).toContain('on conflict ("campaignId", "entityType", "entityId", "stepOrder") where "runId" is null do nothing');
   });
 
   it("rolls back only the failing recipient and queues nobody twice on the next run", async () => {

@@ -4,6 +4,7 @@ import { queryOne, execute } from "@/lib/db/query";
 import { cancelPendingJourneyStepsForRecord, setPreferenceForRecord } from "@/lib/server/marketing-journeys";
 import { badRequest, serverError } from "@/lib/server/http";
 import { maskRecipient } from "@/lib/mask-recipient";
+import { mirrorLegacyConsent, mirrorLegacySuppression } from "@/lib/server/comm-preferences";
 
 async function loadOutboxContext(outboxId: string) {
   return queryOne<any>(
@@ -74,6 +75,14 @@ export async function POST(
       for (const channel of ["EMAIL", "WHATSAPP", "SMS"]) await optOut(channel);
     } else {
       await optOut(outbox.channel);
+    }
+    // P2 WP-H: old links keep working and land in the new consent model (0181) too, which both send
+    // paths read: the record's channel opt-out(s) and the address suppression. Idempotent.
+    for (const channel of scope === "ALL" ? ["EMAIL", "WHATSAPP", "SMS"] : [outbox.channel]) {
+      await mirrorLegacyConsent({ tenantId: outbox.tenantId, entityType: outbox.entityType, entityId: outbox.entityId, channel, status: "OPTED_OUT", source: "LEGACY_LINK" });
+    }
+    if (outbox.recipient && outbox.channel === "EMAIL") {
+      await mirrorLegacySuppression({ tenantId: outbox.tenantId, address: String(outbox.recipient), legacyReason: "UNSUBSCRIBE_LINK", source: "LEGACY_LINK" });
     }
 
     if (outbox.entityType === "LEAD" || outbox.entityType === "OPPORTUNITY") {

@@ -11,6 +11,7 @@ import { customReportVisibilityClause } from "@/lib/repositories/reports-dashboa
 import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { generateCycleFinanceCsv } from "@/lib/server/partner-invoices";
 import * as inbuiltReports from "@/lib/server/inbuilt-reports";
+import { getEmailReportForTenant } from "@/lib/server/comm-email-reports"; // Communications P2 WP-M
 import { formatExportDateValue, formatTenantDate, getTenantTimeZone, getTenantTodayRange } from "@/lib/server/date-format";
 import { DatabaseError } from "@/lib/db/errors";
 import { checkRateLimitWithAlert, RateLimitExceededError } from "@/lib/server/rate-limit";
@@ -228,7 +229,14 @@ function exportReportFilters(user: TenantUser, value: unknown): ReportFilters {
   return parseReportFilters(params, user.id);
 }
 
-async function inbuiltReportRows(user: TenantUser, reportKey: string, filters: ReportFilters = NO_REPORT_FILTERS): Promise<Record<string, unknown>[]> {
+async function inbuiltReportRows(user: TenantUser, reportKey: string, filters: ReportFilters = NO_REPORT_FILTERS, rawFilters?: unknown): Promise<Record<string, unknown>[]> {
+  // Communications P3 WP-3L: campaign analytics datasets (comm_campaign_*), permission-checked inside.
+  if (reportKey.startsWith("comm_campaign_")) {
+    const { analyticsDatasetExportRows } = await import("@/lib/server/comm-analytics-datasets");
+    const raw = rawFilters && typeof rawFilters === "object" ? rawFilters as Record<string, unknown> : {};
+    const params = Object.fromEntries(["from", "to", "campaignId", "runId", "windowDays"].filter((k) => typeof raw[k] === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(raw[k] as string)).map((k) => [k, raw[k]]));
+    return analyticsDatasetExportRows(user as any, reportKey, params);
+  }
   let report: Record<string, unknown>;
   if (reportKey === "funnel_conversion_by_stage") report = await inbuiltReports.getFunnelByStageReportForTenant(user as any, filters);
   else if (reportKey === "funnel_conversion_by_source_campaign") report = await inbuiltReports.getFunnelBySourceCampaignReportForTenant(user as any, filters);
@@ -240,12 +248,13 @@ async function inbuiltReportRows(user: TenantUser, reportKey: string, filters: R
   else if (reportKey === "commission_payout_summary") report = await inbuiltReports.getCommissionPayoutSummaryReportForTenant(user as any);
   else if (reportKey === "cohort_funnel_progression") report = await inbuiltReports.getCohortReportForTenant(user as any, "month", "CREATED_DATE", filters);
   else if (reportKey === "data_quality") report = await inbuiltReports.getDataQualityReportForTenant(user as any, 30, filters);
+  else if (reportKey.startsWith("email_")) report = await getEmailReportForTenant(user as any, reportKey, new URLSearchParams(Object.entries({ from: filters.from ?? "", to: filters.to ?? "" }).filter(([, v]) => v)));
   else throw new Error("INVALID_INBUILT_REPORT");
   return reportResultRows(report);
 }
 
-async function inbuiltReportCsv(user: TenantUser, reportKey: string, timeZone: string, filters: ReportFilters = NO_REPORT_FILTERS) {
-  return toCsv(await inbuiltReportRows(user, reportKey, filters), timeZone);
+async function inbuiltReportCsv(user: TenantUser, reportKey: string, timeZone: string, filters: ReportFilters = NO_REPORT_FILTERS, rawFilters?: unknown) {
+  return toCsv(await inbuiltReportRows(user, reportKey, filters, rawFilters), timeZone);
 }
 
 // Gap checklist Module 17, item 19 (scheduled extracts): XLSX export. exceljs is a genuinely
@@ -835,7 +844,7 @@ async function fetchExportContent(
     // every other export path below stays CSV-only, unchanged from before this.
     const exportType = String(metadata.exportType ?? "CSV").toUpperCase();
     if (exportType === "XLSX" || exportType === "PDF") {
-      const rows = await inbuiltReportRows(user, filters.reportKey, exportReportFilters(user, filters.reportFilters));
+      const rows = await inbuiltReportRows(user, filters.reportKey, exportReportFilters(user, filters.reportFilters), filters.reportFilters);
       if (exportType === "XLSX") {
         const buffer = await toXlsxBuffer(rows, timeZone);
         return {
@@ -850,7 +859,7 @@ async function fetchExportContent(
       const buffer = await renderReportTablePdf({ title: filters.reportKey, generatedAt: new Date().toISOString(), rows });
       return { buffer, contentType: "application/pdf", extension: "pdf", recordCount: rows.length, filenamePrefix };
     }
-    const csv = await inbuiltReportCsv(user, filters.reportKey, timeZone, exportReportFilters(user, filters.reportFilters));
+    const csv = await inbuiltReportCsv(user, filters.reportKey, timeZone, exportReportFilters(user, filters.reportFilters), filters.reportFilters);
     return { csv, recordCount: csvRowCount(csv), filenamePrefix };
   }
   if (moduleName === "FORMS" && filters.exportScope === "SUBMISSIONS" && typeof filters.formId === "string") {

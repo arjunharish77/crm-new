@@ -7,7 +7,14 @@ import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { DatabaseError } from "@/lib/db/errors";
 import { OutboundTimeoutError, safeOutboundFetch } from "@/lib/server/safe-fetch";
-import { openSecretJson, sealSecretJson } from "@/lib/server/secret-encryption";
+import { openSecretJson, sealSecretJson, type SecretContext } from "@/lib/server/secret-encryption";
+import { credentialRef } from "@/lib/server/secret-locations";
+import { recordCredentialChange } from "@/lib/server/secret-access";
+
+// G5: the auth secrets are sealed for their workspace (AAD).
+function integrationSecretContext(tenantId: string | null, integrationId: string): SecretContext {
+  return { purpose: "external_integration.secret_config", tenantId, ref: credentialRef("external_integration.secret_config", integrationId) };
+}
 
 type TenantUser = {
   id: string;
@@ -63,6 +70,7 @@ export async function createExternalIntegrationForTenant(user: TenantUser, paylo
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   await assertTenantModule(user, "DATA_PLATFORM");
   const now = new Date().toISOString();
+  const integrationId = randomUUID();
   try {
     const created = await queryOne<any>(
       `insert into "ExternalIntegration"
@@ -70,7 +78,7 @@ export async function createExternalIntegrationForTenant(user: TenantUser, paylo
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12,$12)
        returning id, "tenantId", name, "targetSystem", "endpointUrl", "httpMethod", "authType", config, "isActive", "createdAt", "updatedAt"`,
       [
-        randomUUID(),
+        integrationId,
         user.tenantId,
         String(payload.name ?? "").trim(),
         payload.targetSystem ? String(payload.targetSystem) : null,
@@ -78,7 +86,7 @@ export async function createExternalIntegrationForTenant(user: TenantUser, paylo
         String(payload.httpMethod ?? "POST").toUpperCase(),
         String(payload.authType ?? "NONE"),
         normalizeConfig(payload.config),
-        sealSecretJson(normalizeSecretConfig(payload.secretConfig)),
+        sealSecretJson(normalizeSecretConfig(payload.secretConfig), integrationSecretContext(user.tenantId, integrationId)),
         payload.isActive !== false,
         user.id,
         now,
@@ -112,7 +120,7 @@ export async function updateExternalIntegrationForTenant(user: TenantUser, id: s
   if (payload.httpMethod !== undefined) setColumn("httpMethod", String(payload.httpMethod).toUpperCase());
   if (payload.authType !== undefined) setColumn("authType", String(payload.authType));
   if (payload.config !== undefined) setColumn("config", normalizeConfig(payload.config));
-  if (payload.secretConfig !== undefined) setColumn("secretConfig", sealSecretJson(normalizeSecretConfig(payload.secretConfig)));
+  if (payload.secretConfig !== undefined) setColumn("secretConfig", sealSecretJson(normalizeSecretConfig(payload.secretConfig), integrationSecretContext(user.tenantId, id)));
   if (payload.isActive !== undefined) setColumn("isActive", Boolean(payload.isActive));
   setColumn("updatedBy", user.id);
   columns.push(`"updatedAt" = $${index}`);
@@ -125,6 +133,10 @@ export async function updateExternalIntegrationForTenant(user: TenantUser, id: s
        returning id, "tenantId", name, "targetSystem", "endpointUrl", "httpMethod", "authType", config, "isActive", "createdAt", "updatedAt"`,
       [id, ...tenant.values, ...values],
     );
+    // G5 §3.5: a replaced secret bag gets its own CREDENTIAL_CHANGED row (key names only).
+    if (updated && user.tenantId && payload.secretConfig !== undefined) {
+      await recordCredentialChange({ actor: user, purpose: "external_integration.secret_config", tenantId: user.tenantId, rowId: id, fields: Object.keys(normalizeSecretConfig(payload.secretConfig)) });
+    }
     return updated;
   } catch (error) {
     if (error instanceof DatabaseError && error.code === "23505") {
@@ -304,7 +316,7 @@ async function loadActiveIntegration(user: TenantUser, integrationId: string) {
     [user.tenantId, integrationId],
   );
   if (!integration) throw new Error("INTEGRATION_NOT_FOUND");
-  return { ...integration, secretConfig: openSecretJson<IntegrationSecretConfig>(integration.secretConfig) };
+  return { ...integration, secretConfig: openSecretJson<IntegrationSecretConfig>(integration.secretConfig, integrationSecretContext(user.tenantId, integration.id)) };
 }
 
 export async function previewExternalIntegrationPush(

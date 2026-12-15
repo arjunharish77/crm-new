@@ -74,9 +74,9 @@ export default function WorkspaceProfilePage() {
         if (!draft.companyName.trim()) { setError("Enter your company's name."); return; }
         setSaving(true);
         try {
-            const body = { ...draft, companyName: draft.companyName.trim(), dateFormat: "dd/MM/yyyy" };
-            await apiFetch("/settings/general", { method: "PATCH", body: JSON.stringify(body) });
-            saveDisplaySettings(body);
+            const body = { ...draft, companyName: draft.companyName.trim() };
+            const updated = await apiFetch("/settings/general", { method: "PATCH", body: JSON.stringify(body) });
+            saveDisplaySettings(updated);
             setSaved({ ...draft, companyName: body.companyName });
             setDraft((current) => ({ ...current, companyName: body.companyName }));
             toast.success("Workspace settings saved");
@@ -92,6 +92,7 @@ export default function WorkspaceProfilePage() {
     return (
         <div className="min-w-0 max-w-4xl">
             <PageHeader title="Workspace profile" description="Your company's name and the regional settings everyone sees by default." />
+            <Link href="/dashboard/settings/workspace/branding" className="inline-block text-sm text-primary hover:underline">Manage workspace logo, sign-in branding and custom domain</Link>
             {!saved ? (
                 <div className="space-y-3" aria-busy="true"><Skeleton className="h-24" /><Skeleton className="h-40" /></div>
             ) : (
@@ -103,20 +104,20 @@ export default function WorkspaceProfilePage() {
                             {error ? <p id="company-name-error" className="text-sm text-destructive">{error}</p> : null}
                         </div>
                     </Section>
-                    <Section layout="split" id="regional" title="Regional settings" description={<>Everyone sees amounts in this currency. People can choose their own time zone in <Link href="/dashboard/account/preferences" className="text-primary hover:underline">My account</Link>. Dates show as dd/MM/yyyy.</>}>
-                        <div className="grid gap-4 md:grid-cols-2">
+                    <Section layout="split" id="regional" title="Regional settings" description={<>Everyone sees amounts in this currency. People can choose their own time zone in <Link href="/dashboard/account/preferences" className="text-primary hover:underline">My account</Link>. Dates use day/month/year, for example 21/12/2026.</>}>
+                        <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 [&>div]:min-w-0">
                             <div className="space-y-1.5">
                                 <Label htmlFor="workspace-timezone">Time zone</Label>
                                 <Select value={draft.timezone} onValueChange={(value) => set({ timezone: value })}>
                                     <SelectTrigger id="workspace-timezone" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>{TIME_ZONES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+                                    <SelectContent>{!TIME_ZONES.some(([value]) => value === draft.timezone) ? <SelectItem value={draft.timezone}>{draft.timezone}</SelectItem> : null}{TIME_ZONES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1.5">
                                 <Label htmlFor="workspace-currency">Currency</Label>
                                 <Select value={draft.currency} onValueChange={(value) => set({ currency: value })}>
                                     <SelectTrigger id="workspace-currency" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>{CURRENCIES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+                                    <SelectContent>{!CURRENCIES.some(([value]) => value === draft.currency) ? <SelectItem value={draft.currency}>{draft.currency}</SelectItem> : null}{CURRENCIES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1.5">

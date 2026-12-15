@@ -1,5 +1,9 @@
 # CRM UI/backend parity and ML service audit
 
+> **Implementation follow-up — 14 December 2026:** tenant branding and one tenant-owned CRM subdomain are implemented locally; live-domain acceptance is pending. Workspace profile reflow passed the tested viewport/theme scenarios. UI-03/R2-U19 was refined after tracing the intentionally fixed day/month/year backend/formatter policy; the redundant outgoing field is removed. See [branding handoff](TENANT_BRANDING_HANDOFF.md) and the consolidated UI backlog for exact checks and remaining work. This is not a whole-CRM or production acceptance claim.
+
+> **Current revalidation — 14 December 2026:** the original dates, line numbers, counts and blanket status claims below describe historical snapshots. They are not the current completion record. See [UI_UX_CONSOLIDATED_REVIEW_2026-12-14.md](UI_UX_CONSOLIDATED_REVIEW_2026-12-14.md) for verified resolved findings, partial/open work, current route/file coverage and the next implementation plan. DONE-SOURCE means only the named source complaint is resolved, not browser or production acceptance. Tenant branding is the owner's first priority: workspace, tenant login and public forms, with tenant links and verified custom domains. This update changes documentation only.
+
 Date: 2026-12-03. Repository: `crm`, branch `main`, HEAD `196c3e2`, **including the existing uncommitted phone-standardization work**.
 
 **Document only. No implementation, migration, deployment, production training, settings change, or live customer communication was performed.** Findings describe the inspected working tree, not an attestation about the VPS.
@@ -49,6 +53,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 
 ### U01 — P0 — Five automation actions silently perform no action
 
+> **14 Dec UI recheck: DONE-SOURCE.** All five formerly missing automation actions now have execution branches in automations-postgres.ts; no new runtime/provider certification. Next: UI-17 in the consolidated plan.
+
+
 **UI:** `src/app/dashboard/automations-v2/[id]/builder-shared.tsx:26` offers `distribute_lead`, `distribute_opportunity`, `calculate_commission`, `award_points`, and `evaluate_badges`. Its help text explicitly promises commission/point/badge effects.
 
 **Backend:** `src/lib/repositories/automations-postgres.ts:1153` permits these types when saving/publishing. `executeAutomationAction` at line 310 has no branch for any of them and reaches its end without throwing. The live executor at line 1107 invokes it and continues; the step log starts as completed. The separate commission/gamification/badge implementations have tests but no production callers in `src`/`scripts`.
@@ -58,6 +65,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 **Required completion:** connect each supported type to its implementation, with explicit result/error output and idempotency; reject any unimplemented type at publish and execution. Verify real side effects for each palette action, not only save/test-log success. Existing automatic distribution on lead creation does not implement the separate automation action.
 
 ### U02 — P1 — Scoring controls save without changing execution
+
+> **14 Dec UI recheck: OUTSIDE UI.** Saved scoring controls require current execution/provenance tests; do not mark backend behaviour fixed from UI. Next: UI-17 in the consolidated plan.
+
 
 **UI:** fallback (`RULE_SCORE`, `ZERO`, `KEEP_EXISTING`), approval (`MANUAL`, `AUTO_PROMOTE_IF_BETTER`) and objective selectors: `src/app/dashboard/settings/automation/lead-scoring/page.tsx:518,571,587`.
 
@@ -69,6 +79,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 
 ### U03 — P1 — Feature include/prohibit controls do not govern all scoring candidates
 
+> **14 Dec UI recheck: OUTSIDE UI.** Scoring feature include/prohibit enforcement requires a dedicated ML/backend revalidation. Next: UI-17 in the consolidated plan.
+
+
 **UI:** feature catalog Use/Sensitive/Prohibited switches at `lead-scoring/page.tsx:804`.
 
 **Backend:** `featureControls()` at `self-learning-scoring.ts:686` creates exclusion keys and sends them to Python. JS feature construction, calibration, heuristic and logistic calculations continue using their fixed inputs. Python filters columns after feature extraction; a prohibited source can still be fetched/embedded before its column is dropped. Catalog profiling reads Node `ScoringFeatureSnapshot` values, so it does not inventory Python's entire custom-field/text-embedding matrix.
@@ -78,6 +91,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 **Required completion:** a shared feature manifest keyed by module, consistent exclusion before extraction and inference, and catalog coverage of the actual producing model. Define whether “Sensitive” is an annotation or an enforced policy; label it accordingly.
 
 ### U04 — P0 — Public-form field rules are primarily browser validation
+
+> **14 Dec UI recheck: DONE-SOURCE.** forms-postgres.ts now calls shared checkFormSubmission; public renderer also validates. Original browser-only claim superseded. Next: UI-19 in the consolidated plan.
+
 
 **UI:** required/type checks and conditional tab/section/field visibility in `src/components/forms/public-form-renderer.tsx:117,190`.
 
@@ -89,6 +105,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 
 ### U05 — P1 — “Always create new lead” and “Skip” do not match duplicate submission behavior
 
+> **14 Dec UI recheck: DONE-SOURCE.** Explicit CREATE/UPDATE/SKIP handling now exists in forms-postgres.ts, retaining blocking duplicate rules. Next: UI-19 in the consolidated plan.
+
+
 **UI:** `src/components/forms/form-editor.tsx:1391` offers CREATE = “Always Create New Lead”, UPDATE and SKIP.
 
 **Backend:** `forms-postgres.ts:609` resolves an existing lead by exact email before considering the action. CREATE then does not create a new lead; only UPDATE has a separate branch at line 647. SKIP still continues into opportunity/activity/task processing and submission logging after a match. `FormSubmission` is written with `isDuplicate: false` and `duplicateLeadId: null` regardless of that match.
@@ -96,6 +115,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 **Required completion:** define and implement all three outcomes explicitly, use the agreed normalized identity/duplicate rules, and record truthful duplicate/skip statistics. Skipping a lead and skipping the entire submission are different policies and need explicit copy.
 
 ### U06 — P1 — Spam-protection switch does not activate a spam check
+
+> **14 Dec UI recheck: DONE-SOURCE.** Public honeypot and server-side configured spam check exist; this is not a claim of comprehensive bot prevention. Next: UI-19 in the consolidated plan.
+
 
 **UI:** `form-editor.tsx:1373`; the setting defaults on.
 
@@ -105,6 +127,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 
 ### U07 — P2 — Form notification-email field has no sending workflow
 
+> **14 Dec UI recheck: SUPERSEDED.** Nonfunctional notificationEmails setting is intentionally ignored/removed; no email workflow should be claimed. Next: UI-19 in the consolidated plan.
+
+
 **UI:** `form-editor.tsx:1358` captures `notificationEmails`.
 
 **Backend:** repository-wide references only show editor initialization and editing; no submission notification job consumes that setting.
@@ -113,6 +138,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 
 ### U08 — P1 — Currency override relabels money without conversion
 
+> **14 Dec UI recheck: DONE-SOURCE.** Active preferences no longer override currency; display uses tenant currency. Next: UI-18 in the consolidated plan.
+
+
 **UI/backend bridge:** `src/components/account/personal-preferences.tsx:223` saves an override; `src/providers/general-settings-provider.tsx:29` applies it; `src/lib/display/format.ts:24` formats the unchanged numeric amount in that currency.
 
 **Impact:** the same stored amount can be shown as rupees to one person and dollars to another. No exchange-rate conversion or stored amount currency supports the change.
@@ -120,6 +148,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 **Required completion:** remove the personal currency-unit override or implement explicit amount currency plus conversion policy. Locale/number grouping can remain personal.
 
 ### U09 — P1 — Admin-only settings UI is stronger than some API authorization
+
+> **14 Dec UI recheck: PARTIAL.** Tenant-admin guard reconciliation has landed in Phase A; no blanket recertification of all API families in this UI task. Next: UI-14 in the consolidated plan.
+
 
 **UI:** `src/app/dashboard/settings/layout.tsx:15` restricts Settings to Tenant Admin.
 
@@ -131,6 +162,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 
 ### U10 — P1 — Mobile Call does not use the configured CRM call action
 
+> **14 Dec UI recheck: OPEN.** Lead bottom Call still uses phoneTel anchor; desktop configured call action does not automatically reach it. Next: UI-06 in the consolidated plan.
+
+
 **UI:** mobile bottom bars in `src/app/dashboard/leads/[id]/page.tsx:395` and `opportunities/[id]/page.tsx:369` use `tel:`. Desktop configured calling uses `src/hooks/use-click-to-call.ts`.
 
 **Impact:** the mobile action opens the device dialer instead of the configured provider route, and bypasses the CRM click-to-call path's logging/compliance checks. An external phone call should not be described as a CRM-controlled provider call.
@@ -138,6 +172,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 **Required completion:** use the configured call action consistently or clearly label a separate “Call on this device” fallback and its logging limits.
 
 ### U11 — P1 — Outcome dialog is not tied to the selected/last provider call
+
+> **14 Dec UI recheck: PARTIAL.** ActiveCallProvider/inbound popup pass callLogId; unbound manual record logging still needs explicit call-selection policy. Next: UI-06 in the consolidated plan.
+
 
 **UI/backend:** `LogCallOutcomeDialog` accepts a `callLogId`, but record-page callers only supply lead/opportunity IDs; the call-center dialog at `src/app/dashboard/call-center/page.tsx:591` also omits it. `src/hooks/use-click-to-call.ts` does not retain a current-call context for the outcome flow.
 
@@ -147,11 +184,17 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 
 ### U12 — P2 — Lead quick-preview Edit is inert
 
+> **14 Dec UI recheck: SUPERSEDED.** Old lead-quick-view file removed; current list uses RecordPreview/edit flow. Next: UI-06 in the consolidated plan.
+
+
 **Evidence:** the active Leads list mounts `RecordPreview`; `src/components/common/record-preview.tsx:111` renders Edit with no handler. Its declared opportunity/activity variants also have no loading implementation; current production usage found is lead-only.
 
 **Required completion:** wire lead editing or remove the button; implement other variants before exposing them. Do not count unused variants as currently broken opportunity screens.
 
 ### U13 — P1 — Tenant-configurable statuses are absent from several builders
+
+> **14 Dec UI recheck: PARTIAL.** Workspace-status hooks/options now reach Smart View/condition paths; verify all builders, especially core metadata form. Next: UI-05 in the consolidated plan.
+
 
 **Evidence:** hard-coded status options remain in `src/components/forms/form-editor.tsx:197`, `src/app/dashboard/automations-v2/[id]/builder-shared.tsx:76`, `src/app/dashboard/lists/page.tsx:29`, and `src/app/dashboard/reports/_components/custom-report-builder.tsx:31`. Backend lead-status definitions and the Leads status picker support tenant-defined statuses.
 
@@ -161,6 +204,9 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 
 ### U14 — P1 — Opportunity creation only exposes the newest 100 leads
 
+> **14 Dec UI recheck: DONE-SOURCE.** OpportunityForm uses searchable RecordPicker instead of the fixed first-100 Select. Next: UI-07 in the consolidated plan.
+
+
 **Evidence:** `src/app/dashboard/opportunities/opportunity-form.tsx:82` loads `/leads?limit=100` into a plain Select. The lead API already supports server search/paging and the repository has a reusable record picker.
 
 **Impact:** the backend can create an opportunity for an older visible lead, but the UI cannot find it. A preselected lead outside that slice can appear blank.
@@ -169,11 +215,17 @@ This was a source and targeted runtime audit, **not a fresh visual/browser regre
 
 ### U15 — P2 — Recommendation button labels promise direct channel actions, but execution creates tasks
 
+> **14 Dec UI recheck: VERIFY.** NBA labels versus actual task/channel execution must be tested before declaring recommendation completion. Next: UI-17 in the consolidated plan.
+
+
 **Evidence:** `src/components/next-best-action/nba-panel.tsx:28` labels recommendations “Call this lead”, “Send an email/WhatsApp/SMS”; `src/lib/server/next-best-action.ts:710` deliberately creates a task for those channel actions instead of sending/dialing.
 
 **Assessment:** avoiding an unexpected customer send is sensible; the mismatch is the implied outcome. **Required completion:** label the action “Create a … task”, or open a composer/call confirmation that explicitly performs the intended action. Show the resulting task link.
 
 ### U16 — P1 — Model-promotion text overstates the live-score boundary
+
+> **14 Dec UI recheck: OUTSIDE UI.** Model promotion/live producer contract is not repaired or certified by this UI review. Next: UI-17 in the consolidated plan.
+
 
 **Evidence:** `lead-scoring/page.tsx:652` says nothing changes live until promotion. `self-learning-scoring.ts:1675` uses the fresh candidate when no version has been promoted and writes live scores during recompute. Quality status is calculated after score writes; promotion at line 1195 does not enforce the quality result.
 
@@ -585,3 +637,40 @@ The following generated source inventories make the audit boundary reviewable. A
 - [Phase A stop-ship plan](PHASE_A_STOP_SHIP_PLAN.md): proposed remediation, not implementation status.
 - [Phone standard and rollout](PHONE_NUMBER_STANDARD.md): recent implemented behavior included in this working-tree audit.
 - [Round 2 UI/UX plan](UI_UX_ROUND_2_PLAN.md): historical proposals and decisions; use the false-positive corrections in section 4 of this audit when reconciling it.
+
+## 10. Current UI revalidation — 14 December 2026
+
+| ID | Current status | Current evidence / remaining outcome | Next package |
+|---|---|---|---|
+| U01 | **DONE-SOURCE** | All five formerly missing automation actions now have execution branches in automations-postgres.ts; no new runtime/provider certification. | UI-17 |
+| U02 | **OUTSIDE UI** | Saved scoring controls require current execution/provenance tests; do not mark backend behaviour fixed from UI. | UI-17 |
+| U03 | **OUTSIDE UI** | Scoring feature include/prohibit enforcement requires a dedicated ML/backend revalidation. | UI-17 |
+| U04 | **DONE-SOURCE** | forms-postgres.ts now calls shared checkFormSubmission; public renderer also validates. Original browser-only claim superseded. | UI-19 |
+| U05 | **DONE-SOURCE** | Explicit CREATE/UPDATE/SKIP handling now exists in forms-postgres.ts, retaining blocking duplicate rules. | UI-19 |
+| U06 | **DONE-SOURCE** | Public honeypot and server-side configured spam check exist; this is not a claim of comprehensive bot prevention. | UI-19 |
+| U07 | **SUPERSEDED** | Nonfunctional notificationEmails setting is intentionally ignored/removed; no email workflow should be claimed. | UI-19 |
+| U08 | **DONE-SOURCE** | Active preferences no longer override currency; display uses tenant currency. | UI-18 |
+| U09 | **PARTIAL** | Tenant-admin guard reconciliation has landed in Phase A; no blanket recertification of all API families in this UI task. | UI-14 |
+| U10 | **OPEN** | Lead bottom Call still uses phoneTel anchor; desktop configured call action does not automatically reach it. | UI-06 |
+| U11 | **PARTIAL** | ActiveCallProvider/inbound popup pass callLogId; unbound manual record logging still needs explicit call-selection policy. | UI-06 |
+| U12 | **SUPERSEDED** | Old lead-quick-view file removed; current list uses RecordPreview/edit flow. | UI-06 |
+| U13 | **PARTIAL** | Workspace-status hooks/options now reach Smart View/condition paths; verify all builders, especially core metadata form. | UI-05 |
+| U14 | **DONE-SOURCE** | OpportunityForm uses searchable RecordPicker instead of the fixed first-100 Select. | UI-07 |
+| U15 | **VERIFY** | NBA labels versus actual task/channel execution must be tested before declaring recommendation completion. | UI-17 |
+| U16 | **OUTSIDE UI** | Model promotion/live producer contract is not repaired or certified by this UI review. | UI-17 |
+| B01 | **OPEN** | Actual record feed still lacks note edit/delete/pin actions. | UI-09 |
+| B02 | **OPEN** | Permitted activity correction is not exposed in current feed. | UI-09 |
+| B03 | **OPEN** | Duplicate review still omits fieldChoices. | UI-10 |
+| B04 | **VERIFY** | No complete recommendation decision-log UI established; reuse the helper with permissions. | UI-17 |
+| B05 | **VERIFY** | Record attribution touch exposure needs actual route/component wiring proof. | UI-18 |
+| B06 | **PARTIAL** | P2 introduces purpose/channel preference infrastructure; legacy MarketingPreference topic semantics still need mapping. | UI-19 |
+| B07 | **OPEN** | Per-record actual producing model/version/fallback still needs truthful backend and UI evidence. | UI-17 |
+| B08 | **OPEN** | Quality-threshold UI/enforcement not established by current scoring settings inspection. | UI-17 |
+| B09 | **VERIFY** | Active sessions are not historical sign-in history; scope/show current implementation before closing. | UI-14 |
+| B10 | **VERIFY** | CSAT response/comment review remains an acceptance target, distinct from aggregate analytics. | UI-15 |
+| B11 | **VERIFY** | Knowledge feedback summary in the author UI not newly verified. | UI-15 |
+| B12 | **PARTIAL** | Contextual application creation and back-links/contact actions delivered; related lists remain. | UI-08 |
+| B13 | **OPEN** | Record deletion/archive exposure needs the actual backend policy; do not invent soft-delete. | UI-09 |
+| B14 | **OUTSIDE UI** | Authenticated ML readiness/fallback telemetry remains a backend dependency, not just another health badge. | UI-17 |
+
+ML01–ML21 remain **OUTSIDE UI / not re-certified in this review**. No Python training/scoring or backend test suite was run. Preserve original ML findings and consult their current owning plan before marking them complete.

@@ -9,6 +9,7 @@ import { ModuleAccessError } from "@/lib/server/module-access-error";
 import { clientIpFromHeaders } from "@/lib/server/client-ip";
 import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { assertWorkspaceNetworkAllowed } from "@/lib/server/workspace-networks";
+import { PasswordChangeRequiredError, passwordChangeAllowsRequest, requestTargetOf, type RequestTarget } from "@/lib/server/password-change-required";
 
 type JwtPayload = {
   sub: string;
@@ -138,7 +139,8 @@ function platformAdminMfaWaived() {
 // checking tenant suspension or validating the session row, so a suspended tenant's user or a
 // revoked session could still open a live notification stream. Every consumer of a verified
 // token now goes through the exact same policy.
-async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | null, skipNetworkCheck = false) {
+// `target`: the request being authorised (method + path), for the required-password-change gate.
+async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | null, skipNetworkCheck = false, target: RequestTarget | null = null) {
   const user = await pgAuth.getCurrentUserById(payload.sub);
   if (!user) return null;
   // changeTenantStatus (and its suspend/unsuspend API routes) has always updated
@@ -159,6 +161,12 @@ async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | nu
   const validation = await validateSession(payload.sid);
   if (!validation.valid) return null;
   touchSessionIfStale(payload.sid, validation.row.lastActiveAt).catch(() => undefined);
+
+  // WP-10 (owner decision 2): an administrator-set temporary password must be replaced before
+  // anything else. Server-side for every API, before tenant context; see password-change-required.ts.
+  // Sign-out (skipNetworkCheck) always works; impersonation sessions are not the user's own access.
+  const passwordChangeRequired = !!user.mustChangePassword && !payload.isImpersonating;
+  if (passwordChangeRequired && !skipNetworkCheck && !passwordChangeAllowsRequest(target)) throw new PasswordChangeRequiredError();
 
   // Until two-factor is on, a platform admin is an ordinary signed-in user: this one switch removes
   // requirePlatformAdmin, the requireTenantAdmin bypass and the module-access bypass together.
@@ -186,6 +194,7 @@ async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | nu
     ...user,
     isPlatformAdmin: platformAdminMfaPending ? false : user.isPlatformAdmin,
     platformAdminMfaPending,
+    passwordChangeRequired,
     isImpersonating: !!payload.isImpersonating,
     impersonatedBy: payload.impersonatedBy ?? null,
     sessionId: payload.sid ?? null,
@@ -197,14 +206,16 @@ async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | nu
 // token, since EventSource cannot set a custom header). Applies the identical purpose/
 // suspension/session checks as getCurrentUser -- see resolveUserFromPayload.
 // Throws NetworkNotAllowedError; the entry points below decide what that means.
-async function resolveToken(token: string, clientIp: string | null, skipNetworkCheck = false) {
+async function resolveToken(token: string, clientIp: string | null, skipNetworkCheck = false, target: RequestTarget | null = null) {
   const payload = await verifyAuthToken(token);
   if (!payload) return null;
-  return resolveUserFromPayload(payload, clientIp, skipNetworkCheck);
+  return resolveUserFromPayload(payload, clientIp, skipNetworkCheck, target);
 }
 
+// The non-throwing entry points treat a refused network, and a required password change outside
+// its few allowed requests, as signed out.
 function signedOutWhenNetworkRefused(error: unknown): null {
-  if (error instanceof NetworkNotAllowedError) return null;
+  if (error instanceof NetworkNotAllowedError || error instanceof PasswordChangeRequiredError) return null;
   throw error;
 }
 
@@ -229,7 +240,7 @@ async function currentUserOrThrow(request?: Request, skipNetworkCheck = false) {
   const cookieSession = bearerToken ? null : await getSessionFromCookie();
   const token = bearerToken ?? cookieSession?.token ?? null;
   if (!token) return null;
-  return resolveToken(token, await requestClientIp(request), skipNetworkCheck);
+  return resolveToken(token, await requestClientIp(request), skipNetworkCheck, requestTargetOf(request));
 }
 
 // For sign-out only: resolves the session without the sign-in network rule, so someone on a

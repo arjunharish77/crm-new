@@ -45,13 +45,32 @@ With **Custom (HTTP) connector** chosen, the Provider card holds the connector's
 | **Request URL** | `clickToCallUrl` | The dialler's click-to-call address. Must start with `https://`. Merge fields are allowed (section 4). |
 | **Method** | `clickToCallMethod` | `GET` or `POST`. |
 | **Request type** | `clickToCallRequestType` | How the fields travel: **JSON body** (`JSON`), **Form fields** (`FORM`) or **Query string** (`QUERY`, added to the web address). **A GET request must use Query string**, so the screen locks it when you pick GET. |
-| **Headers** (**Add header**) | `clickToCallHeaders` | Request headers as name/value rows, for example `Authorization`. Values are stored encrypted. Once saved, a value is never shown again: the row shows it hidden, **Replace** lets you type a new one and **Keep saved** undoes that. |
+| **Headers** (**Add header**) | `clickToCallHeaders` | Request headers as name/value rows, for example `Authorization`. Values are stored encrypted and are **write-only**: once saved, a value never leaves the server again, not even to an admin. The row shows `••••••••`; **Replace** lets you type a new value and **Keep saved** undoes that. Renaming a saved header keeps its value. See "Saved header values are write-only" below for how the API handles them. |
 | **Body or fields** | `clickToCallTemplate` | The fields to send. For JSON body, a JSON body. For Form fields or Query string, a JSON object of field names and values, or `name=value&name2=value2` text. Open **Phone tokens** under the box and press **Insert** to add a merge field where the cursor is. |
 | **API key** | `connectorApiKey` | Your dialler's API key. Use it as `{{connector.apiKey}}` in the address, the fields or a header. It is stored encrypted and never shown again; the screen only says "Saved. Leave blank to keep it." Reps never see it. |
 | **Success word** | `clickToCallResponseKeyword` | A word that must appear in the dialler's reply for the call to count as placed. Default `success`. Case does not matter. Blank means any HTTP success counts. |
 | **Provider call id path** | `clickToCallResponseCallIdPath` | Where the dialler's own call id sits in its reply, for example `callid` or `data.call_id`. Works for JSON replies and for `a=b&c=d` text. |
 
 A new connector starts with this in **Body or fields**: `{"agent":"{{agent.phone.national}}","customer":"{{lead.phone.national}}","callId":"{{call.id}}"}`. Change the field names to the ones your dialler expects. If you empty the box completely, the CRM sends `{"phoneNumber":"{{lead.phone}}","leadId":"{{lead.id}}","agentId":"{{agent.userId}}","callId":"{{call.id}}"}`.
+
+### Saved header values are write-only
+
+This applies to the click-to-call **Headers** and the outcome request's **Headers** (section 7).
+
+- `GET /api/integrations/telephony` returns each saved header as `{"key":"Authorization","value":"********","configured":true}`. A header saved with an empty value comes back as `{"key":"X-Empty","value":"","configured":false}`. The real value is never in the answer, and neither is its encrypted form.
+- To **keep** a saved value, send the row back with `"value":"********"`, exactly as `GET` returned it. Add `"savedKey":"<the name it was saved under>"` if you renamed the header. The server puts the stored value back in place of the marker. Sending the `GET` answer straight back never loses a value.
+- To **change** a value, send the new value. To **remove** a header, leave its row out.
+- If a kept row has no saved value behind it, the save is refused: "A saved header value is no longer there (the settings may have been changed elsewhere). Reload the page, then type that header's value again." This can happen when someone else changed the headers in the meantime. Nothing is changed. If the saved value can't be decrypted, the message is "A saved header value can't be read any more. Press Replace on that header and type its value again."
+- **A kept value only goes to the server it was saved for.** If you change the **Request URL** of a request to another server (a different scheme, host or port; a different path on the same server is fine), its saved header values can't be kept. The save is refused with "The request now goes to a different server, so saved header values can't be kept. Press Replace on each saved header and type its value again." The same applies to the outcome request's URL and headers.
+- **The same rule covers the API key.** If a request whose server changed uses `{{connector.apiKey}}` (in its URL, fields or headers), the saved key can't be kept either: "...so the saved API key can't be kept. Type the API key again." This stops anyone who can edit the settings from pointing a request at their own server and receiving the stored values on the next test call.
+- **The Test tab follows the same rule.** **Preview** leaves out stored header values and the stored key for a request whose server changed, and it says so.
+- `********` is reserved, so you can't use it as a real header value.
+
+None of these are ever in the `GET` answer either:
+
+- **The signing secret** (section 5): the answer has `webhookSecret: {"configured": true, "lastChangedAt": "<ISO time>"}` and `previousWebhookSecret: {"configured": true, "expiresAt": "<ISO time>"}`.
+- **The API key**: the answer has `hasConnectorApiKey`.
+- **The token in the call-update and routing lookup URLs** (section 5): `callUpdateUrl` and `routingLookupUrl` end in `/********`, plus `callUpdateToken: {"configured": true}`.
 
 ### Numbers & agents
 
@@ -131,7 +150,7 @@ You never escape values yourself. In the **URL** and **form** fields a value is 
 
 ### Keeping the key out of sight
 
-Use `{{connector.apiKey}}` rather than pasting the key into the body text. In the Test tab the key is replaced by `••••••`: in **Preview** and in the request shown after **Place a test call**. Preview also hides every header value; the test-call result hides a header value only when it is the API key, so put a key in a header as `{{connector.apiKey}}`. Reps never see the request, the address or the dialler's raw reply: their button only gets success or failure and the call-log id.
+Use `{{connector.apiKey}}` rather than pasting the key into the body text. In the Test tab the key is replaced by `••••••`: in **Preview** and in the request shown after **Place a test call**. This covers every form the request carries it in: as typed, URL-encoded, form-encoded and JSON-escaped. The call-update token inside `{{callbackUrl}}` is hidden the same way. Both also show every header value as `••••••`, so you see which headers go out but never their values. Saved header values are never sent to the browser at all (section 3). Reps never see the request, the address or the dialler's raw reply: their button only gets success or failure and the call-log id.
 
 ## 5. Call updates
 
@@ -143,9 +162,24 @@ Each workspace has its own call-update address:
 https://<your CRM host>/api/integrations/telephony/webhook/u/<setting id>/<long secret token>
 ```
 
-It is shown in the **Call updates** tab under **Call-update URL**, with a copy button, once you have saved the custom connector. In templates it is `{{callbackUrl}}`, and the API returns it as `callUpdateUrl`. The token in the address is the password: **keep it secret**. Paste it into the dialler's hang-up callback setting (for MCube, the "On Hangup" setting of the group, or the `refurl` field of the request itself).
+It is shown in the **Call updates** tab under **Call-update URL** once you have saved the custom connector. The token in the address is the password: **keep it secret**. Paste the address into the dialler's hang-up callback setting (for MCube, the "On Hangup" setting of the group, or the `refurl` field of the request itself).
 
-If it leaks, press **Get a new URL** in the same block (the API is `POST /api/integrations/telephony/call-update-token/rotate`). The old address stops working **immediately**, so paste the new one into the dialler straight away. The rotation is written to the audit log. Only workspace admins can do this.
+- **Stored sealed.** The token is stored encrypted, like the other secrets.
+- **Never in the page.** The page shows it masked: `.../webhook/u/<setting id>/********`. The settings API returns it masked the same way, as `callUpdateUrl` with `callUpdateToken: {"configured": true}`.
+- **Reveal** shows the real address, after you confirm. It uses `POST /api/integrations/telephony/call-update-token/reveal`, which answers `{"callUpdateUrl":"...","routingLookupUrl":"..."}` and covers both URLs, since they share one token.
+  - **Who can use it:** workspace admins, platform admins and roles with Integrations set to Full. The Telephony module must be on.
+  - **Limit:** 5 reveals a minute per person (`429` after that). The answer is never cached.
+  - **Audit log:** each reveal writes a `REVEAL` row. It records the field name and the reason, never the token. If that row can't be written, nothing is shown.
+  - The shown address disappears again when you press hide, switch to another phone-system tab, or switch to another browser tab.
+- **In templates** the address is `{{callbackUrl}}`. The CRM fills in the real address only in the request it sends to your dialler. In **Preview** and in the **Place a test call** result, the token is shown as `••••••`.
+
+If it leaks, press **Get a new URL** in the same block (the API is `POST /api/integrations/telephony/call-update-token/rotate`).
+
+- The old address stops working **immediately**.
+- The new addresses are shown **once**, with "Copy the new URLs now and paste them into your dialler. You won't see them again here". Paste them into the dialler straight away. Afterwards only **Reveal** shows them.
+- The change is written to the audit log: an `UPDATE` row, plus a `REVEAL` row with reason `rotate` for the one-time display.
+- Each person can do this 5 times a minute.
+- Only workspace admins (and roles with Integrations set to Full) can do this.
 
 The address accepts:
 
@@ -225,7 +259,7 @@ Your dialler can ask the CRM which agent should take an incoming call, before it
 https://<your CRM host>/api/integrations/telephony/routing/u/<setting id>/<long secret token>?caller=9876543210
 ```
 
-It uses the same secret token as the call-update URL, so **Get a new URL** changes both. It accepts GET or POST, with the fields in the query string, a JSON body or a form. The caller's number may be sent as `caller`, `callerNumber`, `phoneNumber`, `phone`, `from`, or under the name you gave **From number** in Field names, in any format (`9876543210`, `+91-9876543210`, `919876543210`).
+It uses the same secret token as the call-update URL, so **Get a new URL** changes both and **Reveal** shows both. The page shows it masked (`.../routing/u/<setting id>/********`), the same way as the call-update URL. It accepts GET or POST, with the fields in the query string, a JSON body or a form. The caller's number may be sent as `caller`, `callerNumber`, `phoneNumber`, `phone`, `from`, or under the name you gave **From number** in Field names, in any format (`9876543210`, `+91-9876543210`, `919876543210`).
 
 **The rule.** If the caller's number belongs to a lead, the answer is that lead's owner. Nothing else is considered: not whether the owner is online, on a break or already on a call (the dialler handles a busy or unanswered agent itself). If no lead has the number, the answer is "not found" and the dialler routes the call as it normally would. Several leads with the number are routed only when they share one owner.
 
@@ -248,7 +282,7 @@ curl -sS 'https://crm.example.com/api/integrations/telephony/routing/u/SETTING_I
 
 ### The signed JSON alternative
 
-If your system can compute a signature (for example your own server relaying events), use the signed endpoint instead of the secret URL: `POST /api/integrations/telephony/webhook`. In the **Call updates** tab, open **Signed JSON endpoint (advanced)**. It holds the **Webhook signing secret** (hidden until you press the eye button) and a ready-made signed sample. The body is JSON in the CRM's own field names, so your Field names do not apply:
+If your system can compute a signature (for example your own server relaying events), use the signed endpoint instead of the secret URL: `POST /api/integrations/telephony/webhook`. In the **Call updates** tab, open **Signed JSON endpoint (advanced)**. It holds the **Webhook signing secret** and a ready-made signed sample. The secret is never part of the page when it loads (see "Seeing the signing secret" below). The body is JSON in the CRM's own field names, so your Field names do not apply:
 
 | Body field | Meaning |
 |---|---|
@@ -265,7 +299,24 @@ If your system can compute a signature (for example your own server relaying eve
 | `leadId`, `opportunityId` | Link the call to a record |
 | `metadata` | A free JSON object saved with the call |
 
-Send two headers: `x-webhook-timestamp` (UNIX seconds; must be within 5 minutes of now) and `x-webhook-signature` (hex HMAC-SHA256 of `<timestamp>.<raw body>` with your workspace's signing secret). Header names are not case-sensitive, so `X-Webhook-Timestamp` works too. **Rotate secret** replaces the secret (the API is `POST /api/integrations/telephony/webhook-secret/rotate`); the previous secret keeps working for 24 hours. Save the phone system once before the first rotation. Bad signatures all return `403`.
+Send two headers: `x-webhook-timestamp` (UNIX seconds; must be within 5 minutes of now) and `x-webhook-signature` (hex HMAC-SHA256 of `<timestamp>.<raw body>` with your workspace's signing secret). Header names are not case-sensitive, so `X-Webhook-Timestamp` works too. Bad signatures all return `403`.
+
+#### Seeing the signing secret
+
+The settings page never loads the signing secret. It shows only `••••••••` and when the secret last changed (**Last changed ...**).
+
+- **Create secret** makes the first one, and **Rotate secret** replaces it. Both use `POST /api/integrations/telephony/webhook-secret/rotate`, after you confirm. Save the phone system once before creating the first secret.
+  - The answer is the only time the new secret is shown without asking: `{"webhookSecret":"<new secret>","hasPreviousSecret":true,"previousWebhookSecretExpiresAt":"<ISO time>","webhookSecretChangedAt":"<ISO time>"}`.
+  - The screen shows the secret once, with a copy button and the note "Copy this secret now and paste it into your provider. You won't see it again here."
+  - After a rotation, the previous secret keeps working for 24 hours.
+  - Each person can create or rotate 5 times a minute (`429` "Too many rotations" after that).
+- **Reveal** shows the current secret again, after you confirm. It uses `POST /api/integrations/telephony/webhook-secret/reveal`, which answers `{"webhookSecret":"<secret>","lastChangedAt":"<ISO time>"}`.
+  - **Who can use it:** workspace admins, platform admins and roles with Integrations set to Full, the same people who can open these settings. The Telephony module must be on.
+  - **Limit:** each person can reveal it **5 times a minute**. After that the answer is `429` with "Too many reveals. Wait a minute and try again."
+  - **No secret yet:** the answer is `404` ("No signing secret has been created yet").
+  - **Secret can't be read:** the answer is `409`. Rotate to make a new one.
+- **Audit log:** every reveal, and every one-time display after create or rotate, writes a `REVEAL` row (entity `TELEPHONY_WEBHOOK_SECRET`). The row records who saw it, the field name (`webhookSecret`) and why (`reveal` or `rotate`), never the value. If that row can't be written, the secret isn't shown. A rotation also writes its own `UPDATE` row.
+- **Hiding it again:** a shown secret disappears when you press the hide (eye) button, close **Signed JSON endpoint (advanced)**, switch to another tab of the phone system, or switch to another browser tab.
 
 Set `WEBHOOK_SECRET` to your workspace's signing secret first (`export WEBHOOK_SECRET=...`); never paste the real secret into the command history of a shared machine.
 
@@ -284,7 +335,11 @@ The answer is `{"id":"<call log id>","status":"completed","deduped":false}` (the
 
 ## 6. Samples
 
-The **Samples** block in the **Call updates** tab shows these with copy buttons. They are live: they use your workspace's own secret URL and your **saved** field names, so you can copy one straight into a terminal. After changing Field names, save to see the new names in the samples. (Only admins can see them, because the secret URL contains the token.) The ones below use placeholders and the default field names. Replace `SETTING_ID` and `YOUR_TOKEN` with your own secret URL.
+The **Samples** block in the **Call updates** tab shows these with copy buttons. They use your workspace's own address and your **saved** field names. After changing Field names, save to see the new names in the samples.
+
+The private token is **never** in a sample: the address ends in `YOUR_TOKEN`. To use a sample from a terminal, press **Reveal** on the call-update URL and put the token (its last part) in place of `YOUR_TOKEN`. The signed sample reads the signing secret from `$WEBHOOK_SECRET`.
+
+The ones below use placeholders and the default field names. Replace `SETTING_ID` and `YOUR_TOKEN` with your own.
 
 All samples describe one made-up call: CRM call id `7d9e4a20-1111-4222-8333-444455556666`, dialler call id `MC-1001`, a 95-second outbound call from `9876543210` to `8045000000`, answered by agent `201`.
 
@@ -323,7 +378,7 @@ curl -sS 'https://crm.example.com/api/integrations/telephony/webhook/u/SETTING_I
 
 The form and GET samples are left out when one of your field names has a dot in it, because a dot means "inside JSON" and form and query fields are flat.
 
-**Signed JSON** (advanced). This one always uses the CRM's own field names, whatever your Field names say. Set `WEBHOOK_SECRET` to your workspace's signing secret first (`export WEBHOOK_SECRET=...`); never paste the real secret into the command history of a shared machine.
+**Signed JSON** (advanced). This one always uses the CRM's own field names, whatever your Field names say. The sample on the screen never contains the secret: it reads `$WEBHOOK_SECRET`. Set `WEBHOOK_SECRET` to your workspace's signing secret first (get it with **Reveal**, section 5): `export WEBHOOK_SECRET=...`; never paste the real secret into the command history of a shared machine.
 
 ```bash
 BODY='{"tenantId":"YOUR_TENANT_ID","callId":"MC-1001","direction":"INBOUND","fromNumber":"9876543210","status":"ANSWER","duration":95}'
@@ -360,7 +415,7 @@ The CRM checks this when the outcome is saved and checks again just before sendi
 | **Request URL** | `callDispositionUrl` | The dialler's address. Must be `https://` and public. Merge fields are allowed. |
 | **Method** | `callDispositionMethod` | `POST` (default) or `GET`. A GET request must use Query string. |
 | **Request type** | `callDispositionRequestType` | **JSON body**, **Form fields** or **Query string**, as for click-to-call. |
-| **Headers** | `callDispositionHeaders` | Header name/value rows, for example `Authorization`. Values are stored encrypted and stay hidden once saved. |
+| **Headers** | `callDispositionHeaders` | Header name/value rows, for example `Authorization`. Values are stored encrypted and are write-only once saved, the same as the click-to-call headers (section 3). |
 | **Body or fields** | `callDispositionTemplate` | The fields to send, written the same way as the click-to-call body (section 3). **Phone tokens** lists the outcome's own merge fields too. |
 
 The same save-time checks as click-to-call apply (section 3). The saved API key (`{{connector.apiKey}}`) can be used here too.
@@ -504,7 +559,7 @@ The **Test** tab has three tools. Only workspace admins can use them. If you hav
 
 Type a phone number (and, if you like, a lead id) and press **Preview**. The CRM builds the exact request it would send to your dialler, using the settings **on the screen, even if you have not saved them**, and shows it: method, address, headers and body, with a **Copy** button. Nothing is sent, nothing is dialled and no call is logged.
 
-- Secrets stay hidden. **Header values are always shown as `••••••`**, so you see which headers go out but never their values, and the API key is hidden the same way.
+- Secrets stay hidden. **Header values are always shown as `••••••`**, so you see which headers go out but never their values, and the API key is hidden the same way. A saved header you did not replace is previewed with its saved value, which stays on the server. The preview never shows a value and never includes the signing secret.
 - **Check before saving** lists anything that would stop a save (the same checks as section 3), and any merge field that has no value. "Not filled in" under the request lists those merge fields too.
 - With **Send the outcome** on, a second block shows the outcome request, built with a sample outcome.
 - With Plivo, you see the number the call comes from, the agent phone that rings first and the customer number it then connects.
@@ -517,7 +572,7 @@ This **really dials**. Type the number to call (and optionally a lead id) and pr
 - You must confirm first: "This will really dial <number> using your saved settings and ring the agent's phone first. Continue?" Press **Dial now** to go ahead.
 - The usual checks apply. A number on the do-not-call list, a contact who opted out, or a call inside quiet hours is blocked, and the result says which one; nothing is dialled.
 - Each admin can place **5 test calls a minute**. After that you see "Too many test calls. You can place 5 a minute; wait a minute and try again."
-- The result shows whether the provider accepted the call, the provider's answer and the request that was sent. The call is logged like any other call and marked as a test in its details; reload the page to see it in **Recent Call Logs**.
+- The result shows whether the provider accepted the call, the provider's answer and the request that was sent, with header values and the API key shown as `••••••`. The call is logged like any other call and marked as a test in its details; reload the page to see it in **Recent Call Logs**.
 - Every test call is written to the audit log, whether it dialled, was blocked or failed. Only the last four digits of the number are kept there.
 
 ### Try a call update
@@ -599,6 +654,10 @@ Here `refurl` hands MCube the workspace's secret call-update address with each c
 | Test call is blocked | The number is on the do-not-call list or opted out, or the call is inside quiet hours (**Compliance & queues**). The same checks run before every call. |
 | "Too many test calls" | Each admin can place 5 test calls a minute. Wait a minute. |
 | "Place test call" is greyed out | You have unsaved changes (a test call uses saved settings) or no number is entered. Save first. |
+| Saving says "A saved header value is no longer there" | Someone changed the headers after you opened the page, or an API client sent `********` for a header that has no saved value. Reload the page, then type that header's value again. |
+| Saving says "The request now goes to a different server" | You changed a Request URL to another server while keeping saved header values or the saved API key. Press **Replace** on each saved header and type the value again (and type the API key again if the request uses `{{connector.apiKey}}`), then save. |
+| I need the call-update URL again | Press **Reveal** next to it in the **Call updates** tab. You need admin access, and the reveal is written to the audit log. Or use **Get a new URL** and paste the new one into the dialler. |
+| I need the signing secret again | Open **Signed JSON endpoint (advanced)** and press **Reveal**. You need admin access, and the reveal is written to the audit log. Or rotate it and paste the new one into your provider. |
 | **Outcome not sent** on a call | All 5 tries to send the outcome failed, or it could not be queued (the server log has `TELEPHONY_DISPOSITION_ENQUEUE_FAILED`). Check the outcome request's Request URL and Headers, and use **Preview** on the Test tab to see the request. Later outcomes are still sent. |
 | Calls show the wrong caller ID | Team numbers: check **Give teams their own numbers** in the Teams tab, and that the rep belongs to a team with a row there. |
 | Incoming popup goes to the wrong person | See the order in section 5. Add the rep's agent id to the Agents table (Numbers & agents) so the dialler's agent id can be matched. |

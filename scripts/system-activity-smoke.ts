@@ -21,6 +21,7 @@ import { createCustomFieldForTenant } from "../src/lib/server/admin-modules";
 import { queueCommunicationForTenant, recordProviderWebhookForConfig } from "../src/lib/server/communications";
 import { createAutomationForTenant } from "../src/lib/repositories/automations-postgres";
 import { upsertAiProviderSettingsForTenant } from "../src/lib/server/ai-assistant";
+import { isSealedForCurrentWrite } from "../src/lib/server/secret-encryption";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -140,7 +141,7 @@ async function main() {
     // ---- AI key encrypted -----------------------------------------------------------------------
     await upsertAiProviderSettingsForTenant(user, { enabled: true, providerMode: "EXTERNAL_API", endpointUrl: "https://ai.smoke.invalid/v1", secretConfig: { apiKey: "sk-smoke-secret" } });
     const stored = (await q(`select "secretConfig" from "AiProviderSettings" where "tenantId" = $1`, [tenantId])).rows[0].secretConfig;
-    check(String(stored.apiKey).startsWith("v1:") && !String(stored.apiKey).includes("sk-smoke"), "the AI API key is stored encrypted");
+    check(isSealedForCurrentWrite(stored.apiKey) && !String(stored.apiKey).includes("sk-smoke"), "the AI API key is sealed under the current key");
 
     console.log(`System activity smoke: ${checks} checks passed`);
   } finally {

@@ -38,6 +38,8 @@ export function useClickToCall() {
                     ? "this number is on the do-not-call list"
                     : result.blockReason === "OPTED_OUT"
                         ? "this contact has opted out of phone contact"
+                        : result.blockReason === "DO_NOT_CALL"
+                        ? "the lead is marked Do not Call"
                         : result.blockReason === "QUIET_HOURS"
                             ? "it's currently within configured quiet hours"
                             : "compliance rules";

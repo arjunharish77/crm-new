@@ -1,0 +1,69 @@
+"use client";
+
+import { createContext, useContext, useEffect, useState } from "react";
+import { useAuth } from "@/providers/auth-provider";
+import { apiFetch } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import type { PublicTenantBranding } from "@/lib/tenant-branding";
+import { BrandLogo, BrandMark } from "./brand-logo";
+
+const BrandingContext = createContext<{ branding: PublicTenantBranding | null; loading: boolean }>({ branding: null, loading: false });
+
+export function WorkspaceBrandingProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const scope = user?.tenantId ? `${user.id}:${user.tenantId}` : "";
+  const [state, setState] = useState<{ scope: string; branding: PublicTenantBranding | null }>({ scope: "", branding: null });
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const refresh = () => setVersion(value => value + 1);
+    window.addEventListener("unnatify:branding-updated", refresh);
+    return () => window.removeEventListener("unnatify:branding-updated", refresh);
+  }, []);
+  useEffect(() => {
+    if (!scope) return;
+    const controller = new AbortController();
+    apiFetch<PublicTenantBranding | null>("/branding", { signal: controller.signal })
+      .then(branding => { if (!controller.signal.aborted) setState({ scope, branding }); })
+      .catch(() => { if (!controller.signal.aborted) setState({ scope, branding: null }); });
+    return () => controller.abort();
+  }, [scope, version]);
+  // Never render the previous workspace's logo while a different user/tenant is loading.
+  const value = { branding: scope && state.scope === scope ? state.branding : null, loading: !!scope && state.scope !== scope };
+  return <BrandingContext.Provider value={value}>{children}</BrandingContext.Provider>;
+}
+
+export function usePublicTenantBranding() {
+  const [branding, setBranding] = useState<PublicTenantBranding | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    const key = new URLSearchParams(window.location.search).get("workspace");
+    fetch(`/api/public/branding${key ? `?workspace=${encodeURIComponent(key)}` : ""}`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(value => { if (!controller.signal.aborted) setBranding(value); })
+      .catch(() => undefined)
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, []);
+  return { branding, loading };
+}
+
+export function WorkspaceBrand({ compact = false, className }: { compact?: boolean; className?: string }) {
+  return <TenantBrand {...useContext(BrandingContext)} compact={compact} className={className} />;
+}
+
+export function TenantBrand({ branding, loading = false, compact = false, className }: { branding: PublicTenantBranding | null; loading?: boolean; compact?: boolean; className?: string }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const url = compact ? branding?.markUrl || branding?.logoUrl : branding?.logoUrl;
+  if (loading) return <span aria-label="Loading workspace branding" className={cn("inline-block h-7 rounded bg-muted motion-safe:animate-pulse", compact ? "w-7" : "w-32", className)} />;
+  if (!branding) return compact ? <BrandMark className={className} title="Unnatify" /> : <BrandLogo className={className} />;
+  if (url && failed !== url) return (
+    // Uploaded rasters use a same-origin, tenant-bound asset route, at their natural aspect ratio.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt={branding.displayName} onError={() => setFailed(url)} className={cn("block h-7 max-w-full object-contain", compact ? "w-7" : "w-36 object-left", className)} />
+  );
+  return <span title={branding.displayName} className={cn("inline-flex min-w-0 max-w-full items-center gap-2", className)}>
+    <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-sm font-semibold text-primary">{branding.displayName.trim().slice(0, 1).toUpperCase()}</span>
+    {compact ? <span className="sr-only">{branding.displayName}</span> : <span className="truncate text-base font-semibold">{branding.displayName}</span>}
+  </span>;
+}

@@ -24,6 +24,8 @@ export type VoiceBotDetail = VoiceBotSummary & {
 };
 
 export type ProviderSettings = {
+    // keyHint (G5 §3.6): "…" plus the last 4 characters, only for keys of at least 16 characters,
+    // and each one shown is audited as REVEAL. null for shorter keys or when the audit row failed.
     groq: { configured: boolean; keyHint: string | null };
     claude: { configured: boolean; keyHint: string | null; monthlyCapUsd: number; spentThisMonthUsd: number; month: string; alertLevels: number[] };
     google: { configured: boolean; keyHint: string | null };

@@ -44,7 +44,7 @@
    - leave `FILE_STORAGE_DRIVER=local` until the S3 buckets exist.
 3. **Stop web and worker**, run the migrations (0148–0168), then start them again. 0165–0167 are Communications P0 safety migrations, tested on throwaway databases.
 4. **Run once after deploy:**
-   - `npx tsx scripts/encrypt-secrets-at-rest.ts` (dry run first);
+   - `npx tsx scripts/encrypt-secrets-at-rest.ts` (dry run first); (Since G5, 13 Dec 2026: this alias of `scripts/secrets-rewrap.ts` is a dry run unless `--apply` is given; after the G5 release use `secrets-rewrap.ts` per docs/runbooks/SECRET_KEYS.md.)
    - then `npx tsx scripts/recompute-rule-scores.ts`.
 5. **Caddy:**
    - pin the image version and reload Caddy (the agent-panel frame needs it);

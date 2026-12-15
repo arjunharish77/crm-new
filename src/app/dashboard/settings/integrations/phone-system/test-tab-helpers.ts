@@ -71,6 +71,7 @@ export function blockReasonMessage(reason: string | null | undefined): string {
     case "TELEPHONY_NOT_ACTIVE": return "The phone connector is switched off (Enabled is off), so nothing was dialled. Turn it on and save to place calls.";
     case "SUPPRESSED": return "This number is on your do-not-call list, so nothing was dialled. Remove it from the list (Compliance & queues) to call it.";
     case "OPTED_OUT": return "The contact has opted out of phone contact, so nothing was dialled.";
+    case "DO_NOT_CALL": return "The lead is marked Do not Call, so nothing was dialled.";
     case "QUIET_HOURS": return "It is inside your quiet hours, so nothing was dialled. Try again outside the window, or change it in Compliance & queues.";
     default: return "The call was blocked before dialling, so nothing was dialled.";
   }

@@ -163,3 +163,9 @@ export function telephonyRequestType(raw: unknown): TelephonyRequestType {
   if (value === "QUERY") return "QUERY";
   return "JSON";
 }
+
+// G5 Q4: saved header values are write-only. The settings API returns each saved value as this
+// marker (with `configured: true`), and a row sent back with exactly this value means "keep the
+// saved value" for the header named `savedKey` (or `key`). It is never a real header value.
+export const TELEPHONY_SECRET_KEPT = "********";
+export type TelephonyHeaderRow = { key: string; value: string; savedKey?: string };

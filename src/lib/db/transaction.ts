@@ -6,6 +6,9 @@ import { assertRestrictedRuntimeRole } from "@/lib/db/runtime-role";
 
 export type TransactionClient = Pick<PoolClient, "query">;
 
+/** The restricted transaction's context: tenant, user, role (transaction-local; empty clears). */
+export const RESTRICTED_CONTEXT_SQL = "select set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.role_id', $3, true)";
+
 async function setOptionalConfig(client: PoolClient, key: string, value: string | null | undefined) {
   if (value === undefined || value === null || value === "") return;
   await client.query("select set_config($1, $2, true)", [key, value]);
@@ -36,9 +39,8 @@ async function runTransaction<T>(userContext: AppUserContext | null, fn: (tx: Tr
       await assertRestrictedRuntimeRole(client);
       // Empty values override any stale session-level settings on a reused connection. All
       // values are transaction-local, so commit/rollback cannot lend one tenant to another.
-      await client.query("select set_config($1, $2, true)", ["app.tenant_id", userContext?.tenantId ?? ""]);
-      await client.query("select set_config($1, $2, true)", ["app.user_id", userContext?.id ?? ""]);
-      await client.query("select set_config($1, $2, true)", ["app.role_id", userContext?.roleId ?? ""]);
+      // One round trip for the three (WP-3P F6).
+      await client.query(RESTRICTED_CONTEXT_SQL, [userContext?.tenantId ?? "", userContext?.id ?? "", userContext?.roleId ?? ""]);
     } else {
       await setOptionalConfig(client, "app.user_id", userContext?.id);
       await setOptionalConfig(client, "app.tenant_id", userContext?.tenantId);

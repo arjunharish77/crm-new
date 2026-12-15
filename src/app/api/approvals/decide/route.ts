@@ -1,21 +1,39 @@
 import { NextResponse } from "next/server";
-import { requireTenantAdmin } from "@/lib/server/auth";
-import { decideApprovalItem, type ApprovalEntityType } from "@/lib/server/approval-inbox";
+import { requireInternalUser } from "@/lib/server/auth";
+import { canUseApprovalInbox, decideApprovalItem, type ApprovalEntityType } from "@/lib/server/approval-inbox";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { legacyCampaignErrorResponse } from "@/lib/server/marketing-campaign-http";
+import { CampaignServiceError } from "@/lib/server/communication-campaigns";
+import { CommGateError } from "@/lib/server/comm-gates";
+import { campaignErrorResponse } from "@/lib/server/communication-campaigns-http";
+import { TemplateCatalogueError } from "@/lib/server/communication-template-catalogue";
+import { templateErrorResponse } from "@/lib/server/communication-template-http";
 
 const ENTITY_TYPES: ApprovalEntityType[] = ["PAYOUT", "CAMPAIGN", "TEMPLATE", "EXPORT_REQUEST", "SCORING_MODEL_VERSION", "PARTNER_CHANGE_REQUEST"];
 
+// Workspace admins decide every type. P3 WP-3H: a holder of "Email campaigns: Approve" may decide engine
+// campaign approval levels (decideApprovalItem checks the right, the approver rule and self-approval);
+// every other type still needs an admin.
 export async function POST(request: Request) {
   try {
-    const user = await requireTenantAdmin(request);
+    const user = await requireInternalUser(request);
+    if (!canUseApprovalInbox(user)) return forbidden();
     const body = await request.json().catch(() => ({}));
     const { entityType, entityId, decision, comment } = body ?? {};
     if (!ENTITY_TYPES.includes(entityType)) return badRequest("A valid entityType is required");
     if (typeof entityId !== "string" || !entityId) return badRequest("entityId is required");
     if (decision !== "APPROVE" && decision !== "REJECT") return badRequest("decision must be APPROVE or REJECT");
+    if (comment !== undefined && comment !== null && (typeof comment !== "string" || comment.length > 1000)) return badRequest("comment must be text of at most 1000 characters");
     const result = await decideApprovalItem(user, entityType, entityId, decision, comment);
     return NextResponse.json(result);
   } catch (error) {
+    // Engine campaign refusals (P3 WP-3H): stable codes, no-store.
+    if (error instanceof CampaignServiceError || error instanceof CommGateError) return campaignErrorResponse(error, "Failed to record approval decision");
+    // Template versions without rendered/sanitized HTML can't be approved (TEMPLATE_HTML_NOT_READY, 409).
+    if (error instanceof TemplateCatalogueError && error.code !== "TEMPLATE_NOT_FOUND") return templateErrorResponse(error, "Failed to record approval decision");
+    // Legacy campaign refusals (P3 WP-3A): self-approval, engine campaigns, a status changed meanwhile.
+    const refused = legacyCampaignErrorResponse(error);
+    if (refused) return refused;
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     if (error instanceof Error && error.message === "PAYOUT_REJECTION_NOT_SUPPORTED") return badRequest("Payouts can't be rejected -- hold them instead from the Payout Cycles page");

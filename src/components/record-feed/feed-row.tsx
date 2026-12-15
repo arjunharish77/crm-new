@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import Link from "next/link";
 import * as LucideIcons from "lucide-react";
 import { ChevronDown } from "lucide-react";
@@ -29,6 +29,10 @@ export type FeedRowModel = {
   reason?: string | null;
   changes?: FieldChange[];
   history?: ChangeEntry[];
+  // P2 WP-L: show the full date with the time (an email moved up by a later event keeps its own time).
+  atFull?: boolean;
+  // P2 WP-L: extra content in the opened part (an email's nested history and its "Open message" button).
+  extra?: ReactNode;
 };
 
 export function useOpenSet() {
@@ -108,7 +112,7 @@ export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: bool
               <span className="font-medium">{row.title}</span>
               {row.meta ? <span className="text-muted-foreground"> · {row.meta}</span> : null}
             </span>
-            <time dateTime={row.at} title={formatWorkspaceDateTime(row.at)} className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatWorkspaceTime(row.at)}</time>
+            <time dateTime={row.at} title={formatWorkspaceDateTime(row.at)} className="shrink-0 text-xs tabular-nums text-muted-foreground">{row.atFull ? formatWorkspaceDateTime(row.at) : formatWorkspaceTime(row.at)}</time>
           </span>
           {!open && row.excerpt ? <span className="block truncate text-sm">{row.excerpt}</span> : null}
           <span className="block truncate text-xs text-muted-foreground">{row.by.text}</span>
@@ -127,6 +131,7 @@ export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: bool
               ))}
             </dl>
           ) : null}
+          {row.extra ?? null}
           {row.reason ? <p className="text-sm text-muted-foreground">{row.reason}</p> : null}
           {row.changes?.length ? <ChangeList changes={row.changes} /> : null}
           {row.links?.length ? (

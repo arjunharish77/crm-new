@@ -7,6 +7,7 @@ import { storageGet, storageSet, userScopedKey } from "@/lib/storage";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { EMAIL_REPORT_KEYS } from "@/lib/communication-reports/datasets";
 
 // Round-2 plan wave 3, C9 (decisions 2026-10-26): one filter bar for the standard reports -- a date
 // range, an owner and a team. It opens on "Everyone I can see, last 30 days", remembers each
@@ -39,6 +40,7 @@ export const REPORT_FILTER_SUPPORT: Record<string, ReportFilterSupport> = {
     automation_performance: { dates: true, owner: false },
     form_drop_off: { dates: true, owner: false },
     split_test_performance: { dates: true, owner: false },
+    ...Object.fromEntries(EMAIL_REPORT_KEYS.map((key) => [key, { dates: true, owner: false }])), // Communications P2 WP-M
 };
 
 const RANGES = [

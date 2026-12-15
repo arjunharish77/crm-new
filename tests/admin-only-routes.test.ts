@@ -23,6 +23,8 @@ const ADMIN_ONLY: Record<string, string[]> = {
   "opportunity-types": ["POST"], "opportunity-types/[id]": ["PATCH", "DELETE"], "opportunity-types/reorder": ["PUT"],
   "lead-scoring/self-learning/models/[versionId]/promote": ["POST"], "lead-scoring/self-learning/overrides": ["POST", "DELETE"], "lead-scoring/self-learning/recompute": ["POST"],
   "communications/outbox": ["GET"], "communications/settings": ["GET", "PUT"], "communications/templates/[id]/approval": ["POST"],
+  // P3 WP-3H: campaign approval rules (off by default) are workspace-admin settings.
+  "communications/approval-policies": ["GET", "POST"], "communications/approval-policies/[id]": ["PATCH", "DELETE"],
   "governance/audit-logs/[id]/review": ["PATCH"], "governance/audit-logs/[id]/comments": ["GET", "POST"], "governance/audit-logs/[id]/legal-hold": ["PATCH", "POST"],
   // Phase A, A6-1 (audit item 13a): workspace name/time zone/currency, the product catalog and
   // predictive-scoring settings were open to any signed-in user (catalog: partners too).

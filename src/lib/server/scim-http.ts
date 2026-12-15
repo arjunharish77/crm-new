@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 import { NextResponse } from "next/server";
 import { runApiKeyRequest, buildApiKeyWriteActor, hasApiKeyPermission, ApiKeyAuthenticationError } from "@/lib/server/api-keys";
@@ -28,7 +29,7 @@ export function scimErrorResponse(error: unknown) {
     const mapped = apiKeyAuthErrorResponse(error.reason);
     return scimJson(scimErrorBody(mapped.status, "Authentication failed"), mapped.status);
   }
-  console.error("SCIM_UNHANDLED_ERROR", error);
+  console.error("SCIM_UNHANDLED_ERROR", redactForLog(error));
   return scimJson(scimErrorBody(500, "Internal error"), 500);
 }
 

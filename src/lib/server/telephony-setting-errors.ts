@@ -1,3 +1,5 @@
+import { TELEPHONY_KEPT_SECRET_MESSAGES } from "@/lib/server/telephony-secret-view";
+
 // Plain-language text for the error codes the settings save raises, shared by the Test tab so its
 // warnings read like the messages Save shows.
 const MESSAGES: Record<string, string> = {
@@ -20,6 +22,7 @@ const MESSAGES: Record<string, string> = {
   PLIVO_PHONE_INVALID: "A phone number isn't valid. Use a 10-digit Indian number or the full number with its country code, such as +919876543210.",
   PLIVO_COUNTRY_CODE_INVALID: "The default country code must be 1 to 3 digits, such as 91.",
   PLIVO_RING_TIMEOUT_INVALID: "Ring time must be a whole number of seconds from 10 to 120.",
+  ...TELEPHONY_KEPT_SECRET_MESSAGES,
 };
 
 export function telephonySettingErrorMessage(error: unknown): string {

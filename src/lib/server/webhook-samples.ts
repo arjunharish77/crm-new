@@ -25,7 +25,7 @@ const OPPORTUNITY_ID = "opp_sample_1";
 
 const SAMPLE_LEAD = sampleRecord(
   LEAD_COLUMNS,
-  { duplicateWarnings: [], phoneReviewReason: null, phoneCountryCode: "+91", phoneNational: "9876543210", id: LEAD_ID, name: "Asha Verma", email: "asha@example.com", phone: "+919876543210", company: "Example Traders", source: "Website", status: "New", score: 40, tags: ["priority"], createdBy: "user_sample_1", createdAt: WHEN, updatedAt: WHEN, ownerId: "user_sample_1" },
+  { duplicateWarnings: [], phoneReviewReason: null, phoneCountryCode: "+91", phoneNational: "9876543210", id: LEAD_ID, name: "Asha Verma", email: "asha@example.com", phone: "+919876543210", company: "Example Traders", source: "Website", status: "New", score: 40, tags: ["priority"], createdBy: "user_sample_1", createdAt: WHEN, updatedAt: WHEN, ownerId: "user_sample_1", doNotEmail: false, doNotCall: false, doNotSms: false, doNotWhatsapp: false },
   { customFields: { city: "Pune" }, customFieldLabels: { city: "City" }, assignedUserId: "user_sample_1", predictiveScore: null, pendingNbaCount: 0 },
 );
 

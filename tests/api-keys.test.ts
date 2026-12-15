@@ -202,7 +202,7 @@ describe("api key CRUD", () => {
 
       expect(rotated.secret).not.toBe("old-secret");
       const updateCall = dbMocks.queryOne.mock.calls[1];
-      expect(decryptSecretAtRest(updateCall[1][1])).toBe("old-secret"); // previousSecret param carries the outgoing secret, encrypted
+      expect(decryptSecretAtRest(updateCall[1][1], { purpose: "api_key.secret", tenantId: "tenant-1" })).toBe("old-secret"); // previousSecret param carries the outgoing secret, encrypted
     });
   });
 });

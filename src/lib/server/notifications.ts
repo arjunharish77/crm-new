@@ -20,6 +20,8 @@ export type NotificationCategory =
   | "CASES"
   | "APPLICATIONS"
   | "NBA"
+  // Communications P2 WP-L: bounces, complaints and failures of a user's own emails; low credits.
+  | "COMMUNICATIONS"
   | "SECURITY";
 
 export type UserNotificationInput = {

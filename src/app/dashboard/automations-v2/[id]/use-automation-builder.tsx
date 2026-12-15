@@ -90,6 +90,10 @@ export function useAutomationBuilder() {
     const [triggerOpportunityTypeId, setTriggerOpportunityTypeId] = useState("");
     const [triggerActivityTypeId, setTriggerActivityTypeId] = useState("");
     const [triggerAppId, setTriggerAppId] = useState("");
+    // P3 WP-3N: open / click triggers ignore events that look automated unless this is on.
+    const [triggerIncludeSuspected, setTriggerIncludeSuspected] = useState(false);
+    // P3 WP-3N: approved email template versions for "Send email" steps (catalogue, WP-3B).
+    const [emailTemplates, setEmailTemplates] = useState<Array<{ id: string; name: string; version: number; subject: string | null; purpose: string; editorType: string }>>([]);
     const [triggerEventName, setTriggerEventName] = useState("");
     const [availableAutomationApps, setAvailableAutomationApps] = useState<Array<{ appId: string; appName: string }>>([]);
     const [maxExecutionsPerRecord, setMaxExecutionsPerRecord] = useState(10);
@@ -129,6 +133,7 @@ export function useAutomationBuilder() {
         apiFetch("/automation-v2").then((data) => setOtherAutomations(Array.isArray(data) ? data.filter((item: any) => item.isActive) : [])).catch(() => undefined);
         apiFetch("/settings/task-playbooks?activeOnly=true").then((data) => setTaskPlaybooks(Array.isArray(data) ? data : [])).catch(() => undefined);
         apiFetch("/lead-lists").then((data) => setLeadLists(Array.isArray(data) ? data : [])).catch(() => undefined);
+        apiFetch<{ templates?: any[] }>("/automations/email-templates").then((data) => setEmailTemplates(Array.isArray(data?.templates) ? data.templates : [])).catch(() => setEmailTemplates([]));
         apiFetch("/marketplace/available-actions").then((data) => setAvailableAppActions(Array.isArray(data) ? data : [])).catch(() => undefined);
         apiFetch("/marketplace/available-automation-apps").then((data) => setAvailableAutomationApps(Array.isArray(data) ? data : [])).catch(() => undefined);
         apiFetch("/custom-fields?objectType=LEAD").then((data) => setLeadCustomFields(Array.isArray(data) ? data : [])).catch(() => setLeadCustomFields([]));
@@ -165,6 +170,7 @@ export function useAutomationBuilder() {
         setTriggerOpportunityTypeId(definition?.trigger?.opportunityTypeId || "");
         setTriggerActivityTypeId(definition?.trigger?.activityTypeId || "");
         setTriggerAppId(definition?.trigger?.appId || "");
+        setTriggerIncludeSuspected(definition?.trigger?.includeSuspectedAutomated === true);
         setTriggerEventName(definition?.trigger?.eventName || "");
         const workflowConfig = definition?.workflow?.config ?? {};
         setMaxExecutionsPerRecord(Number(workflowConfig.maxExecutionsPerRecord ?? 10));
@@ -274,6 +280,9 @@ export function useAutomationBuilder() {
         }
         if (type === "split_test") {
             addBranchNodes(newNode, ["Variant A", "Variant B"]);
+        }
+        if (type === "wait_for_engagement") {
+            addBranchNodes(newNode, ["Engaged", "No engagement"]);
         }
         setAddAfterNodeId(null);
     };
@@ -491,6 +500,7 @@ export function useAutomationBuilder() {
             activityTypeId: usesActivityType ? triggerActivityTypeId || undefined : undefined,
             appId: triggerType === "APP_EVENT" ? (triggerAppId || undefined) : undefined,
             eventName: triggerType === "APP_EVENT" ? (triggerEventName || undefined) : undefined,
+            includeSuspectedAutomated: (triggerType === "COMMUNICATION_OPENED" || triggerType === "COMMUNICATION_CLICKED") && triggerIncludeSuspected ? true : undefined,
         },
         workflow: {
             config: { maxExecutionsPerRecord, maxStepsPerRun, exitConditionLogic, exitConditions },
@@ -1132,6 +1142,9 @@ export function useAutomationBuilder() {
         setTriggerActivityTypeId,
         triggerAppId,
         setTriggerAppId,
+        triggerIncludeSuspected,
+        setTriggerIncludeSuspected,
+        emailTemplates,
         triggerEventName,
         setTriggerEventName,
         availableAutomationApps,

@@ -7,6 +7,8 @@ const dbMocks = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), queryOneA
 const crmMocks = vi.hoisted(() => ({ createAuditLog: vi.fn().mockResolvedValue(undefined), createLeadForTenant: vi.fn() }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
+// G5: the one-time display after a rotation writes a REVEAL access row; not under test here.
+vi.mock("@/lib/server/secret-access", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/server/secret-access")>()), recordSecretReveal: vi.fn() }));
 vi.mock("@/lib/server/crm", () => crmMocks);
 
 import {
@@ -226,8 +228,8 @@ describe("inbound webhook governance", () => {
 
       expect(rotated.hasPreviousSecret).toBe(true);
       const updateCall = dbMocks.queryOne.mock.calls[1];
-      expect(decryptSecretAtRest(updateCall[1][0].previousSecret)).toBe(SECRET);
-      expect(decryptSecretAtRest(updateCall[1][0].currentSecret)).not.toBe(SECRET);
+      expect(decryptSecretAtRest(updateCall[1][0].previousSecret, { purpose: "inbound_webhook.secret", tenantId: "tenant-1" })).toBe(SECRET);
+      expect(decryptSecretAtRest(updateCall[1][0].currentSecret, { purpose: "inbound_webhook.secret", tenantId: "tenant-1" })).not.toBe(SECRET);
     });
   });
 

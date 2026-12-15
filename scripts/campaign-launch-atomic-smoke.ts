@@ -8,7 +8,8 @@
  *   - a recipient whose message can't be queued rolls back only itself: the people before it
  *     keep their rows and messages, nothing is half-written, and the next run finishes the rest
  *     without queueing anyone twice;
- *   - two launches running at the same time queue everyone once;
+ *   - two launches running at the same time (a request and the worker) both succeed, the loser joining
+ *     the winner's launch (final-gate R2), and queue everyone exactly once;
  *   - a recipient whose own data always fails (an invalid phone number) ends FAILED while
  *     everyone else is queued once, the launch completes, and a later run doesn't try them again;
  *   - when 5 recipients in a row fail like that, the launch stops with a campaign-level error and
@@ -139,9 +140,26 @@ async function main() {
        values ($1, $2, 'Atomic concurrent', 'EMAIL', 'BROADCAST', 'APPROVED', 'LEAD_LIST', $3, 'Hello {{name}}', $4, $4, now())`,
       [campaign3, tenantId, { leadListId: listId }, adminId],
     );
-    await Promise.all([launchMarketingCampaignForTenant(admin, campaign3), launchMarketingCampaignForTenant(admin, campaign3)]);
+    // Final-gate R2: both requests succeed. The loser of the start race joins the launch the winner started
+    // ("alreadyLaunched") instead of failing with CAMPAIGN_STATUS_CHANGED, and nobody is queued twice.
+    const raced = await Promise.allSettled([launchMarketingCampaignForTenant(admin, campaign3), launchMarketingCampaignForTenant(admin, campaign3)]);
+    check(raced.every((r) => r.status === "fulfilled"), `both racing launches succeed: ${JSON.stringify(raced.map((r) => r.status === "fulfilled" ? "ok" : String((r as PromiseRejectedResult).reason?.message ?? r.reason)))}`);
+    const results = raced.map((r) => (r as PromiseFulfilledResult<any>).value);
+    console.log(`racing launches: ${JSON.stringify(results.map((r) => ({ queued: r.queued, inProgress: r.inProgress, alreadyLaunched: r.alreadyLaunched ?? false })))}`);
+    check(results.reduce((n, r) => n + Number(r.queued), 0) === 30, `the two requests queued 30 between them: ${JSON.stringify(results.map((r) => ({ queued: r.queued, inProgress: r.inProgress, alreadyLaunched: r.alreadyLaunched ?? false })))}`);
+    const afterRace = (await q(
+      `select count(*)::int as rows, count(distinct "entityId")::int as people,
+              (select count(*)::int from "CommunicationOutbox" where "tenantId" = $1 and "sourceId" = $2) as messages,
+              (select count(*)::int from (select recipient from "CommunicationOutbox" where "tenantId" = $1 and "sourceId" = $2 group by recipient having count(*) > 1) x) as dup_recipients,
+              (select status from "MarketingCampaign" where id = $2) as status
+       from "MarketingCampaignRecipient" where "campaignId" = $2`, [tenantId, campaign3])).rows[0];
+    check(afterRace.rows === 30 && afterRace.people === 30 && afterRace.messages === 30 && afterRace.dup_recipients === 0 && afterRace.status === "COMPLETED", `racing launches queue each person exactly once and complete: ${JSON.stringify(afterRace)}`);
+    // A launch arriving after the campaign completed is refused as before (no relaunch of a finished campaign).
+    const late = await launchMarketingCampaignForTenant(admin, campaign3).then(() => null, (error) => error);
+    check(late && /CAMPAIGN_MUST_BE_APPROVED_BEFORE_LAUNCH/.test(String(late.message)), `a launch after completion is refused: ${late?.message}`);
     await q(`update "MarketingCampaign" set status = 'RUNNING', "launchState" = $2 where id = $1`, [campaign3, { startedBy: adminId, startedAt: new Date().toISOString(), total: 30, queued: 0, afterId: null, done: false, leaseUntil: null }]);
-    await Promise.all([processDueCampaignLaunches(50, 30_000), processDueCampaignLaunches(50, 30_000)]);
+    // The worker twice at once (and a request racing it) after a restart: everyone still once.
+    await Promise.all([processDueCampaignLaunches(50, 30_000), processDueCampaignLaunches(50, 30_000), launchMarketingCampaignForTenant(admin, campaign3)]);
     const concurrent = (await q(
       `select count(*)::int as rows, count(distinct "entityId")::int as people,
               (select count(*)::int from "CommunicationOutbox" where "tenantId" = $1 and "sourceId" = $2) as messages

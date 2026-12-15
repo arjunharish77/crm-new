@@ -16,6 +16,7 @@ import { getCurrentUserById } from "../src/lib/repositories/auth-admin-postgres"
 import { DEFAULT_DEMO_PASSWORD, DEMO_WORKSPACE, SMOKE_WORKSPACE } from "./demo/config";
 import { auditDemoSafety, buildDemoWorkspace, safetyViolations } from "./demo/build";
 import { wipeDemoWorkspace } from "./demo/wipe";
+import { legacyEmailCampaignsAllowed } from "./demo/growth";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -52,6 +53,16 @@ async function main() {
     check(await n(`select count(*)::int as n from "PartnerInvoice" where "tenantId" = $1`) >= 1, "a partner invoice exists");
     check(await n(`select count(*)::int as n from "GamificationPointsLedger" where "tenantId" = $1`) >= 1, "gamification points exist");
     check(await n(`select count(*)::int as n from "MarketingCampaign" where "tenantId" = $1`) === 4, "4 campaigns");
+    // Final-gate R3 (P3 rules): with the email campaigns key on, email campaigns are engine (COMM_V1) drafts and
+    // there is no legacy EMAIL campaign; nobody approved a campaign they wrote or asked a review for; nothing runs.
+    const emailMoved = !(await legacyEmailCampaignsAllowed(t));
+    check(await n(`select count(*)::int as n from "MarketingCampaign" where "tenantId" = $1 and engine = 'LEGACY' and channel = 'EMAIL'`) === (emailMoved ? 0 : 2), `legacy email campaigns only while the email campaigns key is off (key ${emailMoved ? "on" : "off"})`);
+    check(await n(`select count(*)::int as n from "MarketingCampaign" where "tenantId" = $1 and engine = 'COMM_V1' and status = 'DRAFT' and channel = 'EMAIL'`) === (emailMoved ? 2 : 0), "email campaigns on the Communications engine are drafts");
+    check(await n(`select count(*)::int as n from "MarketingCampaign" where "tenantId" = $1 and "approvalBasis" = 'REQUESTED' and "approvedBy" is not null and ("approvedBy" = "createdBy" or "approvedBy" = "submittedBy")`) === 0, "no self-approved campaign (P3-Q3)");
+    check(await n(`select count(*)::int as n from "MarketingCampaign" where "tenantId" = $1 and status = 'APPROVED' and "approvalBasis" = 'NO_POLICY'`) === 1, "the approved campaign was approved without a review (P3-Q4)");
+    check(await n(`select count(*)::int as n from "MarketingCampaign" where "tenantId" = $1 and status in ('RUNNING', 'SCHEDULED', 'VALIDATING')`) === 0, "no campaign is running, scheduled or validating");
+    check(await n(`select count(*)::int as n from "CommunicationOutbox" where "tenantId" = $1 and status in ('QUEUED', 'SENDING')`) === 0, "nothing queued to send");
+    check(await n(`select count(*)::int as n from "User" where "tenantId" = $1 and "mustChangePassword" = true`) === 0, "demo logins are not temporary passwords (presenters share them)");
     check(await n(`select count(*)::int as n from "AssignmentRule" where "tenantId" = $1`) === 3, "3 assignment rules");
     check(await n(`select count(*)::int as n from "LeadScoringRule" where "tenantId" = $1`) === 7, "7 scoring rules");
     check(safetyViolations(await auditDemoSafety(t)).length === 0, "nothing the worker could send");
@@ -74,7 +85,7 @@ async function main() {
       if (key === "partner") {
         const { GET: partnerMe } = await import("../src/app/api/partners/me/route");
         const partnerResponse: any = await partnerMe(new Request("http://localhost/api/partners/me", { headers: session }));
-        check(partnerResponse.status === 200, `${person.email}: the partner profile route answers`);
+        check(partnerResponse.status === 200, `${person.email}: the partner profile route answers (got ${partnerResponse.status} ${partnerResponse.status === 200 ? "" : JSON.stringify(await partnerResponse.clone().json().catch(() => null))})`);
       }
       const [role] = await q(`select r.permissions from "User" u join "Role" r on r.id = u."roleId" where u.id = $1`, [person.userId]);
       check(isTenantAdminPermissions(role?.permissions) === (key === "admin"), `${person.email}: workspace admin only for the admin`);

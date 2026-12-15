@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// P2 WP-H: the new consent model's mirrors and legacy check (covered by tests/comm-wph-*.test.ts).
+const wph = vi.hoisted(() => ({ mirrorLegacyConsent: vi.fn(async () => null), mirrorLegacySuppression: vi.fn(async () => ({ created: true })), legacyPreferenceBlock: vi.fn(async () => null) }));
+vi.mock("@/lib/server/comm-preferences", () => wph);
+
 vi.mock("@/lib/db/transaction", () => ({ withTransaction: (_context: unknown, work: (client: unknown) => unknown) => work({ query: async () => ({ rows: [] }) }) }));
 
 // Delivery logic under test; the monthly message limit is covered by tests/usage-limits.test.ts.
@@ -526,7 +530,8 @@ describe("communications connectors", () => {
     it("blocks a marketing send once the daily per-contact cap is hit", async () => {
       queryOneMock
         .mockResolvedValueOnce(null) // isSuppressed
-        .mockResolvedValueOnce(null) // isOptedOut
+        // No legacy isOptedOut query for a LEAD: lead opt-outs are the do-not-contact flags now (owner
+        // decision 14 Dec 2026), read inside the mocked legacyPreferenceBlock.
         .mockResolvedValueOnce({ exclusionWindows: [] }) // checkExclusionWindow
         .mockResolvedValueOnce({ dailyCapPerContact: 1, weeklyCapPerContact: null, monthlyCapPerContact: null, channelCaps: {} }) // checkFatigueCap settings
         .mockResolvedValueOnce({ count: 1 }) // DAILY_CAP count -- already at the cap
@@ -540,7 +545,7 @@ describe("communications connectors", () => {
       );
 
       expect(row.status).toBe("SUPPRESSED");
-      const eventInsert = queryOneMock.mock.calls[6];
+      const eventInsert = queryOneMock.mock.calls[5];
       expect(eventInsert[1][6]).toMatchObject({ reason: "DAILY_CAP" });
     });
 
@@ -566,8 +571,7 @@ describe("communications connectors", () => {
 
     it("never applies fatigue/exclusion checks to a non-marketing (transactional) send", async () => {
       queryOneMock
-        .mockResolvedValueOnce(null) // isSuppressed
-        .mockResolvedValueOnce(null) // isOptedOut
+        .mockResolvedValueOnce(null) // isSuppressed (no legacy isOptedOut query for a LEAD: the flags decide)
         .mockResolvedValueOnce({ id: "outbox-1", tenantId: "tenant-1", channel: "EMAIL", recipient: "lead@example.com", status: "QUEUED" }); // insert outbox
 
       const { queueCommunicationForTenant } = await import("@/lib/server/communications");
@@ -577,7 +581,7 @@ describe("communications connectors", () => {
       );
 
       expect(row.status).toBe("QUEUED");
-      expect(queryOneMock).toHaveBeenCalledTimes(3);
+      expect(queryOneMock).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -803,6 +807,8 @@ describe("communications connectors", () => {
       const { suppressCommunicationAddressForTenant } = await import("@/lib/server/communications");
       await suppressCommunicationAddressForTenant({ id: "admin-1", tenantId: "tenant-1" }, { channel: "EMAIL", address: "a@x.com" });
       expect(queryOneMock.mock.calls[0][1]).toContain(null);
+      // P2 WP-H: an email suppression is mirrored into the tenant suppression list.
+      expect(wph.mirrorLegacySuppression).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "tenant-1", address: "a@x.com", source: "LEGACY_ADMIN", expiresAt: null }));
     });
 
     it("processDueSuppressionExpiry deletes only rows past their expiresAt, bounded by limit", async () => {

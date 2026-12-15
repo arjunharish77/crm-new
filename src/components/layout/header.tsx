@@ -37,7 +37,7 @@ import { useRegisterShortcut, useKeyboardShortcutsHelp } from '@/lib/keyboard-sh
 import { emitRecordsChanged } from '@/lib/records-events';
 import { useModuleAccess } from '@/hooks/use-module-access';
 import Link from "next/link";
-import { BrandMark } from "@/components/brand/brand-logo";
+import { WorkspaceBrand } from "@/components/brand/tenant-brand";
 
 export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigation: () => void; navigationOpen: boolean }) {
     const { user, logout } = useAuth();
@@ -104,8 +104,8 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                         <Menu className="size-5" />
                     </Button>
                     {/* The menu holds the full logo; on phones, where it's closed, the mark stands in. */}
-                    <Link href="/dashboard" aria-label="Unnatify home" className="shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden">
-                        <BrandMark className="size-7" />
+                    <Link href="/dashboard" aria-label="Workspace home" className="shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden">
+                        <WorkspaceBrand compact className="size-7" />
                     </Link>
 
                     {/* Global Search */}

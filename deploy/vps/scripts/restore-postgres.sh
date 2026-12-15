@@ -30,6 +30,9 @@ if [ ! -f "$BACKUP_PATH" ]; then
   echo "Backup not found: $BACKUP_PATH" >&2
   exit 1
 fi
+case "$TARGET_DB" in
+  ''|*[!A-Za-z0-9_]*) echo "target_database must be letters, digits and underscores: $TARGET_DB" >&2; exit 1 ;;
+esac
 
 if [ -f "$VPS_DIR/.env" ]; then
   set -a
@@ -66,11 +69,43 @@ case "$BACKUP_NAME" in
     ;;
 esac
 
+# Phase B B2-5 review: objects keep the owners recorded in the dump (crm_owner for the CRM after the
+# restricted-login release, unnatividya_app for the website). The old --no-owner made the restoring
+# admin own everything, which breaks crm_owner's migrations and the website's own login. The roles
+# exist on the same server; on a new one restore globals.sql first (REBUILD_ON_NEW_HOST.md).
+# RESTORE_NO_OWNER=1 brings back the old behaviour for a server without those roles; repair the CRM
+# afterwards with deploy/vps/scripts/harden-db-roles.sh.
+ADMIN_USER="${POSTGRES_ADMIN_USER:-${POSTGRES_USER:-crm_app}}"
+OWNER_FLAG=""
+if [ "${RESTORE_NO_OWNER:-}" = "1" ]; then OWNER_FLAG="--no-owner"; fi
+
+restore_failed() {
+  echo "pg_restore reported errors restoring into $TARGET_DB (read them above)." >&2
+  echo "If they say a role does not exist, restore globals.sql first, or rerun with RESTORE_NO_OWNER=1" >&2
+  echo "and then repair ownership with deploy/vps/scripts/harden-db-roles.sh." >&2
+  if [ "$RESTORE_NAME" != "$BACKUP_NAME" ]; then rm -f "$VPS_DIR/backups/$RESTORE_NAME"; fi
+  exit 1
+}
+
+# shellcheck disable=SC2086 # OWNER_FLAG is empty or one word
 docker compose -f "$COMPOSE_FILE" exec -T postgres \
-  pg_restore --clean --if-exists --no-owner -U "${POSTGRES_USER:-crm_app}" -d "$TARGET_DB" "/backups/$RESTORE_NAME"
+  pg_restore --clean --if-exists $OWNER_FLAG -U "$ADMIN_USER" -d "$TARGET_DB" "/backups/$RESTORE_NAME" || restore_failed
 
 if [ "$RESTORE_NAME" != "$BACKUP_NAME" ]; then
   rm -f "$VPS_DIR/backups/$RESTORE_NAME"
 fi
 
+# A scratch copy must not be reachable by the app login: a database created by hand gets PUBLIC
+# CONNECT and TEMP by default (and the restricted-login check flags it). The production database keeps
+# its own grants: pg_restore without --create doesn't touch database-level privileges.
+if [ "$TARGET_DB" != "${POSTGRES_DB:-crm}" ]; then
+  docker compose -f "$COMPOSE_FILE" exec -T postgres \
+    psql -X -q -v ON_ERROR_STOP=1 -U "$ADMIN_USER" -d postgres -c "revoke connect, temporary on database \"$TARGET_DB\" from public" \
+    || echo "warning: couldn't revoke PUBLIC CONNECT/TEMP on $TARGET_DB; do it by hand or drop it when done" >&2
+fi
+
 echo "Restored $BACKUP_NAME into $TARGET_DB"
+if [ -f "$VPS_DIR/.env.db-admin" ] && [ "$TARGET_DB" = "${POSTGRES_DB:-crm}" ]; then
+  echo "Restricted-login release is live: check the roles now: deploy/vps/scripts/harden-db-roles.sh --check"
+  echo "(if it says NOT HARDENED, run deploy/vps/scripts/harden-db-roles.sh to repair ownership and grants)."
+fi

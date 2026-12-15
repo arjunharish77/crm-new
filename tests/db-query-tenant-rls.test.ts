@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// src/lib/db/transaction.ts RESTRICTED_CONTEXT_SQL (WP-3P F6: one round trip).
+const RESTRICTED_CONTEXT_SQL = "select set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.role_id', $3, true)";
+
 // WP07 (F04): query()/queryOne()/execute() opt-in transaction-local "app.tenant_id" wrapper.
 // Mocks @/lib/db/pool and @/lib/db/tenant-context so this exercises the real branching/wrapping
 // logic in query.ts without a live Postgres connection -- genuine cross-tenant/connection-reuse
@@ -65,18 +68,15 @@ describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
     expect(poolMocks.runtimePool.connect).toHaveBeenCalledTimes(1);
     const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]).filter(sql => !String(sql).includes("from pg_catalog.pg_roles"));
     expect(calls[0]).toBe("begin");
-    expect(calls.slice(1, 4)).toEqual(Array(3).fill("select set_config($1, $2, true)"));
-    expect(calls[1 + 3]).toBe("select 1");
+    // WP-3P F6: tenant, user and role in one statement.
+    expect(calls[1]).toBe(RESTRICTED_CONTEXT_SQL);
+    expect(calls[2]).toBe("select 1");
     expect(calls[calls.length - 1]).toBe("commit");
     expect(poolMocks.scopedClient.release).toHaveBeenCalledTimes(1);
     expect(poolMocks.legacyPool.query).not.toHaveBeenCalled();
 
-    const configCalls = poolMocks.scopedClient.query.mock.calls.filter((c) => c[0] === "select set_config($1, $2, true)");
-    expect(configCalls.map((c) => c[1])).toEqual([
-      ["app.tenant_id", "tenant-a"],
-      ["app.user_id", "user-1"],
-      ["app.role_id", "role-1"],
-    ]);
+    const configCalls = poolMocks.scopedClient.query.mock.calls.filter((c) => c[0] === RESTRICTED_CONTEXT_SQL);
+    expect(configCalls.map((c) => c[1])).toEqual([["tenant-a", "user-1", "role-1"]]);
   });
 
   it("flag on, no ambient context (e.g. pre-auth path): clears stale context and fails closed under RLS", async () => {
@@ -87,8 +87,8 @@ describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
     await query("select 1");
 
     const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]).filter(sql => !String(sql).includes("from pg_catalog.pg_roles"));
-    expect(calls).toEqual(["begin", ...Array(3).fill("select set_config($1, $2, true)"), "select 1", "commit"]);
-    expect(poolMocks.scopedClient.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([["app.tenant_id", ""], ["app.user_id", ""], ["app.role_id", ""]]);
+    expect(calls).toEqual(["begin", RESTRICTED_CONTEXT_SQL, "select 1", "commit"]);
+    expect(poolMocks.scopedClient.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([["", "", ""]]);
   });
 
   it("flag on, no ambient context, only a partial context (platform admin, tenantId null): clears the missing tenant and role", async () => {
@@ -99,8 +99,8 @@ describe("query.ts ENFORCE_TENANT_RLS wrapper", () => {
     await query("select 1");
 
     const calls = poolMocks.scopedClient.query.mock.calls.map((c) => c[0]).filter(sql => !String(sql).includes("from pg_catalog.pg_roles"));
-    expect(calls).toEqual(["begin", ...Array(3).fill("select set_config($1, $2, true)"), "select 1", "commit"]);
-    expect(poolMocks.scopedClient.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([["app.tenant_id", ""], ["app.user_id", "admin-1"], ["app.role_id", ""]]);
+    expect(calls).toEqual(["begin", RESTRICTED_CONTEXT_SQL, "select 1", "commit"]);
+    expect(poolMocks.scopedClient.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([["", "admin-1", ""]]);
   });
 
   it("flag on, but an explicit client is passed (already inside withTransaction): bypasses the wrapper entirely", async () => {

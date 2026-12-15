@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { getActivePlatformAdminByUserId, getLoginUserByEmail, isTenantSuspended } from "@/lib/repositories/auth-admin-postgres";
@@ -129,12 +130,12 @@ async function signIn(request: Request) {
 
   if (!user) {
     await comparePasswordAgainstDummy(password);
-    console.error("AUTH_LOGIN_FAILED", {
+    console.error("AUTH_LOGIN_FAILED", redactForLog({
       stage: "user_lookup",
       error: null,
       foundUser: !!user,
       email,
-    });
+    }));
 
     if (shouldExposeAuthDebug()) {
       return authDebugResponse({
@@ -150,11 +151,11 @@ async function signIn(request: Request) {
 
   if (!user.password) {
     await comparePasswordAgainstDummy(password);
-    console.error("AUTH_LOGIN_FAILED", {
+    console.error("AUTH_LOGIN_FAILED", redactForLog({
       stage: "missing_password",
       userId: user.id,
       email: user.email,
-    });
+    }));
     await logLoginFailure(user, "missing_password", ip);
     await checkRateLimit({ key: lockoutKey!, limit: lockoutPolicy!.maxLoginAttempts, windowSeconds: lockoutPolicy!.lockoutDurationMinutes * 60 });
 
@@ -171,11 +172,11 @@ async function signIn(request: Request) {
 
   const isPasswordValid = await bcrypt.compare(password, user.password);
   if (!isPasswordValid) {
-    console.error("AUTH_LOGIN_FAILED", {
+    console.error("AUTH_LOGIN_FAILED", redactForLog({
       stage: "password_compare",
       userId: user.id,
       email: user.email,
-    });
+    }));
     await logLoginFailure(user, "password_compare", ip);
     await checkRateLimit({ key: lockoutKey!, limit: lockoutPolicy!.maxLoginAttempts, windowSeconds: lockoutPolicy!.lockoutDurationMinutes * 60 });
 

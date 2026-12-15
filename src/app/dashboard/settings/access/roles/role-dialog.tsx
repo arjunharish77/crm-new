@@ -21,6 +21,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/lib/api";
+import { CAMPAIGN_RIGHTS } from "@/lib/communication-campaigns/state-machine";
 
 interface Role {
     id: string;
@@ -32,6 +33,8 @@ interface Role {
         recordAccess: string;
         isPartnerRole?: boolean;
         voiceBotBulkCalls?: boolean;
+        emailCampaignsManage?: boolean;
+        emailCampaignsApprove?: boolean;
     };
 }
 
@@ -54,6 +57,9 @@ const formSchema = z.object({
     isPartnerRole: z.boolean(),
     // Voice bots: may start bot calls on many records at once (decision 18).
     voiceBotBulkCalls: z.boolean(),
+    // Email campaigns (P3 owner decision P3-Q3): two separate rights; nobody approves their own campaign.
+    emailCampaignsManage: z.boolean(),
+    emailCampaignsApprove: z.boolean(),
 });
 
 type RoleFormValues = z.infer<typeof formSchema>;
@@ -109,6 +115,8 @@ export function RoleDialog({
             permissionTemplateId: "",
             isPartnerRole: false,
             voiceBotBulkCalls: false,
+            emailCampaignsManage: false,
+            emailCampaignsApprove: false,
         },
     });
 
@@ -125,6 +133,8 @@ export function RoleDialog({
                 permissionTemplateId: role.permissionTemplateId ?? "",
                 isPartnerRole: !!role.permissions.isPartnerRole,
                 voiceBotBulkCalls: role.permissions.voiceBotBulkCalls === true,
+                emailCampaignsManage: role.permissions.emailCampaignsManage === true,
+                emailCampaignsApprove: role.permissions.emailCampaignsApprove === true,
             });
         } else {
             reset({
@@ -135,6 +145,8 @@ export function RoleDialog({
                 permissionTemplateId: "",
                 isPartnerRole: false,
                 voiceBotBulkCalls: false,
+                emailCampaignsManage: false,
+                emailCampaignsApprove: false,
             });
         }
     }, [role, open, reset]);
@@ -161,6 +173,8 @@ export function RoleDialog({
                     recordAccess: values.recordAccess,
                     isPartnerRole: values.isPartnerRole,
                     voiceBotBulkCalls: values.voiceBotBulkCalls,
+                    emailCampaignsManage: values.emailCampaignsManage,
+                    emailCampaignsApprove: values.emailCampaignsApprove,
                 },
             };
 
@@ -329,6 +343,22 @@ export function RoleDialog({
                                 </div>
                             )}
                         />
+                        {(["manage", "approve"] as const).map((right) => (
+                            <Controller
+                                key={right}
+                                name={CAMPAIGN_RIGHTS[right].key}
+                                control={control}
+                                render={({ field }) => (
+                                    <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3">
+                                        <div className="space-y-1">
+                                            <Label htmlFor={`role-email-campaigns-${right}`}>{CAMPAIGN_RIGHTS[right].label}</Label>
+                                            <p className="text-xs text-muted-foreground">{CAMPAIGN_RIGHTS[right].description}</p>
+                                        </div>
+                                        <Switch id={`role-email-campaigns-${right}`} checked={field.value} onCheckedChange={field.onChange} />
+                                    </div>
+                                )}
+                            />
+                        ))}
                     </div>
                 </div>
 

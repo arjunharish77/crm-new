@@ -3,7 +3,7 @@
 import { SuperAdminGuard } from "@/components/auth/super-admin-guard";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { Package, Database, ShieldCheck, LogOut, LayoutDashboard, Users, FileText, UserCog, ShieldAlert, Menu as MenuIcon, Boxes, HeartPulse, Archive, Lock, Gauge, Timer, ServerCrash } from "lucide-react";
+import { Package, Database, ShieldCheck, LogOut, LayoutDashboard, Users, FileText, UserCog, ShieldAlert, Menu as MenuIcon, Boxes, HeartPulse, Archive, Lock, Gauge, Timer, ServerCrash, Globe, Mail, OctagonAlert, Coins, Route } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -37,6 +37,13 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
             { href: "/platform-admin/module-health", label: "Module health", icon: HeartPulse },
             { href: "/platform-admin/jobs", label: "Failed jobs", icon: ServerCrash },
             { href: "/platform-admin/usage", label: "Usage", icon: Gauge },
+            { href: "/platform-admin/communications/controls", label: "Communications controls", icon: OctagonAlert },
+            { href: "/platform-admin/communications/health", label: "Email health", icon: HeartPulse }, // Communications P2 WP-M
+            { href: "/platform-admin/communications/email-domains", label: "Email domains", icon: Globe },
+            { href: "/platform-admin/communications/email-routing", label: "Email routing", icon: Route },
+            { href: "/platform-admin/communications/credits", label: "Email credits", icon: Coins },
+            { href: "/platform-admin/communications/reputation", label: "Email reputation", icon: Gauge },
+            { href: "/platform-admin/communications/platform-email", label: "Platform email", icon: Mail },
             { href: "/platform-admin/rate-limits", label: "Rate limits", icon: Timer },
             { href: "/platform-admin/schema-status", label: "Schema", icon: Database },
         ] },

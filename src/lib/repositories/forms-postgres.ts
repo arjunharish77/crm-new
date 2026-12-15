@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { cleanUtmParams } from "@/lib/form-utm";
 import { loadActiveLeadScoringRules, refreshLeadRuleScore, ruleScoreForLead } from "@/lib/server/lead-rule-score";
 import { normalizeFormRedirectUrl, safeFormRedirectUrl } from "@/lib/forms/redirect-url";
@@ -960,7 +961,7 @@ async function writeFormSubmission(input: FormSubmissionWrite) {
 
 // Committed: the follow-up work, in the order it was collected. One failing never stops the rest.
 async function runAfterCommit(afterCommit: CreateUnitOfWork["afterCommit"]) {
-  for (const hook of afterCommit) await hook().catch((error) => console.error("Form submission follow-up failed", error));
+  for (const hook of afterCommit) await hook().catch((error) => console.error("Form submission follow-up failed", redactForLog(error)));
 }
 
 // Public submit (/f/{id}): unauthenticated. `_context` and every key that isn't a field on the

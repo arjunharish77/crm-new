@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { queryOne } from "@/lib/db/query";
 
 // Pre-disable impact scan for the platform-admin module switch: counts of the tenant's live
@@ -44,7 +45,7 @@ export async function getModuleDisableImpact(tenantId: string, moduleKey: string
       } catch (error) {
         // A missing table/column (e.g. a database not yet migrated) must not block the
         // disable flow; report the item as unknown rather than as a fabricated zero.
-        console.error(`[module-impact] ${moduleKey} "${label}" failed`, error);
+        console.error(`[module-impact] ${moduleKey} "${label}" failed`, redactForLog(error));
         return { label, count: null };
       }
     }),

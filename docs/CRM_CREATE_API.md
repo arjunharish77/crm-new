@@ -47,6 +47,7 @@ curl --fail-with-body -sS "$CRM_URL/api/v1/leads" -H "Authorization: Bearer $CRM
 | `company`, `source` | No | Text up to 500 characters, or null; trimmed |
 | `status` | No | `NEW`, `CONTACTED`, `QUALIFIED`, `LOST`, `CONVERTED`; default `NEW` |
 | `customFields` | No | Custom field values by field key, e.g. `{"course_interest":"MBA","budget":250000}`. Keys come from **Settings → Objects & fields**; a key that isn't a lead custom field is ignored, and a value of the wrong kind (text in a number field) is refused. |
+| `doNotEmail`, `doNotCall`, `doNotSms`, `doNotWhatsapp` | No | The do-not-contact flags (added 2026-12-14, P3 WP-3M). JSON `true` / `false`, or `null` / omitted = `false` (leads pushed from the website already carry consent). Any other value returns 400. A key whose `leads` scope is `full`, or an object scope with `create` (or `update`), may set them; an object scope can withhold them with `"contactFlags": false`, and then each sent flag is skipped and reported as `NOT_EDITABLE`. A lead whose email is on the workspace's suppression list (bounce, complaint, unsubscribe) starts with Do not Email whatever is sent. |
 
 Unknown fields are rejected. Owner assignment follows configured distribution rules; `ownerId`, tags and arbitrary custom fields are not accepted by this contract.
 
@@ -57,6 +58,8 @@ Success: **201**, the Lead object directly, including `id`, `name`, contact fiel
 ```
 
 Store `id` to link a later Opportunity. Use a stable idempotency key to make retries safe.
+
+When any flag was sent, the response also has `contactFlagResults`, one entry per sent flag: `SET` (turned on), `ALREADY_ON`, `OFF`, `KEPT_ON` (sent `false`, but the flag is on, e.g. from the suppression list) or `NOT_EDITABLE` (the key's scope withholds it). The API never turns a flag off; a team member does that from the lead's "Do not contact" section. `/api/v1/leads-with-opportunity` accepts the same fields inside `lead`.
 
 ## 2. Find valid Opportunity types and stages
 

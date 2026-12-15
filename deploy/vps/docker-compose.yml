@@ -54,6 +54,18 @@ services:
       HOSTNAME: 0.0.0.0
       APP_URL: https://${APP_DOMAIN}
       VOICE_BOT_SERVICE_URL: http://voice-bot:8765
+      # G5 secret files (see the top-level `secrets:` below). Each is set only when its host file is
+      # configured in .env; otherwise it is an empty string, which means "not configured".
+      SECRET_KEYRING_FILE: ${CRM_SECRET_KEYRING_HOST_FILE:+/run/secrets/crm_secret_keyring}
+      AWS_SHARED_CREDENTIALS_FILE: ${CRM_AWS_APP_FILES_HOST_FILE:+/run/secrets/crm_aws_app_files}
+      AWS_PROFILE: ${CRM_AWS_APP_FILES_HOST_FILE:+crm-files}
+      # Communications P1 (WP-3): the CRM's copy of the service signing keys, web ONLY (the worker
+      # verifies nothing). Empty = not configured: /api/internal/communications/* then answers 404.
+      COMM_SIGNING_KEYS_FILE: ${CRM_COMM_SIGNING_KEYS_HOST_FILE:+/run/secrets/crm_comm_signing_keys}
+    secrets:
+      - crm_secret_keyring
+      - crm_aws_app_files
+      - crm_comm_signing_keys
     volumes:
       - app-storage:/app/storage
     depends_on:
@@ -72,6 +84,9 @@ services:
       - ml-net
       - voice-net
       - edge
+      # Communications P1 (WP-3): the communications sender calls the signed internal API at
+      # http://web:3000/api/internal/communications/* over this internal network.
+      - comm-net
 
   worker:
     image: ${CRM_IMAGE:-unnatify-crm}:${CRM_VERSION:-local}
@@ -86,6 +101,13 @@ services:
     environment:
       APP_URL: https://${APP_DOMAIN}
       VOICE_BOT_SERVICE_URL: http://voice-bot:8765
+      # G5 secret files: the same as web.
+      SECRET_KEYRING_FILE: ${CRM_SECRET_KEYRING_HOST_FILE:+/run/secrets/crm_secret_keyring}
+      AWS_SHARED_CREDENTIALS_FILE: ${CRM_AWS_APP_FILES_HOST_FILE:+/run/secrets/crm_aws_app_files}
+      AWS_PROFILE: ${CRM_AWS_APP_FILES_HOST_FILE:+crm-files}
+    secrets:
+      - crm_secret_keyring
+      - crm_aws_app_files
     # The same as `npm run worker`; npm isn't in the image (Dockerfile).
     command: ["node_modules/.bin/tsx", "scripts/worker.ts"]
     volumes:
@@ -306,6 +328,221 @@ services:
       - backup-egress
       # Only outbound HTTPS to S3 is needed: not on data-pg, data-redis, ml-net, voice-net or edge.
 
+  # Phase B B2-4/B2-5: one-off migrations with the migration login. deploy.sh runs
+  # `--profile ops run --rm --no-deps -T migrate node scripts/...`; never started by `up`.
+  # .env.db-admin (after the restricted-login release, B2-6) overrides DIRECT_DATABASE_URL with the
+  # owner login (crm_owner); before that it may be absent and .env's value is used.
+  migrate:
+    image: ${CRM_IMAGE:-unnatify-crm}:${CRM_VERSION:-local}
+    profiles: ["ops"]
+    env_file:
+      - .env
+      - path: .env.db-admin
+        required: false
+    command: ["node", "scripts/db-migrate-local.js", "--upgrade"]
+    networks:
+      - data-pg
+
+  # Communications P1 (WP-1; docs/communications-p1/p1-1-service-skeleton.md Task P1-1.7). Two
+  # runtime containers from ONE image (Dockerfile target `communications`), plus their own Redis
+  # (P2 adds a third container from the same image, communications-provisioner, below).
+  # All of them are in the `comm` profile: plain `docker compose up -d` and deploy.sh (`web worker`)
+  # never start them. Start them explicitly, e.g.
+  #   docker compose -f deploy/vps/docker-compose.yml --profile comm up -d --no-deps --wait comm-redis communications-events communications-sender
+  # Dark by default: with COMM_SERVICE_ENABLED=false (the default) they serve health/readiness only.
+  # Non-secret settings come from deploy/vps/.env.communications (template communications.env.example),
+  # never from the CRM's .env. Secrets are files (see `secrets:` below), never environment variables;
+  # the service refuses to start if AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY/AWS_SESSION_TOKEN/
+  # AWS_PROFILE/AWS_SHARED_CREDENTIALS_FILE is set. mem_limit/cpus are spec placeholders until the
+  # group 4 measurements.
+  communications-sender:
+    image: ${COMM_IMAGE:-unnatify-comm}:${COMM_VERSION:-local}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      target: communications
+    profiles: ["comm"]
+    restart: unless-stopped
+    init: true
+    user: "10010:10010"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file:
+      - path: .env.communications
+        required: false # the service still starts dark and reports what is missing on /readyz
+    environment:
+      COMM_ROLE: sender
+      PORT: "8080"
+      COMM_SECRETS_DIR: /run/secrets
+      CRM_INTERNAL_BASE_URL: http://web:3000
+    # The SES sender key only. Never the SQS events key, the CRM keyring or the CRM's AWS key.
+    # P2 WP-F: plus the OPTIONAL tenant-business send key (approval A3; /dev/null until the owner sets
+    # COMM_AWS_SENDER_TENANT_HOST_FILE). Not required for readiness; unused until WP-J.
+    secrets:
+      - comm_aws_ses_sender
+      - comm_aws_sender_tenant
+      - comm_database_url
+      - comm_redis_url
+      - comm_signing_keys
+    expose: ["8080"]
+    mem_limit: 512m
+    cpus: 0.75
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/livez').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      comm-redis:
+        condition: service_healthy
+    networks:
+      - data-pg
+      - comm-redis-net
+      - comm-net
+      # Outbound HTTPS to SES and STS (email./sts.ap-south-1.amazonaws.com:443), WP-7.
+      - comm-egress
+      # Not on edge, data-redis (the CRM's Redis), ml-net or voice-net.
+
+  # Same image, events role (later the SQS event worker). It does not depend on the sender, so it
+  # keeps running while the sender is stopped or paused. It never calls the CRM (it writes the
+  # comm inbox; the CRM polls it), so it gets no signing keys and is not on comm-net.
+  communications-events:
+    image: ${COMM_IMAGE:-unnatify-comm}:${COMM_VERSION:-local}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      target: communications
+    profiles: ["comm"]
+    restart: unless-stopped
+    init: true
+    user: "10010:10010"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file:
+      - path: .env.communications
+        required: false
+    environment:
+      COMM_ROLE: events
+      PORT: "8080"
+      COMM_SECRETS_DIR: /run/secrets
+    # The SQS events key only. Never the SES sender key or the signing keys.
+    secrets:
+      - comm_aws_sqs_events
+      - comm_database_url
+      - comm_redis_url
+    expose: ["8080"]
+    mem_limit: 512m
+    cpus: 0.75
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/livez').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      comm-redis:
+        condition: service_healthy
+    networks:
+      - data-pg
+      - comm-redis-net
+      # Outbound HTTPS to SQS (long poll) and the SNS signing certificate
+      # (sqs./sns.ap-south-1.amazonaws.com:443), WP-8. Not on comm-net: it never calls the CRM.
+      - comm-egress
+
+  # Communications P2 (domain setup; owner decision Q2): same image, provisioner role. It manages
+  # client SES tenants and domain identities (create + read only; never sends, never deletes) and
+  # calls the CRM's signed provisioning claim/report operations on web, so it is on comm-net and has
+  # the signing keys. It never touches a database or Redis: no comm_database_url, no comm_redis_url,
+  # not on data-pg or comm-redis-net, and no depends_on (it never needs the sender or events).
+  # Dark twice over: COMM_SERVICE_ENABLED and COMM_TENANT_PROVISIONING_ENABLED (both default false).
+  # deploy-communications.sh starts it only with --with-provisioner (P2 is not active in P1).
+  communications-provisioner:
+    image: ${COMM_IMAGE:-unnatify-comm}:${COMM_VERSION:-local}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      target: communications
+    profiles: ["comm"]
+    restart: unless-stopped
+    init: true
+    user: "10010:10010"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file:
+      - path: .env.communications
+        required: false
+    environment:
+      COMM_ROLE: provisioner
+      PORT: "8080"
+      COMM_SECRETS_DIR: /run/secrets
+      CRM_INTERNAL_BASE_URL: http://web:3000
+    # The provisioner key only. Never the SES sender key, the SQS events key or the CRM's files.
+    secrets:
+      - comm_aws_provisioner
+      - comm_signing_keys
+    expose: ["8080"]
+    mem_limit: 512m
+    cpus: 0.75
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/livez').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    networks:
+      # The signed CRM operations on web (internal).
+      - comm-net
+      # Outbound HTTPS to the SES v2 management API (email.ap-south-1.amazonaws.com:443).
+      - comm-egress
+
+  # The communications queue Redis (P1_PLAN E9): separate from the CRM's `redis`, its own password
+  # from its own secret file (never REDIS_PASSWORD), AOF, maxmemory with noeviction, on an internal
+  # network shared only with the two communications containers. The password is fed to
+  # redis-server on stdin (`redis-server -`), so it never appears in the command line, `docker
+  # inspect` or a file on disk; a missing/empty password file stops the container (fail closed).
+  comm-redis:
+    image: redis:7-alpine
+    profiles: ["comm"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        f=/run/secrets/comm_redis_password
+        if [ ! -s "$$f" ]; then echo "comm-redis: secret comm_redis_password is missing or empty" >&2; exit 1; fi
+        exec docker-entrypoint.sh redis-server - --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction <<EOF
+        requirepass $$(cat "$$f")
+        EOF
+    secrets:
+      - comm_redis_password
+    volumes:
+      - comm-redis-data:/data
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/comm_redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - comm-redis-net
+
 # F19 fix (WP06): "All Compose services share one env file / network". Networks are now
 # segmented so that a container can only reach, at the Docker-network level, the other
 # containers it actually has a legitimate reason to talk to -- narrowing what a compromise
@@ -333,6 +570,16 @@ services:
 # ml-service, caddy -> web) -- segmentation here only removes the pairs that have no
 # legitimate reason to talk to each other (e.g. caddy -> postgres, unnatividya-web ->
 # redis, unnatividya-web -> ml-service).
+#   comm-redis-net: comm-redis plus the two communications containers only (internal: no egress).
+#   comm-net:   the communications sender, the provisioner (P2) and web (WP-3: the signed CRM
+#               operations). Internal.
+#               Adding web here recreates web on its next `up -d` (deploy.sh does that anyway).
+#   comm-egress: the communications containers only, NOT internal: their outbound HTTPS to AWS
+#               (sender: SES + STS; events: SQS + the SNS signing certificate; provisioner (P2): the
+#               SES v2 management API; all ap-south-1, 443).
+#               Like backup-egress, a dedicated egress network so the AWS path does not depend on
+#               data-pg staying non-internal. Compose cannot filter by host or port; the code pins
+#               the hosts (SES/STS host pin, SNS certificate URL pin, SQS queue URL check).
 networks:
   data-pg:
   data-redis:
@@ -340,6 +587,78 @@ networks:
   voice-net:
   edge:
   backup-egress:
+  comm-redis-net:
+    internal: true
+  comm-net:
+    internal: true
+  comm-egress:
+
+# Communications P0 group 5 (G5_CREDENTIAL_CONTRACT.md §3.3): platform keys as protected host files
+# instead of lines in .env. Mounted into web and worker ONLY (ml-service, voice-bot, the website,
+# caddy and the backup service never get them), read-only at /run/secrets/<name>. Compose bind-mounts
+# a `file:` secret, so the container sees the host file's own owner and mode: the files are owned by
+# uid 1001 (the image's `nextjs` user) with mode 0400, inside the root-only 0700 folder
+# /opt/unnatify-secrets/crm. Long-syntax uid/gid/mode are NOT used: outside Swarm, Compose ignores
+# them for file secrets (with a warning). Nothing under /opt/unnatify-secrets is in any backup set.
+#
+# Opt-in, one switch per file, in deploy/vps/.env (docs/runbooks/SECRET_KEYS.md):
+#   CRM_SECRET_KEYRING_HOST_FILE=/opt/unnatify-secrets/crm/secret_keyring
+#     -> SECRET_KEYRING_FILE=/run/secrets/crm_secret_keyring in web and worker
+#   CRM_AWS_APP_FILES_HOST_FILE=/opt/unnatify-secrets/crm/aws_app_files   (AWS credentials file, [crm-files])
+#     -> AWS_SHARED_CREDENTIALS_FILE=/run/secrets/crm_aws_app_files and AWS_PROFILE=crm-files
+# Unset (an existing install before G5), each secret is /dev/null, mounted as an empty file that
+# nothing reads, and the matching variables are empty strings, so `docker compose config/up` keep
+# working without the files. The switch lives in .env, not in an override file, because deploy.sh
+# and the other scripts always pass `-f docker-compose.yml` and would silently drop an override.
+# A configured path whose file is missing makes `up` fail for web and worker (fail closed).
+#
+#   CRM_COMM_SIGNING_KEYS_HOST_FILE=/opt/unnatify-secrets/crm/comm_signing_keys   (Communications P1 WP-3)
+#     -> COMM_SIGNING_KEYS_FILE=/run/secrets/crm_comm_signing_keys in web ONLY (not the worker):
+#        the CRM's copy of the service signing keys (contract §3.3, amends p1-5 Step 7), the same JSON
+#        as the sender's comm_signing_keys, uid 1001, mode 0400. Unset: the internal API stays 404.
+secrets:
+  crm_secret_keyring:
+    file: ${CRM_SECRET_KEYRING_HOST_FILE:-/dev/null}
+  crm_aws_app_files:
+    file: ${CRM_AWS_APP_FILES_HOST_FILE:-/dev/null}
+  crm_comm_signing_keys:
+    file: ${CRM_COMM_SIGNING_KEYS_HOST_FILE:-/dev/null}
+  #
+  # Communications P1 (WP-1): the communications containers' files, the same opt-in pattern. Host
+  # files live in the root-only 0700 folder /opt/unnatify-secrets/comm/. Owner/mode:
+  #   uid 10010 (the image's `comm` user, NOT the CRM's 1001), mode 0400, for the seven files the
+  #   service reads; comm_redis_password is read by root inside comm-redis before redis-server drops
+  #   privileges, so it is root:root 0400. Each file is mounted ONLY into the container listed:
+  #     comm_aws_ses_sender  -> communications-sender   (AWS credentials file, profile [comm-send])
+  #     comm_aws_sqs_events  -> communications-events   (AWS credentials file, profile [comm-events])
+  #     comm_database_url    -> both                    (postgresql://comm_service:...@postgres:5432/<db>)
+  #     comm_redis_url       -> both                    (redis://:<password>@comm-redis:6379/0)
+  #     comm_aws_provisioner -> communications-provisioner (P2; AWS credentials file, profile [comm-provision])
+  #     comm_aws_sender_tenant -> communications-sender (P2 WP-F, approval A3; OPTIONAL tenant-business send
+  #                             key, profile [comm-send-tenant]; unused until WP-J, never required by readiness)
+  #     comm_signing_keys    -> communications-sender and communications-provisioner ({"current":{"id","secret"},"previous"?:{...}})
+  #     comm_redis_password  -> comm-redis              (the same password as in comm_redis_url; hex)
+  # Unset, each is /dev/null: `docker compose config` and the CRM deploys keep working, and a comm
+  # container started without its files reports SECRET_FILE_NOT_CONFIGURED on /readyz (fail closed).
+  # Rotation (one role at a time): write the new file next to the old one, `mv` it over the old path
+  # (new inode), then recreate only that container (`--profile comm up -d --no-deps --force-recreate
+  # communications-sender`). Until recreated, its /readyz reports stale_credentials.
+  comm_aws_ses_sender:
+    file: ${COMM_AWS_SES_SENDER_HOST_FILE:-/dev/null}
+  comm_aws_sqs_events:
+    file: ${COMM_AWS_SQS_EVENTS_HOST_FILE:-/dev/null}
+  comm_aws_provisioner:
+    file: ${COMM_AWS_PROVISIONER_HOST_FILE:-/dev/null}
+  comm_aws_sender_tenant:
+    file: ${COMM_AWS_SENDER_TENANT_HOST_FILE:-/dev/null}
+  comm_database_url:
+    file: ${COMM_DATABASE_URL_HOST_FILE:-/dev/null}
+  comm_redis_url:
+    file: ${COMM_REDIS_URL_HOST_FILE:-/dev/null}
+  comm_signing_keys:
+    file: ${COMM_SIGNING_KEYS_HOST_FILE:-/dev/null}
+  comm_redis_password:
+    file: ${COMM_REDIS_PASSWORD_HOST_FILE:-/dev/null}
 
 volumes:
   postgres-data:
@@ -347,3 +666,4 @@ volumes:
   app-storage:
   caddy-data:
   caddy-config:
+  comm-redis-data:

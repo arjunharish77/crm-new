@@ -56,7 +56,7 @@ export async function auditApiKeyCrud({ target, runtimeRole, a, b }: Input, stri
   async function seedKey(tenant: Subject = a) {
     const id = randomUUID(); ids.push(id);
     await target.query(`insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,'{"leads":"full"}',$5,now())`,
-      [id, tenant.tenantId, `${marker} ${id}`, sealSecret(randomUUID()), tenant.id]);
+      [id, tenant.tenantId, `${marker} ${id}`, sealSecret(randomUUID(), { purpose: "api_key.secret", tenantId: tenant.tenantId }), tenant.id]);
     return id;
   }
 

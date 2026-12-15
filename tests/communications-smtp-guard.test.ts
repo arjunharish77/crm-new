@@ -88,10 +88,12 @@ describe("SMTP connector destination guard", () => {
 
   it("saves a connector on a public host", async () => {
     dnsMocks.lookup.mockResolvedValueOnce([{ address: "93.184.216.34", family: 4 }]);
-    queryOneMock.mockResolvedValueOnce({ id: "p-1", secretConfig: {} });
+    // P2 WP-N: an EMAIL connector first reads the workspace's email route (no row = LEGACY), then saves.
+    queryOneMock.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "p-1", secretConfig: {} });
     const { upsertCommunicationProviderForTenant } = await import("@/lib/server/communications");
     await upsertCommunicationProviderForTenant(admin, { channel: "EMAIL", providerType: "SMTP", name: "SMTP", config: { host: "smtp.example.com", port: 587 } } as any);
-    expect(queryOneMock).toHaveBeenCalledTimes(1);
+    expect(queryOneMock).toHaveBeenCalledTimes(2);
+    expect(String(queryOneMock.mock.calls[0][0])).toContain('from "TenantEmailRouting"');
   });
 
   it("does not connect when a stored connector's host now resolves to an internal address", async () => {

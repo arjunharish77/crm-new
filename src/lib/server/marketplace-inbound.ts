@@ -2,7 +2,7 @@ import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { randomUUID, timingSafeEqual } from "crypto";
 import { query, queryOne, execute, queryOneAsSystem, queryAsSystem } from "@/lib/db/query";
 import { checkRateLimit } from "@/lib/server/rate-limit";
-import { decryptSecretAtRestOrNull } from "@/lib/server/secret-encryption";
+import { readStoredSecret } from "@/lib/server/secret-encryption";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import type { RecordAccessLevel } from "@/lib/server/record-scope";
 import { enterTenantContext } from "@/lib/db/tenant-context";
@@ -105,10 +105,19 @@ export async function authenticateMarketplaceAppRequest(request: Request) {
      from "TenantAppSecret" where "appId" = $1`,
     [appId],
   );
+  // G5: each secret is sealed for its own workspace (AAD). A row that fails to open (recorded as
+  // DECRYPT_FAILED) simply can't match, so one broken row never blocks another workspace's app.
+  const openOrNull = (value: string | null, tenantId: string) => {
+    try {
+      return readStoredSecret(value, { purpose: "marketplace.app_secret", tenantId });
+    } catch {
+      return null;
+    }
+  };
   const secretRows = secretRowsEncrypted.map((row) => ({
     ...row,
-    secret: decryptSecretAtRestOrNull(row.secret) ?? "",
-    previousSecret: decryptSecretAtRestOrNull(row.previousSecret),
+    secret: openOrNull(row.secret, row.tenantId) ?? "",
+    previousSecret: openOrNull(row.previousSecret, row.tenantId),
   }));
   const matchedSecretRow = secretRows.find((row) => matchesSecret(secret, row));
   if (!matchedSecretRow) throw new MarketplaceAppAuthenticationError("INVALID_SECRET");

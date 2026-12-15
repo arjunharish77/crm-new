@@ -12,7 +12,13 @@ import { AUTOMATION_WEBHOOK_MAX_ATTEMPTS, AUTOMATION_WEBHOOK_RETRY_MINUTES, webh
 import { describeAutomationRunError } from "@/lib/automation-run-errors";
 import { callAutomationWebhook } from "@/lib/server/automation-webhook";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
-import { readStoredSecret } from "@/lib/server/secret-encryption";
+import { readStoredSecret, type SecretContext } from "@/lib/server/secret-encryption";
+import { credentialRef } from "@/lib/server/secret-locations";
+
+// G5: the signing secret is sealed for its workspace (AAD).
+function subscriptionSecretContext(tenantId: string, subscriptionId: string): SecretContext {
+  return { purpose: "webhook_subscription.secret", tenantId, ref: credentialRef("webhook_subscription.secret", subscriptionId) };
+}
 import { TELEPHONY_DISPOSITION_EVENT, deliverDispositionPush } from "@/lib/server/telephony-disposition-push";
 
 type TenantUser = {
@@ -191,7 +197,7 @@ async function deliverOne(row: {
     // safeOutboundFetch re-checks the address immediately before every attempt (the host name may
     // resolve somewhere internal by the time a queued event is sent), connects only to the
     // checked address, never follows redirects and times out.
-    const headers = subscriptionWebhookHeaders(row.eventType, timestamp, rawBody, subscription.secret ? readStoredSecret(subscription.secret) ?? "" : null);
+    const headers = subscriptionWebhookHeaders(row.eventType, timestamp, rawBody, subscription.secret ? readStoredSecret(subscription.secret, subscriptionSecretContext(row.tenantId, subscription.id)) ?? "" : null);
     const response = await safeOutboundFetch(subscription.url, { method: "POST", headers, body: rawBody }, { timeoutMs: REQUEST_TIMEOUT_MS, maxResponseBytes: 2048 });
     httpStatus = response.status;
     responseBody = response.text.slice(0, 2000);
@@ -417,7 +423,7 @@ export async function sendTestWebhookDelivery(user: TenantUser, subscriptionId: 
     eventVersion: 1,
     data: { id: "test-record-id", name: "Test Record", message: "This is a test delivery from the CRM webhook console." },
   });
-  const headers = subscriptionWebhookHeaders(eventType, timestamp, rawBody, subscription.secret ? readStoredSecret(subscription.secret) ?? "" : null);
+  const headers = subscriptionWebhookHeaders(eventType, timestamp, rawBody, subscription.secret ? readStoredSecret(subscription.secret, subscriptionSecretContext(user.tenantId, subscription.id)) ?? "" : null);
 
   try {
     // This console echoes the response body back to the caller, so it must never be a way to read

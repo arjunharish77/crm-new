@@ -37,7 +37,7 @@ export async function sendTestAppEvent(user: TenantUser, appId: string, eventTyp
     data: { id: "test-record-id", name: "Test Record", message: "This is a test delivery from the CRM marketplace console." },
   });
   const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": resolvedEventType };
-  Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
+  Object.assign(headers, appSignatureHeaders(signingRow, user.tenantId, timestamp, rawBody));
 
   try {
     // The response body is echoed back to the caller, so the destination is checked and the

@@ -2,36 +2,36 @@
 // and the call-update field and status mapping edits. Client-safe and unit-tested without a browser.
 import {
   CALL_UPDATE_FIELDS, CRM_CALL_STATUSES, DEFAULT_CALL_STATUS_MAPPINGS, DEFAULT_CALL_UPDATE_FIELD_MAP,
-  type CallUpdateField, type CallUpdateFieldMap, type CrmCallStatus, type StatusMapping,
+  TELEPHONY_SECRET_KEPT, type CallUpdateField, type CallUpdateFieldMap, type CrmCallStatus, type StatusMapping,
 } from "@/lib/telephony-config";
 import type { SamplePayloadData } from "@/components/common/sample-payload";
 import type { HeaderRow } from "./telephony-draft";
 
 export const HEADER_MASK = "••••••••";
 
-// A header row is "kept" while its name and value are exactly what was last saved: the screen then
-// shows a mask instead of the value, and the unchanged value goes back on save.
-export function isHeaderKept(row: HeaderRow, baseline: HeaderRow[]): boolean {
-  return row.value !== "" && baseline.some((saved) => saved.key === row.key && saved.value === row.value);
+// A header row is "kept" while it holds the saved-value marker: the screen never has the saved value
+// (G5 Q4), shows a mask instead, and the marker goes back on save so the server keeps the value.
+export function isHeaderKept(row: HeaderRow): boolean {
+  return row.value === TELEPHONY_SECRET_KEPT && !!row.savedKey;
 }
 
-export function maskedHeaderValue(row: HeaderRow, baseline: HeaderRow[]): string {
-  return isHeaderKept(row, baseline) ? HEADER_MASK : row.value;
+export function maskedHeaderValue(row: HeaderRow): string {
+  return isHeaderKept(row) ? HEADER_MASK : row.value;
 }
 
 export const addHeaderRow = (rows: HeaderRow[]): HeaderRow[] => [...rows, { key: "", value: "" }];
 export const removeHeaderRow = (rows: HeaderRow[], index: number): HeaderRow[] => rows.filter((_, i) => i !== index);
+// Renaming a kept row keeps its saved value (savedKey still names it).
 export const setHeaderKey = (rows: HeaderRow[], index: number, key: string): HeaderRow[] => rows.map((row, i) => (i === index ? { ...row, key } : row));
 export const setHeaderValue = (rows: HeaderRow[], index: number, value: string): HeaderRow[] => rows.map((row, i) => (i === index ? { ...row, value } : row));
 
-// "Replace" starts a new value for a kept row; Cancel puts the saved one back.
-export function restoreHeaderValue(rows: HeaderRow[], index: number, baseline: HeaderRow[]): HeaderRow[] {
-  const saved = baseline.find((entry) => entry.key === rows[index]?.key);
-  return saved ? setHeaderValue(rows, index, saved.value) : rows;
+// "Replace" starts a new value for a kept row; "Keep saved" puts the saved one back.
+export function restoreHeaderValue(rows: HeaderRow[], index: number): HeaderRow[] {
+  return rows[index]?.savedKey ? setHeaderValue(rows, index, TELEPHONY_SECRET_KEPT) : rows;
 }
 
-export function canRestoreHeader(rows: HeaderRow[], index: number, baseline: HeaderRow[]): boolean {
-  return rows[index] !== undefined && baseline.some((entry) => entry.key === rows[index].key);
+export function canRestoreHeader(rows: HeaderRow[], index: number): boolean {
+  return rows[index] !== undefined && !!rows[index].savedKey && !isHeaderKept(rows[index]);
 }
 
 export const REQUEST_METHODS = ["GET", "POST"] as const;

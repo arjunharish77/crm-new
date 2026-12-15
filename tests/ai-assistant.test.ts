@@ -233,7 +233,7 @@ describe("AI Assistant module", () => {
       // Stored encrypted (voice bot plan §10), not as the key itself.
       expect(state.settings.secretConfig.apiKey).not.toContain("sk-new");
       const { decryptSecretAtRest } = await import("@/lib/server/secret-encryption");
-      expect(decryptSecretAtRest(state.settings.secretConfig.apiKey)).toBe("sk-new");
+      expect(decryptSecretAtRest(state.settings.secretConfig.apiKey, { purpose: "ai_provider.secret_config", tenantId: "tenant-1" })).toBe("sk-new");
     });
   });
 

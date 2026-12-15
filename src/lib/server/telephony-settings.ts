@@ -7,7 +7,8 @@ import { getCountryCallingCode } from "libphonenumber-js/max";
 import { phoneKey, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
 import { telephonySource } from "@/lib/change-source";
 import { createActivityForTenant, ensureSystemActivityType } from "@/lib/repositories/activities-postgres";
-import { sealClickToCallHeaders } from "@/lib/server/telephony-secrets";
+import { sealClickToCallHeaders, telephonyHeaderContext, telephonySecretContext } from "@/lib/server/telephony-secrets";
+import { carryStoredSecret, keptSecretGuard, resolveKeptHeaders } from "@/lib/server/telephony-secret-view";
 import { validateProviderTemplate } from "@/lib/server/telephony-request";
 import { ensureCallUpdateToken } from "@/lib/server/telephony-call-update-token";
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
@@ -91,7 +92,7 @@ export async function getTelephonySettingsForTenant(user: TenantUser) {
 
 // Validates and normalises a settings body exactly as a save would, without writing anything.
 // The Test tab runs it on unsaved edits so its warnings match what Save would refuse.
-export async function prepareTelephonySettings(user: TenantUser, config: Record<string, unknown>, existing: { config?: Record<string, unknown> }): Promise<Record<string, unknown>> {
+export async function prepareTelephonySettings(user: TenantUser, config: Record<string, unknown>, existing: { id?: string; config?: Record<string, unknown> }): Promise<Record<string, unknown>> {
   for (const key of ["phoneFormat", "agentPhoneFormat"]) if (config[key] !== undefined && !isPhoneFormat(config[key])) throw new PhoneValidationError("Select a valid phone output format.");
   // The webhook secret (and its rotation-grace-window fields) are managed exclusively via
   // rotateTelephonyWebhookSecret -- always preserved here regardless of what the client sends,
@@ -99,9 +100,13 @@ export async function prepareTelephonySettings(user: TenantUser, config: Record<
   // live secret with a stale or absent value.
   const { plivoAuthToken, plivoAuthTokenEncrypted: _clientCiphertext, hasPlivoAuthToken: _clientFlag, connectorApiKey, connectorApiKeyEncrypted: _clientApiKeyCiphertext, hasConnectorApiKey: _clientApiKeyFlag, ...safeConfig } = config;
   const { encryptSecretAtRest } = await import("@/lib/server/secret-encryption");
+  // Review fix 4: kept header values and a kept connector key only go to the server they were saved for.
+  const guard = keptSecretGuard(existing.config, safeConfig);
+  // Review fix M4: secrets copied from the row are re-sealed when stale (carryStoredSecret).
+  const carry = (value: unknown, purpose: Parameters<typeof telephonySecretContext>[0]) => (user.tenantId ? carryStoredSecret(value, telephonySecretContext(purpose, user.tenantId, existing.id)) : value ?? null);
   const encryptedToken = typeof plivoAuthToken === "string" && plivoAuthToken.trim()
-    ? encryptSecretAtRest(plivoAuthToken.trim())
-    : existing.config?.plivoAuthTokenEncrypted ?? null;
+    ? encryptSecretAtRest(plivoAuthToken.trim(), telephonySecretContext("telephony.plivo_auth_token", user.tenantId!, existing.id))
+    : carry(existing.config?.plivoAuthTokenEncrypted, "telephony.plivo_auth_token");
   if (String(safeConfig.provider ?? "").toLowerCase() === "plivo") {
     // Plivo numbers are saved in E.164 (+91...), so what the settings show is what Plivo dials.
     const { normalizePhone, plivoCountryCode } = await import("@/lib/server/plivo");
@@ -158,7 +163,7 @@ export async function prepareTelephonySettings(user: TenantUser, config: Record<
   for (const row of teamTelephony) if (row.agentPanelUrl) await assertHttpsUrl(row.agentPanelUrl);
   assertPanelSize(safeConfig.agentPanelWidth, safeConfig.agentPanelHeight);
   delete safeConfig.clickToCallMode;
-  let apiKeyCiphertext: unknown = existing.config?.connectorApiKeyEncrypted ?? null;
+  let apiKeyCiphertext: unknown = carry(existing.config?.connectorApiKeyEncrypted, "telephony.connector_api_key");
   if (kind === "custom") {
     if (config.isActive && !String(safeConfig.clickToCallUrl ?? "").trim()) throw new Error("TELEPHONY_CUSTOM_URL_MISSING");
     const click = await assertProviderRequest({ url: safeConfig.clickToCallUrl, method: safeConfig.clickToCallMethod, requestType: safeConfig.clickToCallRequestType, template: safeConfig.clickToCallTemplate, headers: safeConfig.clickToCallHeaders });
@@ -170,21 +175,42 @@ export async function prepareTelephonySettings(user: TenantUser, config: Record<
       safeConfig.callDispositionMethod = push.method;
       safeConfig.callDispositionRequestType = push.requestType;
     }
-    if (typeof connectorApiKey === "string" && connectorApiKey.trim()) apiKeyCiphertext = encryptSecretAtRest(connectorApiKey.trim());
+    if (typeof connectorApiKey === "string" && connectorApiKey.trim()) apiKeyCiphertext = encryptSecretAtRest(connectorApiKey.trim(), telephonySecretContext("telephony.connector_api_key", user.tenantId!, existing.id));
+    else if (apiKeyCiphertext && guard.connectorApiKey) throw new Error("TELEPHONY_CONNECTOR_KEY_KEPT_DESTINATION_CHANGED");
   }
   const mergedConfig: Record<string, unknown> = {
     ...safeConfig,
-    // Header values (usually the dialler's API key) are stored encrypted. The admin screen gets
-    // them back in clear and sends them in clear, so they are re-sealed on every save (idempotent).
-    ...(safeConfig.clickToCallHeaders !== undefined ? { clickToCallHeaders: sealClickToCallHeaders(safeConfig.clickToCallHeaders) } : {}),
-    ...(safeConfig.callDispositionHeaders !== undefined ? { callDispositionHeaders: sealClickToCallHeaders(safeConfig.callDispositionHeaders) } : {}),
+    // Header values (usually the dialler's API key) are stored encrypted and are write-only (G5 Q4):
+    // the screen never gets them, and sends TELEPHONY_SECRET_KEPT for a value it keeps, which is
+    // swapped for the stored value here (refusing, never dropping, one that can't be found).
+    ...(safeConfig.clickToCallHeaders !== undefined ? { clickToCallHeaders: sealClickToCallHeaders(resolveKeptHeaders(safeConfig.clickToCallHeaders, existing.config?.clickToCallHeaders, { field: "clickToCallHeaders", tenantId: user.tenantId, settingId: existing.id, destinationChanged: guard.clickToCallHeaders }), telephonyHeaderContext("clickToCallHeaders", user.tenantId!, existing.id)) } : {}),
+    ...(safeConfig.callDispositionHeaders !== undefined ? { callDispositionHeaders: sealClickToCallHeaders(resolveKeptHeaders(safeConfig.callDispositionHeaders, existing.config?.callDispositionHeaders, { field: "callDispositionHeaders", tenantId: user.tenantId, settingId: existing.id, destinationChanged: guard.callDispositionHeaders }), telephonyHeaderContext("callDispositionHeaders", user.tenantId!, existing.id)) } : {}),
     connectorApiKeyEncrypted: apiKeyCiphertext,
     plivoAuthTokenEncrypted: encryptedToken,
-    webhookSecret: existing.config?.webhookSecret ?? null,
-    previousWebhookSecret: existing.config?.previousWebhookSecret ?? null,
+    webhookSecret: carry(existing.config?.webhookSecret, "telephony.webhook_secret"),
+    webhookSecretChangedAt: existing.config?.webhookSecretChangedAt ?? null,
+    previousWebhookSecret: carry(existing.config?.previousWebhookSecret, "telephony.webhook_secret"),
     previousWebhookSecretExpiresAt: existing.config?.previousWebhookSecretExpiresAt ?? null,
   };
   return mergedConfig;
+}
+
+// G5 §3.5: one CREDENTIAL_CHANGED row per secret the admin typed (names only, never values).
+async function recordTelephonyCredentialChanges(user: TenantUser, settingId: string, config: Record<string, unknown>) {
+  if (!user.tenantId) return;
+  const { recordCredentialChange } = await import("@/lib/server/secret-access");
+  const { TELEPHONY_SECRET_KEPT } = await import("@/lib/telephony-config");
+  const typed = (value: unknown) => typeof value === "string" && value.trim() !== "" && value !== TELEPHONY_SECRET_KEPT;
+  const typedHeaders = (value: unknown) => (Array.isArray(value) ? value : []).filter((row) => row && typed((row as Record<string, unknown>).value)).map((row) => String((row as Record<string, unknown>).key ?? "")).filter(Boolean);
+  const changes: Array<[Parameters<typeof recordCredentialChange>[0]["purpose"], string[]]> = [
+    ["telephony.plivo_auth_token", typed(config.plivoAuthToken) ? ["plivoAuthToken"] : []],
+    ["telephony.connector_api_key", typed(config.connectorApiKey) ? ["connectorApiKey"] : []],
+    ["telephony.click_to_call_header", typedHeaders(config.clickToCallHeaders)],
+    ["telephony.disposition_header", typedHeaders(config.callDispositionHeaders)],
+  ];
+  for (const [purpose, fields] of changes) {
+    if (fields.length) await recordCredentialChange({ actor: user, purpose, tenantId: user.tenantId, rowId: settingId, fields });
+  }
 }
 
 export async function saveTelephonySettingsForTenant(user: TenantUser, config: Record<string, unknown>) {
@@ -194,8 +220,13 @@ export async function saveTelephonySettingsForTenant(user: TenantUser, config: R
   const mergedConfig = await prepareTelephonySettings(user, config, existing);
   const data = existing.id
     ? await queryOne<any>(
+        // The signing-secret fields are owned by rotateTelephonyWebhookSecret: they are taken from the
+        // row as it is at write time, so a rotation (or a rewrap) that lands during this save is kept.
         `update "IntegrationSetting"
-         set config = $1, "isActive" = $2, "updatedBy" = $3, "updatedAt" = $4
+         set config = $1::jsonb || jsonb_strip_nulls(jsonb_build_object(
+               'webhookSecret', config->'webhookSecret', 'previousWebhookSecret', config->'previousWebhookSecret',
+               'previousWebhookSecretExpiresAt', config->'previousWebhookSecretExpiresAt', 'webhookSecretChangedAt', config->'webhookSecretChangedAt')),
+             "isActive" = $2, "updatedBy" = $3, "updatedAt" = $4
          where id = $5 and ${user.tenantId ? '"tenantId" = $6' : '"tenantId" is null'}
          returning id, type, config, "isActive", "updatedAt", "webhookToken"`,
         user.tenantId
@@ -212,6 +243,7 @@ export async function saveTelephonySettingsForTenant(user: TenantUser, config: R
   if (!data) throw new Error("TELEPHONY_SETTINGS_SAVE_FAILED");
   data.webhookToken = data.webhookToken ?? existing.webhookToken ?? await ensureCallUpdateToken(data.id, user.tenantId!);
   await createAuditLog(user, "UPDATE", "INTEGRATION_SETTING", data.id, null, { id: data.id, type: "TELEPHONY", isActive: data.isActive, provider: mergedConfig.provider }, { type: "TELEPHONY" });
+  await recordTelephonyCredentialChanges(user, data.id, config);
   return data;
 }
 

@@ -11,7 +11,8 @@
 #   unnatividya.dump.age   the website database, only when UNNATIVIDYA_POSTGRES_DB is set
 #   files.tar.gz.age       the app-storage volume (uploads, recordings, ml-service models) in local
 #                          mode; in S3 mode files-in-s3.txt records that the app bucket holds them
-#   env.age                deploy/vps/.env (losing it makes encrypted integration secrets unreadable)
+#   env.age                deploy/vps/.env without the master key, FILE_DOWNLOAD_SIGNING_SECRET and any
+#                          line holding the master key's value or (G5) keyring key material
 #   manifest.json          plain, no secrets: time, versions, latest migration, every file's SHA-256
 # Encryption is never optional: without BACKUP_AGE_RECIPIENT the script refuses to run. Plaintext is
 # removed as soon as each file is encrypted, and on any failure. The last 2 encrypted sets stay in
@@ -146,6 +147,21 @@ ALPINE_IMAGE="$(env_value "$BACKUP_ENV_FILE" BACKUP_ALPINE_IMAGE)"
 [ -n "$ALPINE_IMAGE" ] || ALPINE_IMAGE="$DEFAULT_ALPINE_IMAGE"
 VOLUME_OVERRIDE="$(env_value "$BACKUP_ENV_FILE" BACKUP_APP_STORAGE_VOLUME)"
 DC=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
+# G5: the keyring host file (CRM_SECRET_KEYRING_HOST_FILE). When configured, .env lines holding its
+# legacyV1 or any of its keys are dropped from the env copy too (after G5 step 4 the master-key line is
+# gone, so its value can no longer find JWT_SECRET, which equals legacyV1 on older installs). Read as
+# root by keyring_tool.py, in memory; only env NAMES come back.
+KEYRING_FILE="$(env_value "$ENV_FILE" CRM_SECRET_KEYRING_HOST_FILE)"
+KEYRING_TOOL="$SCRIPT_DIR/keyring_tool.py"
+if [ -n "$KEYRING_FILE" ]; then
+  [ -f "$KEYRING_FILE" ] && [ -r "$KEYRING_FILE" ] || fail 2 "the keyring file named by CRM_SECRET_KEYRING_HOST_FILE is missing or unreadable (run as root)"
+  command -v python3 >/dev/null 2>&1 || fail 2 "python3 is needed to keep keyring key material out of the env copy"
+  [ -f "$KEYRING_TOOL" ] || fail 2 "missing $KEYRING_TOOL"
+fi
+# Prints the names (or line:N) of lines in env file $1 holding keyring material; $2 = --equal or empty.
+keyring_holders() {
+  python3 "$KEYRING_TOOL" env-holders --keyring "$KEYRING_FILE" --env "$1" ${2:+"$2"} | tr '\n' ' ' | tr -cd 'A-Za-z0-9_: '
+}
 
 # --- lock ----------------------------------------------------------------------------------------
 umask 077
@@ -219,15 +235,21 @@ fi
 # holds the sealed tenant credentials, so a set that also carried MARKETPLACE_SECRET_ENCRYPTION_KEY
 # would let anyone with the set and the age key read every one of them. It is removed here, with
 # FILE_DOWNLOAD_SIGNING_SECRET and any other line holding the same value (the install guide once set
-# the master key equal to JWT_SECRET). A rebuild restores those from the owner's OFFLINE copies
+# the master key equal to JWT_SECRET). With a G5 keyring, any line whose value equals its legacyV1 or
+# one of its keys goes too. A rebuild restores those from the owner's OFFLINE copies
 # (docs/runbooks/REBUILD_ON_NEW_HOST.md), never from a backup. Only key names are ever logged.
 MASTER_KEY_VALUE="$(env_value "$ENV_FILE" MARKETPLACE_SECRET_ENCRYPTION_KEY)"
+KEYRING_NAMES=""
+if [ -n "$KEYRING_FILE" ]; then
+  KEYRING_NAMES="$(keyring_holders "$ENV_FILE" --equal)" \
+    || fail 2 "the keyring file could not be read or is invalid (content not shown; run keyring-add-key.sh --status)"
+fi
 REMOVED_KEYS=""
 {
   printf '# Copy of deploy/vps/.env from backup set %s.\n' "$PREFIX"
   printf '# The master key (MARKETPLACE_SECRET_ENCRYPTION_KEY), FILE_DOWNLOAD_SIGNING_SECRET and any line with the\n'
-  printf '# same value as the master key are removed on purpose (spec section 19: keep the secret key separate from\n'
-  printf '# database backups). Restore them from the offline copies, never from a backup.\n'
+  printf '# same value as the master key or a keyring key are removed on purpose (spec section 19: keep the secret\n'
+  printf '# keys separate from database backups). Restore them from the offline copies, never from a backup.\n'
   while IFS= read -r line || [ -n "$line" ]; do
     key="${line%%=*}"
     case "$line" in
@@ -243,7 +265,8 @@ REMOVED_KEYS=""
       "'"*"'") value="${value#\'}"; value="${value%\'}" ;;
     esac
     if [ "$key" = MARKETPLACE_SECRET_ENCRYPTION_KEY ] || [ "$key" = FILE_DOWNLOAD_SIGNING_SECRET ] \
-      || { [ -n "$MASTER_KEY_VALUE" ] && [ "$value" = "$MASTER_KEY_VALUE" ]; }; then
+      || { [ -n "$MASTER_KEY_VALUE" ] && [ "$value" = "$MASTER_KEY_VALUE" ]; } \
+      || case " $KEYRING_NAMES " in *" $key "*) true ;; *) false ;; esac; then
       printf '# %s=<removed: restore from the offline copy>\n' "$key"
       REMOVED_KEYS="$REMOVED_KEYS $key"
       continue
@@ -253,6 +276,11 @@ REMOVED_KEYS=""
 } > "$STAGE/env" || fail 3 "cannot copy .env"
 if [ -n "$MASTER_KEY_VALUE" ] && grep -qF -- "$MASTER_KEY_VALUE" "$STAGE/env"; then
   fail 3 "the master key value is still in the env copy; refusing to back it up"
+fi
+if [ -n "$KEYRING_FILE" ]; then
+  LEFT="$(keyring_holders "$STAGE/env")" || fail 3 "cannot check the env copy against the keyring"
+  LEFT="$(printf '%s' "$LEFT" | sed 's/ *$//')"
+  [ -z "$LEFT" ] || fail 3 "keyring key material is still in the env copy ($LEFT); refusing to back it up"
 fi
 log "env copy written without:${REMOVED_KEYS:- (nothing to remove)}"
 

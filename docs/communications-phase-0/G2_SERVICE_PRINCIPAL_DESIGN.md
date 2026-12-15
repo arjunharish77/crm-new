@@ -71,6 +71,13 @@ Internal HTTP routes under `/api/internal/communications/*`, served by the exist
 
 Signed **after-acceptance effects stay inside CRM.** The service never writes `Activity`, `Notification`, `AuditLog`, `DomainEventOutbox`, consent, suppression or credit rows itself.
 
+> **Amendment 2026-12-14 (recorded by the coordinator; owner-approved 13 Dec 2026).** **G2 §4.1 delta (M-3, owner-approved 13 Dec 2026, migration 0183).** `comm.attempt` gains a `BEFORE INSERT` claim fence, `comm.attempt_claim_fence()`:
+> - it is in schema `comm`, `SECURITY DEFINER`, owned by the migration owner;
+> - it has `search_path = pg_catalog, pg_temp`, `EXECUTE` revoked from PUBLIC, and `ENABLE ALWAYS`;
+> - it reads the referenced `PlatformMessageIntent` / `CommunicationOutbox` row on the service's behalf. It admits an attempt only while that row is SENDING with the same `claimId`/`claimGeneration` and a lease not passed by the database clock. Otherwise it raises `P0001 COMM_ATTEMPT_FENCE`, which the service treats as "claim lost" (no send).
+> 
+> This is the one owner-privileged code path that a `comm_service` action triggers. It grants `comm_service` no new privilege: no public USAGE, no table rights, no callable function. "The service needs no rights on the CRM table" (§4.1) still holds. The fence works without BYPASSRLS because its owner owns the public message tables, whose RLS is not forced. Ops check 19 pins its body by `md5(prosrc)` and verifies the owner's read path, and the sender refuses to dispatch (readiness `attempt_fence`) when the fence is missing or broken.
+
 ## 5. Proving a request is the service's and is fresh
 
 - **Signature.** The header is `x-comm-signature: k=<keyId>,t=<unix>,n=<nonce>,v1=<hmac>`. The HMAC is SHA-256 over `t.n.METHOD.path.sha256(body)` with the dedicated key; this is the existing voice-bot signing shape plus key id and nonce. The audience is fixed by the path prefix and a constant in the signed string (`crm-internal-comm`).

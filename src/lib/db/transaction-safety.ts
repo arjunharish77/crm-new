@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import type { Queryable } from "@/lib/db/query";
 
 // BE-12 (product readiness audit): once any statement fails inside a Postgres transaction, the
@@ -34,7 +35,7 @@ function reportBestEffortFailure(label: string, error: unknown) {
     level: "error",
     msg: "BEST_EFFORT_FAILED",
     label,
-    error: error instanceof Error ? error.message : String(error),
+    error: redactForLog(error instanceof Error ? error.message : String(error)),
   }));
 }
 

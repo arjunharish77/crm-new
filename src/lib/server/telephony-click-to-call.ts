@@ -5,11 +5,12 @@ import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { formatPhone, isPhoneFormat } from "@/lib/phone";
 import { telephonyProviderKind, telephonyRequestType } from "@/lib/telephony-config";
 import { buildProviderRequest, buildTelephonyTokens, maskSecretTokens, readResponseCallId, type BuiltProviderRequest, type ProviderRequestTemplate } from "@/lib/server/telephony-request";
-import { callUpdateUrl } from "@/lib/server/telephony-call-update-token";
+import { secretTelephonyUrls } from "@/lib/server/telephony-call-update-token";
 import { resolveAgentForUser } from "@/lib/server/telephony-agents";
 import { sendTelephonyRequest } from "@/lib/server/telephony-transport";
 import { hasIntegrationsAccess } from "@/lib/server/integrations-access";
-import { openClickToCallHeaders, openStoredSecretOrNull } from "@/lib/server/telephony-secrets";
+import { openClickToCallHeaders, openStoredSecretOrNull, telephonyHeaderContext, telephonySecretContext } from "@/lib/server/telephony-secrets";
+import { keptSecretGuard, keptSecretPreviewWarnings, resolveKeptHeaders } from "@/lib/server/telephony-secret-view";
 import { sealSecret } from "@/lib/server/secret-encryption";
 import { telephonySettingErrorMessage } from "@/lib/server/telephony-setting-errors";
 import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
@@ -24,12 +25,12 @@ const REDACTED = "••••••";
 const DRY_RUN_CALL_ID = "(assigned when the call is placed)";
 const DEFAULT_BODY_TEMPLATE = '{"phoneNumber":"{{lead.phone}}","leadId":"{{lead.id}}","agentId":"{{agent.userId}}","callId":"{{call.id}}"}';
 
-function templateFromConfig(config: Record<string, any>): ProviderRequestTemplate {
+function templateFromConfig(config: Record<string, any>, tenantId: string | null, settingId?: string | null): ProviderRequestTemplate {
   return {
     url: String(config.clickToCallUrl ?? ""),
     method: String(config.clickToCallMethod ?? "POST").toUpperCase() === "GET" ? "GET" : "POST",
     requestType: telephonyRequestType(config.clickToCallRequestType),
-    headers: openClickToCallHeaders(config.clickToCallHeaders),
+    headers: openClickToCallHeaders(config.clickToCallHeaders, telephonyHeaderContext("clickToCallHeaders", tenantId, settingId)),
     bodyTemplate: String(config.clickToCallTemplate ?? "").trim() ? String(config.clickToCallTemplate) : DEFAULT_BODY_TEMPLATE,
   };
 }
@@ -55,13 +56,16 @@ async function prepareCall(user: TenantUser, settingRow: { id?: string; webhookT
   const customerFormat = isPhoneFormat(config.phoneFormat) ? config.phoneFormat : "DASHED";
   const agentFormat = isPhoneFormat(config.agentPhoneFormat) ? config.agentPhoneFormat : "E164";
   const callerId = await callerIdForUser(user.tenantId!, config, user.id);
-  const callbackUrl = settingRow.id && settingRow.webhookToken ? callUpdateUrl(settingRow.id, settingRow.webhookToken) : "";
-  const apiKey = openStoredSecretOrNull(config.connectorApiKeyEncrypted) ?? "";
+  // The real call-update URL goes to the dialler; its token is masked in anything an admin sees.
+  const secretUrls = secretTelephonyUrls(settingRow, user.tenantId);
+  const callbackUrl = secretUrls?.callUpdateUrl ?? "";
+  const callbackToken = secretUrls?.token ?? "";
+  const apiKey = openStoredSecretOrNull(config.connectorApiKeyEncrypted, telephonySecretContext("telephony.connector_api_key", user.tenantId, settingRow.id)) ?? "";
   const ownerId = leadRecord?.ownerId ?? opportunity?.ownerId ?? null;
   const ownerName = ownerId
     ? (await queryOne<{ name: string | null }>(`select name from "User" where id = $1 and "tenantId" = $2`, [ownerId, user.tenantId]))?.name ?? ""
     : "";
-  const template = templateFromConfig(config);
+  const template = templateFromConfig(config, user.tenantId, settingRow.id);
   // The lead carries the DIALLED number, not its stored phone: a rep may dial another number from the lead page.
   const buildRequest = async (callLogId: string): Promise<BuiltProviderRequest> => {
     const tokens = await buildTelephonyTokens(
@@ -70,14 +74,14 @@ async function prepareCall(user: TenantUser, settingRow: { id?: string; webhookT
     );
     return buildProviderRequest(template, tokens);
   };
-  return { phoneNumber, leadId, opportunityId, effectiveLeadId, kind, agent, callerId, apiKey, template, buildRequest };
+  return { phoneNumber, leadId, opportunityId, effectiveLeadId, kind, agent, callerId, apiKey, callbackToken, template, buildRequest };
 }
 
 export async function buildClickToCallPayloadForTenant(user: TenantUser, input: Record<string, unknown>, options: { test?: boolean } = {}) {
   await assertTenantModule(user, "TELEPHONY");
   const settings = await getTelephonySettingsForTenant(user);
   const config = (settings as any)?.config ?? {};
-  const { phoneNumber, leadId, opportunityId, effectiveLeadId, kind, agent, callerId, apiKey, template, buildRequest } = await prepareCall(user, settings as any, config, input);
+  const { phoneNumber, leadId, opportunityId, effectiveLeadId, kind, agent, callerId, apiKey, callbackToken, template, buildRequest } = await prepareCall(user, settings as any, config, input);
   const dryRun = input.execute === false;
   const testFlag = options.test ? { test: true } : {};
   let request: BuiltProviderRequest | null = null;
@@ -92,7 +96,7 @@ export async function buildClickToCallPayloadForTenant(user: TenantUser, input: 
   // reaches the provider at all. Reuses the same CommunicationSuppression/CommunicationConsent
   // tables the EMAIL/WHATSAPP/SMS channels already use (their channel CHECK constraint was
   // widened to accept PHONE for exactly this reuse) rather than a parallel do-not-call list.
-  let complianceBlockReason: "TELEPHONY_NOT_ACTIVE" | "SUPPRESSED" | "OPTED_OUT" | "QUIET_HOURS" | null = null;
+  let complianceBlockReason: "TELEPHONY_NOT_ACTIVE" | "SUPPRESSED" | "OPTED_OUT" | "DO_NOT_CALL" | "QUIET_HOURS" | null = null;
   // TR-I1: a switched-off phone connector places no calls -- reps' calls and the Test tab alike --
   // the same rule Plivo already followed and that call updates and the outcome push follow.
   if (!dryRun && (kind === "plivo" || kind === "custom") && !(settings as any)?.isActive) complianceBlockReason = "TELEPHONY_NOT_ACTIVE";
@@ -228,7 +232,7 @@ export async function buildClickToCallPayloadForTenant(user: TenantUser, input: 
   const showProviderDetails = hasIntegrationsAccess(user as any);
   // TR-M1: header values are never shown back (they are usually API keys), matching the Test tab's
   // preview and the guide; the API key is also masked wherever else it appears.
-  const masked = request ? maskSecretTokens(request, [apiKey]) : null;
+  const masked = request ? maskSecretTokens(request, [apiKey, callbackToken]) : null;
   const adminRequest = masked
     ? { ...masked, headers: Object.fromEntries(Object.entries(masked.headers).map(([key, value]) => [key, template.headers.some((header) => header.key === key) ? REDACTED : value])) }
     : null;
@@ -267,14 +271,18 @@ export async function previewClickToCallRequest(
   await assertTenantModule(user, "TELEPHONY");
   const saved = await getTelephonySettingsForTenant(user) as { id?: string; webhookToken?: string | null; config?: Record<string, any> };
   const savedConfig = saved.config ?? {};
-  const warnings: string[] = [];
-  const effective = mergeDraftOverSaved(savedConfig, draftConfig);
+  // Review fix 4: stored header values and the stored API key are left out of the preview for a
+  // request whose server changed, exactly as Save would refuse to keep them.
+  const guard = keptSecretGuard(savedConfig, { ...savedConfig, ...draftConfig });
+  const warnings: string[] = keptSecretPreviewWarnings(savedConfig, draftConfig, guard);
+  const effective = mergeDraftOverSaved(savedConfig, draftConfig, user.tenantId ?? null, guard);
   let config: Record<string, any> = effective;
   try {
     // The same checks Save runs; the first problem is reported and the request is still built from the draft.
     config = { ...effective, ...(await prepareTelephonySettings(user, effective, saved)) };
   } catch (error: any) {
-    warnings.push(telephonySettingErrorMessage(error));
+    const message = telephonySettingErrorMessage(error);
+    if (!warnings.includes(message)) warnings.push(message);
   }
   const call = await prepareCall(user, saved, config, { phoneNumber: input.phoneNumber, leadId: input.leadId, opportunityId: input.opportunityId });
   if (call.kind === "plivo") {
@@ -300,7 +308,7 @@ export async function previewClickToCallRequest(
   try {
     const built = await call.buildRequest(DRY_RUN_CALL_ID);
     if (built.unresolved.length) warnings.push(`These merge fields have no value: ${built.unresolved.join(", ")}.`);
-    const masked = maskSecretTokens(built, [call.apiKey]);
+    const masked = maskSecretTokens(built, [call.apiKey, call.callbackToken]);
     // Header values are usually keys: the preview shows which headers go out, never their values.
     for (const header of call.template.headers) if (header.key && header.key in masked.headers) masked.headers[header.key] = REDACTED;
     let outcomePush: BuiltProviderRequest | null = null;
@@ -308,7 +316,7 @@ export async function previewClickToCallRequest(
       try {
         const { buildDispositionRequest } = await import("@/lib/server/telephony-disposition-push");
         outcomePush = await buildDispositionRequest(user.tenantId!, config, "sample-outcome", { dryRun: true });
-        for (const header of openClickToCallHeaders(config.callDispositionHeaders)) if (header.key && header.key in outcomePush.headers) outcomePush.headers[header.key] = REDACTED;
+        for (const header of openClickToCallHeaders(config.callDispositionHeaders, telephonyHeaderContext("callDispositionHeaders", user.tenantId, saved.id))) if (header.key && header.key in outcomePush.headers) outcomePush.headers[header.key] = REDACTED;
       } catch (error: any) {
         warnings.push(`The outcome request could not be built: ${String(error?.message ?? "unknown problem").slice(0, 200)}`);
       }
@@ -322,19 +330,18 @@ export async function previewClickToCallRequest(
 
 // Draft over saved, in memory. The draft's header values and API key arrive in clear (or blank,
 // meaning "keep the saved one"); the saved ones are opened here so nothing sealed is compared.
-function mergeDraftOverSaved(saved: Record<string, any>, draft: Record<string, unknown>): Record<string, any> {
+function mergeDraftOverSaved(saved: Record<string, any>, draft: Record<string, unknown>, tenantId: string | null, guard: ReturnType<typeof keptSecretGuard>): Record<string, any> {
   const { hasConnectorApiKey: _flag, connectorApiKeyEncrypted: _ciphertext, ...rest } = draft;
   const connectorApiKey = rest.connectorApiKey;
   const merged: Record<string, any> = { ...saved, ...rest };
-  merged.connectorApiKeyEncrypted = typeof connectorApiKey === "string" && connectorApiKey.trim() ? sealSecret(connectorApiKey.trim()) : saved.connectorApiKeyEncrypted ?? null;
+  merged.connectorApiKeyEncrypted = typeof connectorApiKey === "string" && connectorApiKey.trim()
+    ? sealSecret(connectorApiKey.trim(), telephonySecretContext("telephony.connector_api_key", tenantId))
+    : guard.connectorApiKey ? null : saved.connectorApiKeyEncrypted ?? null;
+  // A kept row (the "********" marker, or blank) takes the saved value of its savedKey/key (G5 Q4),
+  // unless that request's server changed (review fix 4).
   for (const field of ["clickToCallHeaders", "callDispositionHeaders"] as const) {
-    if (!Array.isArray(rest[field])) { merged[field] = saved[field]; continue; }
-    const savedByKey = new Map(openClickToCallHeaders(saved[field]).map((row) => [row.key.toLowerCase(), row.value]));
-    merged[field] = (rest[field] as Array<Record<string, unknown>>).map((row) => {
-      const key = String(row?.key ?? "");
-      const value = String(row?.value ?? "");
-      return { key, value: value || savedByKey.get(key.toLowerCase()) || "" };
-    });
+    if (!Array.isArray(rest[field])) { merged[field] = guard[field] ? [] : saved[field]; continue; }
+    merged[field] = resolveKeptHeaders(rest[field], saved[field], { field, tenantId, mode: "preview", destinationChanged: guard[field] });
   }
   return merged;
 }

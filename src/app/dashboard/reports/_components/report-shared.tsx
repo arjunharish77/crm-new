@@ -11,6 +11,7 @@ import { StandardDialog } from "@/components/common/standard-dialog";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useAuth } from "@/providers/auth-provider";
 import { voiceBotAccess } from "@/lib/voice-bot-access-level";
+import { EMAIL_REPORT_DATASETS, EMAIL_REPORT_KEYS } from "@/lib/communication-reports/datasets";
 
 export type ReportRoot = "lead" | "opportunity" | "activity";
 
@@ -351,6 +352,8 @@ export const INBUILT_REPORT_OPTIONS = [
         endpoint: "/reports/inbuilt/distribution-fairness",
         description: "Per-user record assignment counts and how far each user is from an even split, across all distribution rules.",
     },
+    // Communications P2 WP-M: the basic email reports (registry: src/lib/communication-reports/datasets.ts).
+    ...EMAIL_REPORT_KEYS.map((key) => ({ value: key, label: EMAIL_REPORT_DATASETS[key].label, category: "Email", endpoint: `/reports/inbuilt/email/${key}`, description: EMAIL_REPORT_DATASETS[key].description })),
 ];
 
 

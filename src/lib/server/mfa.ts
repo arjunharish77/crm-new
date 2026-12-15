@@ -8,7 +8,10 @@ import { createAuditLog } from "@/lib/server/crm";
 import { recordAccountSecurityEvent } from "@/lib/server/password-policy";
 import { revokeAllOtherSessions, revokeAllSessionsForUser } from "@/lib/server/sessions";
 import { isSystemEmailConfigured, sendSystemEmail } from "@/lib/server/system-email";
+import { platformReplyTo, renderPlatformTemplate, type MfaChange } from "@/lib/server/platform-email-templates";
+import { notifyMfaChangeThroughIntent, platformAuthEmailRoute } from "@/lib/server/comm-platform-producer";
 import { readStoredSecret, sealSecret } from "@/lib/server/secret-encryption";
+import { credentialRef } from "@/lib/server/secret-locations";
 
 const TRUSTED_DEVICE_DAYS = 30;
 const BACKUP_CODE_COUNT = 10;
@@ -23,9 +26,20 @@ function hashToken(raw: string) {
 // A TOTP code is accepted once. The time step it matched is claimed atomically: a second use of
 // the same code (or an older one) inside its drift window updates no row.
 type TotpCheck = "ACCEPTED" | "REPLAYED" | "NO_MATCH";
-async function claimTotpCode(userId: string, secret: string, code: string, system = false): Promise<TotpCheck> {
-  // The seed is stored encrypted (legacy rows may still be plain text until backfilled).
-  const step = matchTotpStep(readStoredSecret(secret) ?? "", code);
+// G5: the seed is sealed for its account's workspace, or platform scope for a no-workspace account.
+const mfaSecretContext = (user: TenantUser) => ({ purpose: "user.mfa_secret" as const, tenantId: user.tenantId ?? null, ref: credentialRef("user.mfa_secret", user.id) });
+
+async function claimTotpCode(user: TenantUser, secret: string, code: string, system = false): Promise<TotpCheck> {
+  const userId = user.id;
+  // The seed is stored encrypted (legacy rows may still be plain text until rewrapped). A seed that
+  // can't be opened matches nothing; the failure is recorded by the crypto module.
+  let seed = "";
+  try {
+    seed = readStoredSecret(secret, mfaSecretContext(user)) ?? "";
+  } catch {
+    seed = "";
+  }
+  const step = seed ? matchTotpStep(seed, code) : null;
   if (step === null) return "NO_MATCH";
   const run = system ? executeAsSystem : execute;
   const claimed = await run(
@@ -44,22 +58,22 @@ async function afterMfaChange(user: TenantUser, change: "ENABLED" | "DISABLED" |
   void notifyMfaChange(user.id, change).catch(() => undefined);
 }
 
-const MFA_CHANGE_SUBJECT = {
-  ENABLED: "Two-factor sign-in was turned on",
-  DISABLED: "Two-factor sign-in was turned off",
-  BACKUP_CODES_REGENERATED: "New two-factor backup codes were created",
-} as const;
-
-async function notifyMfaChange(userId: string, change: keyof typeof MFA_CHANGE_SUBJECT) {
+// Communications P1 WP-10 (P1-4.1): the text lives in the versioned platform template
+// "system.mfa_change" (moved verbatim). P1-4.3 (intent path): behind PLATFORM_AUTH_EMAIL_ROUTE below.
+async function notifyMfaChange(userId: string, change: MfaChange) {
+  // P1-4.3 (WP-12A), PLATFORM_AUTH_EMAIL_ROUTE=intent: a SYSTEM intent in its own short owner
+  // transaction (key "mfa:<user>:<change>:<minute>"; still best effort for the MFA change itself).
+  // No SMTP check here (G-3): an SES-routed intent needs no SMTP account; an SMTP-routed one without
+  // it is recorded FAILED (SYSTEM_EMAIL_NOT_CONFIGURED), never sent another way.
+  if (platformAuthEmailRoute() === "intent") {
+    await notifyMfaChangeThroughIntent(userId, change);
+    return;
+  }
   if (!isSystemEmailConfigured()) return;
   const row = await queryOne<{ email: string | null; name: string | null }>(`select email, name from "User" where id = $1`, [userId]);
   if (!row?.email) return;
-  const greeting = row.name ? `Hi ${row.name.split(" ")[0]},` : "Hi,";
-  await sendSystemEmail({
-    to: row.email,
-    subject: MFA_CHANGE_SUBJECT[change],
-    text: `${greeting}\n\n${MFA_CHANGE_SUBJECT[change]} on your account just now. Other devices signed in as you were signed out.\n\nIf this wasn't you, reset your password straight away and ask your workspace administrator to reset your two-factor sign-in.\n`,
-  });
+  const rendered = renderPlatformTemplate("system.mfa_change", { name: row.name, change });
+  await sendSystemEmail({ to: row.email, subject: rendered.subject, text: rendered.text, html: rendered.html, replyTo: platformReplyTo() });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -126,7 +140,7 @@ export async function startMfaEnrollment(user: TenantUser, accountEmail: string,
   const secret = generateTotpSecret();
   // The "mfaEnabled" = false guard also covers a confirm racing this request. The last accepted
   // step belongs to the old secret, so it is cleared or it could reject the new secret's first code.
-  await execute(`update "User" set "mfaSecret" = $1, "mfaLastTotpStep" = null where id = $2 and "mfaEnabled" = false`, [sealSecret(secret), user.id]);
+  await execute(`update "User" set "mfaSecret" = $1, "mfaLastTotpStep" = null where id = $2 and "mfaEnabled" = false`, [sealSecret(secret, mfaSecretContext(user)), user.id]);
   const uri = generateTotpUri(secret, accountEmail);
   const qrCodeDataUri = await QRCode.toDataURL(uri);
   return { secret, otpauthUri: uri, qrCodeDataUri };
@@ -136,7 +150,7 @@ export async function confirmMfaEnrollment(user: TenantUser, token: string) {
   const row = await queryOne<{ mfaSecret: string | null; mfaEnabled: boolean }>(`select "mfaSecret", "mfaEnabled" from "User" where id = $1`, [user.id]);
   if (row?.mfaEnabled) throw new Error("MFA_ALREADY_ENABLED");
   if (!row?.mfaSecret) throw new Error("MFA_ENROLLMENT_NOT_STARTED");
-  if ((await claimTotpCode(user.id, row.mfaSecret, token)) !== "ACCEPTED") throw new Error("INVALID_MFA_CODE");
+  if ((await claimTotpCode(user, row.mfaSecret, token)) !== "ACCEPTED") throw new Error("INVALID_MFA_CODE");
 
   const now = new Date().toISOString();
   await execute(`update "User" set "mfaEnabled" = true, "mfaEnrolledAt" = $1 where id = $2 and "mfaEnabled" = false`, [now, user.id]);
@@ -159,7 +173,7 @@ export async function confirmMfaEnrollment(user: TenantUser, token: string) {
 export async function disableMfa(user: TenantUser, token: string) {
   const row = await queryOne<{ mfaSecret: string | null; mfaEnabled: boolean }>(`select "mfaSecret", "mfaEnabled" from "User" where id = $1`, [user.id]);
   if (!row?.mfaEnabled || !row.mfaSecret) throw new Error("MFA_NOT_ENABLED");
-  const totp = await claimTotpCode(user.id, row.mfaSecret, token);
+  const totp = await claimTotpCode(user, row.mfaSecret, token);
   if (totp === "REPLAYED") throw new Error("INVALID_MFA_CODE");
   if (totp === "NO_MATCH" && !(await consumeBackupCodeIfValid(user.id, token))) throw new Error("INVALID_MFA_CODE");
 
@@ -192,7 +206,7 @@ async function consumeBackupCodeIfValid(userId: string, rawCode: string): Promis
 export async function verifyMfaLoginCode(user: TenantUser, code: string): Promise<{ valid: boolean; usedBackupCode: boolean }> {
   const row = await queryOneAsSystem<{ mfaSecret: string | null }>(`select "mfaSecret" from "User" where id = $1`, [user.id]);
   if (!row?.mfaSecret) return { valid: false, usedBackupCode: false };
-  const totp = await claimTotpCode(user.id, row.mfaSecret, code, true);
+  const totp = await claimTotpCode(user, row.mfaSecret, code, true);
   if (totp === "ACCEPTED") {
     await recordAccountSecurityEvent(user, "MFA_VERIFIED");
     return { valid: true, usedBackupCode: false };
@@ -213,7 +227,7 @@ export async function countRemainingBackupCodes(userId: string) {
 export async function regenerateBackupCodes(user: TenantUser, token: string) {
   const row = await queryOne<{ mfaSecret: string | null; mfaEnabled: boolean }>(`select "mfaSecret", "mfaEnabled" from "User" where id = $1`, [user.id]);
   if (!row?.mfaEnabled || !row.mfaSecret) throw new Error("MFA_NOT_ENABLED");
-  if ((await claimTotpCode(user.id, row.mfaSecret, token)) !== "ACCEPTED") throw new Error("INVALID_MFA_CODE");
+  if ((await claimTotpCode(user, row.mfaSecret, token)) !== "ACCEPTED") throw new Error("INVALID_MFA_CODE");
 
   const backupCodes = generateBackupCodes(BACKUP_CODE_COUNT);
   const now = new Date().toISOString();

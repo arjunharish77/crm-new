@@ -67,9 +67,11 @@ Requirements: D02, D03 (platform-only identities), D09 (bounce/complaint suppres
   - Request timeout 10 s via the SDK's request handler; no SDK automatic retries for `SendEmail` (`maxAttempts: 1`): retries belong to the CRM's backoff, so an SDK retry can never silently duplicate a send.
   - Returns `{ outcome: "ACCEPTED", providerMessageId }` or a classified failure.
 - Taxonomy (`ses-errors.ts`):
-  - `REJECTED` (permanent, nothing sent): `MessageRejected`, `MailFromDomainNotVerifiedException`, `NotFoundException` (configuration set), `BadRequestException`, account-level `SendingPausedException`/`AccountSuspendedException` (→ also raises a readiness failure and an alarm-worthy log line).
-  - `TRANSIENT` (nothing sent): `TooManyRequestsException`/throttling, `LimitExceededException` (rate), DNS/connection refused/TLS failure before the request body was written.
-  - `UNKNOWN_ACCEPTANCE`: request timeout or socket reset **after** the request was written, any 5xx without a definitive SES error code, an unparseable response after a 200, or a process crash between call and result write (handled by the open-attempt rule in p1-2.4).
+  - **As implemented (WP-7 + coordinator decisions 2026-12-13; `apps/communications/src/ses/errors.ts` is authoritative):**
+  - `REJECTED` (permanent, nothing sent): `MessageRejected`, `BadRequestException`/`ValidationException`/`InvalidParameterValue`/`SerializationException`.
+  - `TRANSIENT` **held** (nothing accepted; pause latch + alert; codes are in the CRM's `COMM_HOLD_ERROR_CODES`, so no attempt budget is spent): configuration failures (`AccessDenied*`, auth/signature/credential errors, `NotFoundException`, `MailFromDomainNotVerifiedException`, a tenant/configuration-set `BadRequestException`, account or region mismatch) and account-level `SendingPausedException`/`AccountSuspendedException` (alert `SES_ACCOUNT_PAUSED`). Later sends are refused locally (`SES_SENDER_PAUSED`) until `resume()` or a restart.
+  - `TRANSIENT` retryable (nothing sent): `TooManyRequestsException`/throttling, `LimitExceededException` (rate), DNS/connection refused/connect timeout/TLS failure before the request body was written.
+  - `UNKNOWN_ACCEPTANCE`: request timeout or socket reset **after** the request was written, **any 5xx including the modelled `InternalServiceErrorException`/`InternalFailure`/`ServiceUnavailable`** (no retry, no SMTP fallback), an unparseable response after a 200, or a process crash between call and result write (handled by the open-attempt rule in p1-2.4).
   - Anything unclassified defaults to `UNKNOWN_ACCEPTANCE`, never to retry.
 - Send-mode guard (`send-guard.ts`), checked on every send:
   - `simulator`: recipient must end with `@simulator.amazonses.com`.
@@ -118,13 +120,17 @@ Requirements: D02, D03 (platform-only identities), D09 (bounce/complaint suppres
 
 **Interfaces:**
 - Runs only when `COMM_EVENTS_ENABLED=true`. Visibility timeout 120 s on the queue (runbook); the loop extends visibility for messages still processing after 60 s.
-- Validation failures (wrong topic, wrong account/region, bad signature, schema invalid): **do not delete**; log a redacted reason; SQS redrives to `unnatify-prod-ses-events-dlq` after 5 receives (runbook Step 4.2) and the DLQ alarm fires.
+- Validation failures (wrong topic, wrong account/region, bad signature, schema invalid): **do not delete**; log a redacted reason; SQS redrives to `unnatify-ses-events-dlq` after 5 receives (runbook Step 4.2) and the DLQ alarm fires.
+- **Not every SNS notification is an SES event** (owner finding, 2026-12-13, production test): SES also publishes a plain-text notification `Successfully validated SNS topic for Amazon SES event publishing.` when an event destination is created/validated. Order per message: (1) parse the SNS envelope; (2) validate `TopicArn` = configured topic, account, region and the signature; (3) classify `Type` and `Message`: a known AWS infrastructure notification (this validation text, matched exactly) → record a sanitised diagnostic (type + topic + MessageId, no body beyond the known text) and **delete**; `SubscriptionConfirmation`/`UnsubscribeConfirmation` → record and delete, **never** visit `SubscribeURL`; otherwise `Message` must parse as SES event JSON and pass schema validation → normalize (3.4); (4) anything unknown or malformed → no crash, redacted diagnostic, **not deleted** (retries, then `unnatify-ses-events-dlq` after 5 receives, DLQ alarm). Fixture: `tests/fixtures/communications/sns-ses-topic-validation-notification.json`.
+- **Never follow URLs from messages.** The only outbound request is the signing-certificate fetch, from the pinned SNS host, cached.
+- Duplicate and out-of-order events are idempotent (transport key + event fingerprint, 3.4); a later event never regresses a final state (3.5). Business events are deleted only after the inbox insert commits.
 - Valid SES events for unknown messages are **inserted** (projection quarantines them, 3.5) and the SQS message is deleted: they are authenticated, just unmatched.
 - `redactedPayload` keeps only: event type, timestamps, bounce type/subtype, complaint feedback type, diagnostic code truncated, link **label/host** for clicks (no query string), configuration set, tags, and the recipient as a SHA-256 hash of the normalized address plus its domain. The inbox never stores a plaintext address: the CRM already holds the recipient on the matched intent and checks it against the hash (3.5).
 - `isSimulator` is set when the recipient ends with `@simulator.amazonses.com`.
 
 - [ ] **Step 1: failing tests.**
   - `sns-envelope.test.ts`: wrong `TopicArn` → reject; certificate URL on another host → reject; tampered `Message` → signature fails; valid fixture passes.
+  - Classification: the validation-notification fixture → acknowledged (deleted), diagnostic recorded, no inbox row, no SES parse attempted; a `SubscriptionConfirmation` → deleted, `SubscribeURL` never fetched (fetch spy); non-JSON unknown text and malformed SES JSON → not deleted, worker keeps running.
   - `sqs-intake.test.ts` (fake SQS + fake inbox): delete only after insert resolves; insert throws → no delete; the same SNS `MessageId` twice → one row, both SQS copies deleted; two genuine opens (different timestamps) → two rows; a 25-recipient bounce → one row per recipient; a poison message is never deleted.
   - Native `comm-inbox-check.ts` (real PG16 as `comm_service`): concurrent inserts of the same transport key → one row; an update attempt is denied.
 - [ ] **Step 2–4:** implement, run, pass.

@@ -1,0 +1,278 @@
+"use client";
+
+import { useId } from "react";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import type { Block, BlockDocument, LeafBlock } from "@/lib/communication-templates/block-document";
+import { FONT_FAMILIES, SOCIAL_NETWORKS } from "@/lib/communication-templates/block-document";
+import { checkImageUrl, checkTemplateUrl, type TemplateVariable } from "@/lib/communication-templates/variables";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Button } from "@/components/ui/button";
+import { RichTextEditor } from "@/components/communications/templates/builder/rich-text-editor";
+import { LEAF_PALETTE, blockSummary, blockTypeLabel, defaultIdSource, inlineToPlain, moveItem, newBlock, plainToInline } from "@/components/communications/templates/builder/block-model";
+
+// Communications P3 WP-3C: the properties panel for the selected block. Every field is labelled;
+// URL fields show the server's rules as you type (https/http/mailto/tel links, https-only images
+// with no variables, Q6). The server re-validates everything on save and preview.
+
+type AnyBlock = Block | LeafBlock;
+
+function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string | null; children: (id: string, describedBy?: string) => React.ReactNode }) {
+  const id = useId();
+  const hintId = hint || error ? `${id}-hint` : undefined;
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="text-sm font-medium">{label}</label>
+      {children(id, hintId)}
+      {error ? <p id={hintId} className="text-xs text-destructive">{error}</p> : hint ? <p id={hintId} className="text-xs text-muted-foreground">{hint}</p> : null}
+    </div>
+  );
+}
+
+function TextInput({ label, value, onChange, hint, error, maxLength, placeholder }: { label: string; value: string; onChange: (value: string) => void; hint?: string; error?: string | null; maxLength?: number; placeholder?: string }) {
+  return (
+    <Field label={label} hint={hint} error={error}>
+      {(id, describedBy) => <Input id={id} value={value} maxLength={maxLength} placeholder={placeholder} aria-describedby={describedBy} aria-invalid={!!error} onChange={(event) => onChange(event.target.value)} />}
+    </Field>
+  );
+}
+
+function NumberInput({ label, value, min, max, onChange }: { label: string; value: number | undefined; min: number; max: number; onChange: (value: number | undefined) => void }) {
+  return (
+    <Field label={label} hint={`${min} to ${max}`}>
+      {(id, describedBy) => (
+        <Input
+          id={id}
+          type="number"
+          min={min}
+          max={max}
+          value={value ?? ""}
+          aria-describedby={describedBy}
+          onChange={(event) => {
+            const raw = event.target.value;
+            if (raw === "") return onChange(undefined);
+            const next = Math.round(Number(raw));
+            if (Number.isFinite(next)) onChange(Math.min(max, Math.max(min, next)));
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+
+function ColourInput({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const valid = /^#[0-9a-fA-F]{6}$/.test(value);
+  return (
+    <Field label={label} error={valid ? null : "Use a colour like #1a2b3c"}>
+      {(id, describedBy) => (
+        <div className="flex items-center gap-2">
+          <input type="color" aria-label={`${label} picker`} value={valid ? value : "#000000"} onChange={(event) => onChange(event.target.value)} className="h-10 w-12 rounded-md border bg-card" />
+          <Input id={id} value={value} maxLength={7} aria-describedby={describedBy} aria-invalid={!valid} onChange={(event) => onChange(event.target.value)} />
+        </div>
+      )}
+    </Field>
+  );
+}
+
+function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: ReadonlyArray<{ value: T; label: string }>; onChange: (value: T) => void }) {
+  return (
+    <Field label={label}>
+      {(id) => (
+        <select id={id} value={value} onChange={(event) => onChange(event.target.value as T)} className="h-10 w-full rounded-md border border-input bg-card px-2 text-sm">
+          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      )}
+    </Field>
+  );
+}
+
+function Toggle({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (value: boolean) => void; hint?: string }) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2">
+      <input id={id} type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-1" />
+      <div>
+        <label htmlFor={id} className="text-sm">{label}</label>
+        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      </div>
+    </div>
+  );
+}
+
+const ALIGN_OPTIONS = [{ value: "left", label: "Left" }, { value: "center", label: "Centre" }, { value: "right", label: "Right" }] as const;
+const linkError = (value: string) => {
+  const check = checkTemplateUrl(value.trim());
+  if (!check.ok) return "Use an https, http, mailto or tel link. Variables can only go after the \"?\".";
+  return null;
+};
+const linkHint = (value: string) => (checkTemplateUrl(value.trim()).ok && /^http:/i.test(value.trim()) ? "Prefer https: http links are not encrypted." : undefined);
+
+export function BlockProperties({ block, onChange, variables, purpose }: { block: AnyBlock; onChange: (block: AnyBlock) => void; variables: readonly TemplateVariable[]; purpose: string }) {
+  const set = (patch: Partial<AnyBlock>) => onChange({ ...block, ...patch } as AnyBlock);
+  switch (block.type) {
+    case "heading":
+      return (
+        <div className="space-y-3">
+          <TextInput label="Heading text" value={inlineToPlain(block.content)} maxLength={500} hint="You can type a variable such as {{first_name}}." error={inlineToPlain(block.content).trim() ? null : "A heading needs some text."} onChange={(value) => set({ content: plainToInline(value).length ? plainToInline(value) : [{ type: "text", text: " " }] })} />
+          <Choice label="Level" value={String(block.level) as "1" | "2" | "3"} options={[{ value: "1", label: "Heading 1" }, { value: "2", label: "Heading 2" }, { value: "3", label: "Heading 3" }]} onChange={(value) => set({ level: Number(value) as 1 | 2 | 3 })} />
+          <Choice label="Alignment" value={block.align} options={ALIGN_OPTIONS} onChange={(align) => set({ align })} />
+        </div>
+      );
+    case "text":
+      return (
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <p className="text-sm font-medium">Text</p>
+            <RichTextEditor key={block.id} label="Text block" value={block.content} variables={variables} onChange={(content) => set({ content })} />
+          </div>
+          <Choice label="Alignment" value={block.align} options={ALIGN_OPTIONS} onChange={(align) => set({ align })} />
+        </div>
+      );
+    case "image": {
+      const srcOk = checkImageUrl(block.src.trim());
+      return (
+        <div className="space-y-3">
+          <TextInput label="Image address" value={block.src} maxLength={2048} placeholder="https://" error={srcOk ? null : "Use an https address you host. Uploads arrive once malware scanning exists."} onChange={(src) => set({ src })} />
+          <Toggle label="Decorative image (no description)" checked={block.decorative} onChange={(decorative) => set({ decorative, ...(decorative ? { alt: "" } : {}) })} hint="Screen readers skip decorative images." />
+          {!block.decorative ? <TextInput label="Description (alt text)" value={block.alt} maxLength={300} error={block.alt.trim() ? null : "Describe the image for people who can't see it."} onChange={(alt) => set({ alt })} /> : null}
+          <NumberInput label="Width in pixels (optional)" value={block.width} min={16} max={600} onChange={(width) => set({ width })} />
+          <TextInput label="Link (optional)" value={block.href ?? ""} maxLength={2048} placeholder="https://" error={block.href ? linkError(block.href) : null} hint={block.href ? linkHint(block.href) : undefined} onChange={(href) => set({ href: href.trim() ? href : undefined })} />
+          {block.href ? <Toggle label="Don't track clicks on this image" checked={block.noTrack === true} onChange={(noTrack) => set({ noTrack: noTrack || undefined })} /> : null}
+          <Choice label="Alignment" value={block.align} options={ALIGN_OPTIONS} onChange={(align) => set({ align })} />
+        </div>
+      );
+    }
+    case "button":
+      return (
+        <div className="space-y-3">
+          <TextInput label="Button text" value={block.label} maxLength={80} error={block.label.trim() ? null : "A button needs text."} onChange={(label) => set({ label })} />
+          <TextInput label="Link" value={block.href} maxLength={2048} error={linkError(block.href)} hint={linkHint(block.href)} onChange={(href) => set({ href })} />
+          <Toggle label="Don't track clicks on this button" checked={block.noTrack === true} onChange={(noTrack) => set({ noTrack: noTrack || undefined })} hint={purpose === "MARKETING" ? "Marketing links are tracked by default." : "Only marketing email is ever tracked."} />
+          <ColourInput label="Button colour" value={block.backgroundColor} onChange={(backgroundColor) => set({ backgroundColor })} />
+          <ColourInput label="Text colour" value={block.textColor} onChange={(textColor) => set({ textColor })} />
+          <Toggle label="Full width" checked={block.fullWidth} onChange={(fullWidth) => set({ fullWidth })} />
+          <Choice label="Alignment" value={block.align} options={ALIGN_OPTIONS} onChange={(align) => set({ align })} />
+        </div>
+      );
+    case "divider":
+      return (
+        <div className="space-y-3">
+          <ColourInput label="Line colour" value={block.color} onChange={(color) => set({ color })} />
+          <NumberInput label="Thickness" value={block.thickness} min={1} max={8} onChange={(thickness) => set({ thickness: thickness ?? 1 })} />
+          <NumberInput label="Space above and below" value={block.paddingY} min={0} max={48} onChange={(paddingY) => set({ paddingY: paddingY ?? 0 })} />
+        </div>
+      );
+    case "spacer":
+      return <NumberInput label="Height in pixels" value={block.height} min={4} max={120} onChange={(height) => set({ height: height ?? 24 })} />;
+    case "social":
+      return (
+        <div className="space-y-3">
+          {block.links.map((link, index) => (
+            <div key={index} className="space-y-2 rounded-lg border p-2">
+              <Choice label={`Network ${index + 1}`} value={link.network} options={SOCIAL_NETWORKS.map((network) => ({ value: network, label: network === "x" ? "X" : network.charAt(0).toUpperCase() + network.slice(1) }))} onChange={(network) => set({ links: block.links.map((item, i) => (i === index ? { ...item, network } : item)) })} />
+              <TextInput label={`Address ${index + 1}`} value={link.url} maxLength={2048} error={/^https:\/\//i.test(link.url) && checkTemplateUrl(link.url).ok && !/\{\{/.test(link.url) ? null : "Use an https address without variables."} onChange={(url) => set({ links: block.links.map((item, i) => (i === index ? { ...item, url } : item)) })} />
+              <Button type="button" variant="ghost" size="xs" disabled={block.links.length <= 1} onClick={() => set({ links: block.links.filter((_, i) => i !== index) })}><Trash2 /> Remove</Button>
+            </div>
+          ))}
+          <Button type="button" variant="outline" size="xs" disabled={block.links.length >= 8} onClick={() => set({ links: [...block.links, { network: "website", url: "https://" }] })}><Plus /> Add a link</Button>
+          <Choice label="Alignment" value={block.align} options={ALIGN_OPTIONS} onChange={(align) => set({ align })} />
+        </div>
+      );
+    case "custom_html":
+      return (
+        <div className="space-y-2">
+          <Field label="HTML" hint="Sanitized on the server: scripts, forms, frames, event handlers and unsafe links or styles are removed. Check the preview.">
+            {(id, describedBy) => <Textarea id={id} value={block.html} aria-describedby={describedBy} rows={10} className="font-mono text-xs" onChange={(event) => set({ html: event.target.value })} />}
+          </Field>
+        </div>
+      );
+    case "footer":
+      return (
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">The unsubscribe link and your postal address are always included and are never tracked.</p>
+          <TextInput label="Extra line (optional)" value={inlineToPlain(block.content)} maxLength={500} hint="For example: You get this because you signed up on our website." onChange={(value) => set({ content: plainToInline(value).length ? plainToInline(value) : undefined })} />
+          <TextInput label="Unsubscribe link text" value={block.unsubscribeLabel} maxLength={60} error={block.unsubscribeLabel.trim() ? null : "Required."} onChange={(unsubscribeLabel) => set({ unsubscribeLabel })} />
+          <Toggle label="Show the email preferences link" checked={block.showPreferences} onChange={(showPreferences) => set({ showPreferences })} />
+          {block.showPreferences ? <TextInput label="Preferences link text" value={block.preferencesLabel} maxLength={60} onChange={(preferencesLabel) => set({ preferencesLabel })} /> : null}
+          <Choice label="Alignment" value={block.align} options={ALIGN_OPTIONS} onChange={(align) => set({ align })} />
+        </div>
+      );
+    case "columns":
+      return <ColumnsProperties block={block} onChange={(next) => onChange(next)} variables={variables} purpose={purpose} />;
+    default:
+      return null;
+  }
+}
+
+type ColumnsBlock = Extract<Block, { type: "columns" }>;
+
+function ColumnsProperties({ block, onChange, variables, purpose }: { block: ColumnsBlock; onChange: (block: ColumnsBlock) => void; variables: readonly TemplateVariable[]; purpose: string }) {
+  const setColumns = (columns: ColumnsBlock["columns"]) => onChange({ ...block, columns });
+  const widths = block.columns.map((col) => col.widthPercent);
+  const custom = widths.every((width) => width !== undefined);
+  const total = widths.reduce<number>((sum, width) => sum + (width ?? 0), 0);
+  return (
+    <div className="space-y-4">
+      <Choice label="Number of columns" value={String(block.columns.length) as "2" | "3"} options={[{ value: "2", label: "Two" }, { value: "3", label: "Three" }]} onChange={(value) => {
+        const count = Number(value);
+        const columns = block.columns.slice(0, count).map((col) => ({ blocks: col.blocks }));
+        while (columns.length < count) columns.push({ blocks: [] });
+        setColumns(columns);
+      }} />
+      <Toggle label="Stack columns on phones" checked={block.stackOnMobile} onChange={(stackOnMobile) => onChange({ ...block, stackOnMobile })} />
+      <Toggle label="Set column widths" checked={custom} onChange={(on) => setColumns(block.columns.map((col, index) => ({ ...col, widthPercent: on ? (index === block.columns.length - 1 ? 100 - Math.floor(100 / block.columns.length) * (block.columns.length - 1) : Math.floor(100 / block.columns.length)) : undefined })))} />
+      {custom && total !== 100 ? <p className="text-xs text-destructive">The widths add up to {total}%. They must add up to 100%.</p> : null}
+      {block.columns.map((col, c) => (
+        <fieldset key={c} className="space-y-2 rounded-lg border p-2">
+          <legend className="px-1 text-sm font-medium">Column {c + 1}</legend>
+          {custom ? <NumberInput label="Width (%)" value={col.widthPercent} min={10} max={90} onChange={(widthPercent) => setColumns(block.columns.map((item, i) => (i === c ? { ...item, widthPercent: widthPercent ?? 10 } : item)))} /> : null}
+          {col.blocks.map((leaf, l) => (
+            <details key={leaf.id} className="rounded-md border px-2 py-1">
+              <summary className="cursor-pointer text-sm">{blockTypeLabel(leaf.type)}: <span className="text-muted-foreground">{blockSummary(leaf)}</span></summary>
+              <div className="space-y-2 py-2">
+                <BlockProperties block={leaf} variables={variables} purpose={purpose} onChange={(next) => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: item.blocks.map((x, j) => (j === l ? (next as LeafBlock) : x)) } : item)))} />
+                <div className="flex flex-wrap gap-1">
+                  <Button type="button" variant="ghost" size="xs" aria-label={`Move ${blockTypeLabel(leaf.type)} up`} disabled={l === 0} onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: moveItem(item.blocks, l, l - 1) } : item)))}><ArrowUp /></Button>
+                  <Button type="button" variant="ghost" size="xs" aria-label={`Move ${blockTypeLabel(leaf.type)} down`} disabled={l === col.blocks.length - 1} onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: moveItem(item.blocks, l, l + 1) } : item)))}><ArrowDown /></Button>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: item.blocks.filter((_, j) => j !== l) } : item)))}><Trash2 /> Remove</Button>
+                </div>
+              </div>
+            </details>
+          ))}
+          <label className="flex items-center gap-2 text-xs">
+            <span>Add to column {c + 1}</span>
+            <select
+              aria-label={`Add a block to column ${c + 1}`}
+              value=""
+              disabled={col.blocks.length >= 20}
+              className="h-8 rounded-md border bg-card px-1 text-xs"
+              onChange={(event) => {
+                const type = event.target.value as LeafBlock["type"];
+                if (!type) return;
+                setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: [...item.blocks, newBlock(type, defaultIdSource) as LeafBlock] } : item)));
+              }}
+            >
+              <option value="">Choose…</option>
+              {LEAF_PALETTE.map((entry) => <option key={entry.type} value={entry.type}>{entry.label}</option>)}
+            </select>
+          </label>
+        </fieldset>
+      ))}
+    </div>
+  );
+}
+
+export function DocumentSettings({ settings, onChange }: { settings: BlockDocument["settings"]; onChange: (settings: BlockDocument["settings"]) => void }) {
+  const set = (patch: Partial<BlockDocument["settings"]>) => onChange({ ...settings, ...patch });
+  return (
+    <div className="space-y-3">
+      <Choice label="Font" value={settings.fontFamily} options={FONT_FAMILIES.map((font) => ({ value: font, label: font.charAt(0).toUpperCase() + font.slice(1) }))} onChange={(fontFamily) => set({ fontFamily })} />
+      <ColourInput label="Page background" value={settings.backgroundColor} onChange={(backgroundColor) => set({ backgroundColor })} />
+      <ColourInput label="Content background" value={settings.contentBackgroundColor} onChange={(contentBackgroundColor) => set({ contentBackgroundColor })} />
+      <ColourInput label="Text colour" value={settings.textColor} onChange={(textColor) => set({ textColor })} />
+      <ColourInput label="Link colour" value={settings.linkColor} onChange={(linkColor) => set({ linkColor })} />
+      <TextInput label="Preview text (optional)" value={settings.preheader ?? ""} maxLength={200} hint="Shown by mail apps after the subject." onChange={(preheader) => set({ preheader: preheader.trim() ? preheader.replace(/[\r\n]+/g, " ") : undefined })} />
+      <TextInput label="Language code" value={settings.lang} maxLength={12} error={/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(settings.lang) ? null : "Use a code like en or en-IN."} onChange={(lang) => set({ lang })} />
+    </div>
+  );
+}

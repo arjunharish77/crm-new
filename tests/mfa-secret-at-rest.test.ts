@@ -44,11 +44,11 @@ describe("TOTP seeds at rest", () => {
     const result = await startMfaEnrollment(user, "a@example.com", "pw");
     const stored = dbMocks.execute.mock.calls[0][1][0];
     expect(isEncryptedSecret(stored)).toBe(true);
-    expect(decryptSecretAtRest(stored)).toBe(result.secret);
+    expect(decryptSecretAtRest(stored, { purpose: "user.mfa_secret", tenantId: "tenant-1" })).toBe(result.secret);
   });
 
   it("codes are checked against the decrypted seed", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: encryptSecretAtRest("JBSWY3DPEHPK3PXP") });
+    dbMocks.queryOne.mockResolvedValueOnce({ mfaSecret: encryptSecretAtRest("JBSWY3DPEHPK3PXP", { purpose: "user.mfa_secret", tenantId: "tenant-1" }) });
     totpMocks.matchTotpStep.mockReturnValueOnce(1000);
     expect((await verifyMfaLoginCode(user, "123456")).valid).toBe(true);
     expect(totpMocks.matchTotpStep).toHaveBeenCalledWith("JBSWY3DPEHPK3PXP", "123456");

@@ -8,6 +8,7 @@ import { reportError } from "@/lib/server/error-reporting";
 import { RateLimitExceededError } from "@/lib/server/rate-limit";
 import { ModuleAccessError } from "@/lib/server/module-access-error";
 import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
+import { PASSWORD_CHANGE_REQUIRED, PASSWORD_CHANGE_REQUIRED_MESSAGE, PasswordChangeRequiredError } from "@/lib/server/password-change-required";
 import { UnsupportedFilterError } from "@/lib/query-filters";
 
 export function unauthorized(message = "Unauthorized") {
@@ -210,6 +211,9 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof RateLimitExceededError) return tooManyRequests("Too many requests -- please slow down.", error.retryAfterSeconds);
   // Role module permissions (thrown from requireCurrentUser): a 403 naming the module.
   if (error instanceof ModuleAccessError) return forbidden(error.userMessage);
+  // WP-10: an administrator-set temporary password must be replaced first (thrown from
+  // requireCurrentUser; password-change-required.ts). lib/api.ts sends the browser to /change-password.
+  if (error instanceof PasswordChangeRequiredError) return NextResponse.json({ code: PASSWORD_CHANGE_REQUIRED, message: PASSWORD_CHANGE_REQUIRED_MESSAGE }, { status: 403 });
   // The workspace only allows approved networks (thrown from requireCurrentUser). 401 so the
   // browser goes to the sign-in page; X-Auth-Reason lets it say why there (lib/api.ts).
   if (error instanceof NetworkNotAllowedError) {
@@ -222,6 +226,13 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof Error && error.message === "SENDER_IDENTITY_NOT_FOUND") return NextResponse.json({ message: "Choose a sender from this workspace for this channel", code: error.message }, { status: 400 });
   if (error instanceof Error && error.message === "COMMUNICATION_PROVIDER_NOT_FOUND") return NextResponse.json({ message: "Choose a provider from this workspace for this channel", code: error.message }, { status: 400 });
   if (error instanceof Error && error.message === "COMMUNICATION_TEMPLATE_NOT_FOUND") return NextResponse.json({ message: "Choose a template from this workspace for this channel", code: error.message }, { status: 400 });
+  // P2 WP-N (Q14): the workspace's legacy email connector is retired (on SES, rollback window over).
+  if (error instanceof Error && error.message === "LEGACY_EMAIL_CONNECTOR_BLOCKED") return NextResponse.json({ message: "This workspace's own email connector is retired: email now goes through Unnatify email. It can't be switched on again for new email. WhatsApp and SMS connectors are not affected.", code: error.message }, { status: 409 });
+  // P2 WP-N: a legacy send routed to the Communications intent path and refused there (stable WP-J code).
+  if (error instanceof Error && error.name === "SendIntentError" && typeof (error as { status?: unknown }).status === "number") {
+    return NextResponse.json({ message: "This email can't be sent through Unnatify email right now.", code: error.message }, { status: (error as unknown as { status: number }).status });
+  }
+  if (error instanceof Error && error.message === "TEMPLATE_REQUIRES_COMMUNICATIONS_PATH") return NextResponse.json({ message: "This template uses personalised or designed content; send it from Communications, not the legacy composer", code: error.message }, { status: 409 });
   if (error instanceof Error && error.message === "CAMPAIGN_LOCKED") return NextResponse.json({ message: "This campaign has started, so what it sends can't change. Create a new campaign to send something different." }, { status: 409 });
   // Custom fields exist for leads, opportunities and activities only.
   if (error instanceof Error && error.message.startsWith("Unsupported object type:")) return NextResponse.json({ message: `${error.message}. Custom fields exist for leads, opportunities and activities.` }, { status: 400 });

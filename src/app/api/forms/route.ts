@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { NextResponse } from "next/server";
 import { createFormForTenant, listFormsForTenant } from "@/lib/server/crm";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {
       return badRequest("Form Builder is not enabled for this workspace");
     }
-    console.error("Form create failed", error);
+    console.error("Form create failed", redactForLog(error));
     return serverError("Failed to create form", error);
   }
 }

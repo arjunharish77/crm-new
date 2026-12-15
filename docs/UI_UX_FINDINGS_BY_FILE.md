@@ -1,5 +1,9 @@
 # UI/UX findings by file
 
+> **Implementation follow-up — 14 December 2026:** tenant branding and one tenant-owned CRM subdomain are implemented locally; live-domain acceptance is pending. Workspace profile reflow passed the tested viewport/theme scenarios. UI-03/R2-U19 was refined after tracing the intentionally fixed day/month/year backend/formatter policy; the redundant outgoing field is removed. See [branding handoff](TENANT_BRANDING_HANDOFF.md) and the consolidated UI backlog for exact checks and remaining work. This is not a whole-CRM or production acceptance claim.
+
+> **Current revalidation — 14 December 2026:** the original dates, line numbers, counts and blanket status claims below describe historical snapshots. They are not the current completion record. See [UI_UX_CONSOLIDATED_REVIEW_2026-12-14.md](UI_UX_CONSOLIDATED_REVIEW_2026-12-14.md) for verified resolved findings, partial/open work, current route/file coverage and the next implementation plan. DONE-SOURCE means only the named source complaint is resolved, not browser or production acceptance. Tenant branding is the owner's first priority: workspace, tenant login and public forms, with tenant links and verified custom domains. This update changes documentation only.
+
 **Companion to:** [UI_UX_IMPROVEMENT_PLAN.md](UI_UX_IMPROVEMENT_PLAN.md), §11. This file holds the detail; the plan holds the synthesis, standard patterns, navigation and phases.
 
 **Status:** read-only review of the current code, 2026-10-01. Nothing here has been implemented.
@@ -4586,3 +4590,243 @@ The 17 dynamic URLs could not be checked statically. All were checked by hand: t
 - **Pipeline stages:** no code inserts into `StageDefinition`, so stages can't be created or edited anywhere.
 - **Public forms:** `components/forms/public-form-renderer.tsx:265` injects tenant CSS with `dangerouslySetInnerHTML`.
 
+
+# Current per-file resolution index — 14 December 2026
+
+Original findings above remain historical; current-file existence alone is not proof of completion.
+
+| Historical file | Current review status | Specific evidence / follow-up |
+|---|---|---|
+| `src/components/layout/dashboard-layout.tsx` | **PARTIAL** | Neutral shared shell/motion cleanup exists; skip link, initial width and route focus remain UI-11/22. |
+| `src/components/layout/NavigationDrawer.tsx` | **PARTIAL** | Grouped/permission-aware navigation exists; tenant logo and naming/discovery remain UI-01/14. |
+| `src/components/layout/header.tsx` | **PARTIAL** | Case/Application contextual Create is delivered; Task navigation, exports/help and platform shortcut label remain. |
+| `src/components/layout/agent-availability-toggle.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/layout/breadcrumbs.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/components/layout/builder-workspace.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/layout/dashboard-page-transition.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/components/layout/impersonation-banner.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/layout/maintenance-banner.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/layout/notification-bell.tsx` | **PARTIAL** | DONE-SOURCE: unread accessible name; fixed-width/collision/keyboard states need actual tests. |
+| `src/components/layout/page-header.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/layout/settings-sections.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/providers/ThemeRegistry.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/search/global-search.tsx` | **PARTIAL** | DONE-SOURCE: shouldFilter=false; search breadth and accessible dialog title remain UI-07/11. |
+| `src/lib/keyboard-shortcuts.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/lib/server/invoice-pdf.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/lib/server/report-pdf.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/standard-dialog.tsx` | **PARTIAL** | Bounded width/height, focus restore and draft guards exist; actual content/keyboard acceptance remains. |
+| `src/components/common/empty-state.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/error-state.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/module-gate.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/skeletons.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/DynamicFormRenderer.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/condition-builder.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/field-history-panel.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/components/common/notes-panel.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/record-preview-popover.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/record-preview.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/record-share-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/common/saved-filters-menu.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/data/floating-bulk-actions.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/components/data/import-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/filters/advanced-filter-drawer.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/filters/filter-builder.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/bulk-actions/bulk-toolbar.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/bulk-actions/bulk-add-tags-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/bulk-actions/bulk-update-status-dialog.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/components/ui/button.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/badge.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/card.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/checkbox.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/color-picker.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/command.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/data-table.tsx` | **PARTIAL** | DONE-SOURCE: server/client sorting and row selection; mobile whole-card branch omits desktop actions/selection. |
+| `src/components/ui/dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/dropdown-menu.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/form.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/input.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/label.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/page-transition.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/components/ui/popover.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/radio-group.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/scroll-area.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/select.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/separator.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/sheet.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/skeleton.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/sonner.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/switch.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/table.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/tabs.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/textarea.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/tooltip.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/accordion.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/alert.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ui/avatar.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/providers/notification-provider.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/providers/inbound-call-popup-provider.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/providers/auth-provider.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/providers/general-settings-provider.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/providers/editor-draft-provider.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/providers/color-theme-provider.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/activities/activities-mobile-list.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/activities/activity-form.tsx` | **PARTIAL** | DONE-SOURCE: searchable related pickers; date-only/label/typed-field acceptance remains. |
+| `src/app/dashboard/activities/columns.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/activities/create-activity-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/activities/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/leads/[id]/page.tsx` | **PARTIAL** | Contextual application creation and expanded feed exist; mobile Call, related tabs, Back and corrections remain. |
+| `src/app/dashboard/leads/columns.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/leads/create-lead-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/leads/edit-lead-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/leads/lead-form.tsx` | **OPEN** | Still metadata-based; status/email semantics and duplicate preview remain UI-05. |
+| `src/app/dashboard/leads/lead-quick-view.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/leads/mobile-list.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/leads/page.tsx` | **PARTIAL** | Search/sort/bulk error handling exist; list context/import/mobile actions remain UI-04/06/14. |
+| `src/app/dashboard/lists/[id]/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/lists/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/opportunities/[id]/page.tsx` | **PARTIAL** | StagePath/contextual creation exist; Back/mobile/related record and correction acceptance remains. |
+| `src/app/dashboard/opportunities/create-opportunity-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/opportunities/edit-opportunity-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/opportunities/opportunity-form.tsx` | **PARTIAL** | DONE-SOURCE: searchable RecordPicker; remaining metadata/copy/validation acceptance UI-05. |
+| `src/app/dashboard/opportunities/page.tsx` | **PARTIAL** | Search/sort/board/list exist; list context/mobile actions/board touch acceptance remain. |
+| `src/app/dashboard/tasks/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/tasks/queues/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/views/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/ai/ai-assistant-panel.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/detail-shell/detail-page-header.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/detail-shell/record-summary.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/detail-shell/workspace-tabs.tsx` | **OPEN** | Still group/pressed-button sections; shared tab/panel acceptance UI-11. |
+| `src/components/kanban/kanban-board.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/components/leads/custom-fields-card.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/leads/lead-contact-card.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/next-best-action/nba-count-chip.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/next-best-action/nba-panel.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/next-best-action/nba-pending-approvals-panel.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/opportunities/kanban-board.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/opportunities/kanban-card.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/opportunities/opportunity-stage-analytics.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/opportunities/opportunity-stage-history.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/scoring/predictive-score.tsx` | **OPEN** | Actual producing version/fallback/probability semantics remain UI-17 dependencies. |
+| `src/components/tasks/apply-playbook-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/tasks/related-tasks-panel.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/tasks/task-checklist-dependencies-panel.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/tasks/task-recurrence-escalation-fields.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/timeline/timeline.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/views/save-view-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/views/view-row-actions.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/views/view-switcher.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/automations-v2/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/automations-v2/[id]/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/automation/expressive-node.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/automation/TestWorkflowDialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/automation/EnrollRecordsDialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/automation/execution-log-viewer.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/forms/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/forms/[formId]/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/form-editor.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/logic-builder.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/style-editor.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/crm-placement-editor.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/EmbedCodeDialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/submissions-table.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/form-analytics.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/public-form-renderer.tsx` | **PARTIAL** | DONE-SOURCE: PhoneInput/shared validation/honeypot; branding and all mobile semantics remain. |
+| `src/components/forms/public-form-page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/contextual-forms-panel.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/forms/mui-dynamic-field.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/bootstrap/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/case-survey/[id]/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/applications/[id]/page.tsx` | **PARTIAL** | DONE-SOURCE: back-links/contact actions; full stage/document acceptance remains. |
+| `src/app/dashboard/applications/numbering/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/applications/page.tsx` | **PARTIAL** | DONE-SOURCE: mobile cards present; full application permission/state/document flows not browser-certified. |
+| `src/app/dashboard/approvals/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/call-center/campaigns/[id]/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/call-center/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/cases/[id]/page.tsx` | **PARTIAL** | Case assignment/context creation improved; separate record layout/history and field labels remain. |
+| `src/app/dashboard/cases/page.tsx` | **OPEN** | Common sorting/selection/mobile-card/URL-state workflow remains incomplete. |
+| `src/app/dashboard/exports/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/layout.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/leaderboard/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/my-points/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/payouts/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/f/[slug]/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/layout.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/login/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/audit-logs/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/impersonation-review/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/layout.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/marketplace/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/module-bundles/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/module-health/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/privileged-actions/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/retention/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/schema-status/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/tenants/[id]/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/tenants/create-tenant-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/platform-admin/tenants/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/public-form/[id]/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/reset-password/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/unsubscribe/[outboxId]/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/applications/application-eligibility.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/applications/application-workflow.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/applications/document-actions.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/applications/fields.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/auth/feature-gate.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/auth/role-guard.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/auth/super-admin-guard.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/cases/create-case-button.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/catalog/catalog-entity-manager.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/exports/queue-export-button.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/telephony/call-recordings-panel.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/telephony/call-script-panel.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/telephony/log-call-outcome-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/settings/layout.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/settings/components/sidebar-nav.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/settings/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/settings/color-theme-picker.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/settings/mode-toggle.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/settings/my-activity-tab.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/settings/integrations/page.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/app/dashboard/settings/marketplace/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/service-desk/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/ai-assistant/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/api-keys/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/mfa/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/sessions/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/password/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/scim/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/call-campaigns/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/call-campaigns/[id]/analytics/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/call-dispositions/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/call-scripts/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/agent-availability/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/catalog/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/custom-fields/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/custom-fields/create-custom-field-dialog.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/dedupe/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/duplicate-rules/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/modules/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/privileged-actions/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/task-playbooks/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/task-sla-policies/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/teams/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/teams/[id]/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/teams/create-team-dialog.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/permission-templates/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/permission-templates/create-template-dialog.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/governance/audit-logs/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/app/dashboard/settings/governance/gdpr/page.tsx` | **SUPERSEDED** | Historical path absent/moved; inspect replacement and legacy redirect before closure. Do not recreate automatically. |
+| `src/components/admin/custom-field-manager.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/admin/create-tenant-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/admin/features-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/admin/module-health.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/admin/retention-policies.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/admin/simulate-distribution-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/admin/tenant-usage-limits.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/governance/record-history.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/integrations/external-push-badge.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/integrations/external-push-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/roles/permission-matrix.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |
+| `src/components/roles/role-editor-dialog.tsx` | **VERIFY** | Current path inventoried; historical sub-findings are not individually closed. Use module acceptance plus targeted current-source/browser evidence. |

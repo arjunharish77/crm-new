@@ -624,8 +624,10 @@ deliberate decision, not a forgotten one.
 - Rotate `JWT_SECRET`/all cron+webhook secrets periodically, and immediately if you ever
   suspect `deploy/vps/.env` was exposed. Rotating `JWT_SECRET` signs everyone out and is
   otherwise safe once `MARKETPLACE_SECRET_ENCRYPTION_KEY` and `FILE_DOWNLOAD_SIGNING_SECRET` are
-  set on their own (production requires both). Do **not** rotate
-  `MARKETPLACE_SECRET_ENCRYPTION_KEY`: stored integration secrets would become unreadable.
+  set on their own (production requires both). Do **not** edit
+  `MARKETPLACE_SECRET_ENCRYPTION_KEY`: stored integration secrets would become unreadable. Its
+  rotation, the keyring file that replaces it, and reissuing shared secrets without showing them:
+  [runbooks/SECRET_KEYS.md](runbooks/SECRET_KEYS.md) (Communications P0 group 5).
 - Consider Sentry (or similar) for real error tracking beyond container log greps.
 - Consider a blue-green or rolling-restart deploy strategy if brief downtime during
   deploys becomes a problem.

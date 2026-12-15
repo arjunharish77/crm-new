@@ -24,6 +24,7 @@ import { getPool } from "../src/lib/db/pool";
 import { saveTelephonySettingsForTenant } from "../src/lib/server/telephony-settings";
 import { buildClickToCallPayloadForTenant } from "../src/lib/server/telephony-click-to-call";
 import { setTelephonyTransportForTests } from "../src/lib/server/telephony-transport";
+import { openCallUpdateToken } from "../src/lib/server/telephony-call-update-token";
 import { GET as callUpdateGet, POST as callUpdatePost } from "../src/app/api/integrations/telephony/webhook/u/[settingId]/[token]/route";
 import { GET as routingGet } from "../src/app/api/integrations/telephony/routing/u/[settingId]/[token]/route";
 
@@ -117,7 +118,10 @@ async function main() {
       callingQuietHours: { enabled: false },
     });
     const settingId = String(saved.id);
-    const token = (await q(`select "webhookToken" from "IntegrationSetting" where id = $1`, [settingId])).rows[0].webhookToken;
+    // G5 review fix 7: the token is stored sealed; it is opened here as the URL routes open it.
+    const storedToken = (await q(`select "webhookToken", "tenantId"::text as "tenantId" from "IntegrationSetting" where id = $1`, [settingId])).rows[0];
+    check(!/^[0-9a-f]{64}$/.test(storedToken.webhookToken), "the call-update token is not stored in clear");
+    const token = openCallUpdateToken(storedToken.webhookToken, storedToken.tenantId, settingId) ?? "";
     check(/^[0-9a-f]{64}$/.test(token), "the workspace has a 64-hex call-update token");
 
     // ---- Click-to-call through the custom connector (the rep is on Admissions: team caller ID) ----

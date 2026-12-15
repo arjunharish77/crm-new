@@ -7,11 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { BrandLogo } from "@/components/brand/brand-logo";
+import { TenantBrand, usePublicTenantBranding } from "@/components/brand/tenant-brand";
+import { brandedAuthPath } from "@/lib/tenant-branding";
 
 // "Forgot password?" (decision 16). The answer is the same whether or not the email belongs to
 // an account, so the page can't be used to find out who has one.
 export default function ForgotPasswordPage() {
+    const tenantBrand = usePublicTenantBranding();
     const [email, setEmail] = useState("");
     const [error, setError] = useState("");
     const [sending, setSending] = useState(false);
@@ -38,7 +40,7 @@ export default function ForgotPasswordPage() {
     return (
         <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-6">
             <div className="w-full max-w-[440px]">
-                <BrandLogo className="mx-auto mb-6 h-9" />
+                <div className="mb-6 flex min-w-0 justify-center"><TenantBrand {...tenantBrand} className="h-9" /></div>
                 <Card className="w-full overflow-hidden">
                     <div className="px-5 pt-6 pb-2 text-center sm:px-8">
                         <div className="mx-auto mb-5 flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
@@ -52,7 +54,7 @@ export default function ForgotPasswordPage() {
                             <div className="space-y-4">
                                 <p role="status" className="text-sm">{sentMessage}</p>
                                 <p className="text-sm text-muted-foreground">Nothing after a few minutes? Check your spam folder, or ask your administrator for a reset link.</p>
-                                <Button asChild variant="outline" className="w-full"><Link href="/login">Back to sign in</Link></Button>
+                                <Button asChild variant="outline" className="w-full"><Link href={brandedAuthPath("/login", tenantBrand.branding)}>Back to sign in</Link></Button>
                             </div>
                         ) : (
                             <form onSubmit={submit} className="space-y-5" noValidate>
@@ -62,7 +64,7 @@ export default function ForgotPasswordPage() {
                                     {error ? <p id="forgot-email-error" role="alert" className="text-sm text-destructive">{error}</p> : null}
                                 </div>
                                 <Button type="submit" className="h-11 w-full" isLoading={sending}>Send reset link</Button>
-                                <p className="text-center text-sm"><Link href="/login" className="text-primary hover:underline">Back to sign in</Link></p>
+                                <p className="text-center text-sm"><Link href={brandedAuthPath("/login", tenantBrand.branding)} className="text-primary hover:underline">Back to sign in</Link></p>
                             </form>
                         )}
                     </CardContent>

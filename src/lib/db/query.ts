@@ -1,3 +1,4 @@
+import { redactText } from "@/lib/log-redaction";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DatabaseError } from "@/lib/db/errors";
 import { getPool } from "@/lib/db/pool";
@@ -63,7 +64,7 @@ function slowQueryThresholdMs() {
 function logSlowQuery(text: string, startedAt: number, rowCount: number) {
   const durationMs = Date.now() - startedAt;
   if (durationMs < slowQueryThresholdMs()) return;
-  const truncated = text.replace(/\s+/g, " ").trim().slice(0, 300);
+  const truncated = redactText(text.replace(/\s+/g, " ").trim()).slice(0, 300);
   console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", msg: "SLOW_QUERY", durationMs: Math.round(durationMs), rowCount, query: truncated }));
   // Round-2 plan O5: very slow queries (5x the threshold) also go to Sentry, one issue per query.
   if (durationMs >= slowQueryThresholdMs() * 5) {

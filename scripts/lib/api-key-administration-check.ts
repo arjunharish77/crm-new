@@ -6,7 +6,7 @@ import { getTenantContext, runWithTenantContext } from "../../src/lib/db/tenant-
 import { getPool, getRuntimePool } from "../../src/lib/db/pool";
 import { rotateApiKeyForTenant, listApiKeysForTenant, authenticateApiKeyRequest } from "../../src/lib/repositories/api-keys-postgres";
 import { checkApiKeyApprovals } from "./api-key-approval-check";
-import { readStoredSecret, sealSecret } from "../../src/lib/server/secret-encryption";
+import { isSealedForCurrentWrite, readStoredSecret, sealSecret } from "../../src/lib/server/secret-encryption";
 
 type Subject={id:string;tenantId:string};
 type Input={target:Client;runtimeRole:string;a:Subject;b:Subject};
@@ -22,7 +22,7 @@ export async function auditApiKeyAdministration({target,runtimeRole,a,b}:Input,s
   const oldPermissions=(await one('select permissions from "Role" where id=$1',[actorRole])).permissions;
   async function make(plain=false) {
     const id=randomUUID(), secret=randomUUID();ids.push(id);
-    await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,\'{"leads":"full"}\',$5,now())',[id,a.tenantId,`${marker} ${id}`,plain?secret:sealSecret(secret),a.id]);
+    await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,\'{"leads":"full"}\',$5,now())',[id,a.tenantId,`${marker} ${id}`,plain?secret:sealSecret(secret, {purpose:"api_key.secret",tenantId:a.tenantId}),a.id]);
     return{id,secret};
   }
   try {
@@ -49,12 +49,12 @@ export async function auditApiKeyAdministration({target,runtimeRole,a,b}:Input,s
       assert.ok(outcomes.every(result=>result.status==="fulfilled"),"Both concurrent rotations complete without a provider call");
       const results=outcomes.map(result=>(result as PromiseFulfilledResult<Awaited<ReturnType<typeof rotateApiKeyForTenant>>>).value);
       const saved=await one('select secret,"previousSecret","previousSecretExpiresAt" from "ApiKey" where id=$1',[key.id]);
-      const live=[readStoredSecret(saved.secret),readStoredSecret(saved.previousSecret)];
+      const live=[readStoredSecret(saved.secret, {purpose:"api_key.secret",tenantId:a.tenantId}),readStoredSecret(saved.previousSecret, {purpose:"api_key.secret",tenantId:a.tenantId})];
       if(!results.every(result=>live.includes(result.secret)))issues.push(`Concurrent rotations (${enforcement==="true"?"restricted":"legacy"}) both report success, but one returned secret is absent from current/previous storage; the stale original secret survives as previous instead.`);
       if(strict) {
         assert.ok(results.every(result=>live.includes(result.secret)),"Latest two successful rotations must be current and previous");
         assert.ok(!live.includes(key.secret),"Only the immediate predecessor survives repeated rotation");
-        assert.ok(saved.secret.startsWith('v1:') && saved.previousSecret.startsWith('v1:'),"Both secrets encrypted, including legacy predecessor");
+        assert.ok(isSealedForCurrentWrite(saved.secret) && isSealedForCurrentWrite(saved.previousSecret),"Both secrets sealed under the current key, including legacy predecessor");
         assert.ok(new Date(saved.previousSecretExpiresAt).getTime()>Date.now()+23*3600_000,"Existing 24-hour grace retained");
         assert.ok(results.every(result=>!('previousSecret' in result)),"Never return a previous secret");
         const response=await scoped(()=>listApiKeysForTenant(user));
@@ -71,7 +71,7 @@ export async function auditApiKeyAdministration({target,runtimeRole,a,b}:Input,s
           await rotateApiKeyForTenant(user,key.id);assert.equal(getTenantContext()?.tenantId,b.tenantId);
         });
         const foreign=randomUUID();ids.push(foreign);
-        await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,\'{}\',$5,now())',[foreign,b.tenantId,`${marker} foreign ${foreign}`,sealSecret(randomUUID()),b.id]);
+        await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,\'{}\',$5,now())',[foreign,b.tenantId,`${marker} foreign ${foreign}`,sealSecret(randomUUID(), {purpose:"api_key.secret",tenantId:b.tenantId}),b.id]);
         await assert.rejects(scoped(()=>rotateApiKeyForTenant(user,foreign)),/API_KEY_NOT_FOUND/);
         await assert.rejects(scoped(()=>rotateApiKeyForTenant({...user,isImpersonating:true},key.id)),/IMPERSONATION_BLOCKED/);
         const audits=(await target.query('select "userId",before,after,diff from "AuditLog" where "entityId"=$1',[key.id])).rows;

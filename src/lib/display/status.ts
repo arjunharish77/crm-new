@@ -68,6 +68,7 @@ const DELIVERY: Map = {
   FAILED: { label: "Failed", tone: "danger" },
   BOUNCED: { label: "Bounced", tone: "danger" },
   REJECTED: { label: "Rejected", tone: "danger" },
+  COMPLAINED: { label: "Marked as spam", tone: "danger" },
   SUPPRESSED: { label: "Suppressed", tone: "neutral" },
   CANCELLED: { label: "Cancelled", tone: "neutral" },
   NOT_SENT: { label: "Not sent", tone: "danger" },

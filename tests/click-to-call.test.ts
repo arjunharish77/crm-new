@@ -242,7 +242,7 @@ describe("buildClickToCallPayloadForTenant", () => {
     });
   });
   describe("custom header values", () => {
-    const sealedConfig = () => ({ isActive: true, config: { provider: "custom", clickToCallUrl: "https://dialer.example.com/call?key=url-key", clickToCallHeaders: [{ key: "X-Api-Key", value: sealSecret("dialer-key") }] } });
+    const sealedConfig = () => ({ isActive: true, config: { provider: "custom", clickToCallUrl: "https://dialer.example.com/call?key=url-key", clickToCallHeaders: [{ key: "X-Api-Key", value: sealSecret("dialer-key", { purpose: "telephony.click_to_call_header", tenantId: "tenant-1" }) }] } });
 
     it("sends the real header value to the dialler", async () => {
       dbMocks.queryOne.mockResolvedValueOnce(sealedConfig());

@@ -12,6 +12,13 @@ const domainMocks = vi.hoisted(() => ({
   approvePartnerChangeRequest: vi.fn().mockResolvedValue({ id: "request-1", status: "APPROVED" }),
   rejectPartnerChangeRequest: vi.fn().mockResolvedValue({ id: "request-1", status: "REJECTED" }),
 }));
+// P3 WP-3H: engine campaign approval levels and the template HTML check (WP-3C).
+const engineMocks = vi.hoisted(() => ({
+  listCampaignApprovalInbox: vi.fn().mockResolvedValue([]),
+  isEngineCampaignApprovalTarget: vi.fn().mockResolvedValue(false),
+  decideCampaignApprovalItem: vi.fn().mockResolvedValue({ campaign: { id: "engine-1", status: "APPROVED" } }),
+  assertTemplateVersionApprovable: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/module-entitlements", () => moduleMocks);
@@ -20,12 +27,18 @@ vi.mock("@/lib/server/marketing-communications", () => ({ updateMarketingCampaig
 vi.mock("@/lib/server/communications", () => ({ setTemplateApprovalStatusForTenant: domainMocks.setTemplateApprovalStatusForTenant }));
 vi.mock("@/lib/server/exports", () => ({ approveExportRequest: domainMocks.approveExportRequest, rejectExportRequest: domainMocks.rejectExportRequest }));
 vi.mock("@/lib/server/self-learning-scoring", () => ({ promoteScoringModelVersion: domainMocks.promoteScoringModelVersion }));
+vi.mock("@/lib/server/communication-campaigns", () => ({
+  listCampaignApprovalInbox: engineMocks.listCampaignApprovalInbox,
+  isEngineCampaignApprovalTarget: engineMocks.isEngineCampaignApprovalTarget,
+  decideCampaignApprovalItem: engineMocks.decideCampaignApprovalItem,
+}));
+vi.mock("@/lib/server/communication-template-catalogue", () => ({ assertTemplateVersionApprovable: engineMocks.assertTemplateVersionApprovable }));
 vi.mock("@/lib/server/partner-change-requests", () => ({
   approvePartnerChangeRequest: domainMocks.approvePartnerChangeRequest,
   rejectPartnerChangeRequest: domainMocks.rejectPartnerChangeRequest,
 }));
 
-import { decideApprovalItem, listPendingApprovalsForTenant } from "@/lib/server/approval-inbox";
+import { canUseApprovalInbox, decideApprovalItem, listPendingApprovalsForTenant } from "@/lib/server/approval-inbox";
 
 const adminUser = { id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true };
 
@@ -123,5 +136,59 @@ describe("decideApprovalItem", () => {
     expect(domainMocks.approvePartnerChangeRequest).toHaveBeenCalledWith(adminUser, "request-1", "ok");
     await decideApprovalItem(adminUser, "PARTNER_CHANGE_REQUEST", "request-1", "REJECT", "no");
     expect(domainMocks.rejectPartnerChangeRequest).toHaveBeenCalledWith(adminUser, "request-1", "no");
+  });
+});
+
+// P3 WP-3H: engine (COMM_V1) campaigns in the same inbox, beside legacy ones.
+describe("engine campaign approvals (WP-3H)", () => {
+  const engineItem = { entityType: "CAMPAIGN" as const, entityId: "request-9", title: 'Email campaign "Autumn"', summary: "Version 1", requestedByName: "Ann", requestedAt: "2026-01-02T00:00:00Z", canReject: true };
+  const approver = { id: "apr-1", tenantId: "tenant-1", role: { permissions: { emailCampaignsApprove: true } } };
+
+  beforeEach(() => {
+    dbMocks.query.mockReset().mockImplementation(async (sql: string) => (String(sql).includes('from "MarketingCampaign"')
+      ? [{ id: "campaign-1", name: "Spring Promo", channel: "SMS", createdAt: "2026-01-01T00:00:00Z", createdByName: "Jo" }] : []));
+    moduleMocks.isModuleEnabledForTenant.mockReset().mockResolvedValue(true);
+    Object.values(engineMocks).forEach((mock) => mock.mockClear());
+    Object.values(domainMocks).forEach((mock) => mock.mockClear());
+    engineMocks.listCampaignApprovalInbox.mockResolvedValue([engineItem]);
+    engineMocks.isEngineCampaignApprovalTarget.mockImplementation(async (_user: unknown, id: string) => id === "request-9");
+  });
+
+  it("an admin's inbox lists legacy and engine campaigns together, oldest first", async () => {
+    const result = await listPendingApprovalsForTenant(adminUser);
+    expect(result.map((item) => [item.entityType, item.entityId])).toEqual([["CAMPAIGN", "campaign-1"], ["CAMPAIGN", "request-9"]]);
+  });
+
+  it("a non-admin approver (Approve right only) sees only engine levels; anyone else can't use the inbox", async () => {
+    expect(canUseApprovalInbox(approver)).toBe(true);
+    expect(canUseApprovalInbox({ id: "rep", tenantId: "tenant-1", role: { permissions: { modules: { leads: "full" } } } })).toBe(false);
+    expect(canUseApprovalInbox({ id: "mgr", tenantId: "tenant-1", role: { permissions: { emailCampaignsManage: true } } })).toBe(false);
+    const result = await listPendingApprovalsForTenant(approver);
+    expect(result.map((item) => item.entityId)).toEqual(["request-9"]);
+    expect(dbMocks.query).not.toHaveBeenCalled();
+  });
+
+  it("decide dispatches engine ids to the engine decision (rights checked there) and legacy ids to the legacy path", async () => {
+    await decideApprovalItem(approver, "CAMPAIGN", "request-9", "REJECT", "Wrong list");
+    expect(engineMocks.decideCampaignApprovalItem).toHaveBeenCalledWith(expect.objectContaining({ id: "apr-1" }), "request-9", "REJECT", "Wrong list");
+    expect(domainMocks.updateMarketingCampaignStatusForTenant).not.toHaveBeenCalled();
+    await decideApprovalItem(adminUser, "CAMPAIGN", "campaign-1", "APPROVE");
+    expect(domainMocks.updateMarketingCampaignStatusForTenant).toHaveBeenCalledWith(adminUser, "campaign-1", "APPROVED");
+    // A non-admin approver can't reach the legacy path or any other type.
+    await expect(decideApprovalItem(approver, "CAMPAIGN", "campaign-1", "APPROVE")).rejects.toThrow("FORBIDDEN");
+    await expect(decideApprovalItem(approver, "PAYOUT", "payout-1", "APPROVE")).rejects.toThrow("FORBIDDEN");
+  });
+
+  it("approving a template from the inbox runs the rendered-HTML check first (WP-3B blocker, WP-3C check)", async () => {
+    engineMocks.assertTemplateVersionApprovable.mockRejectedValueOnce(Object.assign(new Error("TEMPLATE_HTML_NOT_READY"), { code: "TEMPLATE_HTML_NOT_READY" }));
+    await expect(decideApprovalItem(adminUser, "TEMPLATE", "template-1", "APPROVE")).rejects.toThrow("TEMPLATE_HTML_NOT_READY");
+    expect(domainMocks.setTemplateApprovalStatusForTenant).not.toHaveBeenCalled();
+    await decideApprovalItem(adminUser, "TEMPLATE", "template-1", "APPROVE");
+    expect(engineMocks.assertTemplateVersionApprovable).toHaveBeenCalledWith(expect.objectContaining({ id: "admin-1" }), "template-1");
+    expect(domainMocks.setTemplateApprovalStatusForTenant).toHaveBeenCalledWith(adminUser, "template-1", "APPROVED");
+    // Rejecting never needs HTML.
+    engineMocks.assertTemplateVersionApprovable.mockClear();
+    await decideApprovalItem(adminUser, "TEMPLATE", "template-1", "REJECT");
+    expect(engineMocks.assertTemplateVersionApprovable).not.toHaveBeenCalled();
   });
 });

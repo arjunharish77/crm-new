@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { query, queryAsSystem, queryOne } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { requiredModules } from "@/lib/module-dependencies";
@@ -280,7 +281,7 @@ async function evaluate(tenantId: string): Promise<ModuleHealth[]> {
         if (issue) issues.push(issue);
       } catch (error) {
         // An unmigrated table must not break the page, and must not be reported as healthy.
-        console.error(`[module-health] ${key} ${check.kind} check failed`, error);
+        console.error(`[module-health] ${key} ${check.kind} check failed`, redactForLog(error));
         checksFailed++;
       }
     }
@@ -349,7 +350,7 @@ export async function refreshTenantModuleHealth(tenantId: string): Promise<Modul
   return runWithTenantContext({ tenantId, userId: null, roleId: null }, async () => {
     const health = await evaluate(tenantId);
     await saveSnapshot(tenantId, health);
-    await notifyProblems(tenantId, health).catch((error) => console.error("[module-health] notify failed", error));
+    await notifyProblems(tenantId, health).catch((error) => console.error("[module-health] notify failed", redactForLog(error)));
     return health;
   });
 }
@@ -372,7 +373,7 @@ export async function processModuleHealth(limit = 20) {
       await refreshTenantModuleHealth(tenant.id);
       checked++;
     } catch (error) {
-      console.error(`[module-health] tenant ${tenant.id} failed`, error);
+      console.error(`[module-health] tenant ${tenant.id} failed`, redactForLog(error));
     }
   }
   return { checked };

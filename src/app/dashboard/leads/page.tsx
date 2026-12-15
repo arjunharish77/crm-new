@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AudioLines, Eye, Filter as FilterIcon, ListPlus, MoreHorizontal, Pencil, Phone, Tag, Trash2, UserCog } from "lucide-react";
+import { AudioLines, BellOff, Eye, Filter as FilterIcon, ListPlus, MoreHorizontal, Pencil, Phone, Tag, Trash2, UserCog } from "lucide-react";
 import { Lead } from "@/types/leads";
 import { PaginatedResponse } from "@/types/common";
 import { apiFetch } from "@/lib/api";
@@ -40,6 +40,7 @@ import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { useRecordsChanged } from "@/lib/records-events";
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
+import { BulkContactFlagsDialog } from "@/components/leads/bulk-contact-flags-dialog";
 import { CreateLeadDialog } from "./create-lead-dialog";
 import { EditLeadDialog } from "./edit-lead-dialog";
 import { buildLeadColumns, LEAD_DEFAULT_HIDDEN } from "./columns";
@@ -244,6 +245,7 @@ export default function LeadsPage() {
     const selectedCount = isAllSelected ? totalItems : selectedRows.length;
     const voiceBotCalling = useVoiceBotCalling();
     const [voiceBotOpen, setVoiceBotOpen] = useState(false);
+    const [contactFlagsOpen, setContactFlagsOpen] = useState(false);
 
     useRegisterShortcut({ id: "leads-refresh", combo: { key: "r" }, description: "Refresh this list", group: "Leads", handler: () => fetchData() });
     useRegisterShortcut({ id: "leads-select-all", combo: { key: "a" }, description: "Select all matching leads", group: "Leads", handler: () => handleSelectAllFiltered() });
@@ -498,11 +500,22 @@ export default function LeadsPage() {
                     { label: "Change status", icon: <Tag className="size-4" />, onClick: () => { setBulkStatus(""); setBulkStatusOpen(true); } },
                     { label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setBulkAssignUserId(null); setBulkAssignReason(""); setBulkAssignOpen(true); } },
                     { label: "Add to list", icon: <ListPlus className="size-4" />, onClick: () => setAddToListOpen(true) },
+                    { label: "Do not contact", icon: <BellOff className="size-4" />, onClick: () => setContactFlagsOpen(true) },
                     ...(voiceBotCalling.canBulkCall || (voiceBotCalling.canCall && selectedCount === 1)
                         ? [{ label: "Call with voice bot", icon: <AudioLines className="size-4" />, onClick: () => setVoiceBotOpen(true) }]
                         : []),
                     { label: "Delete", icon: <Trash2 className="size-4" />, onClick: handleDelete, destructive: true },
                 ]}
+            />
+
+            <BulkContactFlagsDialog
+                open={contactFlagsOpen}
+                onClose={() => setContactFlagsOpen(false)}
+                count={selectedCount}
+                entityType="LEAD"
+                resolveIds={getSelectedLeadIds}
+                recordLabel={(id) => data.find((lead) => String(lead.id) === id)?.name}
+                onDone={() => { clearSelection(); fetchData(); }}
             />
 
             <CallWithVoiceBotDialog

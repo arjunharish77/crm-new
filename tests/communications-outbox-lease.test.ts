@@ -146,4 +146,18 @@ describe("communication outbox leases", () => {
     expect(queryOneMock.mock.calls[3][1][0]).toBe("FAILED");
     expect(PermanentSendError).toBeTypeOf("function");
   });
+  it("only discovers and re-reads LEGACY rows, so rows owned by the Communications service are never sent here (P1, migration 0171)", async () => {
+    queryMock.mockResolvedValue([]);
+    const { processCommunicationOutbox } = await import("@/lib/server/communications");
+    await processCommunicationOutbox(10, new Date());
+    const discovery = queryMock.mock.calls.map(call => String(call[0])).find(sql => sql.includes('from "CommunicationOutbox" o') && sql.includes("join \"Tenant\""));
+    expect(discovery).toBeDefined();
+    expect(discovery).toContain("o.dispatcher = 'LEGACY'");
+    const source = (await import("node:fs")).readFileSync("src/lib/server/communications.ts", "utf8");
+    // Every insert into the outbox from this module states its dispatcher explicitly.
+    const inserts = source.split('insert into "CommunicationOutbox"').slice(1).map(rest => rest.slice(0, rest.indexOf("returning")));
+    expect(inserts.length).toBeGreaterThan(0);
+    for (const insert of inserts) expect(insert).toContain("'LEGACY'");
+    expect(source).toContain(`o."tenantId" = $2 and o.dispatcher = 'LEGACY'`);
+  });
 });

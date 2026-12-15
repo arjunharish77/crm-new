@@ -1,8 +1,10 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { formatPhone, phoneKey, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
 import { PHONE_TOKEN_ALIASES, escapeToken, renderTokens, withAliases, type TokenEscape } from "@/lib/phone-token-names";
 import { phoneTokenSet } from "@/lib/server/phone-tokens";
 import { getPhoneInputCountry } from "@/lib/server/phone";
 import { reserveMonthlyMessage } from "@/lib/server/usage-limits";
+import { EMERGENCY_STOP_ACTIVE_SQL, EMERGENCY_STOP_REASON, isCommunicationEmergencyStopActive } from "@/lib/server/comm-emergency-stop";
 import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
@@ -11,7 +13,10 @@ import { createAuditLog } from "@/lib/server/crm";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { refreshNextBestActionsForRecord } from "@/lib/server/next-best-action";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
-import { openSecretJson, readStoredSecret, sealSecret, sealSecretJson, secretJsonKeys } from "@/lib/server/secret-encryption";
+import { openSecretJson, readStoredSecret, sealSecret, sealSecretJson, secretJsonKeys, type SecretContext } from "@/lib/server/secret-encryption";
+import { credentialRef } from "@/lib/server/secret-locations";
+import { recordCredentialChange, recordSecretReveal } from "@/lib/server/secret-access";
+import { mergeSecretBag } from "@/lib/server/secret-bag-merge";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { assertSafeSmtpDestination } from "@/lib/server/outbound-request-guard";
@@ -24,6 +29,17 @@ import { withUserManagementContext } from "@/lib/server/user-management-context"
 import { withTransaction } from "@/lib/db/transaction";
 import type { ChangeSource } from "@/lib/change-source";
 import { actorUserId, systemActor } from "@/lib/server/system-actor";
+import { legacyPreferenceBlock, mirrorLegacyConsent, mirrorLegacySuppression } from "@/lib/server/comm-preferences";
+import { phoneChannelBlockedByFlag } from "@/lib/server/contact-flags";
+import { EMAIL_ROUTING_SQL, emailRoutingFromRow, readEmailRouting } from "@/lib/server/comm-email-routing-read";
+import {
+  LEGACY_EMAIL_CONNECTOR_BLOCKED,
+  decideLegacyEmailRoute,
+  legacyEmailConnectorBlocked,
+  legacyEntryRouteFor,
+  type EmailRouting,
+  type LegacyEmailRouteDecision,
+} from "@/lib/communication-routing/email-routing";
 
 type TenantUser = {
   id: string;
@@ -128,6 +144,18 @@ type OutboxInput = {
   // Explicit schedule override, used by the FAILED-triggered fallback path to honor
   // `fallback.delayMinutes` -- defaults to "now" (the existing behavior) when omitted.
   scheduledAt?: string | null;
+  // P2 WP-N: for a workspace routed to SES, the producer's declared email category and consent purpose
+  // (the automation send_email node's emailCategory / purposeKey). Ignored on the legacy path.
+  emailIntent?: { category?: string | null; purposeKey?: string | null } | null;
+  // P2 WP-N: an idempotency key for the routed (SES) intent, when the producer has a natural one.
+  idempotencyKey?: string | null;
+  // P3 WP-3N: an automation / journey step that sends an approved template version (catalogue, WP-3B) by id
+  // through the Communications intent (WP-3C delivery pipeline). Never sent on the legacy path: refused there
+  // with TEMPLATE_STEP_REQUIRES_COMMUNICATIONS (the legacy path keeps plain text only).
+  templateStep?: boolean;
+  // P3 WP-3N / WP-3J: the automation (a journey's own automation for journey steps) that sent the email; the
+  // routed WORKFLOW actor carries it so routing rules can match on the workflow. Ignored on the legacy path.
+  automationId?: string | null;
 };
 
 type DeliveryControls = {
@@ -147,34 +175,61 @@ function normalizeAddress(channel: Channel, address: string) {
   return channel === "EMAIL" ? value.toLowerCase() : value.replace(/\s+/g, "");
 }
 
+// G5: provider secrets are sealed for their own workspace and purpose (AAD), so a value copied to
+// another workspace's row or the other column fails to open.
+function providerSecretContext(tenantId: string, rowId?: string | null): SecretContext {
+  return { purpose: "comm_provider.secret_config", tenantId, ref: credentialRef("comm_provider.secret_config", rowId) };
+}
+function providerTokenContext(tenantId: string, rowId?: string | null): SecretContext {
+  return { purpose: "comm_provider.webhook_token", tenantId, ref: credentialRef("comm_provider.webhook_token", rowId) };
+}
+
 function redactProvider(row: any) {
   // secretConfig is a sealed envelope; mask the real key names inside it.
-  const { webhookToken: _webhookToken, ...rest } = row;
-  const secretKeys = secretJsonKeys(rest.secretConfig);
+  const { webhookToken: _webhookToken, inserted: _inserted, ...rest } = row;
+  const secretKeys = secretJsonKeys(rest.secretConfig, providerSecretContext(row.tenantId, row.id));
   return { ...rest, secretConfig: secretKeys.length ? Object.fromEntries(secretKeys.map((key) => [key, "********"])) : {} };
 }
 
-// The connector's own delivery-webhook address (admins paste it into the provider). Only returned
-// by the admin-only provider endpoints; never written to the audit log.
+// The connector's own delivery-webhook address (admins paste it into the provider). The token in
+// its path is a credential (G5 §3.6): lists and reads carry only `webhookConfigured` and the URL with
+// the token masked. The full URL is returned once when the connector is created or the URL is
+// replaced, and otherwise only by the audited reveal; each of those writes a REVEAL row. It is
+// never written to the audit log.
 // 64 hex chars, stored sealed; the webhook route finds the connector by id and compares this.
-function newWebhookToken() {
-  return sealSecret(randomBytes(32).toString("hex"));
+function newWebhookToken(tenantId: string, rowId?: string | null) {
+  return sealSecret(randomBytes(32).toString("hex"), providerTokenContext(tenantId, rowId));
 }
 
-function providerWebhookUrl(row: { id: string; webhookToken?: string | null }) {
-  const token = readStoredSecret(row.webhookToken);
-  if (!token) return null;
-  return `${appBaseUrlString()}/api/communications/webhooks/provider/${encodeURIComponent(row.id)}/${token}`;
+export const PROVIDER_WEBHOOK_TOKEN_MASK = "********";
+
+function providerWebhookBase(rowId: string) {
+  return `${appBaseUrlString()}/api/communications/webhooks/provider/${encodeURIComponent(rowId)}/`;
+}
+
+function providerWebhookUrl(row: { id: string; tenantId: string; webhookToken?: string | null }) {
+  let token: string | null = null;
+  try {
+    token = readStoredSecret(row.webhookToken, providerTokenContext(row.tenantId, row.id));
+  } catch {
+    token = null;
+  }
+  return token ? `${providerWebhookBase(row.id)}${token}` : null;
 }
 
 function toAdminProvider(row: any) {
-  return { ...redactProvider(row), webhookUrl: providerWebhookUrl(row) };
+  const webhookConfigured = !!row.webhookToken;
+  return { ...redactProvider(row), webhookConfigured, webhookUrlMasked: webhookConfigured ? `${providerWebhookBase(row.id)}${PROVIDER_WEBHOOK_TOKEN_MASK}` : null };
+}
+
+async function recordProviderWebhookReveal(user: TenantUser, tenantId: string, rowId: string, reason: "create" | "rotate" | "reveal") {
+  await recordSecretReveal({ actor: user as any, purpose: "comm_provider.webhook_token", tenantId, rowId, field: "webhookToken", reason });
 }
 
 // The only place provider credentials are opened: right before sending.
-export function withOpenProviderSecrets<T extends { secretConfig?: unknown }>(row: T | null): (T & { secretConfig: Record<string, any> }) | null {
+export function withOpenProviderSecrets<T extends { id?: string; secretConfig?: unknown }>(row: T | null, tenantId: string): (T & { secretConfig: Record<string, any> }) | null {
   if (!row) return null;
-  return { ...row, secretConfig: openSecretJson(row.secretConfig) };
+  return { ...row, secretConfig: openSecretJson(row.secretConfig, providerSecretContext(tenantId, row.id)) };
 }
 
 function extractTokens(text: string) {
@@ -210,7 +265,25 @@ export async function upsertCommunicationProviderForTenant(user: TenantUser, inp
   // Refuse an SMTP host/port the worker must never connect to when it is saved, not only when sending.
   const smtpHost = String(input.config?.host ?? "").trim();
   if (providerType === "SMTP" && smtpHost) await assertSafeSmtpDestination(smtpHost, Number(input.config?.port ?? 587));
+  // P2 WP-N (Q14): once the workspace's legacy email connector is BLOCKED (on SES, rollback window
+  // over), an EMAIL connector can't be created or switched on again; saving one as inactive is allowed.
+  // WhatsApp and SMS connectors are never affected.
+  if (channel === "EMAIL" && input.isActive !== false && legacyEmailConnectorBlocked(emailRoutingFromRow(await queryOne(EMAIL_ROUTING_SQL, [tenantId])).state)) {
+    throw new Error(LEGACY_EMAIL_CONNECTOR_BLOCKED);
+  }
   const now = new Date().toISOString();
+  // G5 §3.6 kept-value protocol: the screen only ever sees saved keys as "********". The input is
+  // merged into the stored bag (absent or "********" keeps the stored value, null removes a key, a
+  // "********" with nothing stored behind it is refused), so a round trip never writes the marker.
+  const hasSecretInput = !!input.secretConfig && typeof input.secretConfig === "object" && Object.values(input.secretConfig).some((value) => value !== undefined);
+  const existing = hasSecretInput
+    ? await queryOne<{ id: string; secretConfig: unknown }>(
+      `select id, "secretConfig" from "CommunicationProviderConfig" where "tenantId" = $1 and channel = $2 and name = $3 limit 1`,
+      [tenantId, channel, name],
+    )
+    : null;
+  const rowId = existing?.id || input.id || randomUUID();
+  const secretMerge = mergeSecretBag(input.secretConfig, () => (existing ? openSecretJson(existing.secretConfig, providerSecretContext(tenantId, existing.id)) : {}));
   const row = await queryOne<any>(
     `insert into "CommunicationProviderConfig"
       (id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "createdBy", "updatedBy", "createdAt", "updatedAt", "webhookToken")
@@ -218,30 +291,46 @@ export async function upsertCommunicationProviderForTenant(user: TenantUser, inp
      on conflict ("tenantId", channel, name) do update set
        "providerType" = excluded."providerType",
        config = excluded.config,
-       "secretConfig" = case
-         when excluded."secretConfig" = '{}'::jsonb then "CommunicationProviderConfig"."secretConfig"
-         else excluded."secretConfig"
-       end,
+       "secretConfig" = case when $12::boolean then excluded."secretConfig" else "CommunicationProviderConfig"."secretConfig" end,
        "isActive" = excluded."isActive",
        "updatedBy" = excluded."updatedBy",
        "updatedAt" = excluded."updatedAt"
-     returning id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "webhookToken", "createdAt", "updatedAt"`,
+     returning id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "webhookToken", "createdAt", "updatedAt", (xmax = 0) as inserted`,
     [
-      input.id || randomUUID(),
+      rowId,
       tenantId,
       channel,
       providerType,
       name,
       input.config ?? {},
-      sealSecretJson(input.secretConfig ?? {}),
+      secretMerge.changed ? sealSecretJson(secretMerge.bag, providerSecretContext(tenantId, rowId)) : {},
       input.isActive !== false,
       user.id,
       now,
-      newWebhookToken(),
+      newWebhookToken(tenantId, rowId),
+      secretMerge.changed,
     ],
   );
   if (!row) throw new Error("COMMUNICATION_PROVIDER_UPSERT_FAILED");
   await createAuditLog(user as any, "UPDATE", "COMMUNICATION_PROVIDER", row.id, null, redactProvider(row), { channel }).catch(() => undefined);
+  // G5 §3.5: changed secret keys get their own CREDENTIAL_CHANGED row (key names, never values).
+  const changedSecretKeys = secretMerge.changedKeys;
+  if (changedSecretKeys.length) {
+    await recordCredentialChange({ actor: user as any, purpose: "comm_provider.secret_config", tenantId, rowId: row.id, fields: changedSecretKeys }).catch(() => undefined);
+  }
+  // A new connector's webhook URL is shown once (REVEAL, reason create). If that row can't be
+  // written the connector is still saved, without the URL: the admin uses Reveal later.
+  if (row.inserted === true) {
+    const webhookUrl = providerWebhookUrl(row);
+    if (webhookUrl) {
+      try {
+        await recordProviderWebhookReveal(user, tenantId, row.id, "create");
+        return { ...toAdminProvider(row), webhookUrl };
+      } catch {
+        return toAdminProvider(row);
+      }
+    }
+  }
   return toAdminProvider(row);
 }
 
@@ -277,7 +366,7 @@ export async function listSenderIdentitiesForTenant(user: TenantUser) {
   return query<any>(
     `select id, "tenantId", channel, name, address, "providerConfigId", "isDefault", "isVerified", metadata, "createdAt", "updatedAt"
      from "SenderIdentity"
-     where "tenantId" = $1
+     where "tenantId" = $1 and "kind" is null
      order by channel asc, "isDefault" desc, name asc`,
     [tenantId],
   );
@@ -303,7 +392,7 @@ export async function upsertSenderIdentityForTenant(user: TenantUser, input: Sen
     }
     const existing = await queryOne<{ id: string }>(
       `select id from "SenderIdentity"
-       where "tenantId" = $1 and channel = $2 and ${channel === "EMAIL" ? 'address = $3' : `regexp_replace(address, '[^0-9]', '', 'g') = regexp_replace($3, '[^0-9]', '', 'g')`}
+       where "tenantId" = $1 and channel = $2 and "kind" is null and ${channel === "EMAIL" ? 'address = $3' : `regexp_replace(address, '[^0-9]', '', 'g') = regexp_replace($3, '[^0-9]', '', 'g')`}
        limit 1`,
       [tenantId, channel, address], tx,
     );
@@ -311,7 +400,7 @@ export async function upsertSenderIdentityForTenant(user: TenantUser, input: Sen
     if (input.isDefault !== false) {
       await query(
         `update "SenderIdentity" set "isDefault" = false, "updatedAt" = $1
-         where "tenantId" = $2 and channel = $3`,
+         where "tenantId" = $2 and channel = $3 and "kind" is null`,
         [now, tenantId, channel], tx,
       );
     }
@@ -327,7 +416,7 @@ export async function upsertSenderIdentityForTenant(user: TenantUser, input: Sen
        "isVerified" = excluded."isVerified",
        metadata = excluded.metadata,
        "updatedAt" = excluded."updatedAt"
-     where "SenderIdentity"."tenantId" = excluded."tenantId" and "SenderIdentity".channel = excluded.channel
+     where "SenderIdentity"."tenantId" = excluded."tenantId" and "SenderIdentity".channel = excluded.channel and "SenderIdentity"."kind" is null
      returning id, "tenantId", channel, name, address, "providerConfigId", "isDefault", "isVerified", metadata, "createdAt", "updatedAt"`,
     [
       input.id || existing?.id || randomUUID(),
@@ -391,6 +480,8 @@ export async function upsertCommunicationConsentForTenant(user: TenantUser, inpu
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [randomUUID(), tenantId, entityType, entityId, channel, status, input.lawfulBasis || null, input.source || "MANUAL", user.id, now],
   );
+  // P2 WP-H: the consent record (0181) is the source of truth both send paths read; mirror into it.
+  await mirrorLegacyConsent({ tenantId, entityType, entityId, channel, status, lawfulBasis: input.lawfulBasis || null, source: "LEGACY_ADMIN", actorUserId: user.id });
   await createAuditLog(user as any, "UPDATE", "COMMUNICATION_CONSENT", row.id, null, row, { channel, entityType, entityId }).catch(() => undefined);
   return row;
 }
@@ -430,6 +521,8 @@ export async function suppressCommunicationAddressForTenant(user: TenantUser, in
     [randomUUID(), tenantId, channel, address, input.reason || "MANUAL", input.expiresAt || null, now],
   );
   if (!row) throw new Error("COMMUNICATION_SUPPRESSION_UPSERT_FAILED");
+  // P2 WP-H: mirror email suppressions into the tenant suppression list (0181).
+  if (channel === "EMAIL") await mirrorLegacySuppression({ tenantId, address, legacyReason: input.reason || "MANUAL", source: "LEGACY_ADMIN", expiresAt: input.expiresAt || null, createdBy: user.id });
   await createAuditLog(user as any, "CREATE", "COMMUNICATION_SUPPRESSION", row.id, null, row, { channel }).catch(() => undefined);
   return row;
 }
@@ -862,7 +955,8 @@ export async function removePhoneSuppressionForTenant(user: TenantUser, suppress
 
 async function getTemplate(tenantId: string, templateId: string, client?: Queryable) {
   return queryOne<any>(
-    `select id, channel, subject, body, "tokenDefaults", "lockedHeader", "lockedFooter", "approvalStatus"
+    `select id, channel, subject, body, "tokenDefaults", "lockedHeader", "lockedFooter", "approvalStatus", "editorType",
+            coalesce(jsonb_array_length(case when jsonb_typeof("variableSchema") = 'array' then "variableSchema" else '[]'::jsonb end), 0) as "variableCount"
      from "CommunicationTemplate"
      where "tenantId" = $1 and id = $2 and "isActive" = true
      limit 1`,
@@ -883,44 +977,48 @@ async function queueCommunicationOnClient(user: TenantUser, input: OutboxInput, 
   const tenantId = requireTenantId(user);
   const channel = normalizeChannel(input.channel);
   const recipient = channel === "EMAIL" ? normalizeAddress(channel, input.recipient) : formatPhone(input.recipient, "E164", await getPhoneInputCountry(tenantId, input.recipient, client));
-  // B16: a chosen provider/sender must be this workspace's and on this message's channel (IDs are
-  // global keys; the worker would otherwise silently fall back to the default at send time).
+  // P2 WP-A: the platform emergency stop comes first (spec §4: platform safety). A message asked for
+  // while it is active is recorded as SUPPRESSED with reason COMMUNICATIONS_PAUSED and is never sent
+  // later, whatever the caller (API, workflow, campaign, case, report). Read on this transaction.
+  const paused = await isCommunicationEmergencyStopActive(client);
+  // P3 WP-3K hook (owner/coordinator 2026-12-14): an ENFORCED reputation state holds the workspace on
+  // this path too, like the stop: PAUSED holds everything, RESTRICTED holds marketing sources only.
+  // Recorded as SUPPRESSED with REPUTATION_PAUSED / REPUTATION_RESTRICTED; never thrown here.
+  const reputationHold = paused ? null : await legacyReputationHold(tenantId, input.sourceType, client, channel);
+
+  // P2 WP-N (Q14): the workspace's email route, decided once for this message (P0 invariant 3). Routed
+  // email goes through WP-J's intent path and never reaches the B10 SMTP/HTTP connector.
+  if (channel === "EMAIL") {
+    const routing = client ? await readEmailRouting(client, tenantId) : emailRoutingFromRow(await queryOne(EMAIL_ROUTING_SQL, [tenantId]));
+    const decision = decideLegacyEmailRoute(routing, { tenantId, recipient, userId: actorUserId(user), source: legacyEntryRouteFor(input.sourceType).canarySource });
+    if (decision.route === "COMM_SERVICE") return queueRoutedEmail(user, tenantId, recipient, input, routing, decision, paused ? EMERGENCY_STOP_REASON : reputationHold, client);
+    // P3 WP-3N: a template-version step needs the Communications path (the legacy path keeps plain text only).
+    if (input.templateStep) throw new Error("TEMPLATE_STEP_REQUIRES_COMMUNICATIONS");
+  }
+
+  // B16 (legacy path only; a routed message ignores the legacy provider/sender ids): a chosen
+  // provider/sender must be this workspace's and on this message's channel (IDs are global keys; the
+  // worker would otherwise silently fall back to the default at send time).
   if (input.providerConfigId && !(await queryOne('select id from "CommunicationProviderConfig" where "tenantId" = $1 and id = $2 and channel = $3', [tenantId, input.providerConfigId, channel], client))) {
     throw new Error("COMMUNICATION_PROVIDER_NOT_FOUND");
   }
-  if (input.senderIdentityId && !(await queryOne('select id from "SenderIdentity" where "tenantId" = $1 and id = $2 and channel = $3', [tenantId, input.senderIdentityId, channel], client))) {
+  // P2 WP-J (WP-G finding): a Communications (SES) sender ("kind" set) is never usable on this legacy
+  // path, so B10 can't send it through the tenant's own SMTP/HTTP provider.
+  if (input.senderIdentityId && !(await queryOne('select id from "SenderIdentity" where "tenantId" = $1 and id = $2 and channel = $3 and "kind" is null', [tenantId, input.senderIdentityId, channel], client))) {
     throw new Error("SENDER_IDENTITY_NOT_FOUND");
   }
-  const suppressed =
-    (await isSuppressed(tenantId, channel, recipient, client)) ||
-    (await isOptedOut(tenantId, channel, input.entityType, input.entityId, client));
+  const blockReason = !paused && !reputationHold ? await legacyRecipientBlock(tenantId, channel, recipient, input, client) : null;
+  const suppressed = !!blockReason;
 
   // Fatigue/exclusion-window checks only apply to marketing-originated sends -- never to
   // transactional/system communications sharing the same outbox.
   let fatigueReason: string | null = null;
-  if (!suppressed && (input.sourceType === "MARKETING_CAMPAIGN" || input.sourceType === "AUTOMATION")) {
+  if (!paused && !reputationHold && !suppressed && (input.sourceType === "MARKETING_CAMPAIGN" || input.sourceType === "AUTOMATION")) {
     fatigueReason = (await checkExclusionWindow(tenantId, client)) || (await checkFatigueCap(tenantId, channel, input.entityType, input.entityId, client));
   }
-  let blocked = suppressed || !!fatigueReason;
+  let blocked = paused || !!reputationHold || suppressed || !!fatigueReason;
 
-  let subject = input.subject ?? null;
-  let body = input.body ?? "";
-  if (input.templateId) {
-    const template = await getTemplate(tenantId, input.templateId, client);
-    if (!template) throw new Error("COMMUNICATION_TEMPLATE_NOT_FOUND");
-    if (template.channel !== channel) throw new Error("TEMPLATE_CHANNEL_MISMATCH");
-    if (template.approvalStatus !== "APPROVED" && (await templateApprovalRequired(tenantId, client))) throw new Error("TEMPLATE_NOT_APPROVED");
-    // Snippets expand in the template's own text before tokens are filled in (they used to expand
-    // afterwards, so a token value such as a lead's name could pull in a snippet).
-    subject = template.subject ? renderTemplate(await substituteSnippets(tenantId, template.subject, client), input.tokens, template.tokenDefaults, channel === "EMAIL" ? "header" : "none") : subject;
-    // Email goes out as text/plain, so merged values are not HTML-escaped.
-    body = renderTemplate(await substituteSnippets(tenantId, template.body, client), input.tokens, template.tokenDefaults, "none");
-    body = await applyTemplateGovernance(tenantId, template, body, client);
-  } else if (input.expandSnippets) {
-    if (subject) subject = await substituteSnippets(tenantId, subject, client);
-    body = await substituteSnippets(tenantId, body, client);
-  }
-  if (!body.trim()) throw new Error("COMMUNICATION_BODY_REQUIRED");
+  const { subject, body } = await legacyMessageContent(tenantId, channel, input, client, false);
   // Monthly message limit (Module 21): reserved only for a send that would otherwise go out, and
   // only after validation, in the caller's transaction -- so a refused or rolled-back send never
   // consumes the allowance. A send over the limit is recorded as SUPPRESSED with the reason.
@@ -938,8 +1036,8 @@ async function queueCommunicationOnClient(user: TenantUser, input: OutboxInput, 
   const row = await queryOne<any>(
     `insert into "CommunicationOutbox"
       (id, "tenantId", channel, "providerConfigId", "senderIdentityId", "templateId", recipient, subject, body,
-       payload, status, "nextAttemptAt", "sourceType", "sourceId", "entityType", "entityId", "createdBy", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $18)
+       payload, status, "nextAttemptAt", "sourceType", "sourceId", "entityType", "entityId", "createdBy", "createdAt", "updatedAt", dispatcher)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $18, 'LEGACY')
      returning id, "tenantId", channel, recipient, subject, body, payload, status, attempts, "nextAttemptAt",
                "sourceType", "sourceId", "entityType", "entityId", "createdAt", "updatedAt"`,
     [
@@ -977,14 +1075,16 @@ async function queueCommunicationOnClient(user: TenantUser, input: OutboxInput, 
       row.id,
       channel,
       "SUPPRESSED",
-      fatigueReason || limitReason ? { reason: fatigueReason ?? limitReason } : {},
+      paused ? { reason: EMERGENCY_STOP_REASON } : reputationHold ? { reason: reputationHold } : fatigueReason || limitReason ? { reason: fatigueReason ?? limitReason }
+        : blockReason && blockReason !== "SUPPRESSED" ? { reason: blockReason } : {},
       input.entityType,
       input.entityId,
       client,
     );
     // Immediate fallback-on-block (item 8): a fallback send never carries its own `fallback`,
     // so this never chains further than one hop.
-    if (input.fallback && input.fallback.immediate !== false) {
+    // No fallback while paused (or held by reputation): it would be blocked by the same hold.
+    if (!paused && !reputationHold && input.fallback && input.fallback.immediate !== false) {
       const fallback = input.fallback;
       await bestEffort(client, "communication_fallback", (c) => queueCommunicationForTenant(
         user,
@@ -1004,6 +1104,191 @@ async function queueCommunicationOnClient(user: TenantUser, input: OutboxInput, 
     }
   }
   return row;
+}
+
+// The message text the legacy producer asked for: a plain template rendered with legacy tokens,
+// snippets and template governance, or the caller's own text. A new-model template (blocks / rich
+// text / custom HTML, or declared variables bound to record fields) can't be rendered here: refused on
+// the legacy path (TEMPLATE_REQUIRES_COMMUNICATIONS_PATH), passed by id on the routed (SES) path.
+async function legacyMessageContent(tenantId: string, channel: Channel, input: OutboxInput, client: Queryable | undefined, allowNewModel: boolean) {
+  let subject = input.subject ?? null;
+  let body = input.body ?? "";
+  if (input.templateId) {
+    const template = await getTemplate(tenantId, input.templateId, client);
+    if (!template) throw new Error("COMMUNICATION_TEMPLATE_NOT_FOUND");
+    if (template.channel !== channel) throw new Error("TEMPLATE_CHANNEL_MISMATCH");
+    // P2 WP-J / P3 WP-3B: this legacy path renders only the plain `body` with legacy tokens. A template
+    // of the new model (blocks / rich text / custom HTML, or one that declares variables bound to record
+    // fields) would go out with defaults instead of record values, so it is refused with a stable
+    // code. Such templates are sent through the Communications path (comm-send-intent.ts).
+    if ((template.editorType ?? "plain") !== "plain" || Number(template.variableCount ?? 0) > 0) {
+      if (allowNewModel) return { subject: null, body: "", newModelTemplateId: String(template.id) };
+      throw new Error("TEMPLATE_REQUIRES_COMMUNICATIONS_PATH");
+    }
+    if (template.approvalStatus !== "APPROVED" && (await templateApprovalRequired(tenantId, client))) throw new Error("TEMPLATE_NOT_APPROVED");
+    // Snippets expand in the template's own text before tokens are filled in (they used to expand
+    // afterwards, so a token value such as a lead's name could pull in a snippet).
+    subject = template.subject ? renderTemplate(await substituteSnippets(tenantId, template.subject, client), input.tokens, template.tokenDefaults, channel === "EMAIL" ? "header" : "none") : subject;
+    // Email goes out as text/plain, so merged values are not HTML-escaped.
+    body = renderTemplate(await substituteSnippets(tenantId, template.body, client), input.tokens, template.tokenDefaults, "none");
+    body = await applyTemplateGovernance(tenantId, template, body, client);
+  } else if (input.expandSnippets) {
+    if (subject) subject = await substituteSnippets(tenantId, subject, client);
+    body = await substituteSnippets(tenantId, body, client);
+  }
+  if (!body.trim()) throw new Error("COMMUNICATION_BODY_REQUIRED");
+  return { subject, body, newModelTemplateId: null as string | null };
+}
+
+// P3 WP-3K hook: the legacy sources that count as marketing (fatigue caps, unsubscribe footer).
+const LEGACY_MARKETING_SOURCE_TYPES = new Set(["MARKETING_CAMPAIGN", "MARKETING_CAMPAIGN_TEST", "AUTOMATION"]);
+export const REPUTATION_HOLD_REASONS = { PAUSED: "REPUTATION_PAUSED", RESTRICTED: "REPUTATION_RESTRICTED" } as const;
+
+/**
+ * Pure: the hold reason for one legacy message, from the workspace's ENFORCED reputation state. The WP-3K
+ * state is about EMAIL reputation (the shared SES account), so it holds email only (coordinator ruling,
+ * P2 LEDGER WP-N entry): PAUSED holds every email, RESTRICTED holds marketing email; WhatsApp and SMS are
+ * never held by it. `channel` defaults to EMAIL for callers that only send email.
+ */
+export function legacyReputationHoldFor(state: string | null | undefined, sourceType: string | null | undefined, channel: string = "EMAIL"): string | null {
+  if (String(channel).toUpperCase() !== "EMAIL") return null;
+  if (state === "PAUSED") return REPUTATION_HOLD_REASONS.PAUSED;
+  if (state === "RESTRICTED" && LEGACY_MARKETING_SOURCE_TYPES.has(String(sourceType ?? "").toUpperCase())) return REPUTATION_HOLD_REASONS.RESTRICTED;
+  return null;
+}
+
+/**
+ * The workspace's enforced reputation state through WP-3K's exported read (checkSendingAllowance; its
+ * `state` is the ENFORCED workspace state: observe mode never sets it), on the caller's own transaction.
+ * Email only (legacyReputationHoldFor): WhatsApp and SMS are not read or held.
+ */
+async function legacyReputationHold(tenantId: string, sourceType: string | null | undefined, client?: Queryable, channel: string = "EMAIL"): Promise<string | null> {
+  if (String(channel).toUpperCase() !== "EMAIL") return null;
+  const { checkSendingAllowance } = await import("@/lib/server/comm-reputation");
+  const reader: Queryable = client ?? ({ query: async (sql: string, params?: unknown[]) => ({ rows: await query(sql, params ?? []) }) } as unknown as Queryable);
+  const decision = await checkSendingAllowance(reader, { tenantId, category: "TRANSACTIONAL", count: 1 });
+  return legacyReputationHoldFor(decision.state, sourceType, channel);
+}
+
+/** A Queryable over the ambient query path, for the rare caller without a transaction. */
+function ambientReader(client?: Queryable): Queryable {
+  return client ?? ({ query: async (sql: string, params?: unknown[]) => ({ rows: await query(sql, params ?? []) }) } as unknown as Queryable);
+}
+
+const LEAD_RECORD_TYPES = new Set(["LEAD", "OPPORTUNITY"]);
+
+/**
+ * The recipient-level refusal of one legacy message, at enqueue and again at claim (owner decision 14
+ * Dec 2026, do-not-contact flags):
+ *   - the legacy suppression list for the channel (address; WhatsApp/SMS STOP replies, legacy email rows):
+ *     SUPPRESSED;
+ *   - a record that is not a lead or an opportunity keeps the legacy per-record opt-out (OPTED_OUT); for
+ *     leads and opportunities those opt-outs became the flags (migration 0197);
+ *   - EMAIL: the WP-H suppression list and the Do not Email flag (legacyPreferenceBlock): SUPPRESSED /
+ *     DO_NOT_EMAIL;
+ *   - SMS / WHATSAPP: the lead's Do not SMS / Do not WhatsApp flag (an opportunity reads its lead; no record:
+ *     any lead with this number): DO_NOT_SMS / DO_NOT_WHATSAPP.
+ */
+async function legacyRecipientBlock(tenantId: string, channel: Channel, recipient: string, message: { entityType?: string | null; entityId?: string | null; sourceType?: string | null }, client?: Queryable): Promise<string | null> {
+  if (await isSuppressed(tenantId, channel, recipient, client)) return "SUPPRESSED";
+  const recordType = String(message.entityType ?? "").toUpperCase();
+  const entity = message.entityType && message.entityId ? { entityType: recordType, entityId: String(message.entityId) } : null;
+  if (entity && !LEAD_RECORD_TYPES.has(recordType) && (await isOptedOut(tenantId, channel, message.entityType, message.entityId, client))) return "OPTED_OUT";
+  if (channel === "EMAIL") return legacyPreferenceBlock(tenantId, channel, recipient, message.sourceType, entity, client);
+  const flag = channel === "SMS" ? "doNotSms" : "doNotWhatsapp";
+  if (await phoneChannelBlockedByFlag(ambientReader(client), tenantId, flag, { entity, phone: recipient })) return channel === "SMS" ? "DO_NOT_SMS" : "DO_NOT_WHATSAPP";
+  return null;
+}
+
+/**
+ * Review I-3: what the routed (SES) intent needs from a legacy producer's timing and identity.
+ *   - notBefore: the producer's scheduledAt when it is in the future (legacy drip steps at +delay, the
+ *     B10 final-failure fallback's delayMinutes). WP-J writes it as the row's nextAttemptAt (the claim
+ *     discovery waits for it) and counts the expiry from it. Before this fix those went out at once.
+ *   - producerStep: the producer's own step identity (a legacy campaign step order, a fallback's source
+ *     message), from which comm-email-routing-send.ts derives a stable idempotency key when the producer
+ *     gave none (routedLegacyIdempotencyKey).
+ * Why a key and not the caller's transaction: createSendIntent writes the sealed snapshot to storage
+ * between its two transactions, so it can't join the caller's. A caller that rolls back after the
+ * intent committed (the legacy launch's per-recipient transaction) and retries reaches the same key and
+ * gets the already-queued message back (duplicate) instead of a second send. Callers should still not
+ * hold a transaction open across this call where avoidable (each routed call borrows a pool connection).
+ */
+export function routedTiming(input: Pick<OutboxInput, "scheduledAt" | "payload">, now: Date = new Date()): { notBefore?: string; producerStep?: string } {
+  const out: { notBefore?: string; producerStep?: string } = {};
+  const at = input.scheduledAt ? Date.parse(input.scheduledAt) : Number.NaN;
+  if (Number.isFinite(at) && at > now.getTime()) out.notBefore = new Date(at).toISOString();
+  const payload = input.payload ?? {};
+  const fallbackFrom = typeof payload.fallbackFromOutboxId === "string" ? payload.fallbackFromOutboxId : null;
+  const stepOrder = typeof payload.stepOrder === "number" || typeof payload.stepOrder === "string" ? String(payload.stepOrder) : null;
+  if (fallbackFrom) out.producerStep = `fallback:${fallbackFrom}`;
+  else if (stepOrder) out.producerStep = `step:${stepOrder}`;
+  return out;
+}
+
+/**
+ * P2 WP-N: one legacy email for a workspace routed to SES (state SES / BLOCKED, or picked by the
+ * canary). Goes through WP-J's intent path (comm-email-routing-send.ts): no LEGACY row, never the B10
+ * connector. A message the legacy path would have recorded as SUPPRESSED (emergency stop, reputation
+ * hold, marketing fatigue window/cap, or a recipient-level refusal of the intent) returns a SUPPRESSED
+ * result with its reason and, like the legacy path, fires the producer's immediate fallback (not while
+ * paused or held). The monthly message counter is not used here (Q11: the credit ledger replaces it).
+ */
+async function queueRoutedEmail(
+  user: TenantUser, tenantId: string, recipient: string, input: OutboxInput, routing: EmailRouting,
+  decision: Extract<LegacyEmailRouteDecision, { route: "COMM_SERVICE" }>, hold: string | null, client?: Queryable,
+) {
+  const suppressedResult = (reason: string) => ({
+    id: null, tenantId, channel: "EMAIL" as const, recipient, subject: null, body: "", status: "SUPPRESSED" as const, dispatcher: "COMM_SERVICE" as const,
+    routeReason: decision.reason, refusal: reason, duplicate: false,
+    sourceType: input.sourceType ?? null, sourceId: input.sourceId ?? null, entityType: input.entityType ?? null, entityId: input.entityId ?? null,
+  });
+  if (hold) return suppressedResult(hold);
+  let result: { status: string; refusal: string | null } & Record<string, unknown>;
+  const fatigueReason = input.sourceType === "MARKETING_CAMPAIGN" || input.sourceType === "AUTOMATION"
+    ? (await checkExclusionWindow(tenantId, client)) || (await checkFatigueCap(tenantId, "EMAIL", input.entityType, input.entityId, client))
+    : null;
+  // P3 WP-3N: the journey step's own throttle and quiet hours (input.deliveryControls), which the legacy B10
+  // worker applies at claim, are applied here before the intent (the intent's "not before" serves only the
+  // producer's own scheduledAt, review I-3): the step
+  // is DEFERRED (nothing written, no credits) and the automation engine runs it again at `deferUntil`.
+  const deferral = !fatigueReason && input.deliveryControls ? await routedStepDeferral(tenantId, input, client) : null;
+  if (fatigueReason) result = suppressedResult(fatigueReason);
+  else if (deferral) {
+    return { ...suppressedResult(deferral.reason), status: "DEFERRED" as const, deferUntil: deferral.until.toISOString(), deferReason: deferral.reason };
+  } else if (input.templateStep && input.templateId) {
+    // P3 WP-3N: the approved template version goes to the intent by id (WP-J renders it through WP-3C's
+    // delivery pipeline and marks the version used); no legacy rendering.
+    const { sendLegacyEmailThroughCommunications } = await import("@/lib/server/comm-email-routing-send");
+    result = await sendLegacyEmailThroughCommunications({
+      tenantId, user: user as TenantUser & Record<string, unknown>, recipient, subject: null, body: "", templateId: input.templateId,
+      sourceType: input.sourceType, sourceId: input.sourceId, entityType: input.entityType, entityId: input.entityId,
+      hint: input.emailIntent ?? null, idempotencyKey: input.idempotencyKey ?? null, automationId: input.automationId ?? null, ...routedTiming(input),
+    }, routing, decision);
+  } else {
+    const content = await legacyMessageContent(tenantId, "EMAIL", input, client, true);
+    const { sendLegacyEmailThroughCommunications } = await import("@/lib/server/comm-email-routing-send");
+    result = await sendLegacyEmailThroughCommunications({
+      tenantId, user: user as TenantUser & Record<string, unknown>, recipient, subject: content.subject, body: content.body, templateId: content.newModelTemplateId,
+      sourceType: input.sourceType, sourceId: input.sourceId, entityType: input.entityType, entityId: input.entityId,
+      hint: input.emailIntent ?? null, idempotencyKey: input.idempotencyKey ?? null, automationId: input.automationId ?? null, ...routedTiming(input),
+    }, routing, decision);
+  }
+  if (result.status === "SUPPRESSED" && input.fallback && input.fallback.immediate !== false) {
+    const fallback = input.fallback;
+    await bestEffort(client, "communication_fallback", (c) => queueCommunicationForTenant(user, {
+      channel: fallback.channel, recipient: fallback.recipient, subject: fallback.subject ?? null, body: fallback.body,
+      sourceType: input.sourceType, sourceId: input.sourceId, entityType: input.entityType, entityId: input.entityId,
+      payload: { fallbackReason: result.refusal ?? "SUPPRESSED" },
+    }, c));
+  }
+  return result;
+}
+
+/** P3 WP-3N: the step's throttle / quiet hours on the routed path (automation-engagement.ts; same rule as B10). */
+async function routedStepDeferral(tenantId: string, input: OutboxInput, client?: Queryable) {
+  const { routedStepDeferral: decide } = await import("@/lib/server/automation-engagement");
+  return decide(ambientReader(client), { tenantId, controls: input.deliveryControls ?? null, now: new Date(), timeZone: await getTenantTimeZone(tenantId, client), quietExit: nextQuietHoursExit });
 }
 
 export async function listCommunicationOutboxForTenant(user: TenantUser, limit = 100) {
@@ -1045,7 +1330,7 @@ async function getProviderForMessage(message: any) {
        where "tenantId" = $1 and id = $2 and "isActive" = true
        limit 1`,
       [message.tenantId, message.providerConfigId],
-    ));
+    ), message.tenantId);
   }
   return withOpenProviderSecrets(await queryOne<any>(
     `select id, channel, "providerType", name, config, "secretConfig", "updatedAt"
@@ -1054,7 +1339,7 @@ async function getProviderForMessage(message: any) {
      order by "updatedAt" desc
      limit 1`,
     [message.tenantId, message.channel],
-  ));
+  ), message.tenantId);
 }
 
 async function getSenderForMessage(message: any) {
@@ -1062,7 +1347,7 @@ async function getSenderForMessage(message: any) {
     return queryOne<any>(
       `select id, channel, name, address
        from "SenderIdentity"
-       where "tenantId" = $1 and id = $2
+       where "tenantId" = $1 and id = $2 and "kind" is null
        limit 1`,
       [message.tenantId, message.senderIdentityId],
     );
@@ -1070,7 +1355,7 @@ async function getSenderForMessage(message: any) {
   return queryOne<any>(
     `select id, channel, name, address
      from "SenderIdentity"
-     where "tenantId" = $1 and channel = $2 and "isDefault" = true
+     where "tenantId" = $1 and channel = $2 and "isDefault" = true and "kind" is null
      order by "updatedAt" desc
      limit 1`,
     [message.tenantId, message.channel],
@@ -1201,14 +1486,14 @@ async function logMessageActivity(
 ) {
   const activities = await import("@/lib/repositories/activities-postgres");
   if (!client) {
-    await work(activities).catch((error) => console.error("Message activity failed", error instanceof Error ? error.message : error));
+    await work(activities).catch((error) => console.error("Message activity failed", redactForLog(error instanceof Error ? error.message : error)));
     return;
   }
   try {
     await client.query("savepoint message_activity");
   } catch {
     // Not inside a transaction: each statement stands alone, nothing to roll back.
-    await work(activities, client).catch((error) => console.error("Message activity failed", error instanceof Error ? error.message : error));
+    await work(activities, client).catch((error) => console.error("Message activity failed", redactForLog(error instanceof Error ? error.message : error)));
     return;
   }
   try {
@@ -1216,7 +1501,7 @@ async function logMessageActivity(
     await client.query("release savepoint message_activity");
   } catch (error) {
     await client.query("rollback to savepoint message_activity");
-    console.error("Message activity failed", error instanceof Error ? error.message : error);
+    console.error("Message activity failed", redactForLog(error instanceof Error ? error.message : error));
   }
 }
 
@@ -1330,23 +1615,70 @@ async function communicationWorkerTransaction<T>(tenantId: string, work: (tx: Qu
   });
 }
 
-async function activeCommunicationTenant(tenantId: string, client?: Queryable) {
+// Also false while the platform emergency stop is active (P2 WP-A), in the same statement, so the
+// claim and the recheck just before dispatch both see it; a released row stays QUEUED (held).
+// P3 WP-3K hook: for EMAIL rows, also false while the workspace's ENFORCED reputation state is PAUSED
+// (held like the stop: discovery skips them, the claim takes nothing, a claimed row is released before
+// dispatch). The reputation is about email, so WhatsApp/SMS rows are not held (coordinator ruling).
+const REPUTATION_PAUSED_SQL = (tenantColumn: string) => `exists (select 1 from "CommunicationSendingState" rs
+  where rs."tenantId" = ${tenantColumn} and rs.scope = 'TENANT' and rs."scopeKey" = 'TENANT' and rs.state = 'PAUSED')`;
+
+async function activeCommunicationTenant(tenantId: string, client?: Queryable, channel: string = "EMAIL") {
+  const reputation = String(channel).toUpperCase() === "EMAIL" ? `and not ${REPUTATION_PAUSED_SQL("t.id")}` : "";
   return queryOne<{ id: string }>(
-    `/* communication worker target */ select id from "Tenant" where id = $1 and status = 'ACTIVE' for share`,
+    `/* communication worker target */ select t.id from "Tenant" t where t.id = $1 and t.status = 'ACTIVE' and not ${EMERGENCY_STOP_ACTIVE_SQL}
+       ${reputation} for share of t`,
     [tenantId], client,
   );
 }
+
+type ClaimRefusal = { status: "FAILED" | "SUPPRESSED"; reason: string } | { status: "HELD"; reason: string };
+
+/**
+ * Checks on a LEGACY row at claim, on the worker's own transaction, before any provider contact:
+ *  - P2 WP-N: the workspace's legacy EMAIL connector is BLOCKED (rollback window over): FAILED with
+ *    LEGACY_EMAIL_CONNECTOR_BLOCKED, never sent through it (WhatsApp/SMS never checked);
+ *  - P2 WP-H (WP-J list for WP-N, audit F05): a suppression recorded since enqueue in the new model, or
+ *    the Do not Email flag (owner decision 14 Dec 2026): SUPPRESSED with SUPPRESSED / DO_NOT_EMAIL;
+ *  - Do not SMS / Do not WhatsApp set since enqueue: SUPPRESSED with DO_NOT_SMS / DO_NOT_WHATSAPP;
+ *  - P3 WP-3K: an ENFORCED RESTRICTED reputation state holds marketing email (back in the queue).
+ */
+async function legacyClaimRefusal(message: any, tx: Queryable): Promise<ClaimRefusal | null> {
+  const entity = message.entityType && message.entityId ? { entityType: String(message.entityType).toUpperCase(), entityId: String(message.entityId) } : null;
+  if (message.channel === "EMAIL") {
+    const routing = await readEmailRouting(tx, message.tenantId);
+    if (legacyEmailConnectorBlocked(routing.state)) return { status: "FAILED", reason: LEGACY_EMAIL_CONNECTOR_BLOCKED };
+    const block = await legacyPreferenceBlock(message.tenantId, "EMAIL", String(message.recipient ?? ""), message.sourceType, entity, tx);
+    if (block) return { status: "SUPPRESSED", reason: block };
+  } else if (message.channel === "SMS" || message.channel === "WHATSAPP") {
+    const flag = message.channel === "SMS" ? "doNotSms" : "doNotWhatsapp";
+    if (await phoneChannelBlockedByFlag(tx, message.tenantId, flag, { entity, phone: String(message.recipient ?? "") })) {
+      return { status: "SUPPRESSED", reason: message.channel === "SMS" ? "DO_NOT_SMS" : "DO_NOT_WHATSAPP" };
+    }
+  }
+  const hold = await legacyReputationHold(message.tenantId, message.sourceType, tx, message.channel);
+  if (hold) return { status: "HELD", reason: hold };
+  return null;
+}
+
+const REPUTATION_HOLD_RETRY_MS = 5 * 60 * 1000;
 
 export async function processCommunicationOutbox(limit = 50, now = new Date()) {
   if (!Number.isFinite(limit) || limit < 1 || !Number.isFinite(now.getTime())) throw new Error("INVALID_COMMUNICATION_BATCH");
   const batchSize = Math.min(100, Math.floor(limit));
   await queuePendingReportEmailDeliveries(now);
-  const messages = await queryAsSystem<{ id: string; tenantId: string }>(
-    `select o.id, o."tenantId"
+  const messages = await queryAsSystem<{ id: string; tenantId: string; channel: string }>(
+    `select o.id, o."tenantId", o.channel
      from "CommunicationOutbox" o
      join "Tenant" t on t.id = o."tenantId" and t.status = 'ACTIVE'
-     where (o.status = 'QUEUED' and o."nextAttemptAt" <= $1)
-        or (o.status = 'SENDING' and o."leaseExpiresAt" is not null and o."leaseExpiresAt" <= $1)
+     -- P1 (migration 0171): rows owned by the Communications service are never touched here.
+     where o.dispatcher = 'LEGACY'
+       -- P2 WP-A: nothing is claimed while the platform emergency stop is active (rows stay QUEUED).
+       and not ${EMERGENCY_STOP_ACTIVE_SQL}
+       -- P3 WP-3K: nor EMAIL rows of a workspace whose enforced reputation state is PAUSED (rows stay QUEUED).
+       and not (o.channel = 'EMAIL' and ${REPUTATION_PAUSED_SQL('o."tenantId"')})
+       and ((o.status = 'QUEUED' and o."nextAttemptAt" <= $1)
+         or (o.status = 'SENDING' and o."leaseExpiresAt" is not null and o."leaseExpiresAt" <= $1))
      order by o."nextAttemptAt" asc, o.id asc
      limit $2`,
     [now.toISOString(), batchSize],
@@ -1357,18 +1689,38 @@ export async function processCommunicationOutbox(limit = 50, now = new Date()) {
       // Tenant first, then message: suspension and competing ticks cannot lend a stale
       // discovery snapshot authority. Pass the same client to policy/timezone reads.
       const prepared = await communicationWorkerTransaction(candidate.tenantId, async tx => {
-        if (!await activeCommunicationTenant(candidate.tenantId, tx)) return null;
+        if (!await activeCommunicationTenant(candidate.tenantId, tx, candidate.channel)) return null;
         const message = await queryOne<any>(
           `/* communication worker message */
            select o.id, o."tenantId", o.channel, o."providerConfigId", o."senderIdentityId", o.recipient, o.subject, o.body, o.payload,
                   o.attempts, o."entityType", o."entityId", o."sourceType", o."sourceId"
-           from "CommunicationOutbox" o where o.id = $1 and o."tenantId" = $2
+           from "CommunicationOutbox" o where o.id = $1 and o."tenantId" = $2 and o.dispatcher = 'LEGACY'
              and ((o.status = 'QUEUED' and o."nextAttemptAt" <= $3)
                or (o.status = 'SENDING' and o."leaseExpiresAt" is not null and o."leaseExpiresAt" <= $3))
            for update skip locked`,
           [candidate.id, candidate.tenantId, now.toISOString()], tx,
         );
         if (!message) return null;
+        const refusal = await legacyClaimRefusal(message, tx);
+        if (refusal?.status === "HELD") {
+          const written = await query(
+            `update "CommunicationOutbox" set status = 'QUEUED', "leaseExpiresAt" = null, "nextAttemptAt" = $1, "updatedAt" = $2
+             where id = $3 and "tenantId" = $4 returning id`,
+            [new Date(now.getTime() + REPUTATION_HOLD_RETRY_MS).toISOString(), now.toISOString(), message.id, candidate.tenantId], tx,
+          );
+          if (!written.length) throw new Error("COMMUNICATION_HOLD_NOT_SAVED");
+          return { kind: "held" as const, message, reason: refusal.reason };
+        }
+        if (refusal) {
+          const written = await queryOne<{ id: string }>(
+            `update "CommunicationOutbox" set status = $1, error = $2, "leaseExpiresAt" = null, "updatedAt" = $3
+             where id = $4 and "tenantId" = $5 and dispatcher = 'LEGACY' returning id`,
+            [refusal.status, refusal.reason, now.toISOString(), message.id, candidate.tenantId], tx,
+          );
+          if (!written) throw new Error("COMMUNICATION_REFUSAL_NOT_SAVED");
+          const event = await recordDeliveryEvent(message.tenantId, message.id, message.channel, refusal.status, { reason: refusal.reason }, message.entityType, message.entityId, tx, true);
+          return { kind: "refused" as const, message, reason: refusal.reason, status: refusal.status, event };
+        }
         const deferral = await marketingDeliveryDeferral(message, now, tx);
         if (deferral) {
           // Recovered expired leases must become QUEUED, otherwise the next tick would
@@ -1400,6 +1752,15 @@ export async function processCommunicationOutbox(limit = 50, now = new Date()) {
         processed.push({ id: message.id, status: "DEFERRED", ...prepared.deferral });
         return;
       }
+      if (prepared.kind === "held") {
+        processed.push({ id: message.id, status: "HELD", reason: prepared.reason });
+        return;
+      }
+      if (prepared.kind === "refused") {
+        dispatchDeliveryEventEffects(prepared.event, message.channel, prepared.status, { reason: prepared.reason });
+        processed.push({ id: message.id, status: prepared.status, reason: prepared.reason });
+        return;
+      }
       const { leaseExpiresAt } = prepared;
       // No SQL transaction/checked-out connection spans a provider call. Recheck active
       // state just before dispatch; already in-flight network work cannot be recalled.
@@ -1407,7 +1768,7 @@ export async function processCommunicationOutbox(limit = 50, now = new Date()) {
       let sendError: unknown;
       let sent = false;
       try {
-        if (!await activeCommunicationTenant(candidate.tenantId)) {
+        if (!await activeCommunicationTenant(candidate.tenantId, undefined, candidate.channel)) {
           const released = await queryOne<{ id: string }>(
             `update "CommunicationOutbox" set status = 'QUEUED', attempts = greatest(0, attempts - 1), "leaseExpiresAt" = null, "updatedAt" = $1
              where id = $2 and "tenantId" = $3 and status = 'SENDING' and "leaseExpiresAt" = $4::timestamptz returning id`,
@@ -1550,7 +1911,7 @@ async function getMarketingDeliveryControls(tenantId: string, campaignId: string
 // silently misfire entirely for a tenant not in that one timezone). `zonedWallClockParts` gives
 // the tenant-local wall-clock reading of `now`; `zonedWallClockToUTC` converts a tenant-local
 // wall-clock deadline back into a concrete, storable UTC instant.
-function nextQuietHoursExit(now: Date, quietHours: Record<string, unknown>, timeZone: string) {
+export function nextQuietHoursExit(now: Date, quietHours: Record<string, unknown>, timeZone: string) {
   if (quietHours?.enabled === false) return null;
   const start = parseTimeOfDay(quietHours?.start, "21:00");
   const end = parseTimeOfDay(quietHours?.end, "09:00");
@@ -1591,20 +1952,46 @@ async function queuePendingReportEmailDeliveries(now: Date) {
       );
       if (!delivery) return;
       const body = typeof delivery.body === "string" ? delivery.body : JSON.stringify(delivery.body, null, 2);
-      for (const recipient of delivery.recipients ?? []) {
+      // P2 WP-N: a workspace routed to SES gets each recipient through the intent path instead of a
+      // LEGACY row (canary: per recipient). Idempotency key per delivery and recipient, so a retried
+      // tick never queues twice. A refusal that isn't about the recipient fails the delivery with its
+      // code when nothing was queued; it is never retried through the legacy connector.
+      const routing = await readEmailRouting(tx, candidate.tenantId);
+      let routedQueued = 0;
+      let routedError: string | null = null;
+      for (const [index, recipient] of (delivery.recipients ?? []).entries()) {
+        const address = normalizeAddress("EMAIL", recipient);
+        const decision = decideLegacyEmailRoute(routing, { tenantId: candidate.tenantId, recipient: address, userId: null, source: "REPORT_EMAIL_DELIVERY" });
+        if (decision.route === "COMM_SERVICE") {
+          const { sendLegacyEmailThroughCommunications } = await import("@/lib/server/comm-email-routing-send");
+          try {
+            const routed = await sendLegacyEmailThroughCommunications({
+              tenantId: candidate.tenantId, user: systemActor(candidate.tenantId), recipient: address, subject: delivery.subject, body,
+              sourceType: "REPORT_EMAIL_DELIVERY", sourceId: delivery.id, idempotencyKey: `rep.${delivery.id}.${index}`,
+            }, routing, decision);
+            if (routed.status === "QUEUED") routedQueued += 1;
+          } catch (error) {
+            routedError = (error as { code?: unknown })?.code ? String((error as { code: string }).code).slice(0, 80) : "ROUTED_SEND_FAILED";
+          }
+          continue;
+        }
         const inserted = await query(
           `insert into "CommunicationOutbox"
             (id, "tenantId", channel, recipient, subject, body, payload, status, "nextAttemptAt",
-             "sourceType", "sourceId", "createdAt", "updatedAt")
-           values ($1, $2, 'EMAIL', $3, $4, $5, $6, 'QUEUED', $7, 'REPORT_EMAIL_DELIVERY', $8, $7, $7) returning id`,
+             "sourceType", "sourceId", "createdAt", "updatedAt", dispatcher)
+           values ($1, $2, 'EMAIL', $3, $4, $5, $6, 'QUEUED', $7, 'REPORT_EMAIL_DELIVERY', $8, $7, $7, 'LEGACY') returning id`,
           [randomUUID(), candidate.tenantId, normalizeAddress("EMAIL", recipient), delivery.subject, body, { reportKey: delivery.reportKey, format: delivery.format }, now.toISOString(), delivery.id], tx,
         );
         if (!inserted.length) throw new Error("REPORT_EMAIL_RECIPIENT_NOT_SAVED");
+        routedQueued += 1;
       }
       // Historical SENT here means enqueued, not accepted by an email provider.
+      const failed = !!routedError && routedQueued === 0;
       const saved = await queryOne<{ id: string }>(
-        `update "ReportEmailDelivery" set status = $1, "sentAt" = $2 where id = $3 and "tenantId" = $4 and status = 'PENDING' returning id`,
-        ["SENT", now.toISOString(), delivery.id, candidate.tenantId], tx,
+        routedError
+          ? `update "ReportEmailDelivery" set status = $1, "sentAt" = $2, error = $5 where id = $3 and "tenantId" = $4 and status = 'PENDING' returning id`
+          : `update "ReportEmailDelivery" set status = $1, "sentAt" = $2 where id = $3 and "tenantId" = $4 and status = 'PENDING' returning id`,
+        [failed ? "FAILED" : "SENT", failed ? null : now.toISOString(), delivery.id, candidate.tenantId, ...(routedError ? [routedError] : [])], tx,
       );
       if (!saved) throw new Error("REPORT_EMAIL_QUEUE_NOT_SAVED");
     }));
@@ -1675,6 +2062,8 @@ async function suppressForProviderEvent(tenantId: string, channel: Channel, reas
      on conflict ("tenantId", channel, address) do nothing`,
     [randomUUID(), tenantId, channel, address, reason.slice(0, 80), new Date().toISOString()],
   );
+  // P2 WP-H: mirror into the tenant suppression list (0181), which the new send path reads.
+  if (channel === "EMAIL") await mirrorLegacySuppression({ tenantId, address, legacyReason: reason.slice(0, 80), source: "LEGACY_PROVIDER_EVENT" });
 }
 
 export type ProviderWebhookResult =
@@ -1688,7 +2077,12 @@ export async function recordProviderWebhookForConfig(input: { providerConfigId: 
     [String(input.providerConfigId ?? "")],
   );
   if (!config) return { ok: false, reason: "NOT_FOUND" };
-  const storedToken = readStoredSecret(config.webhookToken);
+  let storedToken: string | null = null;
+  try {
+    storedToken = readStoredSecret(config.webhookToken, providerTokenContext(config.tenantId, config.id));
+  } catch {
+    storedToken = null; // recorded as DECRYPT_FAILED by the crypto module; the delivery is refused
+  }
   if (!storedToken || !tokensMatch(storedToken, String(input.token ?? ""))) return { ok: false, reason: "INVALID_TOKEN" };
   if (!config.isActive) return { ok: false, reason: "INACTIVE" };
 
@@ -1734,9 +2128,33 @@ export async function rotateCommunicationProviderWebhookTokenForTenant(user: Ten
      set "webhookToken" = $4, "updatedBy" = $3, "updatedAt" = now()
      where "tenantId" = $1 and id = $2
      returning id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "webhookToken", "createdAt", "updatedAt"`,
-    [tenantId, providerId, user.id, newWebhookToken()],
+    [tenantId, providerId, user.id, newWebhookToken(tenantId, providerId)],
   );
   if (!row) throw new Error("COMMUNICATION_PROVIDER_NOT_FOUND");
   await createAuditLog(user as any, "UPDATE", "COMMUNICATION_PROVIDER", row.id, null, null, { webhookTokenRotated: true }).catch(() => undefined);
-  return toAdminProvider(row);
+  const webhookUrl = providerWebhookUrl(row);
+  if (!webhookUrl) throw new Error("COMMUNICATION_PROVIDER_WEBHOOK_UNREADABLE");
+  // The new URL is shown once (REVEAL, reason rotate); never without its audit row.
+  try {
+    await recordProviderWebhookReveal(user, tenantId, row.id, "rotate");
+  } catch (error) {
+    throw new Error("COMMUNICATION_PROVIDER_WEBHOOK_REVEAL_AUDIT_FAILED", { cause: error });
+  }
+  return { ...toAdminProvider(row), webhookUrl };
+}
+
+// The audited reveal of one connector's full delivery-webhook URL (for Copy). Access and the rate
+// limit are checked by the route; the REVEAL rows are written before the URL is returned.
+export async function revealCommunicationProviderWebhookUrlForTenant(user: TenantUser, providerId: string): Promise<{ id: string; webhookUrl: string }> {
+  const tenantId = requireTenantId(user);
+  const row = await queryOne<{ id: string; tenantId: string; webhookToken: string | null }>(
+    `select id, "tenantId", "webhookToken" from "CommunicationProviderConfig" where "tenantId" = $1 and id = $2 limit 1`,
+    [tenantId, providerId],
+  );
+  if (!row) throw new Error("COMMUNICATION_PROVIDER_NOT_FOUND");
+  if (!row.webhookToken) throw new Error("COMMUNICATION_PROVIDER_WEBHOOK_NOT_SET");
+  const webhookUrl = providerWebhookUrl(row);
+  if (!webhookUrl) throw new Error("COMMUNICATION_PROVIDER_WEBHOOK_UNREADABLE");
+  await recordProviderWebhookReveal(user, tenantId, row.id, "reveal");
+  return { id: row.id, webhookUrl };
 }

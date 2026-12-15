@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import React from "react";
 import type { Styles } from "@react-pdf/renderer";
 import { formatTenantDate } from "@/lib/server/date-format";
@@ -271,7 +272,7 @@ export async function renderPartnerInvoicePdf(props: InvoicePdfProps): Promise<B
     const { renderToBuffer } = await loadPdfLib();
     return await renderToBuffer(<InvoiceDocument {...normalizedProps} />);
   } catch (error) {
-    console.error("PARTNER_INVOICE_REACT_PDF_FAILED", error);
+    console.error("PARTNER_INVOICE_REACT_PDF_FAILED", redactForLog(error));
     return renderFallbackPdf(normalizedProps);
   }
 }

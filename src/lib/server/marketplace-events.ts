@@ -147,7 +147,7 @@ async function deliverOne(row: { id: string; tenantId: string; appId: string; ev
     // A marketplace app's webhookUrl is app-supplied, not administrator-owned: it is checked
     // immediately before sending and the connection is pinned to the checked address.
     const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": row.eventType };
-    Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
+    Object.assign(headers, appSignatureHeaders(signingRow, row.tenantId, timestamp, rawBody));
     const response = await safeOutboundFetch(app.webhookUrl, { method: "POST", headers, body: rawBody }, { timeoutMs: REQUEST_TIMEOUT_MS, maxResponseBytes: RESPONSE_MAX_BYTES });
     httpStatus = response.status;
     responseBody = response.text.slice(0, 2000);

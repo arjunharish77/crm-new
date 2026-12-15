@@ -320,6 +320,12 @@ export default function IntegrationsSettingsPage() {
                                                 {importPreview.sampleErrors.slice(0, 3).map((error) => `Row ${error.row}: ${error.message}`).join(' | ')}
                                             </div>
                                         )}
+                                        {(importPreview.sampleWarnings?.length ?? 0) > 0 && (
+                                            <div className="mt-1 text-xs">
+                                                {importPreview.flagCellsSkipped ? `${importPreview.flagCellsSkipped} do-not-contact cell(s) will be skipped. ` : ''}
+                                                {importPreview.sampleWarnings!.slice(0, 3).map((warning) => `Row ${warning.row}: ${warning.message}`).join(' | ')}
+                                            </div>
+                                        )}
                                     </AlertDescription>
                                 </Alert>
                             )}

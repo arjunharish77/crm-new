@@ -46,8 +46,8 @@ function secretRow(overrides: Record<string, unknown> = {}) {
   const { secret = "current-secret", previousSecret = null, ...rest } = overrides;
   return {
     tenantId: "tenant-a",
-    secret: encryptSecretAtRest(secret as string),
-    previousSecret: previousSecret !== null ? encryptSecretAtRest(previousSecret as string) : null,
+    secret: encryptSecretAtRest(secret as string, { purpose: "marketplace.app_secret", tenantId: "tenant-1" }),
+    previousSecret: previousSecret !== null ? encryptSecretAtRest(previousSecret as string, { purpose: "marketplace.app_secret", tenantId: "tenant-1" }) : null,
     previousSecretExpiresAt: null,
     tenantStatus: "ACTIVE",
     ...rest,

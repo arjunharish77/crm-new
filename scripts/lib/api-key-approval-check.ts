@@ -16,7 +16,7 @@ export async function checkApiKeyApprovals({target,runtimeRole,a,b}:{target:Clie
   const keyState=async(id:string)=>JSON.stringify(await one('select secret,"previousSecret","previousSecretExpiresAt","updatedAt" from "ApiKey" where id=$1',[id]));
   async function key() {
     const id=randomUUID();keys.push(id);
-    await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,\'{}\',$5,now())',[id,a.tenantId,`Generated approved rotation ${id}`,sealSecret(randomUUID()),a.id]);return id;
+    await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,\'{}\',$5,now())',[id,a.tenantId,`Generated approved rotation ${id}`,sealSecret(randomUUID(), {purpose:"api_key.secret",tenantId:a.tenantId}),a.id]);return id;
   }
   async function auditFault(work:()=>Promise<unknown>) {
     await target.query(`create function comm_p0_key_approval_fault() returns trigger language plpgsql as $$ begin raise exception 'injected approval audit failure'; end $$;
@@ -58,7 +58,7 @@ export async function checkApiKeyApprovals({target,runtimeRole,a,b}:{target:Clie
       assert.equal(saved.status,"EXECUTED");assert.ok(saved.executedAt);assert.deepEqual(Object.keys(saved.payload),["keyVersion"]);
       await assert.rejects(scoped(a,()=>rotateApiKeyForTenant(a,id,request.requestId)),/REQUEST_NOT_APPROVED/);
       const stale=await scoped(a,()=>requestApiKeyRotationForTenant(a,id));await scoped(approver,()=>approvePrivilegedActionRequest(approver,stale.requestId));
-      await target.query('update "ApiKey" set secret=$1 where id=$2',[sealSecret(randomUUID()),id]);
+      await target.query('update "ApiKey" set secret=$1 where id=$2',[sealSecret(randomUUID(), {purpose:"api_key.secret",tenantId:a.tenantId}),id]);
       const changed=await keyState(id);
       await assert.rejects(scoped(a,()=>rotateApiKeyForTenant(a,id,stale.requestId)),/ROTATION_APPROVAL_STALE/);assert.ok(await keyState(id)===changed);
       const fresh=await scoped(a,()=>requestApiKeyRotationForTenant(a,id));assert.notEqual(fresh.requestId,stale.requestId);

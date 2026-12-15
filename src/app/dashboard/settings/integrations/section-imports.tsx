@@ -1,6 +1,8 @@
 "use client";
 
-import { Upload, Info } from "lucide-react";
+import { useState } from "react";
+import { Upload, Info, Download } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -9,9 +11,40 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { IMPORT_STATUS_CLASSNAMES } from "./integrations-shared";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 
-// The "imports" section of Settings › Integrations, moved here from page.tsx unchanged.
+const FINISHED_IMPORT_STATUSES = new Set(['COMPLETED', 'COMPLETED_WITH_ERRORS', 'CANCELLED', 'FAILED']);
+
+// P3 WP-3M: every row's outcome and reason as a CSV (cells are formula-safe on the server). Fetched rather
+// than linked, so a failure shows as a message here.
+async function downloadImportReport(jobId: string) {
+    const response = await fetch(`/api/integrations/csv/jobs/${encodeURIComponent(jobId)}/report`);
+    if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body?.message || "The report couldn't be downloaded.");
+    }
+    const disposition = response.headers.get('Content-Disposition') ?? '';
+    const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `import-report-${jobId.slice(0, 8)}.csv`;
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = name;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// The "imports" section of Settings › Integrations.
 export function ImportsSection({ s }: { s: IntegrationsSettings }) {
     const { imports, setIsImportOpen, handleCancelImportJob, handleApproveImportJob, handleRejectImportJob } = s;
+    const [downloadingId, setDownloadingId] = useState<string | null>(null);
+    const handleDownloadReport = async (jobId: string) => {
+        setDownloadingId(jobId);
+        try {
+            await downloadImportReport(jobId);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "The report couldn't be downloaded.");
+        } finally {
+            setDownloadingId(null);
+        }
+    };
     return (
         <div className="min-w-0 space-y-4">
                     <div className="flex min-w-0 flex-wrap items-center justify-between">
@@ -65,6 +98,12 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
                                                 )}
                                                 {(job.status === 'QUEUED' || job.status === 'PROCESSING') && (
                                                     <Button size="sm" variant="ghost" onClick={() => handleCancelImportJob(job.id)}>Cancel</Button>
+                                                )}
+                                                {FINISHED_IMPORT_STATUSES.has(job.status) && (
+                                                    <Button size="sm" variant="ghost" disabled={downloadingId === job.id} onClick={() => handleDownloadReport(job.id)} aria-label="Download the row report">
+                                                        <Download className="size-4" />
+                                                        Report
+                                                    </Button>
                                                 )}
                                             </TableCell>
                                         </TableRow>

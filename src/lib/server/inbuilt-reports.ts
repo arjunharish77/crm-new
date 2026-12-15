@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { phoneKey } from "@/lib/phone";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
@@ -1977,7 +1978,7 @@ export async function runScheduledDataQualityScan(limit = 100) {
     try {
       report = await getDataQualityReportForTenant({ id: "system", tenantId: tenant.id }, 30);
     } catch (error) {
-      console.error(`[data-quality] scheduled scan failed for tenant ${tenant.id}`, error);
+      console.error(`[data-quality] scheduled scan failed for tenant ${tenant.id}`, redactForLog(error));
       results.push({ tenantId: tenant.id, totalIssues: null, failed: true });
       continue;
     }
@@ -4452,7 +4453,7 @@ export async function refreshCaseAnalyticsSnapshots(limit = 50) {
     try {
       report = await getCaseAnalyticsReportForTenant({ id: "system", tenantId: tenant.id } as TenantUser);
     } catch (error) {
-      console.error(`[case-analytics] snapshot refresh failed for tenant ${tenant.id}`, error);
+      console.error(`[case-analytics] snapshot refresh failed for tenant ${tenant.id}`, redactForLog(error));
       failed += 1;
       continue;
     }

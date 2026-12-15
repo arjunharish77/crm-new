@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
 import { createLeadForTenant, listLeadsForTenant } from "@/lib/server/crm";
 import { apiKeyAuthErrorResponse, badRequest, conflict, forbidden, serverError } from "@/lib/server/http";
+import { apiKeyFlagAccess } from "@/lib/contact-flag-intake";
+import { prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 
 // First real endpoint in this app's new developer-facing API surface (see the "API management
 // console" checklist item) -- authenticated exclusively via API key (no session/JWT fallback,
@@ -48,8 +50,13 @@ export async function POST(request: Request) {
       if (!validIdempotencyKey(idempotencyKey)) return badRequest("Invalid Idempotency-Key (maximum 200 printable characters)");
       const parsed = apiLeadCreate.safeParse(body);
       if (!parsed.success) return badRequest(parsed.error.issues[0].message);
-      const lead = await createLeadForTenant(await buildApiKeyWriteActor(apiKey,tenantId), parsed.data, idempotencyKey);
-      return NextResponse.json(lead, { status: 201 });
+      const actor = await buildApiKeyWriteActor(apiKey,tenantId);
+      // P3 WP-3M: the key's own scope decides whether it may set the do-not-contact flags (apiKeyFlagAccess).
+      const flags = prepareApiFlagIntake(parsed.data, apiKeyFlagAccess(apiKey.permissions), { source: "USER", actor: { kind: "USER", userId: actor.id }, sourceRef: `api-key:${apiKey.id}` });
+      if (!flags.ok) return badRequest(flags.message);
+      const lead = await createLeadForTenant(actor, parsed.data, idempotencyKey, flags.intake ? { contactFlags: flags.intake } : undefined);
+      const contactFlagResults = flags.results();
+      return NextResponse.json(contactFlagResults ? { ...lead, contactFlagResults } : lead, { status: 201 });
     });
   } catch (error) {
     if (error instanceof Error && error.message === "LEAD_STATUS_UNKNOWN") {

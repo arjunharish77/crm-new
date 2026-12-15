@@ -19,6 +19,8 @@ const {
   quoteLiteral,
   withClient,
 } = require("./db-utils");
+// Review M-5 (G-W2): one source of truth for the append-only tables (requiring it does not run it).
+const { APPEND_ONLY_TABLES } = require("./db-migrate-local");
 
 function env(name, fallback) {
   return process.env[name] || fallback;
@@ -58,6 +60,12 @@ async function main() {
     await client.query(`grant usage on schema public to ${quotedRole}`);
     await client.query(`grant select, insert, update, delete on all tables in schema public to ${quotedRole}`);
     await client.query(`grant usage, select, update on all sequences in schema public to ${quotedRole}`);
+    // Append-only tables: insert and read only; their triggers refuse changes anyway. G-W2 / review M-5:
+    // driven from db-migrate-local.js's APPEND_ONLY_TABLES (it was 3 of the 15 tables before).
+    for (const table of APPEND_ONLY_TABLES) {
+      const present = await client.query("select to_regclass($1) is not null as present", [`public.${quoteIdentifier(table)}`]);
+      if (present.rows[0]?.present) await client.query(`revoke update, delete, truncate on public.${quoteIdentifier(table)} from ${quotedRole}`);
+    }
     // No `alter default privileges ... to <role>` here on purpose: those privileges are already
     // granted (by db-setup-local.js) to whichever role owns the schema (crm_app), and ownership
     // is what this role must never have -- so its grants are refreshed by re-running this script

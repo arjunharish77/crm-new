@@ -43,6 +43,8 @@ jobs:
         run: npm run env:check
       - name: Type check
         run: npx tsc --noEmit -p .
+      - name: Type check (communications service, apps/communications)
+        run: npm run typecheck:comm
       - name: Lint (the CRM's code; apps/unnatividya has its own)
         run: npm run lint:crm
       - name: Unit tests
@@ -62,6 +64,18 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: postgres
         ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+      # Final gate C1: a second, empty cluster for the native smokes that create and harden their own
+      # databases and roles (two of them use the real crm_* role names and refuse a cluster that already
+      # has them, so they can't share the CRM database's cluster). Nothing else connects to it.
+      postgres-iso:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports: ["5433:5432"]
         options: >-
           --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
       redis:
@@ -98,21 +112,79 @@ jobs:
         run: npx tsx scripts/ci-seed.ts
       - name: Communications restricted-role isolation (separate temporary database)
         run: npx tsx scripts/communications-p0-isolation-check.ts --run --check-notification-ids
+      # Every scripts/*-smoke.ts runs: here, or (the five listed) in its own step below with the setup it
+      # needs. A smoke missing from both would be a gap, so the list is spelled out once.
       - name: Database smoke tests
         run: |
+          own_step=" comm-credit-ledger-smoke comm-routing-rules-smoke comm-template-catalogue-smoke comm-sent-snapshot-smoke tenant-branding-smoke "
           failed=""
           for f in scripts/*-smoke.ts; do
+            b=$(basename "$f" .ts)
+            case "$own_step" in *" $b "*) echo "$f: runs in its own step"; continue;; esac
             echo "::group::$f"
             if ! npx tsx "$f"; then failed="$failed $f"; fi
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then echo "::error::Failed smoke tests:$failed"; exit 1; fi
+      # Final gate C1: these build, migrate and harden their own databases on an empty cluster and only
+      # accept their own disposable port ranges. CI_PG_PORT lets exactly the postgres-iso port through, and
+      # only on GitHub Actions (scripts/lib/ci-disposable-port.ts). They run one after another; each
+      # drops its databases and roles at the end.
+      - name: Native smokes on their own cluster (credit ledger, routing rules, template catalogue, sent snapshots)
+        env:
+          LOCAL_POSTGRES_ADMIN_URL: postgresql://postgres:postgres@localhost:5433/postgres
+          CI_PG_PORT: "5433"
+        run: |
+          psql --version
+          mkdir -p "$RUNNER_TEMP/p3b-trees" "$RUNNER_TEMP/p3j-scratch" "$RUNNER_TEMP/wpk-files"
+          failed=""
+          for b in comm-credit-ledger-smoke comm-routing-rules-smoke comm-template-catalogue-smoke comm-sent-snapshot-smoke; do
+            echo "::group::scripts/$b.ts"
+            if ! P3B_TREE_ROOT="$RUNNER_TEMP/p3b-trees" P3J_SCRATCH="$RUNNER_TEMP/p3j-scratch" WPK_STORAGE_ROOT="$RUNNER_TEMP/wpk-files" npx tsx "scripts/$b.ts"; then failed="$failed $b"; fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "::error::Failed smoke tests:$failed"; exit 1; fi
+      # Final gate C1: the branding smoke installs a temporary AuditLog trigger, so it needs the database
+      # owner login, and its fixture checks links against the non-contacted platform URL. Run as the
+      # tenant-branding handoff runs it: normal mode, then restricted (row security on a tenant runtime role).
+      - name: Tenant branding smoke (owner login, fixture APP_URL; normal and restricted)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/crm_ci
+          APP_URL: https://app.unnatify.com
+        run: |
+          mkdir -p "$RUNNER_TEMP/branding-normal" "$RUNNER_TEMP/branding-restricted"
+          FILE_STORAGE_ROOT="$RUNNER_TEMP/branding-normal" ENFORCE_TENANT_RLS=false npx tsx scripts/tenant-branding-smoke.ts
+          export TENANT_DATABASE_URL="postgresql://ci_tenant_rt:ci-tenant-rt-test-only-0123456789@localhost:5432/crm_ci"
+          node scripts/db-setup-tenant-role-local.js
+          FILE_STORAGE_ROOT="$RUNNER_TEMP/branding-restricted" ENFORCE_TENANT_RLS=true npx tsx scripts/tenant-branding-smoke.ts
       - name: Production build
+        env:
+          # The webpack build needs more than Node's default heap on some machines (final gate).
+          NODE_OPTIONS: --max-old-space-size=8192
         run: npm run build
+      # Final gate C2: production refuses to start without SECRET_KEYRING_FILE (G5). A keyring for this run
+      # only: a fresh random current key, the key the development keyring derives from the CI test secret
+      # (so values the seed and smokes wrote stay readable) and that test secret as legacyV1. Written to the
+      # runner's temp folder with mode 0400 and gone with the runner; never committed, never a real key.
+      - name: Test-only secret keyring for the production start
+        run: |
+          keyring="$RUNNER_TEMP/ci-secret-keyring.json"
+          (umask 077 && node -e '
+            const { createHmac, randomBytes } = require("crypto");
+            const secret = process.env.MARKETPLACE_SECRET_ENCRYPTION_KEY;
+            const devkey = createHmac("sha256", secret).update("crm-secret.development-keyring.v2").digest("base64");
+            const created = new Date().toISOString().slice(0, 10);
+            process.stdout.write(JSON.stringify({ current: "kci", keys: { kci: { key: randomBytes(32).toString("base64"), created }, devkey: { key: devkey, created } }, legacyV1: secret }));
+          ' > "$keyring")
+          chmod 0400 "$keyring"
+          echo "SECRET_KEYRING_FILE=$keyring" >> "$GITHUB_ENV"
       - name: Start the app and the worker
         env:
           NODE_ENV: production
           PORT: "3000"
+          # Final gate C3: the API regression calls the Predictive Scoring routes, which answer 403 while
+          # the platform switch is off. The switch is read by the server, so it is set here.
+          MODEL_SCORING_ENABLED: "true"
         run: |
           nohup npx next start -p 3000 > server.log 2>&1 &
           nohup npx tsx scripts/worker.ts > worker.log 2>&1 &
@@ -124,6 +196,7 @@ jobs:
       - name: API regression
         env:
           API_BASE_URL: http://localhost:3000
+          MODEL_SCORING_ENABLED: "true"
         run: node scripts/api-regression-smoke.js
       - name: Server and worker logs
         if: failure()
@@ -290,6 +363,17 @@ jobs:
             APP_URL=${{ vars.APP_URL || 'https://app.unnatify.com' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Communications P1 (WP-1): the communications service image (Dockerfile target
+      # `communications`, one image for the sender and events roles). Built to prove the target
+      # works; not published (it ships with the P1 dark deploy).
+      - name: Build the communications image (not published)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: communications
+          load: true
+          tags: unnatify-comm:ci
+          cache-from: type=gha
       - name: Image scan (critical, with a fix available)
         uses: aquasecurity/trivy-action@v0.36.0
         with:

@@ -8,6 +8,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Trash2, History } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { ENGAGEMENT_TRIGGER_NOTE, OPEN_ESTIMATE_CAVEAT, SUSPECTED_AUTOMATED_NOTE } from "@/lib/automation-engagement-copy";
 import { cn } from "@/lib/utils";
 import { ExecutionLogViewer } from "@/components/automation/execution-log-viewer";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -16,7 +18,7 @@ import type { AutomationBuilder } from "./use-automation-builder";
 
 // The builder's side panel (Designer, History and Steps tabs), moved here from page.tsx unchanged.
 export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
-    const { activePanel, nodes, selectedNode, setAddAfterNodeId, triggerType, setTriggerType, getAvailableTriggerTypes, tabValue, setTabValue, executions, activityTypes, opportunityTypes, triggerOpportunityTypeId, setTriggerOpportunityTypeId, triggerActivityTypeId, setTriggerActivityTypeId, triggerAppId, setTriggerAppId, triggerEventName, setTriggerEventName, availableAutomationApps, maxExecutionsPerRecord, setMaxExecutionsPerRecord, maxStepsPerRun, setMaxStepsPerRun, exitConditionLogic, setExitConditionLogic, exitConditions, onNodeClick, addNode, stepOutline, focusStep, updateExitCondition, addExitCondition, removeExitCondition, triggerScope, isOpportunityScopedTrigger, isActivityScopedTrigger, allConditionFields, fieldOptionsForValue } = s;
+    const { activePanel, nodes, selectedNode, setAddAfterNodeId, triggerType, setTriggerType, getAvailableTriggerTypes, tabValue, setTabValue, executions, activityTypes, opportunityTypes, triggerOpportunityTypeId, setTriggerOpportunityTypeId, triggerActivityTypeId, setTriggerActivityTypeId, triggerAppId, setTriggerAppId, triggerIncludeSuspected, setTriggerIncludeSuspected, triggerEventName, setTriggerEventName, availableAutomationApps, maxExecutionsPerRecord, setMaxExecutionsPerRecord, maxStepsPerRun, setMaxStepsPerRun, exitConditionLogic, setExitConditionLogic, exitConditions, onNodeClick, addNode, stepOutline, focusStep, updateExitCondition, addExitCondition, removeExitCondition, triggerScope, isOpportunityScopedTrigger, isActivityScopedTrigger, allConditionFields, fieldOptionsForValue } = s;
     return (
         <>
                 {/* Sidebar - Node Palette & Config */}
@@ -118,6 +120,21 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                     ))}
                                                 </SelectContent>
                                             </Select>
+                                        </div>
+                                    )}
+                                    {["COMMUNICATION_DELIVERED", "COMMUNICATION_OPENED", "COMMUNICATION_CLICKED", "COMMUNICATION_BOUNCED", "COMMUNICATION_COMPLAINED", "COMMUNICATION_UNSUBSCRIBED"].includes(triggerType) && (
+                                        <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-xs leading-5 text-muted-foreground">
+                                            <p>{ENGAGEMENT_TRIGGER_NOTE}</p>
+                                            {triggerType === "COMMUNICATION_OPENED" && <p role="note" className="font-medium text-foreground">{OPEN_ESTIMATE_CAVEAT}</p>}
+                                            {(triggerType === "COMMUNICATION_OPENED" || triggerType === "COMMUNICATION_CLICKED") && (
+                                                <>
+                                                    <p>{SUSPECTED_AUTOMATED_NOTE}</p>
+                                                    <div className="flex items-center justify-between gap-3">
+                                                        <Label htmlFor="trigger-include-suspected" className="text-xs">Include events that look automated</Label>
+                                                        <Switch id="trigger-include-suspected" checked={triggerIncludeSuspected} onCheckedChange={(checked) => setTriggerIncludeSuspected(checked === true)} />
+                                                    </div>
+                                                </>
+                                            )}
                                         </div>
                                     )}
                                     {triggerScope === "app_event" && (

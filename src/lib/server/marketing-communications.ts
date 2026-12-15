@@ -1,5 +1,7 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { PhoneValidationError } from "@/lib/phone";
-import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
+import { assertModuleEnabled, assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
+import { stableJson } from "@/lib/communication-campaigns/version";
 import { randomUUID } from "crypto";
 import { query, queryAsSystem, queryOne, type Queryable } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
@@ -12,6 +14,8 @@ import { PHONE_TOKEN_ALIASES, withAliases } from "@/lib/phone-token-names";
 import { recordPhoneTokens } from "@/lib/server/phone-tokens";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { withTransaction } from "@/lib/db/transaction";
+import { EMAIL_ROUTING_SQL, emailRoutingFromRow } from "@/lib/server/comm-email-routing-read";
+import { campaignEmailEngineFor } from "@/lib/communication-routing/email-routing";
 
 type TenantUser = {
   id: string;
@@ -61,7 +65,27 @@ type CampaignStepInput = {
 const CAMPAIGN_COLUMNS = `id, "tenantId", name, description, channel, "campaignType", status, "audienceType", "audienceConfig",
   "templateId", "providerConfigId", "senderIdentityId", subject, body, tokens, "utmDefaults", "fallbackConfig",
   "throttlePerMinute", "quietHours", "scheduledAt", "approvedBy", "approvedAt", "createdBy", "updatedBy", "createdAt", "updatedAt",
-  "launchState"`;
+  "launchState", engine, "submittedBy", "submittedAt"`;
+
+// Communications P3 WP-3A (P3_PLAN §2.4, P3-E16): one path per campaign. These legacy functions and the
+// /api/marketing/campaigns routes serve only LEGACY campaigns; an engine (COMM_V1) campaign is refused
+// with CAMPAIGN_ENGINE_MISMATCH and is managed at /api/communications/campaigns.
+export function assertLegacyCampaign(campaign: { engine?: string | null } | null | undefined) {
+  if (campaign && campaign.engine && campaign.engine !== "LEGACY") throw new Error("CAMPAIGN_ENGINE_MISMATCH");
+}
+
+// Once a workspace's COMMUNICATIONS_EMAIL_CAMPAIGNS key is on (missing row = off; an unexpired trial
+// counts), legacy EMAIL campaigns can't be created or launched (or resumed) any more: email campaigns
+// move to the Communications engine. Launches already running finish on the legacy worker (P3_PLAN
+// §6.1). WhatsApp and SMS campaigns are never affected.
+// P2 WP-N (P3 LEDGER P3-03): the same once the workspace's email is routed to SES (state SES or BLOCKED):
+// the campaign email engine follows the route (COMM_V1). During the canary legacy email campaigns stay.
+export async function assertLegacyEmailLaunchAllowed(tenantId: string, channel: unknown) {
+  if (String(channel ?? "").toUpperCase() !== "EMAIL") return;
+  if (await isModuleEnabledForTenant(tenantId, "COMMUNICATIONS_EMAIL_CAMPAIGNS")) throw new Error("LEGACY_EMAIL_CAMPAIGNS_MOVED");
+  const route = emailRoutingFromRow(await queryOne(EMAIL_ROUTING_SQL, [tenantId]));
+  if (campaignEmailEngineFor(route.state) === "COMM_V1") throw new Error("LEGACY_EMAIL_CAMPAIGNS_MOVED");
+}
 
 function normalizeChannel(channel: unknown): Channel {
   const value = String(channel ?? "EMAIL").toUpperCase();
@@ -145,7 +169,7 @@ export async function listMarketingCampaignsForTenant(user: TenantUser) {
   const rows = await query<any>(
     `select ${CAMPAIGN_COLUMNS}
      from "MarketingCampaign"
-     where "tenantId" = $1
+     where "tenantId" = $1 and engine = 'LEGACY'
      order by "updatedAt" desc`,
     [tenantId],
   );
@@ -191,6 +215,8 @@ export async function upsertMarketingCampaignForTenant(user: TenantUser, input: 
   // B16: a supplied ID must be this workspace's campaign. It is never a way to create a row with a
   // chosen ID or to reach another workspace's campaign (the upsert below is also tenant-guarded).
   if (input.id && !before) throw new Error("MARKETING_CAMPAIGN_NOT_FOUND");
+  assertLegacyCampaign(before);
+  if (!before) await assertLegacyEmailLaunchAllowed(tenantId, channel);
   // Once a campaign has started, what it sends can't change (decision 29: what runs only changes
   // through the approval and launch steps).
   if (before && CAMPAIGN_LOCKED_STATUSES.includes(before.status)) throw new Error("CAMPAIGN_LOCKED");
@@ -200,8 +226,9 @@ export async function upsertMarketingCampaignForTenant(user: TenantUser, input: 
     // The status that counts is the one under the row lock (an approval or launch may land after `before` was read).
     let lockedStatus: string | null = null;
     if (before) {
-      const locked = await queryOne<{ status: string }>('select status from "MarketingCampaign" where "tenantId" = $1 and id = $2 for update', [tenantId, id], tx);
+      const locked = await queryOne<{ status: string; engine?: string }>('select status, engine from "MarketingCampaign" where "tenantId" = $1 and id = $2 for update', [tenantId, id], tx);
       if (!locked) throw new Error("MARKETING_CAMPAIGN_NOT_FOUND");
+      assertLegacyCampaign(locked);
       if (CAMPAIGN_LOCKED_STATUSES.includes(locked.status)) throw new Error("CAMPAIGN_LOCKED");
       lockedStatus = locked.status;
     }
@@ -232,7 +259,7 @@ export async function upsertMarketingCampaignForTenant(user: TenantUser, input: 
          "scheduledAt" = excluded."scheduledAt",
          "updatedBy" = excluded."updatedBy",
          "updatedAt" = excluded."updatedAt"
-       where "MarketingCampaign"."tenantId" = excluded."tenantId"
+       where "MarketingCampaign"."tenantId" = excluded."tenantId" and "MarketingCampaign".engine = 'LEGACY'
        returning ${CAMPAIGN_COLUMNS}`,
       [
         id,
@@ -282,13 +309,10 @@ export async function upsertMarketingCampaignForTenant(user: TenantUser, input: 
 const CAMPAIGN_LOCKED_STATUSES: string[] = ["RUNNING", "PAUSED", "COMPLETED", "CANCELLED"];
 const CAMPAIGN_APPROVAL_STATUSES: string[] = ["PENDING_APPROVAL", "APPROVED", "SCHEDULED"];
 
-// What a campaign sends and to whom, for telling whether a save changed it.
+// What a campaign sends and to whom, for telling whether a save changed it. The canonicaliser is shared
+// with the engine's version hash (src/lib/communication-campaigns/version.ts).
 function campaignContentKey(campaign: any) {
-  const stable = (value: unknown): string => Array.isArray(value)
-    ? `[${value.map(stable).join(",")}]`
-    : value && typeof value === "object"
-      ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable((value as any)[key])}`).join(",")}}`
-      : JSON.stringify(value ?? null);
+  const stable = stableJson;
   const steps = (campaign.steps ?? []).map((step: any) => ({
     stepOrder: step.stepOrder, delayMinutes: step.delayMinutes, channel: step.channel, templateId: step.templateId ?? null,
     subject: step.subject ?? null, body: step.body ?? "", fallbackChannel: step.fallbackChannel ?? null,
@@ -342,7 +366,8 @@ async function assertCampaignReferences(tenantId: string, channel: Channel, inpu
   if (input.providerConfigId && !(await queryOne('select id from "CommunicationProviderConfig" where "tenantId" = $1 and id = $2 and channel = $3', [tenantId, input.providerConfigId, channel], client))) {
     throw new Error("COMMUNICATION_PROVIDER_NOT_FOUND");
   }
-  if (input.senderIdentityId && !(await queryOne('select id from "SenderIdentity" where "tenantId" = $1 and id = $2 and channel = $3', [tenantId, input.senderIdentityId, channel], client))) {
+  // P2 WP-J (WP-G finding): Communications (SES) senders ("kind" set) never go out through the legacy path.
+  if (input.senderIdentityId && !(await queryOne('select id from "SenderIdentity" where "tenantId" = $1 and id = $2 and channel = $3 and "kind" is null', [tenantId, input.senderIdentityId, channel], client))) {
     throw new Error("SENDER_IDENTITY_NOT_FOUND");
   }
   const templates: Array<[string, Channel]> = [];
@@ -361,8 +386,11 @@ async function assertCampaignReferences(tenantId: string, channel: Channel, inpu
 // straight from DRAFT to RUNNING, silently bypassing PENDING_APPROVAL/APPROVED entirely --
 // "approval" was a label a status COULD pass through, never a gate anything actually enforced.
 // Mirrors the same ALLOWED_TRANSITIONS guard payouts.ts's own transitionPayoutStatus already uses.
+// Owner decision 14 Dec 2026 (P3 WP-3A, matching P3-Q4 for the engine): no approval unless asked. A
+// draft goes straight to APPROVED when its author doesn't request a review; a requested review
+// (PENDING_APPROVAL) can't be approved or rejected by the campaign's author or the person who asked.
 const CAMPAIGN_ALLOWED_TRANSITIONS: Record<CampaignStatus, CampaignStatus[]> = {
-  DRAFT: ["PENDING_APPROVAL", "CANCELLED"],
+  DRAFT: ["PENDING_APPROVAL", "APPROVED", "CANCELLED"],
   PENDING_APPROVAL: ["APPROVED", "DRAFT", "CANCELLED"],
   APPROVED: ["SCHEDULED", "RUNNING", "DRAFT", "CANCELLED"],
   SCHEDULED: ["RUNNING", "CANCELLED"],
@@ -372,35 +400,70 @@ const CAMPAIGN_ALLOWED_TRANSITIONS: Record<CampaignStatus, CampaignStatus[]> = {
   CANCELLED: [],
 };
 
-export async function updateMarketingCampaignStatusForTenant(user: TenantUser, id: string, status: CampaignStatus) {
+// Final-gate R2: launch-only options. `launchState` is written in the same status-guarded UPDATE that moves
+// the campaign to RUNNING, and `expect` pins the status and launch the caller saw, so a launch can never
+// reset a launch another request (or the worker) started between its read and its write.
+type CampaignStatusUpdateOptions = { launchState?: LaunchState; expect?: { status: string; launchStartedAt: string | null } };
+
+export async function updateMarketingCampaignStatusForTenant(user: TenantUser, id: string, status: CampaignStatus, options: CampaignStatusUpdateOptions = {}) {
   const tenantId = requireTenantId(user);
   await assertModuleEnabled(tenantId, "MARKETING", { isPlatformAdmin: user.isPlatformAdmin });
   const before = await getMarketingCampaignForTenant(user, id);
   if (!before) throw new Error("MARKETING_CAMPAIGN_NOT_FOUND");
+  assertLegacyCampaign(before);
+  const expected = options.expect;
+  if (expected && (before.status !== expected.status || launchStartedAt(before) !== expected.launchStartedAt)) throw new Error("CAMPAIGN_STATUS_CHANGED");
   // A same-status "transition" is always allowed as a no-op -- launchMarketingCampaignForTenant
   // (below) can legitimately re-invoke this with "RUNNING" while a drip campaign's status is
   // already RUNNING, which isn't a real state change to validate against the transition map.
   if (status !== before.status && !CAMPAIGN_ALLOWED_TRANSITIONS[before.status as CampaignStatus]?.includes(status)) {
     throw new Error(`INVALID_CAMPAIGN_TRANSITION: ${before.status} -> ${status}`);
   }
+  // P3 WP-3A, finding P3-F2 / owner decision P3-Q3: no self-approval. Once a review was requested, the
+  // campaign's author and the person who asked may not decide it: not approve it (also refused by the
+  // database, migration 0186) and not reject it (the approval inbox's reject is PENDING_APPROVAL ->
+  // CANCELLED). They can still withdraw it to DRAFT. Legacy campaigns have no frozen versions, so the
+  // author and the submitter are the whole "version author" set here.
+  if (before.status === "PENDING_APPROVAL" && (status === "APPROVED" || status === "CANCELLED") && [before.createdBy, before.submittedBy].filter(Boolean).includes(user.id)) {
+    throw new Error("CAMPAIGN_SELF_APPROVAL");
+  }
+  if (status === "RUNNING" && before.status !== "RUNNING") await assertLegacyEmailLaunchAllowed(tenantId, before.channel);
   const now = new Date().toISOString();
   const updates: string[] = ['status = $3', '"updatedBy" = $4', '"updatedAt" = $5'];
   const values: unknown[] = [tenantId, id, status, user.id, now];
   if (status === "APPROVED") {
     updates.push('"approvedBy" = $4', '"approvedAt" = $5');
   }
+  if (status === "PENDING_APPROVAL") {
+    updates.push('"submittedBy" = $4', '"submittedAt" = $5', `"approvalBasis" = 'REQUESTED'`);
+  }
+  // Approved without a review (the default): recorded as such, like the engine's NO_POLICY.
+  if (status === "APPROVED" && before.status === "DRAFT") updates.push(`"approvalBasis" = 'NO_POLICY'`);
+  if (status === "DRAFT") updates.push(`"approvalBasis" = null`);
   // Resuming (PAUSED -> RUNNING) clears the suspension markers, so the campaign screen stops
   // showing "kept paused" and a later suspension starts clean.
   if (before.status === "PAUSED" && status === "RUNNING") {
     updates.push(`"launchState" = nullif(coalesce("launchState", '{}'::jsonb) - 'pausedBySuspension' - 'statusBeforeSuspension' - 'keptPausedAfterSuspension' - 'suspendedDays', '{}'::jsonb)`);
   }
+  if (options.launchState) {
+    values.push(options.launchState);
+    updates.push(`"launchState" = $${values.length}`);
+  }
+  // Status-guarded: a concurrent change (another approver, a launch) makes this a no-op, not a lost update.
+  values.push(before.status);
+  const guards = [`status = $${values.length}`];
+  if (expected) {
+    values.push(expected.launchStartedAt ?? "");
+    guards.push(`coalesce("launchState"->>'startedAt', '') = $${values.length}`);
+  }
   const row = await queryOne<any>(
     `update "MarketingCampaign"
      set ${updates.join(", ")}
-     where "tenantId" = $1 and id = $2
+     where "tenantId" = $1 and id = $2 and engine = 'LEGACY' and ${guards.join(" and ")}
      returning ${CAMPAIGN_COLUMNS}`,
     values,
   );
+  if (!row) throw new Error("CAMPAIGN_STATUS_CHANGED");
   const after = row ? await getMarketingCampaignForTenant(user, row.id) : null;
   await createAuditLog(user as any, "UPDATE", "MARKETING_CAMPAIGN", id, before, after, { status }).catch(() => undefined);
   return after;
@@ -438,6 +501,8 @@ export async function sendMarketingCampaignTestForTenant(user: TenantUser, id: s
   await assertModuleEnabled(tenantId, "MARKETING", { isPlatformAdmin: user.isPlatformAdmin });
   const campaign = await getMarketingCampaignForTenant(user, id);
   if (!campaign) throw new Error("MARKETING_CAMPAIGN_NOT_FOUND");
+  assertLegacyCampaign(campaign);
+  await assertLegacyEmailLaunchAllowed(tenantId, campaign.channel);
   await assertTemplatesSendableForTenant(tenantId, [campaign.templateId]);
   const queued = await queueCommunicationForTenant(user, {
     channel: campaign.channel,
@@ -492,7 +557,7 @@ async function recordFailedRecipient(
       `insert into "MarketingCampaignRecipient"
         (id, "tenantId", "campaignId", "entityType", "entityId", recipient, status, "stepOrder", metadata, "createdAt", "updatedAt")
        values ($1, $2, $3, $4, $5, $6, 'FAILED', $7, $8, $9, $9)
-       on conflict ("campaignId", "entityType", "entityId", "stepOrder") do nothing`,
+       on conflict ("campaignId", "entityType", "entityId", "stepOrder") where "runId" is null do nothing`,
       [randomUUID(), tenantId, campaignId, item.entityType, item.entityId, item.recipient, stepOrder,
         { stepOrder, error: message, failedAt: now.toISOString() }, now.toISOString()],
     );
@@ -515,23 +580,46 @@ export async function launchMarketingCampaignForTenant(user: TenantUser, id: str
   await assertModuleEnabled(tenantId, "MARKETING", { isPlatformAdmin: user.isPlatformAdmin });
   const campaign = await getMarketingCampaignForTenant(user, id);
   if (!campaign) throw new Error("MARKETING_CAMPAIGN_NOT_FOUND");
+  assertLegacyCampaign(campaign);
   if (!["APPROVED", "SCHEDULED", "RUNNING"].includes(campaign.status)) {
     throw new Error("CAMPAIGN_MUST_BE_APPROVED_BEFORE_LAUNCH");
   }
+  await assertLegacyEmailLaunchAllowed(tenantId, campaign.channel);
   await assertTemplatesSendableForTenant(tenantId, [campaign.templateId, ...(campaign.steps ?? []).map((step: any) => step.templateId)]);
   // The audience first: if it can't be worked out, the campaign isn't marked running.
   const audience = await campaignAudience(user, campaign.audienceType, campaign.audienceConfig ?? {}, campaign.channel);
   const total = await countCampaignAudience(user, audience);
   const current = campaign.launchState as LaunchState | null;
-  // A launch that is still going carries on; otherwise this starts one.
+  let alreadyLaunched = false;
+  // A launch that is still going carries on; otherwise this starts one. The status change and the new launch
+  // state are one guarded write (final-gate R2): if another request or the worker started a launch since this
+  // request read the campaign, nothing is reset and this request joins that launch instead of failing.
   if (campaign.status !== "RUNNING" || !current || current.done) {
-    await updateMarketingCampaignStatusForTenant(user, id, "RUNNING");
     const state: LaunchState = { startedBy: user.id, startedAt: new Date().toISOString(), total, queued: 0, afterId: null, done: false, leaseUntil: null };
-    await query(`update "MarketingCampaign" set "launchState" = $3 where "tenantId" = $1 and id = $2`, [tenantId, id, state]);
+    try {
+      await updateMarketingCampaignStatusForTenant(user, id, "RUNNING", { launchState: state, expect: { status: campaign.status, launchStartedAt: launchStartedAt(campaign) } });
+    } catch (error) {
+      if (!(error instanceof Error && error.message === "CAMPAIGN_STATUS_CHANGED")) throw error;
+      const latest = await getMarketingCampaignForTenant(user, id);
+      const joined = Boolean(latest && ["RUNNING", "COMPLETED"].includes(latest.status) && latest.launchState && launchStartedAt(latest) !== launchStartedAt(campaign));
+      if (!joined) throw error; // paused, cancelled or edited meanwhile: a real conflict
+      alreadyLaunched = true;
+    }
   }
   const run = await continueCampaignLaunch(user, id, { timeBudgetMs: 20_000 });
+  let inProgress = !run.done;
+  if (inProgress) {
+    // Another runner of the same launch may hold the lease, or may have finished it already.
+    const latest = await getMarketingCampaignForTenant(user, id);
+    inProgress = latest?.status === "RUNNING" && !(latest.launchState as LaunchState | null)?.done;
+  }
   const stats = await campaignStats(tenantId, [id]);
-  return { queued: run.queued, totalAudience: total, inProgress: !run.done, stats: stats.get(id) ?? defaultStats() };
+  return { queued: run.queued, totalAudience: total, inProgress, ...(alreadyLaunched ? { alreadyLaunched: true } : {}), stats: stats.get(id) ?? defaultStats() };
+}
+
+function launchStartedAt(campaign: { launchState?: unknown }): string | null {
+  const state = campaign.launchState as Partial<LaunchState> | null | undefined;
+  return typeof state?.startedAt === "string" ? state.startedAt : null;
 }
 
 // Queues the next batches of a running launch, for up to `timeBudgetMs`. Only one run at a time
@@ -606,7 +694,7 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
                 `insert into "MarketingCampaignRecipient"
                   (id, "tenantId", "campaignId", "entityType", "entityId", recipient, status, "stepOrder", metadata, "createdAt", "updatedAt")
                  values ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8, $9, $9)
-                 on conflict ("campaignId", "entityType", "entityId", "stepOrder") do nothing
+                 on conflict ("campaignId", "entityType", "entityId", "stepOrder") where "runId" is null do nothing
                  returning id`,
                 [
                   randomUUID(), tenantId, campaign.id, item.entityType, item.entityId, item.recipient, stepOrder,
@@ -691,7 +779,15 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
 
   if (done) {
     await query(`update "MarketingCampaign" set "launchState" = $3 where "tenantId" = $1 and id = $2`, [tenantId, id, { ...state, done: true, leaseUntil: null, completedAt: new Date().toISOString() }]);
-    await updateMarketingCampaignStatusForTenant(user, id, "COMPLETED");
+    try {
+      await updateMarketingCampaignStatusForTenant(user, id, "COMPLETED");
+    } catch (error) {
+      // Final-gate R2: another runner of this same launch (a request racing the worker) completed it first.
+      // That is the outcome this run wanted: a no-op, not a failure. Anything else is still an error.
+      if (!(error instanceof Error && error.message === "CAMPAIGN_STATUS_CHANGED")) throw error;
+      const latest = await getMarketingCampaignForTenant(user, id);
+      if (latest?.status !== "COMPLETED") throw error;
+    }
   } else {
     await query(`update "MarketingCampaign" set "launchState" = jsonb_set("launchState", '{leaseUntil}', 'null'::jsonb) where "tenantId" = $1 and id = $2`, [tenantId, id]);
   }
@@ -704,7 +800,7 @@ export async function processDueCampaignLaunches(limit = 5, timeBudgetMs = 45_00
     `select c.id, c."tenantId", c."launchState"->>'startedBy' as "startedBy"
      from "MarketingCampaign" c
      join "Tenant" t on t.id = c."tenantId" and t.status = 'ACTIVE'
-     where c.status = 'RUNNING' and (c."launchState"->>'done') = 'false'
+     where c.status = 'RUNNING' and c.engine = 'LEGACY' and (c."launchState"->>'done') = 'false'
        and (coalesce(c."launchState"->>'leaseUntil', '') = '' or (c."launchState"->>'leaseUntil')::timestamptz < now())
      order by c."updatedAt" asc
      limit $1`,
@@ -715,7 +811,7 @@ export async function processDueCampaignLaunches(limit = 5, timeBudgetMs = 45_00
     const launcher = await getCurrentUserById(row.startedBy);
     if (!launcher || launcher.tenantId !== row.tenantId) continue;
     await continueCampaignLaunch(launcher as TenantUser, row.id, { timeBudgetMs }).catch((error) => {
-      console.error("Campaign launch batch failed", { campaignId: row.id, error: error instanceof Error ? error.message : String(error) });
+      console.error("Campaign launch batch failed", { campaignId: row.id, error: redactForLog(error instanceof Error ? error.message : String(error)) });
     });
     processed += 1;
   }

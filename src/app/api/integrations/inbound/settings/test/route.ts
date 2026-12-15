@@ -14,6 +14,7 @@ export async function POST(request: Request) {
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof Error && error.message === "INBOUND_WEBHOOK_SECRET_MISSING") return badRequest("Create the signing secret first, then send a test payload.");
     return serverError("Failed to send test payload", error);
   }
 }

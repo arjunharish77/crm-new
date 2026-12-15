@@ -157,7 +157,7 @@ describe("outbound webhook governance", () => {
       const { sealSecret } = await import("@/lib/server/secret-encryption");
       const { createHmac } = await import("crypto");
       mockClaimedRow();
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "sub-1", url: "https://example.com/hook", secret: sealSecret("s3cret"), isActive: true });
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "sub-1", url: "https://example.com/hook", secret: sealSecret("s3cret", { purpose: "webhook_subscription.secret", tenantId: "tenant-1" }), isActive: true });
       const fetchMock = safeFetch.safeOutboundFetch.mockResolvedValue(reply(200, "ok"));
       await processWebhookOutbox(5);
       const [, options] = fetchMock.mock.calls[0];

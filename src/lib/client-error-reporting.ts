@@ -1,9 +1,12 @@
 "use client";
 
+import { redactBreadcrumb, redactSentryEvent } from "@/lib/log-redaction";
+
 // Round-2 plan O5: browser errors go to Sentry when the server has SENTRY_DSN_WEB set. The DSN
 // comes from /api/client-config (once per tab), and the Sentry code is only downloaded when a DSN
 // is set. Scrubbed like the server: no request bodies or query strings, no console or input
-// breadcrumbs, the user as an id only.
+// breadcrumbs, the user as an id only. G5 §3.6 rule 2: then the shared redactor (log-redaction.ts)
+// masks credential-named keys and credential-shaped values anywhere in the event or breadcrumb.
 type ClientConfig = { sentryDsn: string | null; environment: string; release: string | null };
 
 let started: Promise<boolean> | null = null;
@@ -54,7 +57,7 @@ export function startClientErrorReporting(): Promise<boolean> {
       replaysSessionSampleRate: 0,
       replaysOnErrorSampleRate: 0,
       initialScope: { tags: { component: "browser" } },
-      beforeBreadcrumb: (crumb) => (crumb.category === "console" || crumb.category === "ui.input" ? null : crumb),
+      beforeBreadcrumb: (crumb) => (crumb.category === "console" || crumb.category === "ui.input" ? null : redactBreadcrumb(crumb)),
       beforeSend: (event) => {
         if (event.request) {
           delete event.request.cookies;
@@ -63,7 +66,7 @@ export function startClientErrorReporting(): Promise<boolean> {
           if (event.request.url) event.request.url = event.request.url.split("?")[0];
         }
         if (event.user) event.user = event.user.id ? { id: event.user.id } : undefined;
-        return event;
+        return redactSentryEvent(event);
       },
     });
     return true;

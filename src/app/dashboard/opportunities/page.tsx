@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ColumnDef } from "@tanstack/react-table";
-import { AudioLines, BarChart3 as AnalyticsIcon, Eye, Filter as FilterIcon, Kanban as KanbanIcon, List as ListIcon, MoreHorizontal, Pencil, Trash2, UserCog } from "lucide-react";
+import { AudioLines, BarChart3 as AnalyticsIcon, BellOff, Eye, Filter as FilterIcon, Kanban as KanbanIcon, List as ListIcon, MoreHorizontal, Pencil, Trash2, UserCog } from "lucide-react";
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
 import { Opportunity, OpportunityType } from "@/types/opportunities";
 import { PaginatedResponse } from "@/types/common";
@@ -25,6 +25,7 @@ import { RecordPicker } from "@/components/common/record-picker";
 import { RecordPreviewPopover } from "@/components/common/record-preview-popover";
 import { ListToolbar } from "@/components/common/list-toolbar";
 import { SelectionBar } from "@/components/common/selection-bar";
+import { BulkContactFlagsDialog } from "@/components/leads/bulk-contact-flags-dialog";
 import { SegmentedControl } from "@/components/common/page-tabs";
 import { StatusBadge } from "@/components/common/status-badge";
 import { EmptyState } from "@/components/common/empty-state";
@@ -368,6 +369,7 @@ export default function OpportunitiesPage() {
     const selectedCount = isAllSelected ? totalItems : selectedRows.length;
     const voiceBotCalling = useVoiceBotCalling();
     const [voiceBotOpen, setVoiceBotOpen] = useState(false);
+    const [contactFlagsOpen, setContactFlagsOpen] = useState(false);
     const clearSelection = () => { setSelectedRows([]); setIsAllSelected(false); };
     const getSelectedIds = async () => (isAllSelected ? fetchMatchingIds("/opportunities", listParams()) : selectedRows.map(String));
     const withSelection = async (run: (ids: string[]) => Promise<void>) => {
@@ -571,11 +573,22 @@ export default function OpportunitiesPage() {
                     onClear={clearSelection}
                     actions={[
                         { label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setBulkAssignUserId(null); setBulkAssignReason(""); setBulkAssignOpen(true); } },
+                        { label: "Do not contact", icon: <BellOff className="size-4" />, onClick: () => setContactFlagsOpen(true) },
                         ...(voiceBotCalling.canBulkCall || (voiceBotCalling.canCall && selectedCount === 1)
                             ? [{ label: "Call with voice bot", icon: <AudioLines className="size-4" />, onClick: () => setVoiceBotOpen(true) }]
                             : []),
                         { label: "Delete", icon: <Trash2 className="size-4" />, onClick: handleDelete, destructive: true },
                     ]}
+                />
+
+                <BulkContactFlagsDialog
+                    open={contactFlagsOpen}
+                    onClose={() => setContactFlagsOpen(false)}
+                    count={selectedCount}
+                    entityType="OPPORTUNITY"
+                    resolveIds={getSelectedIds}
+                    recordLabel={(id) => data.find((item) => String(item.id) === id)?.title}
+                    onDone={() => { clearSelection(); fetchData(); }}
                 />
 
                 <CallWithVoiceBotDialog

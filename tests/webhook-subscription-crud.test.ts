@@ -134,12 +134,12 @@ describe("webhook signing secret at rest", () => {
     const { isEncryptedSecret, readStoredSecret } = await import("@/lib/server/secret-encryption");
     const stored = dbMocks.queryOne.mock.calls[0][1][4];
     expect(isEncryptedSecret(stored)).toBe(true);
-    expect(readStoredSecret(stored)).toBe("whsec_123");
+    expect(readStoredSecret(stored, { purpose: "webhook_subscription.secret", tenantId: "tenant-1" })).toBe("whsec_123");
   });
 
   it("seals a replacement secret on update and keeps an unchanged one as stored", async () => {
     const { isEncryptedSecret, sealSecret } = await import("@/lib/server/secret-encryption");
-    const sealed = sealSecret("old");
+    const sealed = sealSecret("old", { purpose: "webhook_subscription.secret", tenantId: "tenant-1" });
     dbMocks.queryOne
       .mockResolvedValueOnce({ id: "wh-1", url: "https://example.com", events: ["LEAD_CREATED"], isActive: true, secret: sealed, rateLimitPerMinute: 60 })
       .mockResolvedValueOnce({ id: "wh-1" })

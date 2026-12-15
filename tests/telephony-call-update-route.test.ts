@@ -107,3 +107,20 @@ it("keeps the token out of the error log", async () => {
   expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
   log.mockRestore();
 });
+
+// G5 review fix 7: the token is stored sealed; the URL opens it for the row's workspace and compares
+// in constant time. A legacy plain-text token (above) keeps working until the rewrap seals it.
+describe("sealed call-update token", () => {
+  it("accepts the right token against a sealed stored value and refuses others", async () => {
+    const { sealSecret } = await import("@/lib/server/secret-encryption");
+    const sealed = sealSecret(TOKEN, { purpose: "telephony.call_update_token", tenantId: "tenant-1" });
+    expect(sealed).not.toContain(TOKEN);
+    db.queryOneAsSystem.mockResolvedValueOnce({ ...setting, webhookToken: sealed });
+    const ok = await POST(new Request("http://localhost/x", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "callid=C9&dialstatus=busy" }), params());
+    expect(ok.status).toBe(200);
+    for (const token of ["b".repeat(64), sealed, "a"]) {
+      db.queryOneAsSystem.mockResolvedValueOnce({ ...setting, webhookToken: sealed });
+      expect((await POST(new Request("http://localhost/x", { method: "POST", body: "{}" }), params(token))).status).toBe(404);
+    }
+  });
+});

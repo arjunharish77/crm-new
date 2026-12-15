@@ -14,6 +14,8 @@ export interface User {
     isImpersonating?: boolean;
     impersonatedBy?: string;
     features?: Record<string, boolean>;
+    // WP-10: an administrator-set temporary password that must be replaced before normal access.
+    passwordChangeRequired?: boolean;
     // Convenience accessor — prefer id, fall back to sub
     [key: string]: any;
 }

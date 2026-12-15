@@ -6,73 +6,94 @@ import { CustomRequestEditor } from "@/app/dashboard/settings/integrations/phone
 import { HeadersEditor } from "@/app/dashboard/settings/integrations/phone-system/headers-editor";
 import { FieldMappingEditor, StatusMappingEditor } from "@/app/dashboard/settings/integrations/phone-system/call-update-mapping-editors";
 import {
-  addStatusMapping, duplicateFieldNames, effectiveRequestType, HEADER_MASK, insertAtCursor, isHeaderKept, isInsertableToken, maskedHeaderValue, methodPatch,
+  addStatusMapping, canRestoreHeader, duplicateFieldNames, effectiveRequestType, HEADER_MASK, insertAtCursor, isHeaderKept, isInsertableToken, maskedHeaderValue, methodPatch,
   removeHeaderRow, resetStatusMappings, restoreHeaderValue, samplePayloadData, setFieldName, setHeaderKey, setHeaderValue, statusRowProblems,
 } from "@/app/dashboard/settings/integrations/phone-system/custom-connector-helpers";
 import type { PhoneSystemTabProps } from "@/app/dashboard/settings/integrations/phone-system/tab-props";
-import { draftFromServer, draftToPayload } from "@/app/dashboard/settings/integrations/phone-system/telephony-draft";
-import { DEFAULT_CALL_STATUS_MAPPINGS, DEFAULT_CALL_UPDATE_FIELD_MAP } from "@/lib/telephony-config";
+import { draftFromServer, draftToPayload, validateTelephonyDraft } from "@/app/dashboard/settings/integrations/phone-system/telephony-draft";
+import { DEFAULT_CALL_STATUS_MAPPINGS, DEFAULT_CALL_UPDATE_FIELD_MAP, TELEPHONY_SECRET_KEPT } from "@/lib/telephony-config";
 
 const SECRET = "Bearer sk-live-very-secret-123";
+// What GET /api/integrations/telephony sends since G5 Q4: header names with the kept marker, and
+// the signing secret only as { configured, lastChangedAt }.
 const server = {
   isActive: true,
-  callUpdateUrl: "https://crm.example.com/api/integrations/telephony/webhook/u/s/t",
-  routingLookupUrl: "https://crm.example.com/api/integrations/telephony/routing/u/s/t",
+  // Masked by the server since G5 review fix 7: the token never reaches the browser.
+  callUpdateUrl: "https://crm.example.com/api/integrations/telephony/webhook/u/s/********",
+  routingLookupUrl: "https://crm.example.com/api/integrations/telephony/routing/u/s/********",
+  callUpdateToken: { configured: true },
   config: {
     provider: "custom", clickToCallUrl: "https://api.dialler.example/c2c", clickToCallMethod: "POST", clickToCallRequestType: "JSON",
-    clickToCallHeaders: [{ key: "Authorization", value: SECRET }, { key: "X-Account", value: "acct-9" }],
+    clickToCallHeaders: [{ key: "Authorization", value: TELEPHONY_SECRET_KEPT, configured: true }, { key: "X-Account", value: TELEPHONY_SECRET_KEPT, configured: true }],
     callDispositionEnabled: true, callDispositionUrl: "https://api.dialler.example/outcome",
-    callDispositionHeaders: [{ key: "X-Push-Key", value: "push-secret-456" }],
-    hasConnectorApiKey: true, webhookSecret: "whsec_abc",
+    callDispositionHeaders: [{ key: "X-Push-Key", value: TELEPHONY_SECRET_KEPT, configured: true }],
+    hasConnectorApiKey: true,
+    webhookSecret: { configured: true, lastChangedAt: "2026-12-01T10:00:00.000Z" },
+    previousWebhookSecret: { configured: false, expiresAt: null },
   },
 };
 const noop = () => {};
 
-describe("header masking", () => {
+describe("header masking (write-only values, G5 Q4)", () => {
   const draft = draftFromServer(server);
-  const baseline = draft.clickToCallHeaders;
+  const rows = draft.clickToCallHeaders;
 
-  it("treats unchanged saved rows as kept and shows only the mask", () => {
-    expect(draft.clickToCallHeaders.every((row) => isHeaderKept(row, baseline))).toBe(true);
-    expect(maskedHeaderValue(baseline[0], baseline)).toBe(HEADER_MASK);
-    const out = renderToStaticMarkup(createElement(HeadersEditor, { label: "Headers", rows: baseline, baseline, onChange: noop }));
-    expect(out).not.toContain(SECRET);
-    expect(out).not.toContain("acct-9");
+  it("holds saved rows as the kept marker and shows only the mask", () => {
+    expect(rows).toEqual([{ key: "Authorization", value: TELEPHONY_SECRET_KEPT, savedKey: "Authorization" }, { key: "X-Account", value: TELEPHONY_SECRET_KEPT, savedKey: "X-Account" }]);
+    expect(rows.every((row) => isHeaderKept(row))).toBe(true);
+    expect(maskedHeaderValue(rows[0])).toBe(HEADER_MASK);
+    const out = renderToStaticMarkup(createElement(HeadersEditor, { label: "Headers", rows, onChange: noop }));
     expect(out).toContain(HEADER_MASK);
+    expect(out).not.toContain(TELEPHONY_SECRET_KEPT);
     expect(out).toContain("Replace");
     expect(out).toContain('aria-label="Header name, row 1"');
   });
 
-  it("sends kept values back unchanged on save", () => {
+  it("even a real value from an older server answer never reaches the form, and is kept", () => {
+    const old = draftFromServer({ ...server, config: { ...server.config, clickToCallHeaders: [{ key: "Authorization", value: SECRET }, { key: "X-Empty", value: "" }] } });
+    expect(JSON.stringify(old)).not.toContain(SECRET);
+    expect(old.clickToCallHeaders).toEqual([{ key: "Authorization", value: TELEPHONY_SECRET_KEPT, savedKey: "Authorization" }, { key: "X-Empty", value: "" }]);
+  });
+
+  it("sends kept rows back as the marker with the saved name, so the server keeps them", () => {
     const payload = draftToPayload(draft) as { clickToCallHeaders: unknown; callDispositionHeaders: unknown };
-    expect(payload.clickToCallHeaders).toEqual(server.config.clickToCallHeaders);
-    expect(payload.callDispositionHeaders).toEqual(server.config.callDispositionHeaders);
-    // A second load of what was sent gives the same rows, so repeated saves never drift.
-    const again = draftFromServer({ ...server, config: { ...server.config, clickToCallHeaders: payload.clickToCallHeaders } });
-    expect(again.clickToCallHeaders).toEqual(baseline);
+    expect(payload.clickToCallHeaders).toEqual([{ key: "Authorization", value: TELEPHONY_SECRET_KEPT, savedKey: "Authorization" }, { key: "X-Account", value: TELEPHONY_SECRET_KEPT, savedKey: "X-Account" }]);
+    expect(payload.callDispositionHeaders).toEqual([{ key: "X-Push-Key", value: TELEPHONY_SECRET_KEPT, savedKey: "X-Push-Key" }]);
   });
 
   it("changes only the replaced row, and Keep saved restores it", () => {
-    const replaced = setHeaderValue(baseline, 0, "");
-    expect(isHeaderKept(replaced[0], baseline)).toBe(false);
-    expect(replaced[1]).toEqual(baseline[1]);
-    const typed = setHeaderValue(baseline, 0, "Bearer new");
+    const replaced = setHeaderValue(rows, 0, "");
+    expect(isHeaderKept(replaced[0])).toBe(false);
+    expect(replaced[1]).toEqual(rows[1]);
+    const typed = setHeaderValue(rows, 0, "Bearer new");
     expect(typed[0].value).toBe("Bearer new");
-    expect(restoreHeaderValue(typed, 0, baseline)).toEqual(baseline);
-    const out = renderToStaticMarkup(createElement(HeadersEditor, { label: "Headers", rows: typed, baseline, onChange: noop }));
+    expect(canRestoreHeader(typed, 0)).toBe(true);
+    expect(restoreHeaderValue(typed, 0)).toEqual(rows);
+    expect((draftToPayload({ ...draft, clickToCallHeaders: typed }) as { clickToCallHeaders: unknown }).clickToCallHeaders).toEqual([{ key: "Authorization", value: "Bearer new" }, { key: "X-Account", value: TELEPHONY_SECRET_KEPT, savedKey: "X-Account" }]);
+    const out = renderToStaticMarkup(createElement(HeadersEditor, { label: "Headers", rows: typed, onChange: noop }));
     expect(out).toContain('type="password"');
     expect(out).toContain("Keep saved");
   });
 
-  it("keeps surviving rows intact when another row is removed or renamed", () => {
-    expect(removeHeaderRow(baseline, 0)).toEqual([baseline[1]]);
-    expect(isHeaderKept(removeHeaderRow(baseline, 0)[0], baseline)).toBe(true);
-    expect(isHeaderKept(setHeaderKey(baseline, 1, "X-Other")[1], baseline)).toBe(false);
+  it("keeps surviving rows intact when another row is removed, and a renamed row keeps its saved value", () => {
+    expect(removeHeaderRow(rows, 0)).toEqual([rows[1]]);
+    expect(isHeaderKept(removeHeaderRow(rows, 0)[0])).toBe(true);
+    const renamed = setHeaderKey(rows, 1, "X-Other");
+    expect(isHeaderKept(renamed[1])).toBe(true);
+    expect((draftToPayload({ ...draft, clickToCallHeaders: renamed }) as { clickToCallHeaders: unknown[] }).clickToCallHeaders[1]).toEqual({ key: "X-Other", value: TELEPHONY_SECRET_KEPT, savedKey: "X-Account" });
+    // A new row never has anything to restore.
+    expect(canRestoreHeader([{ key: "New", value: "x" }], 0)).toBe(false);
+  });
+
+  it("refuses the marker typed as a real value in a new row", () => {
+    const problems = validateTelephonyDraft({ ...draft, clickToCallHeaders: [...rows, { key: "X-New", value: TELEPHONY_SECRET_KEPT }] });
+    expect(problems.join(" ")).toContain("Click-to-call header, row 3");
+    expect(validateTelephonyDraft(draft).join(" ")).not.toContain("header, row");
   });
 
   it("never leaves the API key or saved header values in the editor markup", () => {
     const out = renderToStaticMarkup(createElement(CustomRequestEditor, { draft, onChange: noop }));
-    for (const secret of [SECRET, "acct-9", "push-secret-456"]) expect(out).not.toContain(secret);
+    expect(out).not.toContain(TELEPHONY_SECRET_KEPT);
     expect(out).toContain("Saved. Leave blank to keep it.");
     expect(out).toContain("Provider call id path");
     expect(out).toContain("After the call: send the outcome");
@@ -148,20 +169,40 @@ describe("samples and the tab", () => {
 
   const tabProps = (draft = draftFromServer(server)): PhoneSystemTabProps => ({
     draft, onChange: noop, providerKind: "custom", savedDraft: draft, hasUnsavedChanges: false, tenantId: "tenant-1",
-    settings: { copyToClipboard: noop, handleRotateCallUpdateUrl: noop, handleRotateTelephonySecret: noop, rotatingTelephonySecret: false, showTelephonySecret: false, setShowTelephonySecret: noop } as never,
+    settings: { copyToClipboard: noop, handleRotateCallUpdateUrl: async () => null, handleRevealCallUpdateUrls: async () => null, handleRotateTelephonySecret: async () => null, handleRevealTelephonySecret: async () => null, rotatingTelephonySecret: false } as never,
   });
 
-  it("shows the secret URL, mapping editors and the signed-secret block, with the secret hidden", () => {
+  it("shows the secret URL, mapping editors and the signed-secret block, with no secret in the page", () => {
     const out = renderToStaticMarkup(createElement(CallUpdatesTab, tabProps()));
-    expect(out).toContain("https://crm.example.com/api/integrations/telephony/webhook/u/s/t");
+    expect(out).toContain("https://crm.example.com/api/integrations/telephony/webhook/u/s/********");
+    expect(out).toContain('aria-label="call-update URL (private token hidden)"');
+    expect(out).toContain('aria-label="routing lookup URL (private token hidden)"');
+    expect(out).toContain("Reveal is for admins only and is recorded in the audit log.");
+    expect(out).toContain("They show YOUR_TOKEN in place of your private token");
+    // No copy button for a masked URL: copying it would be useless.
+    expect(out).not.toContain("Hide call-update URL");
     expect(out).toContain("Inbound routing lookup URL");
-    expect(out).toContain("https://crm.example.com/api/integrations/telephony/routing/u/s/t");
+    expect(out).toContain("https://crm.example.com/api/integrations/telephony/routing/u/s/********");
     expect(out).toContain("Get a new URL");
     expect(out).toContain("Field names");
     expect(out).toContain("Status words");
     expect(out).toContain("Signed JSON endpoint (advanced)");
     expect(out).toContain("Rotate secret");
+    expect(out).toContain(">Reveal<");
+    expect(out).toContain("Last changed");
+    expect(out).toContain("Reveal is for admins only and is recorded in the audit log.");
     expect(out).toMatch(/<input[^>]*id="phone-webhook-signing-secret"[^>]*type="password"|<input[^>]*type="password"[^>]*id="phone-webhook-signing-secret"/);
+    // The masked box holds bullets, never a secret or the kept marker.
+    expect(out).toMatch(new RegExp(`id="phone-webhook-signing-secret"[^>]*value="${HEADER_MASK}"|value="${HEADER_MASK}"[^>]*id="phone-webhook-signing-secret"`));
+    // The marker appears only as the masked token at the end of the two private URLs.
+    expect(out.split(TELEPHONY_SECRET_KEPT).length - 1).toBe(out.split("/u/s/********").length - 1);
+    expect(out).not.toContain("Copy signing secret");
+  });
+  it("offers Create secret, not Reveal, when there is no secret yet", () => {
+    const out = renderToStaticMarkup(createElement(CallUpdatesTab, tabProps(draftFromServer({ ...server, config: { ...server.config, webhookSecret: { configured: false, lastChangedAt: null } } }))));
+    expect(out).toContain("Create secret");
+    expect(out).toContain("No secret created yet.");
+    expect(out).not.toContain("Webhook signing secret (saved, hidden)");
   });
   it("asks the admin to save first when there is no URL yet", () => {
     const out = renderToStaticMarkup(createElement(CallUpdatesTab, tabProps({ ...draftFromServer(server), callUpdateUrl: null, routingLookupUrl: null })));

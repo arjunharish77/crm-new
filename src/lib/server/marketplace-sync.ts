@@ -147,13 +147,13 @@ async function fetchModuleRecordsForSync(user: TenantUser, moduleKey: SyncModule
   return rows.filter((row) => new Date(row.updatedAt).getTime() > new Date(since).getTime());
 }
 
-async function sendSyncBatch(webhookUrl: string, signingRow: AppSigningRow, moduleKey: SyncModule, records: unknown[]) {
+async function sendSyncBatch(webhookUrl: string, signingRow: AppSigningRow, tenantId: string, moduleKey: SyncModule, records: unknown[]) {
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const rawBody = JSON.stringify({ type: "sync", module: moduleKey, records });
   // This sends real tenant record data (leads/opportunities) to an app-supplied URL, so the
   // destination is checked and the connection pinned to the checked address; redirects are not followed.
   const headers: Record<string, string> = { "content-type": "application/json", "x-app-timestamp": timestamp, "x-app-event": "sync" };
-  Object.assign(headers, appSignatureHeaders(signingRow, timestamp, rawBody));
+  Object.assign(headers, appSignatureHeaders(signingRow, tenantId, timestamp, rawBody));
   const response = await safeOutboundFetch(webhookUrl, { method: "POST", headers, body: rawBody }, { timeoutMs: REQUEST_TIMEOUT_MS, maxResponseBytes: RESPONSE_MAX_BYTES });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
 }
@@ -202,7 +202,7 @@ export async function runSyncForInstall(installId: string) {
       const records = await fetchModuleRecordsForSync(user, moduleKey, config.lastSyncedAt);
       if (!records.length) continue;
       const mapped = records.map((record) => applyFieldMapping(record, mappings, "toApp"));
-      await sendSyncBatch(app.webhookUrl, signingRow, moduleKey, mapped);
+      await sendSyncBatch(app.webhookUrl, signingRow, install.tenantId, moduleKey, mapped);
       totalSynced += records.length;
     }
   } catch (error) {

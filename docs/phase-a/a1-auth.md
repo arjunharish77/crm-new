@@ -2318,6 +2318,15 @@ export async function encryptPlaintextSecrets(options: { tenantId?: string; dryR
  * Production (VPS): docker compose exec worker node_modules/.bin/tsx scripts/encrypt-secrets-at-rest.ts
  * Needs the same MARKETPLACE_SECRET_ENCRYPTION_KEY as the web and worker containers.
  */
+```
+
+> **Superseded by G5 (13 December 2026).** This script is now a thin alias of `scripts/secrets-rewrap.ts`
+> and is a **dry run unless `--apply` is given**: `npx tsx scripts/encrypt-secrets-at-rest.ts` only counts;
+> `... --apply [--tenant=<id>]` writes. Once a v2 key is in use it refuses to run unless
+> `SECRET_WRITE_FORMAT=v2`, and it never turns v2 back into v1. It needs the same keyring
+> (`SECRET_KEYRING_FILE`) as web and worker. See `docs/runbooks/SECRET_KEYS.md`.
+
+```ts
 import { createRequire } from "module";
 import { getPool } from "../src/lib/db/pool";
 import { encryptPlaintextSecrets } from "../src/lib/server/secret-backfill";
@@ -2338,10 +2347,10 @@ main()
 ```
 - [ ] Step 4: Run `npx tsx scripts/secrets-at-rest-smoke.ts`. Expected: `secrets-at-rest-smoke: 12 checks passed`.
 - [ ] Step 5: Verify:
-  - `npx tsx scripts/encrypt-secrets-at-rest.ts --dry-run` on the local DB → prints counts; run without `--dry-run`, then `--dry-run` again → all zeros.
+  - `npx tsx scripts/encrypt-secrets-at-rest.ts --dry-run` on the local DB → prints counts; run without `--dry-run` (since G5: with `--apply`), then `--dry-run` again → all zeros.
   - Local app afterwards: an existing API key still authenticates; an existing SMTP provider still sends; an inbound webhook signed with the old secret is still accepted; a two-factor user still signs in.
   - `npx tsc --noEmit -p .` → clean; `npm run lint:crm` → clean.
-  - **Production runbook (after the deploy containing A1-9..A1-12):** take the pre-deploy backup; `docker compose exec worker node_modules/.bin/tsx scripts/encrypt-secrets-at-rest.ts --dry-run`; then without `--dry-run`; then `--dry-run` again → all zeros. Customers notice nothing.
+  - **Production runbook (after the deploy containing A1-9..A1-12):** take the pre-deploy backup; `docker compose exec worker node_modules/.bin/tsx scripts/encrypt-secrets-at-rest.ts --dry-run`; then without `--dry-run` (since G5: with `--apply`, see `docs/runbooks/SECRET_KEYS.md`); then `--dry-run` again → all zeros. Customers notice nothing.
 
 ---
 

@@ -3,16 +3,13 @@ import { requireCurrentUser } from "@/lib/server/auth";
 import { getTelephonySettingsForTenant, saveTelephonySettingsForTenant } from "@/lib/server/crm";
 import { forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
 import { plivoCallbackUrl } from "@/lib/server/plivo";
-import { telephonyConfigForAdmin } from "@/lib/server/telephony-secrets";
-import { callUpdateUrl, routingLookupUrl } from "@/lib/server/telephony-call-update-token";
+import { hasTelephonyAdminAccess, TELEPHONY_KEPT_SECRET_MESSAGES, telephonyConfigForBrowser } from "@/lib/server/telephony-secret-view";
+import { maskedTelephonyUrls } from "@/lib/server/telephony-call-update-token";
 
-// Gated to admins: the config this returns includes the live webhook signing secret, which
-// was previously readable/writable by any authenticated user (a real gap flagged in this
-// module's audit pass) even though only a tenant admin should be able to see or rotate it.
-function hasTelephonyAdminAccess(user: any) {
-  const rolePermissions = typeof user.role === "object" && user.role ? (user.role as any).permissions : null;
-  return Boolean(user.isTenantAdmin || user.isPlatformAdmin || rolePermissions?.modules?.integrations === "full");
-}
+// Gated to admins (hasTelephonyAdminAccess). Since G5 Q4 the answer carries no secret at all:
+// header values come back as the kept marker, the signing secret as { configured, lastChangedAt }
+// (it is shown once by rotate, then only by the audited reveal route), the API key and Plivo
+// token as "has" flags.
 
 function publicTelephonySettings(settings: any, tenantId: string | null) {
   const { plivoAuthTokenEncrypted, plivoAuthToken, ...config } = settings?.config ?? {};
@@ -35,7 +32,9 @@ function publicTelephonySettings(settings: any, tenantId: string | null) {
     }
   }
   const { webhookToken, ...rest } = settings ?? {};
-  return { ...rest, callUpdateUrl: webhookToken && settings?.id ? callUpdateUrl(settings.id, webhookToken) : null, routingLookupUrl: webhookToken && settings?.id ? routingLookupUrl(settings.id, webhookToken) : null, config: { ...telephonyConfigForAdmin(config), hasPlivoAuthToken: !!plivoAuthTokenEncrypted }, plivoCallbackUrls, plivoCallbackError };
+  // Review fix 7: the call-update and routing URLs carry their token masked; the audited reveal
+  // (call-update-token/reveal) or "Get a new URL" shows the real ones.
+  return { ...rest, ...maskedTelephonyUrls({ id: settings?.id, webhookToken }), config: { ...telephonyConfigForBrowser(config), hasPlivoAuthToken: !!plivoAuthTokenEncrypted }, plivoCallbackUrls, plivoCallbackError };
 }
 
 const TELEPHONY_SETTING_ERRORS: Record<string, string> = {
@@ -51,6 +50,7 @@ const TELEPHONY_SETTING_ERRORS: Record<string, string> = {
   TELEPHONY_TEAM_NUMBER_DUPLICATE: "Each team needs its own numbers; the same number is on two teams.",
   TELEPHONY_PANEL_SIZE_INVALID: "Panel width and height must be whole pixels from 240 to 1600.",
   TELEPHONY_CUSTOM_URL_MISSING: "Enter the click-to-call URL before turning the custom connector on.",
+  ...TELEPHONY_KEPT_SECRET_MESSAGES,
 };
 
 const PLIVO_SETTING_ERRORS: Record<string, string> = {
@@ -68,7 +68,7 @@ export async function GET(request: Request) {
     const user = await requireCurrentUser(request);
     if (!hasTelephonyAdminAccess(user)) return forbidden("You don't have permission to view telephony settings");
     const settings = await getTelephonySettingsForTenant(user);
-    return NextResponse.json(publicTelephonySettings(settings, user.tenantId));
+    return NextResponse.json(publicTelephonySettings(settings, user.tenantId), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     return serverError("Failed to fetch telephony settings", error);
@@ -81,7 +81,7 @@ export async function POST(request: Request) {
     if (!hasTelephonyAdminAccess(user)) return forbidden("You don't have permission to manage telephony settings");
     const body = await request.json().catch(() => ({}));
     const settings = await saveTelephonySettingsForTenant(user, body ?? {});
-    return NextResponse.json(publicTelephonySettings(settings, user.tenantId));
+    return NextResponse.json(publicTelephonySettings(settings, user.tenantId), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message.startsWith("PLIVO_")) return userMessage(PLIVO_SETTING_ERRORS[error.message] ?? error.message);

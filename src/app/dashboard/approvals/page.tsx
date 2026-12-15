@@ -16,6 +16,7 @@ import { TableSkeleton } from "@/components/common/skeletons";
 import { useUrlState } from "@/hooks/use-url-state";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
+import { rejectReasonRequest, reviewHrefFor } from "@/lib/approval-inbox-ui";
 
 type ApprovalEntityType = "PAYOUT" | "CAMPAIGN" | "TEMPLATE" | "EXPORT_REQUEST" | "SCORING_MODEL_VERSION" | "PARTNER_CHANGE_REQUEST";
 
@@ -27,6 +28,9 @@ type ApprovalInboxItem = {
     requestedByName: string | null;
     requestedAt: string;
     canReject: boolean;
+    // P3 WP-3O: engine email campaigns need a reason to reject and have their own review page.
+    reasonRequired?: boolean;
+    reviewHref?: string;
 };
 
 const TYPES: Record<ApprovalEntityType, { label: string; href: string }> = {
@@ -40,7 +44,8 @@ const TYPES: Record<ApprovalEntityType, { label: string; href: string }> = {
 
 // My work › Approvals (UI/UX plan §5.17): one inbox for every request waiting on you, filterable
 // by type, each with a link to where it's reviewed. Approving says what you're approving;
-// rejecting asks for an optional reason (it was window.prompt).
+// rejecting asks for a reason (it was window.prompt): optional, except where the item requires one
+// (engine email campaigns, P3 WP-3H/3O).
 export default function ApprovalInboxPage() {
     const confirm = useConfirm();
     const askText = useAskText();
@@ -67,7 +72,7 @@ export default function ApprovalInboxPage() {
     const decide = async (item: ApprovalInboxItem, decision: "APPROVE" | "REJECT") => {
         let comment: string | null = null;
         if (decision === "REJECT") {
-            comment = await askText({ title: `Reject ${item.title}?`, description: item.summary, label: "Reason (optional, shown to the requester)", confirmLabel: "Reject", destructive: true });
+            comment = await askText(rejectReasonRequest(item));
             if (comment === null) return;
         } else {
             const ok = await confirm({ title: `Approve ${item.title}?`, description: item.summary, confirmLabel: "Approve" });
@@ -134,9 +139,10 @@ export default function ApprovalInboxPage() {
                                         </p>
                                     </div>
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                        {TYPES[item.entityType] ? (
-                                            <Button variant="ghost" size="sm" asChild><Link href={TYPES[item.entityType].href}><ExternalLink className="size-3.5" />Review</Link></Button>
-                                        ) : null}
+                                        {(() => {
+                                            const href = reviewHrefFor(item, TYPES[item.entityType]?.href);
+                                            return href ? <Button variant="ghost" size="sm" asChild><Link href={href} aria-label={`Review ${item.title}`}><ExternalLink className="size-3.5" />Review</Link></Button> : null;
+                                        })()}
                                         {item.canReject && (
                                             <Button variant="outline" size="sm" disabled={busy} onClick={() => decide(item, "REJECT")}>
                                                 <XCircle className="size-3.5" />Reject

@@ -31,6 +31,11 @@ const PROVIDERS: Array<{ key: Provider; title: string; description: string; fiel
 
 // Voice bots › Providers (settings template, SaveBar). Keys are write-only: a saved
 // key shows only its last four characters, and an empty field keeps it.
+// G5 §3.6: the server sends a hint (last 4) only for keys of at least 16 characters, audited.
+export function savedKeyHelp(keyHint: string | null) {
+    return keyHint ? `Saved key ends ${keyHint}. Leave empty to keep it.` : "A key is saved. Leave empty to keep it.";
+}
+
 export function ProvidersPanel() {
     const [settings, setSettings] = useState<ProviderSettings | null>(null);
     const [draft, setDraft] = useState<Draft | null>(null);
@@ -99,7 +104,7 @@ export function ProvidersPanel() {
                 return (
                     <Section key={provider.key} layout="split" id={`provider-${provider.key}`} title={provider.title} description={provider.description}
                         actions={<StatusBadge tone={state.configured && !removing ? "success" : "neutral"} label={removing ? "Will be removed" : state.configured ? "Key saved" : "Not set up"} />}>
-                        <FormField id={`provider-${provider.key}-key`} label={state.configured ? "Replace key" : "API key"} help={state.configured ? `Saved key ends ${state.keyHint ?? ""}. Leave empty to keep it.` : provider.help}>
+                        <FormField id={`provider-${provider.key}-key`} label={state.configured ? "Replace key" : "API key"} help={state.configured ? savedKeyHelp(state.keyHint) : provider.help}>
                             <Input type="password" autoComplete="off" spellCheck={false} placeholder={provider.placeholder} value={draft[provider.field] as string}
                                 onChange={(event) => update({ [provider.field]: event.target.value, remove: draft.remove.filter((item) => item !== provider.key) } as Partial<Draft>)} />
                         </FormField>

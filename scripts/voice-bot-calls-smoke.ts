@@ -134,7 +134,7 @@ async function main() {
         await q(`insert into "TeamMember" (id, "tenantId", "teamId", "userId") values ($1, $2, $3, $4)`, [randomUUID(), tenantId, teamId, agentId]);
         await q(`insert into "AgentAvailability" (id, "tenantId", "userId", status) values ($1, $2, $3, 'ONLINE')`, [randomUUID(), tenantId, agentId]);
         await q(`insert into "IntegrationSetting" (id, "tenantId", type, config, "isActive", "updatedAt") values ($1, $2, 'TELEPHONY', $3, true, now())`, [randomUUID(), tenantId, {
-            provider: "plivo", plivoAuthId: "MASMOKE", plivoAuthTokenEncrypted: encryptSecretAtRest(AUTH_TOKEN), outboundCallerId: "+918000000000", inboundNumber: "+918000000000",
+            provider: "plivo", plivoAuthId: "MASMOKE", plivoAuthTokenEncrypted: encryptSecretAtRest(AUTH_TOKEN, { purpose: "telephony.plivo_auth_token", tenantId }), outboundCallerId: "+918000000000", inboundNumber: "+918000000000",
             // Calling quiet hours (on by default) would hold every call when this runs at night.
             callingQuietHours: { enabled: false },
         }]);

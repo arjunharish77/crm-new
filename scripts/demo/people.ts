@@ -79,7 +79,10 @@ export async function createDemoWorkspace(workspace: DemoWorkspace, password: st
         registeredAddress: { line1: "4th Floor, 12 MG Road", city: "Bengaluru", state: "Karnataka", postalCode: "560001", country: "India" }, registeredState: "Karnataka", invoiceNumberPrefix: "EBC",
     } as any);
     // createPartnerForTenant takes no phone; the three columns are written together (the table's CHECK).
-    await sql(`update "User" set phone = $1, "phoneCountryCode" = '91', "phoneNational" = $2 where id = $3`, [byKey.partner.phone, byKey.partner.phone.slice(3), partnerProfile.userId]);
+    // WP-10 makes an admin-chosen partner password temporary (change at first sign-in). The demo's logins are
+    // shared by presenters for months, like the other five demo users (no expiry above), so the demo partner
+    // is not asked to change it; without this the partner portal answers PASSWORD_CHANGE_REQUIRED.
+    await sql(`update "User" set phone = $1, "phoneCountryCode" = '91', "phoneNational" = $2, "mustChangePassword" = false, "mustChangePasswordSetAt" = null where id = $3`, [byKey.partner.phone, byKey.partner.phone.slice(3), partnerProfile.userId]);
     return loadDemoPeople(workspace, { teamId: team.id, partnerProfileId: partnerProfile.id, roleIds });
 }
 

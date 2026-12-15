@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { randomUUID } from "crypto";
 import { executeAsSystem, queryAsSystem, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 
@@ -206,7 +207,7 @@ export async function processDueDataRetentionEnforcement(limit = 25, options: { 
     try {
       results.push({ tenantId: row.tenantId, ...(await enforceDataRetentionForTenant(row.tenantId)) });
     } catch (error) {
-      console.error(`[retention] enforcement failed for tenant ${row.tenantId}`, error);
+      console.error(`[retention] enforcement failed for tenant ${row.tenantId}`, redactForLog(error));
       results.push({ tenantId: row.tenantId, failed: true, ...EMPTY_RESULT });
     }
   }

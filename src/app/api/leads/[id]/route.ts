@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getLeadForTenant, updateLeadForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { flagAccessForUser, prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 
 export async function GET(
   request: Request,
@@ -45,13 +46,20 @@ export async function PATCH(
       return badRequest("Lead name is required");
     }
 
-    const lead = await updateLeadForTenant(user, id, payload);
+    // P3 WP-3M: optional do-not-contact flags (JSON booleans), under the user's field permissions. An update
+    // only turns a flag on; turning one off is PUT /api/leads/{id}/contact-flags (it also resets the
+    // person's unsubscribe), so `false` here leaves an existing flag on (reported as KEPT_ON).
+    const flags = prepareApiFlagIntake(payload, flagAccessForUser(user), { source: "USER", actor: { kind: "USER", userId: user.id }, sourceRef: "api:leads" });
+    if (!flags.ok) return badRequest(flags.message);
+
+    const lead = await updateLeadForTenant(user, id, payload, flags.intake ? { contactFlags: flags.intake } : undefined);
 
     if (!lead) {
       return NextResponse.json(null, { status: 404 });
     }
 
-    return NextResponse.json(lead);
+    const contactFlagResults = flags.results();
+    return NextResponse.json(contactFlagResults ? { ...lead, contactFlagResults } : lead);
   } catch (error) {
     if (error instanceof Error && error.message === "LEAD_STATUS_UNKNOWN") {
       return badRequest("Unknown lead status. Use one of the workspace's lead statuses (key or label).");

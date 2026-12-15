@@ -280,9 +280,13 @@ async function webhookSecretSmoke(user) {
     const inboundLead = await publicApi("POST", `/api/integrations/inbound/leads/${user.tenantId}`, leadBody, signed(inboundSettings.currentSecret, leadBody), [200], "inbound lead webhook accepts a signed request");
     if (inboundLead?.id) state.createdLeadIds.push(inboundLead.id);
   }
-  // The telephony webhook secret is encrypted at rest; the admin settings API returns it in clear.
+  // The telephony webhook secret is encrypted at rest. Since G5 Q4 the settings API returns only
+  // { configured, lastChangedAt }; the secret comes from the audited reveal route (final gate 2026-12-15).
   const telephonySettings = await api(user, "GET", "/api/integrations/telephony", undefined, [200, 403], "telephony settings (admin)");
-  const telephonySetting = telephonySettings?.config?.webhookSecret ? { secret: telephonySettings.config.webhookSecret } : null;
+  const configuredSecret = telephonySettings?.config?.webhookSecret;
+  const revealedSecret = typeof configuredSecret === "string" ? configuredSecret
+    : configuredSecret?.configured ? (await api(user, "POST", "/api/integrations/telephony/webhook-secret/reveal", {}, [200], "telephony webhook secret (audited reveal)"))?.webhookSecret : null;
+  const telephonySetting = typeof revealedSecret === "string" && revealedSecret ? { secret: revealedSecret } : null;
   if (telephonySetting?.secret) {
     const callBody = {
       tenantId: user.tenantId,

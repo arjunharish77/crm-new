@@ -200,6 +200,8 @@ export async function createPartnerForTenant(user: TenantUser, input: CreatePart
     email: input.email,
     password: input.password,
     roleId: input.roleId,
+    // WP-10: an admin chose this password; the partner sets their own at first sign-in.
+    mustChangePassword: true,
   }, user);
 
   const now = new Date().toISOString();
@@ -298,6 +300,8 @@ export async function createPartnerLoginForTenant(
     email: input.email,
     password: input.password,
     roleId: input.roleId,
+    // WP-10: an admin chose this password; the partner sets their own at first sign-in.
+    mustChangePassword: true,
   }, user);
 
   const loginRole = input.partnerLoginRole ?? "MEMBER";

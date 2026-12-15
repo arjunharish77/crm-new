@@ -50,7 +50,7 @@ async function main() {
     const leadId = randomUUID();
     await q(`insert into "Lead" (id, "tenantId", "objectId", name, phone, "phoneCountryCode", "phoneNational", "ownerId", "updatedAt") values ($1, $2, $3, 'Smoke caller', '+919000000099', '91', '9000000099', $4, now())`, [leadId, tenantId, objectId, agentId]);
     const config = {
-      provider: "plivo", plivoAuthId: "MASMOKE", plivoAuthTokenEncrypted: encryptSecretAtRest(AUTH_TOKEN),
+      provider: "plivo", plivoAuthId: "MASMOKE", plivoAuthTokenEncrypted: encryptSecretAtRest(AUTH_TOKEN, { purpose: "telephony.plivo_auth_token", tenantId }),
       outboundCallerId: "+918000000000", inboundNumber: "+918000000000", defaultAgentNumber: "+919000000002", defaultCallQueueTeamId: teamId,
     };
     await q(`insert into "IntegrationSetting" (id, "tenantId", type, config, "isActive", "updatedAt") values ($1, $2, 'TELEPHONY', $3, true, now())`, [randomUUID(), tenantId, config]);

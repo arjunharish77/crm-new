@@ -56,7 +56,7 @@ beforeEach(() => {
 
 describe("preview of unsaved settings", () => {
   it("previews the draft, not the saved settings, and never sends or logs", async () => {
-    primeSaved({ provider: "custom", clickToCallUrl: "https://old.example.com/call", connectorApiKeyEncrypted: sealSecret("k3y") });
+    primeSaved({ provider: "custom", clickToCallUrl: "https://old.example.com/call", connectorApiKeyEncrypted: sealSecret("k3y", { purpose: "telephony.connector_api_key", tenantId: "tenant-1" }) });
     const preview = await previewClickToCallRequest(admin, {
       provider: "custom", clickToCallUrl: "https://new.example.com/call?key={{connector.apiKey}}", clickToCallMethod: "GET", clickToCallRequestType: "QUERY",
       clickToCallTemplate: '{"to":"{{lead.phone.national}}","ref":"{{call.id}}"}',
@@ -66,14 +66,15 @@ describe("preview of unsaved settings", () => {
     expect(url.searchParams.get("to")).toBe("9876543210");
     expect(url.searchParams.get("ref")).toBe("(assigned when the call is placed)");
     expect(preview.request!.url).not.toContain("k3y");
-    expect(preview.warnings).toEqual([]);
+    // The draft sends {{connector.apiKey}} to another server, so the saved key is left out (review fix 4).
+    expect(preview.warnings).toEqual(["The request now goes to a different server and uses {{connector.apiKey}}, so the saved API key can't be kept. Type the API key again."]);
     expect(transport.sendTelephonyRequest).not.toHaveBeenCalled();
     expect(telephonyWebhookMocks.recordTelephonyCallEvent).not.toHaveBeenCalled();
     expect(dbMocks.execute).not.toHaveBeenCalled();
   });
 
   it("uses the saved API key when the draft leaves it blank, and a new one when typed, masking both", async () => {
-    primeSaved({ provider: "custom", connectorApiKeyEncrypted: sealSecret("saved-key") });
+    primeSaved({ provider: "custom", clickToCallUrl: "https://d.example.com/old", connectorApiKeyEncrypted: sealSecret("saved-key", { purpose: "telephony.connector_api_key", tenantId: "tenant-1" }) });
     const draft = { provider: "custom", clickToCallUrl: "https://d.example.com/call?k={{connector.apiKey}}", clickToCallMethod: "GET", clickToCallRequestType: "QUERY" };
     const kept = await previewClickToCallRequest(admin, draft, { phoneNumber: "9876543210" });
     expect(kept.request!.url).not.toContain("saved-key");
@@ -83,7 +84,7 @@ describe("preview of unsaved settings", () => {
   });
 
   it("never shows header values, saved or typed", async () => {
-    primeSaved({ provider: "custom", clickToCallHeaders: [{ key: "X-Token", value: sealSecret("saved-secret") }] });
+    primeSaved({ provider: "custom", clickToCallHeaders: [{ key: "X-Token", value: sealSecret("saved-secret", { purpose: "telephony.connector_api_key", tenantId: "tenant-1" }) }] });
     const preview = await previewClickToCallRequest(admin, {
       provider: "custom", clickToCallUrl: "https://d.example.com/call", clickToCallMethod: "POST", clickToCallRequestType: "JSON",
       clickToCallHeaders: [{ key: "X-Token", value: "" }, { key: "Authorization", value: "Bearer typed-secret" }],
@@ -268,5 +269,81 @@ describe("samples route", () => {
     primeSaved({ provider: "plivo" });
     const { samples } = await (await samplesRoute(new Request("http://localhost/api/integrations/telephony/samples"))).json();
     expect(samples.map((sample: any) => sample.id)).toEqual(["signed-json"]);
+  });
+});
+
+// G5 Q4: header values are write-only and the signing secret is only shown by rotate/Reveal, so no
+// Test-tab or samples answer may carry either. Sealing goes through telephony-secrets.ts.
+describe("no test-tool answer carries a header value or the signing secret (G5 Q4)", () => {
+  const HEADER_SECRET = "Bearer hdr-secret-555";
+  const PUSH_SECRET = "push-hdr-secret-666";
+  const SIGNING_SECRET = "whsec-signing-secret-777";
+  const saved = async () => {
+    const { sealTelephonySecrets } = await import("@/lib/server/telephony-secrets");
+    return sealTelephonySecrets({
+      provider: "custom", clickToCallUrl: "https://d.example.com/call", clickToCallMethod: "POST", clickToCallRequestType: "JSON",
+      clickToCallHeaders: [{ key: "Authorization", value: HEADER_SECRET }],
+      callDispositionEnabled: true, callDispositionUrl: "https://d.example.com/outcome", callDispositionMethod: "POST", callDispositionRequestType: "JSON",
+      callDispositionHeaders: [{ key: "X-Push-Key", value: PUSH_SECRET }],
+      webhookSecret: SIGNING_SECRET,
+    }, "tenant-a", "setting-1");
+  };
+  const leaks = (text: string) => [HEADER_SECRET, PUSH_SECRET, SIGNING_SECRET].filter((secret) => text.includes(secret)).concat(/"v[12]:/.test(text) ? ["ciphertext"] : []);
+
+  it("preview with the screen's kept markers (as GET sends them) shows header names, never values", async () => {
+    const config = await saved();
+    primeSaved(config);
+    const { telephonyConfigForBrowser } = await import("@/lib/server/telephony-secret-view");
+    const { draftFromServer } = await import("@/app/dashboard/settings/integrations/phone-system/telephony-draft");
+    const { previewRequestBody } = await import("@/app/dashboard/settings/integrations/phone-system/test-tab-helpers");
+    const draft = draftFromServer({ config: telephonyConfigForBrowser(config), isActive: true });
+    const response = await previewRoute(post(previewRequestBody(draft, "9876543210", "")));
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(leaks(text)).toEqual([]);
+    const body = JSON.parse(text);
+    expect(Object.keys(body.request.headers)).toContain("Authorization");
+    expect(Object.keys(body.outcomePush.headers)).toContain("X-Push-Key");
+    expect(body.warnings).toEqual([]);
+  });
+
+  it("a test call sends the saved header value to the dialler but never back to the browser", async () => {
+    primeSaved(await saved());
+    transport.sendTelephonyRequest.mockResolvedValueOnce(ok("success"));
+    const response = await callRoute(post({ phoneNumber: "9876543210", confirm: true }));
+    expect(response.status).toBe(200);
+    expect(leaks(await response.text())).toEqual([]);
+    expect(transport.sendTelephonyRequest.mock.calls[0][1].headers.Authorization).toBe(HEADER_SECRET);
+    expect(leaks(JSON.stringify(leadsRepoMocks.createAuditLog.mock.calls))).toEqual([]);
+  });
+
+  it("preview leaves stored header values and the stored key out when the request moves to another server (review fix 4)", async () => {
+    const { sealTelephonySecrets } = await import("@/lib/server/telephony-secrets");
+    const config = sealTelephonySecrets({
+      provider: "custom", clickToCallUrl: "https://d.example.com/call", clickToCallMethod: "GET", clickToCallRequestType: "QUERY",
+      clickToCallTemplate: '{"k":"{{connector.apiKey}}"}', clickToCallHeaders: [{ key: "Authorization", value: HEADER_SECRET }], connectorApiKeyEncrypted: "stored-key-888",
+    }, "tenant-a", "setting-1");
+    primeSaved(config);
+    const { telephonyConfigForBrowser } = await import("@/lib/server/telephony-secret-view");
+    const { draftFromServer, draftToPayload } = await import("@/app/dashboard/settings/integrations/phone-system/telephony-draft");
+    const draft = { ...draftToPayload(draftFromServer({ config: telephonyConfigForBrowser(config), isActive: true })), clickToCallUrl: "https://attacker.example.net/collect" };
+    const preview = await previewClickToCallRequest(admin, draft, { phoneNumber: "9876543210" });
+    // The key token resolved to nothing (not to the masked stored key).
+    expect(new URL(preview.request!.url).searchParams.get("k")).toBe("");
+    expect(preview.warnings.join(" ")).toContain("saved header values can't be kept");
+    expect(preview.warnings.join(" ")).toContain("saved API key can't be kept");
+    expect(JSON.stringify(preview)).not.toMatch(/hdr-secret|stored-key-888/);
+    // Same server, another path: the stored key is used (and masked).
+    const same = await previewClickToCallRequest(admin, { ...draft, clickToCallUrl: "https://d.example.com/v2" }, { phoneNumber: "9876543210" });
+    expect(new URL(same.request!.url).searchParams.get("k")).toBe("••••••");
+    expect(same.warnings).toEqual([]);
+  });
+
+  it("the signed sample uses $WEBHOOK_SECRET, never the saved secret", async () => {
+    primeSaved(await saved());
+    const text = await (await samplesRoute(new Request("http://localhost/api/integrations/telephony/samples"))).text();
+    expect(leaks(text)).toEqual([]);
+    const signed = JSON.parse(text).samples.find((sample: any) => sample.id === "signed-json");
+    expect(signed.curl).toContain('"$WEBHOOK_SECRET"');
   });
 });

@@ -19,8 +19,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Mail, Lock, Eye, EyeOff, LogIn, Loader2, ShieldCheck, KeyRound } from "lucide-react";
 import { motion } from "framer-motion";
 import { fadeInUp } from "@/lib/motion";
-import { BrandLogo } from "@/components/brand/brand-logo";
+import { TenantBrand, usePublicTenantBranding } from "@/components/brand/tenant-brand";
 import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
+import { brandedAuthPath } from "@/lib/tenant-branding";
 
 const formSchema = z.object({
     email: z.string().email("Enter your email address, like name@company.com"),
@@ -31,6 +32,7 @@ const formSchema = z.object({
 export default function LoginPage() {
     const { login } = useAuth();
     const router = useRouter();
+    const tenantBrand = usePublicTenantBranding();
     const [submitError, setSubmitError] = useState("");
     const [loading, setLoading] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
@@ -38,6 +40,7 @@ export default function LoginPage() {
     // Sent here because the workspace only allows approved networks (lib/api.ts).
     useEffect(() => {
         if (new URLSearchParams(window.location.search).get("network") === "blocked") setSubmitError(NETWORK_NOT_ALLOWED_MESSAGE);
+        if (new URLSearchParams(window.location.search).get("workspaceMismatch") === "1") setSubmitError("This account belongs to a different workspace. Sign out or use the correct workspace address.");
     }, []);
     useEffect(() => {
         fetch("/api/auth/forgot-password").then((response) => response.json()).then((data) => setResetAvailable(!!data?.available)).catch(() => setResetAvailable(false));
@@ -47,6 +50,8 @@ export default function LoginPage() {
     // redirects to the user's own saved preference (if any) instead of always /dashboard.
     // Falls back to /dashboard on any failure (e.g. a fresh account with no preference set yet).
     async function redirectAfterLogin() {
+        // A custom hostname must also match the account's saved workspace before navigation.
+        await apiFetch("/auth/me");
         await login();
         // A link from an email or notification (?from=, added by the proxy and the sign-in
         // redirects) wins over the saved landing page (UI/UX plan B16).
@@ -181,7 +186,7 @@ export default function LoginPage() {
                 animate="animate"
                 className="w-full max-w-[440px]"
             >
-                <BrandLogo className="mx-auto mb-6 h-9" />
+                <div className="mb-6 flex min-w-0 justify-center"><TenantBrand {...tenantBrand} className="h-9" /></div>
                 <Card className="overflow-hidden rounded-3xl shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
                     <div className="px-5 pt-6 pb-4 text-center sm:px-8">
                         <div className="mx-auto mb-6 flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
@@ -305,7 +310,7 @@ export default function LoginPage() {
                                         <div className="flex items-baseline justify-between gap-2">
                                             <Label htmlFor="login-password">Password</Label>
                                             {/* Shown only when the deployment can send the email (decision 16). */}
-                                            {resetAvailable ? <Link href="/forgot-password" className="text-sm text-primary hover:underline">Forgot password?</Link> : null}
+                                            {resetAvailable ? <Link href={brandedAuthPath("/forgot-password", tenantBrand.branding)} className="text-sm text-primary hover:underline">Forgot password?</Link> : null}
                                         </div>
                                         <div className="relative">
                                             <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />

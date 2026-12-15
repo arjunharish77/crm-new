@@ -1,6 +1,7 @@
 "use client";
 
-import { CheckCircle2, Ban, Copy, AlertTriangle, Send, RefreshCw } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import { CheckCircle2, AlertTriangle, Eye, Send, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,11 +12,12 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { ApiBox, INBOUND_EVENT_STATUS_CLASSNAMES, Webhook } from "./integrations-shared";
+import { RevealedSecretValue, SECRET_MASK, useHideSecretOnLeave, type ShownSecret } from "./revealed-secret";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 
 // The "lead-capture" section of Settings › Integrations, moved here from page.tsx unchanged.
 export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
-    const { loading, sectionState, inboundSettings, inboundEvents, rotatingInboundSecret, showInboundSecret, setShowInboundSecret, testPayload, setTestPayload, testingInbound, testResult, fetchInboundWebhookData, handleRotateInboundSecret, handleSendTestPayload, handleRetryInboundEvent, copyToClipboard } = s;
+    const { loading, sectionState, inboundEvents, testPayload, setTestPayload, testingInbound, testResult, fetchInboundWebhookData, handleSendTestPayload, handleRetryInboundEvent, copyToClipboard } = s;
     return (
         <div className="min-w-0 space-y-4">{sectionState.inbound === 'loading' ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading inbound capture…</p> : sectionState.inbound === 'error' ? <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load inbound capture. <Button variant="outline" size="sm" onClick={fetchInboundWebhookData}>Retry</Button></div> : <>
                     <Card>
@@ -38,34 +40,7 @@ export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
                                 </AlertDescription>
                             </Alert>
 
-                            {inboundSettings && (
-                                <div className="space-y-2 rounded-lg border p-3">
-                                    <Label htmlFor="integrations-signing-secret-1">Signing secret</Label>
-                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                        <Input id="integrations-signing-secret-1"
-                                            readOnly
-                                            type={showInboundSecret ? 'text' : 'password'}
-                                            value={inboundSettings.currentSecret}
-                                            className="font-mono text-xs"
-                                        />
-                                        <Button variant="ghost" size="icon" onClick={() => setShowInboundSecret(!showInboundSecret)}>
-                                            {showInboundSecret ? <Ban className="size-4" /> : <CheckCircle2 className="size-4" />}
-                                        </Button>
-                                        <Button variant="ghost" size="icon" onClick={() => copyToClipboard(inboundSettings.currentSecret)}>
-                                            <Copy className="size-4" />
-                                        </Button>
-                                    </div>
-                                    {inboundSettings.hasPreviousSecret && (
-                                        <p className="text-xs text-muted-foreground">
-                                            Previous secret still valid until {inboundSettings.previousSecretExpiresAt ? formatWorkspaceDateTime(inboundSettings.previousSecretExpiresAt) : '—'}.
-                                        </p>
-                                    )}
-                                    <Button variant="outline" size="sm" disabled={rotatingInboundSecret} onClick={handleRotateInboundSecret}>
-                                        <RefreshCw className={rotatingInboundSecret ? 'size-4 animate-spin' : 'size-4'} />
-                                        Rotate Secret
-                                    </Button>
-                                </div>
-                            )}
+                            <InboundSigningSecret s={s} />
                         </CardContent>
                     </Card>
 
@@ -138,5 +113,60 @@ export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
                         </CardContent>
                     </Card>
                 </>}</div>
+    );
+}
+
+// G5 §3.6: the signing secret is never in the page data. "Create secret"/"Rotate secret" shows the new
+// one once; afterwards an admin presses Reveal (audited, 5 a minute). A shown secret is hidden again
+// on Hide, when the tab is left and when the browser tab is hidden.
+export function InboundSigningSecret({ s }: { s: IntegrationsSettings }) {
+    const { inboundSettings, rotatingInboundSecret, handleRotateInboundSecret, handleRevealInboundSecret, copyToClipboard } = s;
+    const [shown, setShown] = useState<ShownSecret | null>(null);
+    const [revealing, setRevealing] = useState(false);
+    const block = useRef<HTMLDivElement>(null);
+    const hide = useCallback(() => setShown(null), []);
+    useHideSecretOnLeave(!!shown, hide, block);
+    if (!inboundSettings) return null;
+
+    const rotate = async () => {
+        const secret = await handleRotateInboundSecret();
+        if (secret) setShown({ value: secret, once: true });
+    };
+    const reveal = async () => {
+        setRevealing(true);
+        try {
+            const secret = await handleRevealInboundSecret();
+            if (secret) setShown({ value: secret, once: false });
+        } finally { setRevealing(false); }
+    };
+
+    return (
+        <div ref={block} className="space-y-2 rounded-lg border p-3">
+            <Label htmlFor="integrations-signing-secret-1">Signing secret</Label>
+            {shown ? (
+                <RevealedSecretValue id="integrations-signing-secret-1" label="Signing secret" shown={shown} onCopy={copyToClipboard} onHide={hide}
+                    onceNote="Copy this secret now and paste it into the tool that sends your leads. You won't see it again here; later an admin can Reveal it, and each reveal is recorded in the audit log." />
+            ) : inboundSettings.configured ? (
+                <div className="flex min-w-0 items-center gap-2">
+                    <Input id="integrations-signing-secret-1" readOnly type="password" value={SECRET_MASK} aria-label="Signing secret (saved, hidden)" className="font-mono text-xs" />
+                    <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-9" disabled={revealing} aria-busy={revealing || undefined} onClick={reveal}>
+                        <Eye className="size-4" aria-hidden />Reveal
+                    </Button>
+                </div>
+            ) : (
+                <p id="integrations-signing-secret-1" className="text-xs text-muted-foreground">No secret created yet. Create one, then paste it into the tool that sends your leads.</p>
+            )}
+            {inboundSettings.configured && inboundSettings.lastChangedAt ? <p className="text-xs text-muted-foreground">Last changed {formatWorkspaceDateTime(inboundSettings.lastChangedAt)}.</p> : null}
+            {inboundSettings.hasPreviousSecret && (
+                <p className="text-xs text-muted-foreground">
+                    Previous secret still valid until {inboundSettings.previousSecretExpiresAt ? formatWorkspaceDateTime(inboundSettings.previousSecretExpiresAt) : '—'}.
+                </p>
+            )}
+            <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={rotatingInboundSecret} aria-busy={rotatingInboundSecret || undefined} onClick={rotate}>
+                <RefreshCw className={rotatingInboundSecret ? 'size-4 animate-spin' : 'size-4'} aria-hidden />
+                {inboundSettings.configured ? 'Rotate secret' : 'Create secret'}
+            </Button>
+            <p className="text-xs text-muted-foreground">The new secret is shown once. The old secret keeps working for 24 hours after a rotation. Reveal is for admins only and is recorded in the audit log.</p>
+        </div>
     );
 }

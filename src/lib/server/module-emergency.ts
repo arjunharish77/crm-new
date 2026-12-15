@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { randomUUID } from "crypto";
 import { query, queryAsSystem, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
@@ -117,7 +118,7 @@ async function writeEmergencySummary(owner: PoolClient, actor: EmergencyActor, c
     target: { type: "MODULE_EMERGENCY", id: emergencyId }, metadata: { command, moduleKey, tenants: outcomes.length, outcomes: counts },
     channel: "CLI",
   }, { authorityClient: owner })).catch((error: unknown) => {
-    console.error(JSON.stringify({ level: "error", msg: "PLATFORM_AUDIT_WRITE_FAILED", action: "MODULE_EMERGENCY_COMMAND_COMPLETED", error: error instanceof Error ? error.message.slice(0, 200) : "unknown" }));
+    console.error(JSON.stringify({ level: "error", msg: "PLATFORM_AUDIT_WRITE_FAILED", action: "MODULE_EMERGENCY_COMMAND_COMPLETED", error: error instanceof Error ? redactForLog(error.message).slice(0, 200) : "unknown" }));
   });
 }
 

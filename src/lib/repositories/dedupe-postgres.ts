@@ -531,6 +531,15 @@ export async function mergeRecordsForTenant(
     loserId,
   ]);
 
+  // Owner decision 14 Dec 2026 (do-not-contact flags): a merge never drops an opt-out. Every flag the
+  // merged-away lead had is set on the survivor (history row). Unmerge restores only the merge fields, so a
+  // carried flag stays on (the safe direction; a team member can clear it).
+  if (entityType === "LEAD" && ["doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp"].some((flag) => loser[flag] === true && survivor[flag] !== true)) {
+    const [{ withTransaction }, { carryFlagsOnMerge }] = await Promise.all([import("@/lib/db/transaction"), import("@/lib/server/contact-flags")]);
+    const carried = await withTransaction({ id: user.id, tenantId: user.tenantId }, tx => carryFlagsOnMerge(tx, user.tenantId!, input.survivorId, loser, user.id));
+    for (const flag of carried) if (updatedSurvivor) updatedSurvivor[flag] = true;
+  }
+
   const mergeAuditId = randomUUID();
   await execute(
     `insert into "MergeAudit"

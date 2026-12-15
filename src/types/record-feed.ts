@@ -28,11 +28,26 @@ export type ChangeEntry = {
 // possible) and the formatted time in `value`.
 export type FeedField = { label: string; type: ChangeValueType; value: unknown; href?: string | null; actor?: ChangeActor | null };
 
+// Communications P2 WP-L: a client-domain email's timeline on its activity card. `ref` opens the
+// sandboxed history modal (GET /api/communications/messages/{ref}/history); `events` is the nested
+// history (oldest first); `latest` is "Latest activity: <label> at <time>".
+export type FeedMessageEvent = { id: string; source: "LIFECYCLE" | "PROVIDER"; type: string; label: string; at: string; reason: string | null; simulator: boolean };
+export type FeedMessage = {
+  ref: string;
+  latest: { type: string; label: string; at: string } | null;
+  events: FeedMessageEvent[];
+  hasContent: boolean;
+};
+
 export type FeedItem = {
   id: string;
   kind: "activity" | "note" | "deleted";
   entity: "ACTIVITY" | "NOTE";
+  // The item's own time (an email's original send time, never moved).
   at: string;
+  // Where the item sorts when a later event moved it (P2 WP-L activitySortAt); absent = `at`.
+  sortAt?: string;
+  message?: FeedMessage;
   icon: string | null;
   color: string | null;
   title: string;
@@ -46,5 +61,6 @@ export type FeedItem = {
   history: ChangeEntry[];
 };
 
-export type FeedPage = { items: FeedItem[]; nextCursor: string | null };
+// `realtime.ref`: this record's opaque ref for record-scoped invalidations over the notification stream.
+export type FeedPage = { items: FeedItem[]; nextCursor: string | null; realtime?: { ref: string } };
 export type HistoryPage = { items: ChangeEntry[]; nextCursor: string | null };

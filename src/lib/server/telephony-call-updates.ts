@@ -12,6 +12,7 @@ import { getTenantTimeZone, zonedWallClockToUTC } from "@/lib/server/date-format
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { checkRateLimit } from "@/lib/server/rate-limit";
+import { openCallUpdateToken } from "@/lib/server/telephony-call-update-token";
 import { userIdForAgentKey } from "@/lib/server/telephony-agents";
 import { findSingleLeadByPhone } from "@/lib/server/telephony-lead-match";
 import { recordTelephonyCallEvent } from "@/lib/server/telephony-webhook";
@@ -299,7 +300,10 @@ export async function authorizeSecretTelephonyUrl(settingId: string, token: stri
     [String(settingId ?? "").slice(0, 64)],
   );
   if (!setting) return { ok: false, reason: "NOT_FOUND" };
-  if (!setting.webhookToken || !tokensMatch(setting.webhookToken, String(token ?? ""))) return { ok: false, reason: "INVALID_TOKEN" };
+  // G5 review fix 7: the stored token is sealed (or legacy plain text until the rewrap); it is opened
+  // for this workspace and compared in constant time. The lookup is by setting id, never by token.
+  const expected = openCallUpdateToken(setting.webhookToken, setting.tenantId, setting.id);
+  if (!expected || !tokensMatch(expected, String(token ?? ""))) return { ok: false, reason: "INVALID_TOKEN" };
   if (!setting.isActive) return { ok: false, reason: "INACTIVE" };
   if (telephonyProviderKind(setting.config?.provider) !== "custom") return { ok: false, reason: "WRONG_PROVIDER" };
   if (!(await isModuleEnabledForTenant(setting.tenantId, "TELEPHONY"))) return { ok: false, reason: "MODULE_OFF" };

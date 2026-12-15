@@ -2,7 +2,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { User, AuthContextType } from '../types/auth';
 import { EditorDraftProvider } from './editor-draft-provider';
 import { AiMessageDraftProvider } from './ai-message-draft-provider';
@@ -24,6 +24,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // isLoading starts true and only becomes false AFTER the profile fetch settles
     const [isLoading, setIsLoading] = useState(true);
     const router = useRouter();
+    const pathname = usePathname();
     const initRef = useRef(false);
     // Per-person browser storage (round-2 plan N3). Set while rendering so children read the
     // right slot on their first render.
@@ -85,6 +86,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setGeneration((current) => current + 1);
         }
     }, [identity, isLoading]);
+
+    // WP-10: an administrator-set temporary password must be replaced before anything else. The
+    // server enforces it on every API; this only takes the browser to the page that does it.
+    useEffect(() => {
+        if (user?.passwordChangeRequired && pathname !== '/change-password') router.replace('/change-password');
+    }, [user?.passwordChangeRequired, pathname, router]);
 
     const logout = () => {
         clearUserScopedStorageOnSignOut();

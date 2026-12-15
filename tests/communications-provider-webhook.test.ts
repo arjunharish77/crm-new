@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// P2 WP-H: the new consent model's mirrors and legacy check (covered by tests/comm-wph-*.test.ts).
+const wph = vi.hoisted(() => ({ mirrorLegacyConsent: vi.fn(async () => null), mirrorLegacySuppression: vi.fn(async () => ({ created: true })), legacyPreferenceBlock: vi.fn(async () => null) }));
+vi.mock("@/lib/server/comm-preferences", () => wph);
+
 const db = vi.hoisted(() => ({
   config: null as any,
   outbox: null as any,
@@ -13,7 +17,7 @@ const db = vi.hoisted(() => ({
 const queryOneImpl = async (sql: string, params: any[] = []) => {
   if (sql.includes('insert into "CommunicationProviderConfig"')) {
     db.tokenWrites.push(params);
-    return { id: params[0], tenantId: params[1], channel: params[2], name: params[4], config: {}, secretConfig: {}, isActive: true, webhookToken: params[10] };
+    return { id: params[0], tenantId: params[1], channel: params[2], name: params[4], config: {}, secretConfig: {}, isActive: true, webhookToken: params[10], inserted: true };
   }
   if (sql.includes('update "CommunicationProviderConfig"') && sql.includes('"webhookToken"')) {
     db.tokenWrites.push(params);
@@ -40,6 +44,9 @@ vi.mock("@/lib/db/query", () => ({
   executeAsSystem: vi.fn(async (sql: string, params: any[] = []) => { db.systemWrites.push({ sql, params }); return 1; }),
   jsonbParam: (v: unknown) => JSON.stringify(v),
 }));
+// G5 §3.6: the one-time display of a new/replaced webhook URL writes a REVEAL row.
+const access = vi.hoisted(() => ({ recordSecretReveal: vi.fn(async () => undefined) }));
+vi.mock("@/lib/server/secret-access", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/server/secret-access")>()), ...access }));
 vi.mock("@/lib/server/usage-limits", () => ({ reserveMonthlyMessage: vi.fn(async () => true) }));
 vi.mock("@/lib/server/crm", () => ({ createAuditLog: vi.fn(async () => null) }));
 const runAutomationsForEvent = vi.fn(async () => []);
@@ -63,6 +70,7 @@ beforeEach(() => {
   db.tokenWrites = [];
   db.providerRows = [];
   runAutomationsForEvent.mockClear();
+  access.recordSecretReveal.mockClear();
   process.env.APP_URL = "https://crm.example.com";
 });
 
@@ -142,18 +150,22 @@ describe("provider webhook per connector", () => {
     expect(normalizeWebhookEventType(undefined)).toBe("PROVIDER_EVENT");
   });
 
-  it("lists each connector's webhook URL to admins and never the raw token field", async () => {
+  it("lists each connector's webhook URL with the token masked, never the token (G5 §3.6)", async () => {
     db.providerRows = [{ id: "provider-1", tenantId: "tenant-1", channel: "WHATSAPP", providerType: "GENERIC_HTTP", name: "BSP", config: {}, secretConfig: { headers: { a: 1 } }, isActive: true, webhookToken: TOKEN }];
     const { listCommunicationProvidersForTenant } = await import("@/lib/server/communications");
     const [row] = await listCommunicationProvidersForTenant({ id: "admin-1", tenantId: "tenant-1" });
-    expect(row.webhookUrl).toBe(`https://crm.example.com/api/communications/webhooks/provider/provider-1/${TOKEN}`);
+    expect(row.webhookUrlMasked).toBe("https://crm.example.com/api/communications/webhooks/provider/provider-1/********");
+    expect(row.webhookConfigured).toBe(true);
+    expect(row).not.toHaveProperty("webhookUrl");
+    expect(JSON.stringify(row)).not.toContain(TOKEN);
+    expect(access.recordSecretReveal).not.toHaveBeenCalled();
     expect(row).not.toHaveProperty("webhookToken");
     expect(row.secretConfig).toEqual({ headers: "********" });
   });
 
   it("accepts a sealed stored token and still refuses a wrong one", async () => {
     const { sealSecret } = await import("@/lib/server/secret-encryption");
-    db.config.webhookToken = sealSecret(TOKEN);
+    db.config.webhookToken = sealSecret(TOKEN, { purpose: "comm_provider.webhook_token", tenantId: "tenant-1" });
     const { recordProviderWebhookForConfig } = await import("@/lib/server/communications");
     await expect(recordProviderWebhookForConfig({ providerConfigId: "provider-1", token: TOKEN, payload: {} })).resolves.toMatchObject({ ok: true });
     await expect(recordProviderWebhookForConfig({ providerConfigId: "provider-1", token: "b".repeat(64), payload: {} })).resolves.toEqual({ ok: false, reason: "INVALID_TOKEN" });
@@ -165,8 +177,10 @@ describe("provider webhook per connector", () => {
     const result = await upsertCommunicationProviderForTenant({ id: "admin-1", tenantId: "tenant-1" } as any, { channel: "SMS", providerType: "GENERIC_HTTP", name: "BSP" } as any);
     const stored = db.tokenWrites[0][10];
     expect(isEncryptedSecret(stored)).toBe(true);
-    expect(result.webhookUrl).toMatch(new RegExp(`/provider/[^/]+/${readStoredSecret(stored)}$`));
+    expect(result.webhookUrl).toMatch(new RegExp(`/provider/[^/]+/${readStoredSecret(stored, { purpose: "comm_provider.webhook_token", tenantId: "tenant-1" })}$`));
     expect(result).not.toHaveProperty("webhookToken");
+    expect(result).not.toHaveProperty("inserted");
+    expect(access.recordSecretReveal).toHaveBeenCalledWith(expect.objectContaining({ purpose: "comm_provider.webhook_token", field: "webhookToken", reason: "create" }));
   });
 
   it("rotates to a new sealed token", async () => {
@@ -175,8 +189,8 @@ describe("provider webhook per connector", () => {
     const result = await rotateCommunicationProviderWebhookTokenForTenant({ id: "admin-1", tenantId: "tenant-1" } as any, "provider-1");
     const stored = db.tokenWrites[0][3];
     expect(isEncryptedSecret(stored)).toBe(true);
-    expect(readStoredSecret(stored)).toMatch(/^[0-9a-f]{64}$/);
-    expect(result.webhookUrl).toContain(readStoredSecret(stored)!);
+    expect(readStoredSecret(stored, { purpose: "comm_provider.webhook_token", tenantId: "tenant-1" })).toMatch(/^[0-9a-f]{64}$/);
+    expect(result.webhookUrl).toContain(readStoredSecret(stored, { purpose: "comm_provider.webhook_token", tenantId: "tenant-1" })!);
   });
 });
 
@@ -206,6 +220,8 @@ describe("provider events that must stop future sends", () => {
     expect(await send({ eventType: "bounced", bounceType: "Transient" }, "EMAIL", "a@b.com")).toHaveLength(0);
     expect(await send({ eventType: "soft_bounce" }, "EMAIL", "a@b.com")).toHaveLength(0);
     expect(await send({ eventType: "bounced" }, "EMAIL", "a@b.com")).toHaveLength(0);
+    // P2 WP-H: the permanent bounce is mirrored into the tenant suppression list as well.
+    expect(wph.mirrorLegacySuppression).toHaveBeenCalledWith(expect.objectContaining({ address: "a@b.com", legacyReason: "PROVIDER_BOUNCED", source: "LEGACY_PROVIDER_EVENT" }));
   });
 
   it("does nothing for ordinary delivery events", async () => {

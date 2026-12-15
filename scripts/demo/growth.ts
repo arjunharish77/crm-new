@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
 import { upsertCommunicationTemplateForTenant } from "../../src/lib/server/communications";
-import { updateMarketingCampaignStatusForTenant, upsertMarketingCampaignForTenant } from "../../src/lib/server/marketing-communications";
+import { assertLegacyEmailLaunchAllowed, updateMarketingCampaignStatusForTenant, upsertMarketingCampaignForTenant } from "../../src/lib/server/marketing-communications";
+import { CampaignServiceError, createCampaign } from "../../src/lib/server/communication-campaigns";
+import { CommGateError } from "../../src/lib/server/comm-gates";
 import { createJourneyForTenant } from "../../src/lib/server/marketing-journeys";
 import { createAutomationForTenant, updateAutomationForTenant } from "../../src/lib/repositories/automations-postgres";
 import { createFormForTenant, updateFormForTenant } from "../../src/lib/repositories/forms-postgres";
@@ -59,6 +61,35 @@ async function finishedCampaignHistory(tenantId: string, campaignId: string, tem
     }
 }
 
+/**
+ * Whether this workspace may still create legacy EMAIL campaigns. Once COMMUNICATIONS_EMAIL_CAMPAIGNS is on (or
+ * its email is routed to SES) email campaigns live on the Communications engine (P3 WP-3A, one path per
+ * campaign) and the legacy create is refused with LEGACY_EMAIL_CAMPAIGNS_MOVED.
+ */
+export async function legacyEmailCampaignsAllowed(tenantId: string): Promise<boolean> {
+    try {
+        await assertLegacyEmailLaunchAllowed(tenantId, "EMAIL");
+        return true;
+    } catch (error) {
+        if (error instanceof Error && error.message === "LEGACY_EMAIL_CAMPAIGNS_MOVED") return false;
+        throw error;
+    }
+}
+
+/**
+ * An email campaign DRAFT on the Communications engine (COMM_V1). A draft never sends: it has no frozen
+ * version, audience snapshot or run until someone approves and starts it. Returns null when the engine's
+ * gates refuse (for example the platform switch is off); the legacy email part is then skipped.
+ */
+async function engineEmailDraft(actor: any, input: Record<string, unknown>): Promise<{ id: string } | null> {
+    try {
+        return (await createCampaign(actor, input)).campaign as { id: string };
+    } catch (error) {
+        if (error instanceof CommGateError || error instanceof CampaignServiceError) return null;
+        throw error;
+    }
+}
+
 export async function seedGrowth(people: DemoPeople, setup: DemoSetup, leads: SeededLead[], formSubmissions: number, rng: Rng) {
     const admin = people.admin.actor;
     const tenantId = admin.tenantId;
@@ -70,21 +101,41 @@ export async function seedGrowth(people: DemoPeople, setup: DemoSetup, leads: Se
     await createLeadListForTenant(admin, { name: "Walk-ins", description: "Every walk-in enquiry", type: "SMART", filters: [{ field: "source", operator: "equals", value: "Walk-in" }] } as any);
     counts.lists = 2;
 
-    // Campaigns: one finished (history only), one approved, one awaiting approval, one draft drip.
-    const template: any = await upsertCommunicationTemplateForTenant(admin, { channel: "EMAIL", name: "MBA last seats", subject: "Last 30 seats: MBA Aug 2026", body: "Hi {{lead.name}}, applications for MBA (Aug 2026) close on 15 July. Book a counselling slot: reply to this email." } as any);
-    const finished: any = await upsertMarketingCampaignForTenant(admin, { name: "MBA Aug 2026 – last seats", description: "Reminder to the MBA shortlist", channel: "EMAIL", campaignType: "BROADCAST", audienceType: "LEAD_LIST", audienceConfig: { leadListId: shortlist.id }, templateId: template.id, subject: template.subject, body: template.body } as any);
-    await sql(`update "MarketingCampaign" set status = 'COMPLETED', "approvedBy" = $1, "approvedAt" = $2, "launchState" = '{"done": true}'::jsonb, "createdAt" = $3, "updatedAt" = $2 where id = $4 and "tenantId" = $5`, [admin.id, istAt(12, 9), istAt(15, 11), finished.id, tenantId]);
-    await finishedCampaignHistory(tenantId, finished.id, template.id, mbaLeads.slice(0, 200), admin.id, rng);
+    // Campaigns. Nothing here sends: the finished one is history rows only, the rest are drafts, approved or
+    // awaiting approval, and none is RUNNING (the safety audit checks it).
+    // - Final-gate R3 (P3 WP-3A): with the Communications email campaigns key on, legacy EMAIL campaigns can't be
+    //   created any more, so the email campaigns are engine (COMM_V1) drafts and there is no legacy email history.
+    //   With the key off, the legacy email campaigns (with the finished send's history) are kept.
+    // - Owner decision P3-Q3 / P3-Q4: nobody approves their own campaign, and there is no review unless asked.
+    //   The WhatsApp campaign is approved directly (no review requested, recorded as NO_POLICY); the SMS one
+    //   asks for a review and waits for another admin.
+    const shortlistAudience = { type: "LEAD_LIST", leadListId: shortlist.id };
+    if (await legacyEmailCampaignsAllowed(tenantId)) {
+        const template: any = await upsertCommunicationTemplateForTenant(admin, { channel: "EMAIL", name: "MBA last seats", subject: "Last 30 seats: MBA Aug 2026", body: "Hi {{lead.name}}, applications for MBA (Aug 2026) close on 15 July. Book a counselling slot: reply to this email." } as any);
+        const finished: any = await upsertMarketingCampaignForTenant(admin, { name: "MBA Aug 2026 – last seats", description: "Reminder to the MBA shortlist", channel: "EMAIL", campaignType: "BROADCAST", audienceType: "LEAD_LIST", audienceConfig: { leadListId: shortlist.id }, templateId: template.id, subject: template.subject, body: template.body } as any);
+        // History only: approved without a review (P3-Q4, recorded as NO_POLICY like the product does), completed, never queued again.
+        await sql(`update "MarketingCampaign" set status = 'COMPLETED', "approvedBy" = $1, "approvedAt" = $2, "approvalBasis" = 'NO_POLICY', "launchState" = '{"done": true}'::jsonb, "createdAt" = $3, "updatedAt" = $2 where id = $4 and "tenantId" = $5`, [admin.id, istAt(12, 9), istAt(15, 11), finished.id, tenantId]);
+        await finishedCampaignHistory(tenantId, finished.id, template.id, mbaLeads.slice(0, 200), admin.id, rng);
+        counts.campaigns++;
+        await upsertMarketingCampaignForTenant(admin, { name: "New enquiry welcome series", channel: "EMAIL", campaignType: "DRIP", audienceType: "LEAD_LIST", audienceConfig: { leadListId: shortlist.id }, steps: [
+            { stepOrder: 1, delayMinutes: 0, channel: "EMAIL", subject: "Thanks for your enquiry", body: "Here is our program guide." },
+            { stepOrder: 2, delayMinutes: 2 * 24 * 60, channel: "EMAIL", subject: "Meet your counsellor", body: "Book a free counselling session." },
+        ] } as any);
+        counts.campaigns++;
+    } else {
+        for (const draft of [
+            { name: "MBA Aug 2026 – last seats", description: "Reminder to the MBA shortlist", subject: "Last 30 seats: MBA Aug 2026", body: "Hi {{lead.name}}, applications for MBA (Aug 2026) close on 15 July. Book a counselling slot: reply to this email." },
+            { name: "New enquiry welcome email", description: "Programme guide for new enquiries", subject: "Thanks for your enquiry", body: "Hi {{lead.name}}, here is our programme guide. Book a free counselling session any time." },
+        ]) {
+            if (await engineEmailDraft(admin, { ...draft, audience: shortlistAudience })) counts.campaigns++;
+        }
+    }
     const webinar: any = await upsertMarketingCampaignForTenant(admin, { name: "Scholarship webinar invite", channel: "WHATSAPP", campaignType: "BROADCAST", audienceType: "LEAD_LIST", audienceConfig: { leadListId: shortlist.id }, body: "Join our scholarship webinar this Saturday at 11 am. Reply YES to get the link." } as any);
-    await updateMarketingCampaignStatusForTenant(admin, webinar.id, "PENDING_APPROVAL");
     await updateMarketingCampaignStatusForTenant(admin, webinar.id, "APPROVED");
+    counts.campaigns++;
     const nudge: any = await upsertMarketingCampaignForTenant(admin, { name: "Document checklist nudge", channel: "SMS", campaignType: "BROADCAST", audienceType: "LEAD_LIST", audienceConfig: { leadListId: shortlist.id }, body: "Unnati: please upload your Class 12 marksheet to complete your application." } as any);
     await updateMarketingCampaignStatusForTenant(admin, nudge.id, "PENDING_APPROVAL");
-    await upsertMarketingCampaignForTenant(admin, { name: "New enquiry welcome series", channel: "EMAIL", campaignType: "DRIP", audienceType: "LEAD_LIST", audienceConfig: { leadListId: shortlist.id }, steps: [
-        { stepOrder: 1, delayMinutes: 0, channel: "EMAIL", subject: "Thanks for your enquiry", body: "Here is our program guide." },
-        { stepOrder: 2, delayMinutes: 2 * 24 * 60, channel: "EMAIL", subject: "Meet your counsellor", body: "Book a free counselling session." },
-    ] } as any);
-    counts.campaigns = 4;
+    counts.campaigns++;
 
     // Journey: draft only (an active journey would enrol and send on the worker's next tick).
     const journey: any = await createJourneyForTenant(admin, { name: "Enquiry nurture – MBA 2026", description: "Brochure, counselling invite, then a scholarship reminder", targetModule: "LEAD", audienceType: "LEAD_LIST", audienceConfig: { leadListId: shortlist.id }, continuousEnrollment: false } as any);

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+// P2 WP-H: the new consent model's mirrors and legacy check (covered by tests/comm-wph-*.test.ts).
+const wph = vi.hoisted(() => ({ mirrorLegacyConsent: vi.fn(async () => null), mirrorLegacySuppression: vi.fn(async () => ({ created: true })), legacyPreferenceBlock: vi.fn(async () => null) }));
+vi.mock("@/lib/server/comm-preferences", () => wph);
+
 const executeMock = vi.fn(async (..._args: any[]) => 1);
 vi.mock("@/lib/db/query", () => ({
   queryOne: vi.fn(async () => ({ id: "outbox-1", tenantId: "tenant-1", channel: "EMAIL", recipient: "parent@example.com", entityType: "LEAD", entityId: "lead-1" })),
@@ -24,6 +28,9 @@ describe("RFC 8058 one-click unsubscribe", () => {
     expect(response.status).toBe(200);
     const consentInsert = executeMock.mock.calls.find(([sql]) => String(sql).includes('insert into "CommunicationConsent"'));
     expect(consentInsert?.[1]).toEqual(expect.arrayContaining(["tenant-1", "LEAD", "lead-1", "EMAIL"]));
+    // P2 WP-H: the old link lands in the new consent model too (record opt-out + address suppression).
+    expect(wph.mirrorLegacyConsent).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "tenant-1", entityType: "LEAD", entityId: "lead-1", channel: "EMAIL", status: "OPTED_OUT", source: "LEGACY_LINK" }));
+    expect(wph.mirrorLegacySuppression).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "tenant-1", address: "parent@example.com", source: "LEGACY_LINK" }));
   });
 
   it("also suppresses the address on that channel so duplicates and opportunities stop too", async () => {

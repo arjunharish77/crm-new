@@ -32,6 +32,8 @@ type CreateUserInput = {
   teamId?: string;
   managerId?: string;
   skills?: Record<string, string[] | string>;
+  // WP-10: set by server code only when an administrator chose the password (never from a body).
+  mustChangePassword?: boolean;
 };
 
 type UpdateUserInput = {
@@ -252,9 +254,9 @@ export async function getPlatformAutomationStats() {
   };
 }
 
-export async function createTenantWithAdmin(input: CreateTenantInput, actor: { id: string }) {
+export async function createTenantWithAdmin(input: CreateTenantInput, actor: { id: string }, options: { adminMustChangePassword?: boolean } = {}) {
   if (!actor?.id) throw new Error("FORBIDDEN");
-  return pgAdmin.createTenantWithAdmin(input, actor);
+  return pgAdmin.createTenantWithAdmin(input, actor, options.adminMustChangePassword ? { adminMustChangePassword: true } : {});
 }
 
 export async function changeTenantStatus(tenantId: string, status: "ACTIVE" | "SUSPENDED") {

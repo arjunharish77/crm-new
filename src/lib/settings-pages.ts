@@ -1,7 +1,10 @@
 import type { LucideIcon } from "lucide-react";
+import { ListTodo } from "lucide-react"; // Communications P2 WP-M (Email setup)
+import { Signpost } from "lucide-react"; // Communications P3 WP-3J (Email routing)
+import { Stamp } from "lucide-react"; // Communications P3 WP-3O (Email campaign approvals)
 import {
-    AudioLines, Bot, Boxes, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
-    KeyRound, Layers, LifeBuoy, ListChecks, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
+    AtSign, AudioLines, BellRing, Bot, Boxes, Coins, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
+    Globe, ImageUp, KeyRound, Layers, LayoutTemplate, MailCheck, LifeBuoy, ListChecks, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
     ShieldCheck, Sparkles, Store, Headset, Gauge, TextQuote, MessagesSquare, StickyNote, BookOpen, FileLock, Table2, Tags, TimerReset, Trophy, UserCheck, UserCog, Users, UsersRound, Wallet,
 } from "lucide-react";
 
@@ -39,6 +42,7 @@ const base = "/dashboard/settings";
 
 export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "workspace", title: "Workspace profile", href: `${base}/workspace`, icon: Building2, description: "Company name, time zone, currency and language.", keywords: ["company", "organization", "localization", "timezone", "currency", "language", "general"] },
+    { group: "workspace", title: "Branding & domain", href: `${base}/workspace/branding`, icon: ImageUp, description: "Workspace logo, branded sign-in link and custom CRM subdomain.", keywords: ["logo", "branding", "custom domain", "subdomain", "DNS", "login", "white label"] },
     { group: "workspace", title: "Modules", href: `${base}/workspace/modules`, icon: Boxes, description: "The modules in your plan, what each needs, and usage.", keywords: ["plan", "features", "usage", "limits"] },
     // Theme is personal (decision 8: My account), but people look for it here, so Settings has the
     // same controls on its own page, inside Settings (it used to jump to My account and lose the menu).
@@ -81,8 +85,28 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "service", title: "Service desk", href: `${base}/service/desk`, icon: LifeBuoy, description: "Case types, statuses, queues, service levels, macros and the knowledge base.", keywords: ["cases", "queues", "macros", "knowledge base", "case sla"], gate: { module: "SERVICE_DESK" } },
 
     { group: "messaging", title: "Email, SMS & WhatsApp", href: `${base}/integrations?section=messaging`, icon: MessagesSquare, description: "Sending providers, sender details and templates for each channel.", keywords: ["email", "sms", "whatsapp", "smtp", "templates", "channels"] },
+    // Communications P3 WP-3C: the email builder, in the Communications section since WP-3O (Q17). Templates,
+    // Email setup, Email domains and Email senders stay listed here so Settings and search still find them;
+    // they open the Communications pages (like Voice bots), and their old Settings addresses redirect.
+    { group: "messaging", title: "Email templates", href: "/dashboard/communications/templates", icon: LayoutTemplate, description: "In Communications: design email templates with drag-and-drop blocks, rich text or custom HTML, with a safe preview.", keywords: ["email builder", "drag and drop", "template", "newsletter", "html email", "rich text", "design"] },
     { group: "messaging", title: "Message snippets", href: `${base}/messaging/snippets`, icon: TextQuote, description: "Reusable text, such as a signature or footer, for message templates.", keywords: ["snippets", "signature", "footer", "templates", "email", "sms", "whatsapp"] },
     { group: "messaging", title: "Frequency limits", href: `${base}/messaging/frequency-limits`, icon: Gauge, description: "How many marketing messages one person can get, and no-marketing dates.", keywords: ["fatigue", "caps", "frequency", "quiet dates", "blackout", "exclusion"], gate: { module: "MARKETING" } },
+    { group: "messaging", title: "Email setup", href: "/dashboard/communications/setup", icon: ListTodo, description: "In Communications: a checklist of what this workspace needs before it can send email through Unnatify, and who fixes each item.", keywords: ["email setup", "checklist", "onboarding", "domain", "sender", "postal address", "credits", "reputation", "readiness"] }, // Communications P2 WP-M
+    // Communications P2 domain setup: hidden unless a Super Admin turned Email domains on (feature
+    // key COMMUNICATIONS_EMAIL_DOMAINS, missing means off; see use-communications-email-domains.ts).
+    { group: "messaging", title: "Email domains", href: "/dashboard/communications/domains", icon: Globe, description: "In Communications: verify the domain your emails come from: DNS records to copy and their status.", keywords: ["dkim", "spf", "dns", "domain", "verify", "ses", "sending domain", "mail from"], gate: { feature: "communicationsEmailDomains" } },
+    { group: "messaging", title: "Email senders", href: "/dashboard/communications/senders", icon: AtSign, description: "In Communications: shared and personal sender addresses on verified domains, who can use each, defaults and Reply-To.", keywords: ["sender", "from", "reply-to", "personal sender", "shared sender", "ses"], gate: { feature: "communicationsEmailDomains" } },
+    // Communications P3 WP-3J: ordered rules that pick the shared sender when none is chosen.
+    { group: "messaging", title: "Email routing", href: `${base}/messaging/email-routing`, icon: Signpost, description: "Rules that choose the shared sender when none is picked: by record, owner, team, campaign or workflow, then the default.", keywords: ["routing", "routing rules", "sender rules", "from address", "business unit", "default sender"], gate: { feature: "communicationsEmailDomains" } },
+    // Communications P2 WP-I: read-only balance and usage; shown once Communications email is on.
+    { group: "messaging", title: "Email credits", href: `${base}/messaging/email-credits`, icon: Coins, description: "Email credits left this month, prepaid packs and recent use (read only).", keywords: ["credits", "quota", "balance", "usage", "prepaid", "postpaid", "billing"], gate: { module: "COMMUNICATIONS_EMAIL" } },
+    // Communications P2 WP-L: who is told about bounced, failed or spam-reported emails, and the low-credit alert.
+    { group: "messaging", title: "Email alerts", href: `${base}/messaging/email-alerts`, icon: BellRing, description: "Tell senders when their emails bounce, fail or are marked as spam, and warn admins when email credits run low.", keywords: ["bounce", "complaint", "spam", "failed email", "low credits", "notifications", "alerts"], gate: { module: "COMMUNICATIONS_EMAIL" } },
+    // Communications P3 WP-3H/3O: approval rules for email campaigns (off by default, P3-Q4; workspace admins).
+    { group: "messaging", title: "Email campaign approvals", href: `${base}/messaging/email-approvals`, icon: Stamp, description: "Rules that send some email campaigns for review before they can be scheduled or sent. Off by default.", keywords: ["approval rules", "review", "campaign approval", "two levels", "approvers", "email campaigns", "four eyes"], gate: { module: "COMMUNICATIONS_EMAIL_CAMPAIGNS" } },
+    // Communications P2 WP-H (owner decision 14 Dec 2026): the postal address, the public preference page's links and
+    // the suppression list. The consent purposes admin is no longer shown (do-not-contact flags replaced it).
+    { group: "messaging", title: "Email preferences", href: `${base}/messaging/email-preferences`, icon: MailCheck, description: "Your postal address for marketing emails, the unsubscribe page people see, and suppressed addresses.", keywords: ["unsubscribe", "opt out", "do not email", "postal address", "suppression", "bounce", "complaint", "preference center", "gdpr", "dpdp"] },
     { group: "messaging", title: "AI assistant", href: `${base}/messaging/ai-assistant`, icon: Bot, description: "What the AI assistant can do and which model it uses.", gate: { module: "AI_COPILOT" } },
 
     { group: "integrations", title: "Integrations", href: `${base}/integrations`, icon: PlugZap, description: "Webhooks, lead capture, imports, external push and connection health.", keywords: ["webhooks", "import", "csv", "lead capture", "external push", "health"] },

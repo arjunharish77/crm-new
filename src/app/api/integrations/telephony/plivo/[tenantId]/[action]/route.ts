@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { after, NextResponse } from "next/server";
 import {
   findPlivoCall,
@@ -53,7 +54,7 @@ function isRefusal(error: unknown) {
 // Call logging that Plivo doesn't wait for: XML answers go back first (the caller hears no gap),
 // and the CRM records the event straight after.
 function later(label: string, work: () => Promise<unknown>) {
-  const run = () => work().catch((error) => console.error(`Plivo ${label} failed`, error instanceof Error ? error.message : error));
+  const run = () => work().catch((error) => console.error(`Plivo ${label} failed`, redactForLog(error instanceof Error ? error.message : error)));
   try {
     after(run);
   } catch {
@@ -112,7 +113,7 @@ export async function POST(request: Request, context: { params: Promise<{ tenant
     return handled(NextResponse.json({ ok: true }));
   } catch (error) {
     if (error instanceof Error && error.message === "PLIVO_CALL_NOT_FOUND") return new Response("Unknown call", { status: 404 });
-    console.error("Plivo webhook failed", error instanceof Error ? error.message : error);
+    console.error("Plivo webhook failed", redactForLog(error instanceof Error ? error.message : error));
     return new Response("Plivo webhook failed", { status: 500 });
   }
 }

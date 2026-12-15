@@ -1,10 +1,13 @@
 import * as Sentry from "@sentry/node";
 import { getTenantContext } from "@/lib/db/tenant-context";
+import { redactBreadcrumb, redactSentryEvent } from "@/lib/log-redaction";
 
 // Round-2 plan O5 and question 11: errors go to Sentry when a DSN is set (SENTRY_DSN_WEB for the
 // web server, SENTRY_DSN_WORKER for the worker), with personal data scrubbed: no cookies,
 // headers, request bodies, IP addresses or console breadcrumbs, and the user as an id only.
 // Without a DSN every function here does nothing.
+// G5 §3.6 rule 2: after that scrub, the whole event (message, exception text and stacks, extra,
+// contexts, tags, request, breadcrumbs) goes through the same redactor as logEvent.
 export function scrubEvent<T extends { request?: any; user?: any; breadcrumbs?: any[] }>(event: T): T {
   if (event.request) {
     delete event.request.cookies;
@@ -36,8 +39,8 @@ export function sentryOptions(dsn: string, component: "web" | "worker") {
     },
     tracesSampleRate: 0,
     initialScope: { tags: { component } },
-    beforeSend: (event: any) => scrubEvent(event),
-    beforeBreadcrumb: (crumb: any) => (crumb?.category === "console" ? null : crumb),
+    beforeSend: (event: any) => redactSentryEvent(scrubEvent(event)),
+    beforeBreadcrumb: (crumb: any) => (crumb?.category === "console" ? null : redactBreadcrumb(crumb)),
   };
 }
 

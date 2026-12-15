@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
 import { combinedCreate, createApiRecords, validIdempotencyKey } from "@/lib/server/create-records";
 import { apiKeyAuthErrorResponse, badRequest, forbidden, serverError } from "@/lib/server/http";
+import { apiKeyFlagAccess } from "@/lib/contact-flag-intake";
+import { prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 export async function POST(request:Request) {
  try {
   const rawBody=await request.text();
@@ -11,7 +13,11 @@ export async function POST(request:Request) {
     if(!input.success)return badRequest(input.error.issues[0].message);
     const key=request.headers.get("idempotency-key");
     if(!key || !validIdempotencyKey(key))return badRequest("An Idempotency-Key of 1–200 printable characters is required");
-    return NextResponse.json(await createApiRecords(await buildApiKeyWriteActor(apiKey,tenantId),"combined",input.data,key),{status:201});
+    const actor=await buildApiKeyWriteActor(apiKey,tenantId);
+    // P3 WP-3M: the lead's do-not-contact flags, scoped by the key (apiKeyFlagAccess).
+    const flags=prepareApiFlagIntake(input.data.lead,apiKeyFlagAccess(apiKey.permissions),{source:"USER",actor:{kind:"USER",userId:actor.id},sourceRef:`api-key:${apiKey.id}`});
+    if(!flags.ok)return badRequest(flags.message);
+    return NextResponse.json(await createApiRecords(actor,"combined",input.data,key,{leadContactFlags:flags}),{status:201});
   });
  }catch(error){
   if(error instanceof ApiKeyAuthenticationError)return apiKeyAuthErrorResponse(error.reason);

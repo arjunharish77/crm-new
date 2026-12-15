@@ -387,7 +387,7 @@ export async function listVoiceBotNumbers(user: TenantUser) {
         try {
             const authId = config.plivoAuthId;
             const response = await fetch(`https://api.plivo.com/v1/Account/${encodeURIComponent(authId)}/Number/?limit=100`, {
-                headers: { Authorization: `Basic ${Buffer.from(`${authId}:${decryptSecretAtRest(config.plivoAuthTokenEncrypted)}`).toString("base64")}` },
+                headers: { Authorization: `Basic ${Buffer.from(`${authId}:${decryptSecretAtRest(config.plivoAuthTokenEncrypted, { purpose: "telephony.plivo_auth_token", tenantId })}`).toString("base64")}` },
                 signal: AbortSignal.timeout(10000),
             });
             if (!response.ok) throw new Error(String(response.status));

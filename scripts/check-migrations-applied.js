@@ -20,7 +20,7 @@ async function main() {
   await withClient(directDatabaseUrl(), async (client) => {
     const ledger = await client.query(`select to_regclass('public."SchemaMigration"') as ledger`);
     if (!ledger.rows[0]?.ledger) throw new Error("Migration ledger is missing; this check never creates or baselines it");
-    const { rows } = await client.query('select "id", "checksum", "status" from "SchemaMigration"');
+    const { rows } = await client.query('select "id", "checksum", "status", "error" from "SchemaMigration"');
     const rowById = new Map(rows.map((row) => [row.id, row]));
 
     for (const filePath of files) {
@@ -31,7 +31,8 @@ async function main() {
         continue;
       }
       if (row.status !== "APPLIED") {
-        problems.push(`FAILED: ${id} previously failed to apply (${row.error || "no error recorded"})`);
+        // The runner retries a FAILED file on its next run (deploy.sh treats it as pending).
+        problems.push(`FAILED: ${id} previously failed to apply (${String(row.error || "no error recorded").replace(/\s+/g, " ").slice(0, 300)})`);
         continue;
       }
       const hash = checksum(fs.readFileSync(filePath, "utf8"));

@@ -45,6 +45,7 @@ export const MUTABLE_NOTIFICATION_CATEGORIES: Array<{ value: string; label: stri
     { value: "MARKETING", label: "Marketing journey alerts" },
     { value: "REPORTS", label: "Scheduled report failures" },
     { value: "CALLS", label: "Incoming calls" },
+    { value: "COMMUNICATIONS", label: "Bounced, failed or spam-reported emails I sent; low email credits" },
 ];
 
 const TIME_ZONES = [

@@ -168,7 +168,7 @@ async function assertActivityLinksAllowed(user: TenantUser, leadId: unknown, opp
   }
 }
 
-async function getObjectId(user: TenantUser, client?: Queryable) {
+export async function getObjectId(user: TenantUser, client?: Queryable) {
   const existing = await queryOne<{ id: string }>(
     `select id from "ObjectDefinition" where name = 'activity' and ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'} limit 1`,
     user.tenantId ? [user.tenantId] : [],

@@ -3,6 +3,7 @@
 import { useAuth } from "@/providers/auth-provider";
 import { useFeature } from "@/components/auth/feature-gate";
 import { SETTINGS_PAGES, type SettingsPage } from "@/lib/settings-pages";
+import { useCommunicationsEmailDomainsEnabled } from "@/hooks/use-communications-email-domains";
 
 // A page shows when its module is on (useModuleEnabled's rule), or its feature flag for the
 // few non-module items (useFeature).
@@ -12,6 +13,8 @@ export function useVisibleSettingsPages() {
         payoutsEnabled: useFeature("payoutsEnabled"),
         gamificationEnabled: useFeature("gamificationEnabled"),
         apiAccessEnabled: useFeature("apiAccessEnabled"),
+        // Communications P2: off unless a Super Admin turned Email domains on for this workspace.
+        communicationsEmailDomains: useCommunicationsEmailDomainsEnabled(),
     };
     const entitlements = (user as any)?.moduleEntitlements ?? {};
     const isPlatformAdmin = !!user?.isPlatformAdmin;

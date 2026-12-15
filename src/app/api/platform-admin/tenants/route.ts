@@ -33,7 +33,9 @@ export async function POST(request: Request) {
     const strengthErrors = validatePasswordStrength(body.adminPassword, policy);
     if (strengthErrors.length) return badRequest(strengthErrors.join(", "));
 
-    const created = await createTenantWithAdmin(body, actor);
+    // WP-10 (owner decision 2): the platform admin chose this password, so the new workspace admin
+    // must set their own at first sign-in.
+    const created = await createTenantWithAdmin(body, actor, { adminMustChangePassword: true });
     return NextResponse.json(created);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

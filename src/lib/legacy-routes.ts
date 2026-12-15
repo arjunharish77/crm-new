@@ -84,4 +84,12 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
     { source: "/dashboard/admin/security", destination: "/platform-admin/security-policies" },
     // Reports regrouped (decision 30): the group URL opens its first page.
     { source: "/dashboard/settings/analytics", destination: "/dashboard/settings/analytics/annotations" },
+    // Communications P3 WP-3O (P3-Q17): the email pages moved into the Communications section; its group
+    // URL opens Campaigns.
+    { source: "/dashboard/communications", destination: "/dashboard/communications/campaigns" },
+    { source: "/dashboard/settings/messaging/email-templates", destination: "/dashboard/communications/templates" },
+    { source: "/dashboard/settings/messaging/email-templates/:id", destination: "/dashboard/communications/templates/:id" },
+    { source: "/dashboard/settings/messaging/email-senders", destination: "/dashboard/communications/senders" },
+    { source: "/dashboard/settings/messaging/email-domains", destination: "/dashboard/communications/domains" },
+    { source: "/dashboard/settings/messaging/email-setup", destination: "/dashboard/communications/setup" },
 ];

@@ -1,6 +1,6 @@
 # Communications: progress and verification log
 
-**Last updated:** 13 December 2026 (P0-39 B21). **Current snapshot and next task:** [AGENT_HANDOFF.md](AGENT_HANDOFF.md). **Product authority:** [approved specification](../Unnatify_Communications_Engineering_Spec.md).
+**Last updated:** 13 December 2026 (P0-42 Communications P1/P2 local work summary). **Current snapshot and next task:** [AGENT_HANDOFF.md](AGENT_HANDOFF.md). **Product authority:** [approved specification](../Unnatify_Communications_Engineering_Spec.md).
 
 This is the chronological record of completed work, including partial or blocked results. Entries P0-01 through P0-07 consolidate earlier evidence from the linked audit/implementation records; they were not new executions during the documentation handoff. Preserve history and append corrections/new results rather than silently overwriting it. All work is local unless an entry explicitly records another environment.
 
@@ -20,7 +20,8 @@ This is the chronological record of completed work, including partial or blocked
 | B06 function permissions | Implemented/tested locally: nine invokers/fixed paths, non-owner legacy EXECUTE removed, active status helper preserved under caller RLS, qualified callable-definer guard |
 | Latest local checks | B20 (P0-32): 360 files / 4,346 unit tests, TypeScript/full lint, focused PG16 0, expanded ID-only 0, historical B07-only 2. Earlier B18/B19 (P0-31): 360 files / 4,346 unit tests, TypeScript/full lint, focused PG16 0, expanded ID-only 0, historical B07-only 2, 10/11 automation smokes on a disposable DB. Earlier B16/B17 (P0-30): 360 files / 4,344 unit tests, TypeScript/full lint, focused PG16 0, expanded ID-only 0, historical B07-only 2, 7 smokes on a disposable DB. Earlier B15 (P0-29): 359 files / 4,330 unit tests, TypeScript/full lint, focused PG16 0, expanded ID-only 0, historical B07-only 2. Earlier B14/A04: 342 files / 4,091 unit tests, TypeScript/full lint and PG16 default/expanded ID-only pass. Actual concurrent rotation, saved admin, approved requester completion and rollback/replay controls; UI/proxy/whole CRUD/build/Docker/remote CI/load remain open |
 | Wider restricted-runtime transition | Measured B10/B11/B12/B13/B14 and A04 boundaries locally resolved; expanded ID-only fixture audit exits 0 for tested boundaries, historical producer exits 2 for B07 only. Actual credentials, wider delegated-auth/shared effects and full release remain open |
-| P0 release exit / P1 | **Incomplete / not started** |
+| P0 release exit / P1 | **P0 exit incomplete.** P1 mostly implemented and locally tested; CRM side reviewed once, with fixes applied (M-3 being built). Nothing committed or deployed (P0-42; [P1 ledger](../communications-p1/LEDGER.md)) |
+| P2 / P3 | P2 domain slice, provisioner wiring and `tldts` implemented and locally tested; WP-A/F/G/H/I/K in progress ([P2 ledger](../communications-p2/LEDGER.md)). P3 plan being written ([folder](../communications-p3/)). Owner: no commit until P0–P3 are built |
 | Normal dev migrations 0165/0166/0167 / ID-only producer activation | Not applied by this work |
 | Production deployment, changes, activation and provider sends | Not performed by this work |
 | P0-16 permission review | Source inventory, fixture catalog and proposed principal/object matrix complete; B08/B09 reproduced, not remediated |
@@ -646,3 +647,146 @@ No background automation is implied. Updating these records is part of each Comm
 - **State:** implemented and tested locally; migration 0169 **fixture-applied only** (not normal-dev, not production). No env, dependency, provider, VPS or website change. Records updated: handoff, traceability, matrix, next-agent prompt.
 - **Limits:** see the contract — superuser can still disable triggers until the `crm_app` hardening release; standalone exceptions (sign-in/MFA/reset request, retention run, demo data, marketplace, emergency summary) are logged on failure, not atomic; no browser/build/Docker/remote CI/load run; history starts at deployment.
 - **Next:** G5 credential storage/rotation (design approved P0-38; its access audit can now use this writer). Use **P0-40** next.
+
+## P0-40 — 13 December 2026: production backups (group 6) and S3 app storage (group 5) live
+
+- **Deployed by the owner:** commit `0373aa6` (B21 audit trail, migration **0169 production-applied**; inbound routing lookup; offsite backup scripts), then `431cc16` (restore-test fix, host script only).
+- **Group 6 (phase B B1-0):** backup bucket `unnatify-crm-backups-433464105528` (account 433464105528, `ap-south-1`): Object Lock governance 30 days, SSE-KMS (dedicated key), versioning, public access blocked; backup IAM user with put/get/list only; `age` key root-only on the VPS plus offline copies.
+  - First set `daily/20261213T115944Z` uploaded and verified. First restore test failed (exit 6, 14 of 17 sampled files missing). Cause, from a read-only production query: 13 exports expired on purpose by `exports.processExpiry` (file deleted after 7 days, row kept as history) and 1 demo opportunities export from 2026-07-24 genuinely lost. The owner accepted the demo loss and asked for only the required changes. The restore sample now skips exports whose request is EXPIRED, and the lost export was marked EXPIRED in production (one guarded update).
+  - Second set `daily/20261213T121551Z` (44,368,562 bytes, 13 s); restore test **passed** (2 tenants, 15 users, latest migration 0169, 88 archive entries, 3 files checked, 3 sealed values opened, 37 s).
+  - The env copy also dropped `JWT_SECRET` and `ML_SERVICE_SECRET`, because they share the master key's value. `JWT_SECRET` is expected (the master key was set from it). **`ML_SERVICE_SECRET` sharing the master key value is a G5 item: give the ML service its own secret.**
+  - Nightly and weekly cron plus logrotate were given to the owner to install. Still open for P0 exit: 7 nightly sets plus a weekly restore test; Better Stack heartbeats (B3).
+- **Group 5:** app-files bucket `unnatify-crm-files-433464105528` (same account): SSE-S3, versioning, 30-day old-version expiry, TLS-only, public access blocked; IAM user `unnatify-crm-app-files` with put/get/delete on objects and list on the bucket. The copy tool copied all 71 local files and verified their SHA-256 (71/71). `FILE_STORAGE_DRIVER=s3` is now set in production: the line was missing from `.env`, so it had been defaulting to local; it was added and web and worker restarted. Health is OK and the tool reports "currently s3".
+  - First attempt caught before any write: the dry run targeted the backup bucket (wrong name in `.env`), and the laptop CLI default profile was a different AWS account (183631350701). The owner removed the user created there; everything now lives in the `unnatify-production` profile (433464105528).
+- **Known limits:**
+  - In S3 mode the nightly set no longer archives the local volume, so the ML service's `scoring-models/` (written locally by Python) is **not backed up**. It can be retrained from the database and model scoring is off. Fix before model scoring is switched on.
+  - The malware scanner is still a placeholder; file retention/quotas are not defined.
+  - Local copies stay on the volume as a fallback.
+- **Next:** owner's browser export/download check; group 4 measurements; then G5 (migration 0170).
+
+## P0-41 — 13 December 2026: G5 credential storage/rotation implemented; group 2 restricted-login release built
+
+All local, fixture-tested only. Migration **0170** is fixture-applied only: not applied to the normal dev database or the VPS. Nothing deployed. Built by six parallel agents plus the coordinator; reports in [reports/](reports/).
+
+- **G5 core** ([report](reports/G5_CORE_REPORT.md)):
+  - keyring loader `SECRET_KEYRING_FILE` (an empty value means unset; production refuses to start on a missing file, loose mode, bad JSON, a missing current key or a bad key length);
+  - `v2` envelope encryption with AAD per purpose and scope; `v1` read through `legacyV1`; `SECRET_WRITE_FORMAT` (v1 by default);
+  - a registry of 17 purposes, with a context plumbed through every seal/open call site;
+  - migration 0170 `SecretKeyCheck` canary plus append-only `SecretAccess`; a startup canary in web and the worker;
+  - access log: REVEAL, CREDENTIAL_CHANGED, DECRYPT_FAILED (one row each, plus an A03/B21 alert) and hourly DECRYPT_USE flushes;
+  - `scripts/secrets-rewrap.ts` (dry run by default, `--apply`, CAS, `--tenant`; never blanks a row);
+  - native both-mode check `scripts/lib/secret-keyring-check.ts`.
+  - Deviations, all recorded in the report: hourly counts are rows tagged per hour (the table refuses UPDATE); no `credentialVersion` until P2/P4; alerts deduplicated per hour.
+- **G5 Q4 telephony** ([report](reports/G5_TELEPHONY_REVEAL_REPORT.md)): header values are write-only (`********` marker, kept-value protocol); the signing secret is shown once at rotate and otherwise only through an audited Reveal (admin-only, 5/min, no-store). The coordinator wired `recordSecretReveal(..., auditLog: false)` into `telephony-secret-view.ts` and its tests.
+- **G5 remaining redaction** ([report](reports/G5_REMAINING_REDACTION_REPORT.md)): inbound webhook signing secret, communications provider webhook URL token, and the voice key hint (≥ 16 characters, audited `hint`). All follow the same show-once plus audited-reveal pattern.
+- **G5 log redaction** ([report](reports/G5_REDACTION_REPORT.md)): one redactor for `logEvent`, the three Sentry inits and worker error logs. About 60 other raw `console.*` lines are not yet routed through it; none logs provider headers, bodies or secrets.
+- **G5 ops** ([report](reports/G5_OPS_REPORT.md)): opt-in Compose secrets via `CRM_SECRET_KEYRING_HOST_FILE` / `CRM_AWS_APP_FILES_HOST_FILE` in `.env` (missing line = `/dev/null`, today's behaviour); `keyring-init.sh`, `keyring-add-key.sh`, `keyring-verify.sh`, `keyring_tool.py`; new `check-upgrade-env.py` warnings; runbook `docs/runbooks/SECRET_KEYS.md`; rebuild and backup runbook updates. `docker compose config` is not validated (no Docker locally).
+- **G5 backup canary** ([report](reports/G5_BACKUP_CANARY_REPORT.md)): with a keyring configured, the restore test checks the restored `SecretKeyCheck` rows (`secret-key-check.ts --canary`, a no-network container, keyring mounted read-only), and the nightly env copy strips any line whose value equals `legacyV1` or a keyring key. Without a keyring, behaviour is unchanged. **The first real run must happen on the VPS before G5 step 4.**
+- **Group 2 restricted login (phase B B2-3/4/5)** ([report](../phase-b/reports/B2-3-4-5-report.md)):
+  - finding: `crm_app` is the cluster bootstrap superuser, which PostgreSQL refuses to demote. The release therefore renames it `crm_bootstrap` (NOLOGIN), creates a fresh restricted `crm_app` (keeps BYPASSRLS per D5), moves ownership to `crm_owner` (migrations only), and keeps `crm_admin` as a superuser with no password;
+  - migration runner: lock timeout with retry, USAGE-only schema grant, append-only revokes for `PlatformAuditLog` and `SecretAccess`, and owner prechecks;
+  - `deploy.sh`: predeploy off-server backup, stop, migrate, start, revert on failure or interrupt; Caddy maintenance page and 30 MB body limit;
+  - `harden-db-roles.sh` with `--check` and `--rollback`, and runbook `docs/runbooks/RESTRICTED_LOGIN_RELEASE.md`;
+  - independent review: 0 Critical, 6 Important, 11 Minor, all fixed with tests; the production-shaped rehearsal passed (harden, re-harden, rollback, restore, HARDENED). The coordinator applied the compose `migrate` service, `db-admin.env.example`, the `.env.example` comments, `migrate-postgres.sh`, the BACKUP_AND_RESTORE §5 text and `verify-backup-restore.sh`.
+  - **Release B2-6 waits for B1-5 evidence** (7 nights plus a restore test). It changes the app database password.
+- **Telephony T19 inbound routing lookup and the MCube document:** see the phase A ledger.
+- **P1 decisions Q1–Q8 answered; AWS work recorded:** see [../communications-p1/LEDGER.md](../communications-p1/LEDGER.md). SES production access was already granted; the event-pipeline scripts are in `deploy/aws/p1/`; app-files disaster recovery is option C (versioning only).
+- **Owner production actions on 13 Dec:** backups live with cron and logrotate; app files on S3; `ML_SERVICE_SECRET` reissue command given (owner to confirm).
+- **Addendum (13 Dec, later):** independent G5 security review (0 Critical, 7 Important, 9 Minor) is being fixed by the G5 core, telephony and inbound/provider agents; the runbook rewrap `--apply` fix was done by the coordinator. The log-redaction rollout covers the remaining server `console.*` calls, with a guard test ([report](reports/G5_REDACTION_ROLLOUT_REPORT.md)). The P2 plan is drafted ([../communications-p2/P2_PLAN.md](../communications-p2/P2_PLAN.md)). P1 WP-1, WP-4 and WP-2 are being implemented locally (see ../communications-p1/LEDGER.md).
+- **G5 security review fix round complete (13 Dec):** all 7 Important and 9 Minor items fixed with tests (reports: G5_CORE_REPORT, G5_TELEPHONY_REVEAL_REPORT, G5_REMAINING_REDACTION_REPORT "Review fix round" sections). Highlights: `sealSecret` never passes ciphertext through (cross-workspace v1 oracle closed); production refuses a foreign keyring and blocks until the canary passes; recovery CLI `scripts/secrets-keycheck.ts`; no v2→v1 rewrap; malformed `v<n>:` values are unreadable, not plain (coordinator switched ai-assistant and the telephony helpers to `looksSealedSecret`); kept telephony headers/API key never follow a changed destination; call-update/routing token sealed and masked; comm-provider and AI kept-secret round trip fixed; rotate routes rate-limited; deploy.sh refuses a G5 image without the keyring. Full suite 407 files / 5,056 tests (core agent's run); harness focused 0 / expanded 0 / historical 2 (B07).
+- **Owner decision (13 Dec, P0 exit gate):** the "7 nightly backup sets" evidence requirement (B1-5) is **waived**; backups are accepted as working on the 13 Dec evidence (manual set `daily/20261213T121551Z` + restore test passed; nightly/weekly cron installed). **Every other P0 exit item remains required** before P1 production steps: owner commit + green CI, the G5 release steps, the rebuild rehearsal, the busy-hours capacity snapshot, the restricted-login release (B2-6, no longer waiting on 7 nights), the B07 notification window, the file-scanning decision, and the final evidence review. The weekly restore test keeps running and its alerts still matter.
+- **Owner decision (13 Dec, P0 group 5 — file scanning): RISK ACCEPTED, open-ended.** Uploaded files stay unscanned (the placeholder still marks them "clean") **until the owner explicitly says otherwise**; no date set. ⚠ OPEN RISK, to be raised again at every release review and before customer go-live: a malicious upload could be downloaded by other users. Options on record when the owner revisits: a ClamAV container on the VPS (~1–1.5 GB RAM, ~2–3 dev-days) or AWS GuardDuty Malware Protection for S3 (per-GB cost).
+- **Owner decision (13 Dec, P0 group 6 — rebuild rehearsal): SKIPPED.** The full rebuild-on-a-new-host path (docs/runbooks/REBUILD_ON_NEW_HOST.md) stays unproven; recovery evidence is the 13 Dec restore test plus the weekly automatic restore test. ⚠ Accepted risk: a real disaster rebuild may hit untested steps (server setup, Caddy/DNS, cron, keyring and age-key restore from offline copies); the 4-hour RTO is a target, not a measured result.
+- **Owner decision (13 Dec, P0 group 5 — retention):** keep as today. App files stay until a user or workspace deletes them (or a GDPR erase); deleted/replaced S3 versions are recoverable for 30 days, then purged by the bucket lifecycle; exports expire after 7 days via the CRM job. Per-workspace retention rules come later with the existing retention settings. Group 5 is decided (storage live on S3, scanning risk accepted, retention as is).
+- **P0 exit — what remains after these decisions:** (1) owner commit + green CI; (2) deploy + G5 release steps 1–5 (step 4 includes a new `JWT_SECRET`, which signs everyone out once); (3) busy-hours capacity snapshot; (4) restricted-login release B2-6; (5) B07 notification window; (6) final evidence review (coordinator). Waived or accepted: 7 backup nights, rebuild rehearsal, file scanning (open-ended).
+
+## P0-42 — 13 December 2026: Communications P1 and P2 local implementation (records summary)
+
+This entry summarises the day. The authoritative per-slice records are the [P1 ledger](../communications-p1/LEDGER.md) and the [P2 ledger](../communications-p2/LEDGER.md). Current status tables are in the [P1 handoff](../communications-p1/HANDOFF.md) and the [P2 handoff](../communications-p2/HANDOFF.md). This entry is documentation only: no new implementation or test run.
+
+- **Request / requirement IDs:** spec §20 phases P1 and P2. D01, D02, D03, D05, D09, D11, D15, D23; T01, T03–T08, T25, T26, T28, T29 (partial contributions only; see [TRACEABILITY](TRACEABILITY.md)).
+- **Authorized scope and approvals actually received (13 Dec):**
+  - P1: Q1–Q8, and the AWS runbook approved with revisions. Reconciliation approvals: start P1 locally, forced password change, retire `deploy/aws/p1/01–05`, AWS keys only at the dark deploy. Two-container runtime.
+  - Then: I4 Reply-To `support@unnatify.com`; forced change on all three creation paths; canary removal cancels pending SES intents; "Invited (email not sent)"; latency/quota/priority-hold targets accepted; SNS SignatureVersion 2 at the dark deploy; image built on the VPS (G-9); I2 SMTP live; the M-3 database fence (migration 0183).
+  - P2: Q1–Q14, I2 (domain limit 3), I7 retention (2 years / raw SES events 90 days), REMOVAL_REQUESTED counts toward the limit, `tldts` added.
+  - **Scope (owner):** no commit or push until client-domain email and full P3 campaigns work. P0–P3 are built locally first, and the owner commits once.
+  - The AWS infrastructure was set up by the owner/administrator, verified read-only by engineering, and accepted as the P1 baseline. It is closed for provisioning. SES production access was already granted before P1.
+- **Implemented locally and locally tested (P1):**
+  - [WP-1](../communications-p1/reports/WP-1-REPORT.md) service foundation.
+  - [WP-4/WP-2](../communications-p1/reports/WP-4-WP-2-REPORT.md) migrations 0171/0172 and the `comm_service` ops SQL.
+  - [WP-3](../communications-p1/reports/WP-3-REPORT.md) signed internal API.
+  - [WP-5](../communications-p1/reports/WP-5-REPORT.md) operations, plus the [release](../communications-p1/reports/WP-5-RELEASE-REPORT.md) operation.
+  - [WP-6](../communications-p1/reports/WP-6-REPORT.md) dispatcher/limiter.
+  - [WP-7](../communications-p1/reports/WP-7-REPORT.md) SES adapter.
+  - [WP-8](../communications-p1/reports/WP-8-REPORT.md) SQS intake, and the [wiring](../communications-p1/reports/WIRING-WP7-WP8-REPORT.md) of WP-6/7/8 into the service.
+  - [WP-9](../communications-p1/reports/WP-9-REPORT.md) projection/suppression, with migration 0177.
+  - [WP-10](../communications-p1/reports/WP-10-REPORT.md) templates, invitation and forced change (0175).
+  - [WP-12A](../communications-p1/reports/WP-12A-PRODUCER-REPORT.md) producer (0176).
+  - The [P1-4.7 console](../communications-p1/reports/P1-4.7-CONSOLE-REPORT.md).
+  - The [simulator acceptance script](../communications-p1/reports/SIMULATOR-ACCEPTANCE-REPORT.md).
+  - The B10 `dispatcher='LEGACY'` filter and the four job registrations.
+  - [RELEASE_RUNBOOK.md](../communications-p1/RELEASE_RUNBOOK.md) written (nothing run).
+- **Review:** one independent CRM-side review ([P1-CRM-REVIEW](../communications-p1/reports/P1-CRM-REVIEW.md)) found 0 Critical, 4 Important and 10 Minor. I-2, I-3 and I-4 were fixed by the coordinator. I-1, M-1 (migration 0178), M-2, M-4, M-5, M-6, M-8, M-9 and RELEASE-1 were fixed in [REVIEW-FIXES](../communications-p1/reports/REVIEW-FIXES-REPORT.md), and M-10 by the release agent. Open: M-3 (being built), and M-7 (owner answered via I7; implementation in P2). The fixes were not re-reviewed. Not reviewed at all: the service side beyond consistency points, WP-12A, the console, the simulator script and 0173.
+- **Implemented locally and locally tested (P2):**
+  - [domain-setup slice](../communications-p2/reports/DOMAIN-SETUP-REPORT.md) (migration 0173; 0174 reserved, unused);
+  - [provisioner wiring](../communications-p2/reports/PROVISIONER-WIRING-REPORT.md);
+  - Public Suffix List normalizer (`tldts` 7.6.3; owner ran the move-aside `npm ci`).
+  - In progress: WP-A (migration 0179 in the working tree), WP-F, WP-G, WP-H, WP-I and WP-K.
+- **Verification (latest broad run, P1 review-fixes round):** tsc, typecheck:comm, eslint, lint:crm, env:check; test:comm 464; broad vitest 5,780 pass / 0 fail. Native checks ran only on **disposable PostgreSQL 16 clusters** (loopback, removed afterwards): projection 19/19 (×4), operations 60 scenarios in both RLS modes, nonce smoke 5/5, roles smoke worlds A/B1/B2, console 14/14, domain-registry smoke PASS, provisioner Redis/PG 55/55. Owner production-account checks reported in the P1 ledger: SEND, DELIVERY, permanent BOUNCE and COMPLAINT events received through SNS and SQS by hand. These were not produced by the application.
+- **Not tested / limits:**
+  - Docker build, `compose config` and bind mounts were not validated (no Docker locally).
+  - No real `comm-redis` container was used.
+  - The application has not called AWS (SES, SNS, SQS). The only SES used was a loopback stand-in.
+  - No real CRM was called over HTTP, and no CI run was done.
+  - End-to-end latency (5 s / 10 s) was not measured. The priority-hold numbers come from a simulation against a fake SES.
+  - The two negative IAM tests are still owed.
+  - The restricted-login world-B smoke was not run with 0177.
+  - Unit and native passes are not release readiness.
+- **Migration / fixture / normal dev / deployment / activation state:**
+  - In the working tree: 0171–0173 and 0175–0179. 0183 is reserved for M-3.
+  - All of them are **fixture/disposable-DB applied only**: not normal-dev-applied, not deployed, not production-activated.
+  - No P1/P2 container runs anywhere. No AWS change was made by engineering. No email was sent by the application.
+- **Remaining blockers and next action:**
+  - P1: M-3 fence and the console UNKNOWN_ACCEPTANCE resolution, both being built. The owner's preparation list is in the [P1 handoff](../communications-p1/HANDOFF.md).
+  - P2: finish WP-A/F/G/H/I/K, then WP-J. Inputs I1, I3, I5, I6, I8 and I9 and AWS approvals A1–A3 are still pending.
+  - P3: plan being written ([../communications-p3/](../communications-p3/)).
+  - P0 exit is still open: (1) owner commit + green CI; (2) deploy + G5 release steps 1–5; (3) capacity snapshot; (4) B2-6; (5) B07 window; (6) final evidence review. Under the owner's scope decision, items (1)–(2) wait until P0–P3 are built locally.
+- **Handoff, specialist record and traceability updated:**
+  - [AGENT_HANDOFF.md](AGENT_HANDOFF.md), [NEXT_AGENT_PROMPT.md](NEXT_AGENT_PROMPT.md) and [TRACEABILITY.md](TRACEABILITY.md) (implemented-locally / locally-tested evidence only);
+  - the P1 and P2 handoffs.
+
+## P0-43 — 15 December 2026: Communications P0–P3 built locally; final gate passed locally (records summary before the owner's commit)
+
+This entry summarises 13–15 December. The authoritative per-slice records are the [P1 ledger](../communications-p1/LEDGER.md), the [P2 ledger](../communications-p2/LEDGER.md) and the [P3 ledger](../communications-p3/LEDGER.md). Current status tables are in the [P1](../communications-p1/HANDOFF.md), [P2](../communications-p2/HANDOFF.md) and [P3](../communications-p3/HANDOFF.md) handoffs. This entry is documentation only: no new implementation or test run.
+
+- **Request / requirement IDs:** spec §20 phases P1, P2 and P3. D01–D16, D19, D21, D22, D23; T01–T15, T21, T23–T26, T28–T30 (partial contributions only; see [TRACEABILITY](TRACEABILITY.md)). Out of scope: BYO SES (P2 Q12 (c)) and external recipients (P3-Q16 (c)).
+- **Approvals and decisions actually received (13–15 Dec, details in the ledgers):**
+  - P1: M-3 database claim fence; communications image built on the VPS (G-9); combined release with tenant branding (one commit, one deploy, roll forward only).
+  - P2: Q7–Q14; I5 (five starter purposes); erasure keeps opt-outs as hashes; snapshot encryption with the G5 keyring; **do-not-contact flags replace per-purpose consent for sending (Q8 superseded)**; bulk credit reservation ("apply it"); pilot Unnati Vidya on `unnatividya.com` (I1, I8), I9 `admin@unnatividya.com`; no canary minimum duration; reputation enforcement owner-switched; DKIM restart added to A2 (G-W6); I3 prices decided later.
+  - P3: P3-Q1…Q17; legacy campaigns skip approval unless requested; approval rules for new email campaigns only; budget cap per run; F6 keep the full runtime-role check.
+  - Final gate: the `unzipper` override (instead of an audit exception) and the demo partner's non-temporary password (demo tooling only) were accepted by the coordinator.
+- **Implemented locally and locally tested:**
+  - **P1:** everything listed in P0-42, plus the P1-4.7 manual-decision action, the M-3 fence (migration 0183; G2 §4.1 amended) and gap G-8.
+  - **P2:** WP-A, WP-F, WP-G, WP-H, WP-I, WP-J, WP-K, WP-L, WP-M, WP-N, the DKIM restart, the do-not-contact flags and WP-O (combined release runbook, two-tenant isolation check, exit evidence).
+  - **P3:** WP-3A…WP-3P, including the WP-3P load run and its fixes (F3, F4, F5, F7, F11).
+  - **Migrations in the tree:** 0171–0205, 33 files (0174 and 0192 unused), including the tenant-branding 0198.
+- **Reviews:** P1 had one independent CRM-side review (13 Dec; 0 Critical, 4 Important, 10 Minor), all fixed. P2/P3 had one independent review (14 Dec; 0 Critical, 4 Important, 10 Minor), which also read the P1 changes made after the first review; all fixed ([P2-P3-REVIEW-FIXES](../communications-p2/reports/P2-P3-REVIEW-FIXES-REPORT.md)). **The fixes were not re-reviewed.** Never reviewed: `apps/communications/**` beyond consistency points, WP-12A, the P1 console, the simulator script, the WP-3O pages, the tenant-branding slice, the WP-3P load fixes and the final-gate fixes.
+- **Final CI-like gate** ([FINAL-GATE-REPORT](../communications-p2/reports/FINAL-GATE-REPORT.md), [FINAL-GATE-FIXES-REPORT](../communications-p2/reports/FINAL-GATE-FIXES-REPORT.md)):
+  - First run (14–15 Dec): **FAIL**. Three product failures (R1 daily analytics rollups missed 00:00–00:30 IST; R2 legacy campaign launch race returned `CAMPAIGN_STATUS_CHANGED`; R3 `npm run demo:seed` broken by the P3 rules) and CI gaps C1–C5 (five smokes need their own steps; no keyring for the production start; `MODEL_SCORING_ENABLED` for the API regression; `npm audit` high on `unzipper` 0.10.14; 21 gitleaks false positives). 16 stale tests/scripts were corrected. On that run all 45 native checks passed on fresh PG16 clusters, the migration chain passed empty → 0205 and 0170 → hardened → 0171–0205 as the non-superuser owner (HARDENED, all 20 checks), and `test:comm` with PG + Redis passed 572.
+  - Fixes (15 Dec): R1–R3 fixed in product/demo code; `ci.yml` gained a `postgres-iso` service and own-step smokes, a test-only keyring, `MODEL_SCORING_ENABLED` and an 8 GB build heap; `package.json` override pins `unzipper` ^0.12.5; `.gitleaks.toml` gained exact path-and-value allowlist entries for 22 false positives.
+  - **Re-run on one snapshot: PASS locally, with the CI `database` job emulated.** tsc, typecheck:comm, lint:crm, lockfile, env:check pass; full vitest 7,377 tests, 7,308 pass, **0 fail**, 69 DB-dependent skipped; migrate/seed/P0 isolation pass; smokes **108/108**; production build and healthy app + worker start; API regression 168 calls, 0 failures; `npm audit --omit=dev --audit-level=high` clean on a copy of the new lockfile.
+- **Not tested / verification limits:**
+  - **No real GitHub Actions run**; the new CI steps were emulated on local ports. gitleaks v8.24.3 (CI's pin) was not run; 8.30.1 was.
+  - Docker image builds (CRM and `communications`), Trivy, `compose config`, the voice-bot job and the website job beyond eslint were not run.
+  - No application call to AWS (SES, SNS, SQS), no real DNS domain, no real SES: the SES used everywhere was a local stand-in. The two negative IAM tests are still owed.
+  - No browser or mail-client check (WP-3O checklist, WP-3C builder, Outlook/Gmail/Apple Mail rendering, P1 console, preference page).
+  - The WP-3P full load run used a frozen copy from before review fix I-1, on Node 23.10, on a laptop; the reduced re-run after its fixes used Node 24. CRM web latency under load (T28) and the production simulator run were not measured. `comm-load-e2e.ts` was not re-run in the final gate.
+  - Local `node_modules` still holds `unzipper` 0.10.14 until the owner runs `npm ci`; the CI lane ran with it.
+  - Unit, native and emulated-CI passes are not release readiness.
+- **Migration / fixture / normal dev / deployment / activation state:** 0171–0205 are **fixture/disposable-DB applied only**: not normal-dev-applied, not deployed, not production-activated. No communications container runs anywhere. No AWS, IAM or DNS change was made by engineering. No email was sent by the application.
+- **Owner action before the commit:** run the move-aside `npm ci` once (`cd /Users/arjunh/Documents/crm/crm && mv ../package.json ../package.json.hold; npm ci; mv ../package.json.hold ../package.json`).
+- **Remaining blockers and next action:**
+  - **Next:** the owner commits and pushes P0–P3 plus tenant branding together, watches the first real CI run, then, after P0 exit, follows [RELEASE_RUNBOOK.md](../communications-p1/RELEASE_RUNBOOK.md) (amended for the combined release) and [RELEASE_RUNBOOK_P2_P3.md](../communications-p2/RELEASE_RUNBOOK_P2_P3.md), each step with its own approval.
+  - **P0 exit** is still open: (1) owner commit + green CI; (2) deploy + G5 release steps 1–5; (3) busy-hours capacity snapshot; (4) restricted-login release B2-6; (5) B07 notification window; (6) final evidence review. Open risk: uploaded files are not scanned.
+  - Owner preparation list (P1 handoff open item 5); AWS approvals A1, A2 (with `ses:PutEmailIdentityDkimAttributes`), A3 and P3-AWS3; the `support@unnatify.com` mailbox; phase F prerequisites (F2 normalised email column; `processDueAutomationJobs` tenant context; tenant `comm` policies never needed per G-W1); the follow-ups listed in the P2/P3 handoffs; manual browser and mail-client checks; `COMM_CLICK_TRACKING` stays off until the mail-client/scanner check; reputation enforcement is owner-switched; I3 prices.
+- **Records updated in this pass:** the P1, P2 and P3 handoffs; dated status lines in `P1_PLAN.md` and `P2_PLAN.md`; `RELEASE_RUNBOOK.md` line 9; [AGENT_HANDOFF.md](AGENT_HANDOFF.md), [NEXT_AGENT_PROMPT.md](NEXT_AGENT_PROMPT.md) and [TRACEABILITY.md](TRACEABILITY.md) (implemented-locally / locally-tested notes only); a pointer in the phase-a handoff and work-log ledger. No LEDGER.md under `docs/communications-p*` was edited. Behind and not edited: `docs/communications-p2/EXIT_EVIDENCE.md` (14 Dec), the "Owner inputs still needed" table in `RELEASE_RUNBOOK_P2_P3.md`, and the shared-blocker list in `TENANT_BRANDING_HANDOFF.md`.

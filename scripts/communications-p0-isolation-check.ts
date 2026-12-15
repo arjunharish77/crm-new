@@ -71,6 +71,9 @@ async function main() {
     // B21 hardening grant list: the restricted runtime role may only INSERT platform audit rows
     // (RLS: its own target workspace, platform-admin actor). No SELECT/UPDATE/DELETE.
     await target.query(`grant insert on "PlatformAuditLog" to "${runtime}"`);
+    // G5 hardening grant list: the restricted runtime role reads its workspace's secret access rows
+    // and writes a person's REVEAL row inside its own transaction (RLS); no UPDATE/DELETE.
+    await target.query(`grant select, insert on "SecretAccess" to "${runtime}"`);
     const { closePool, getRuntimePool } = await import("../src/lib/db/pool");
     closePools = closePool;
     const { withTransaction, withRestrictedTenantTransaction } = await import("../src/lib/db/transaction");
@@ -199,8 +202,13 @@ async function main() {
     await checkSystemAutomations({ target, runtimeRole: runtime, a, b });
     const { checkVoiceKnowledge } = await import("./lib/voice-knowledge-check");
     await checkVoiceKnowledge({ target, runtimeRole: runtime, a, b });
+    // P1 WP-2/WP-4: the real comm schema + ops SQL (G2 §7) and the 0171 lifecycle/platform tables.
     const { checkCommServiceRole } = await import("./lib/comm-service-role-check");
-    await checkCommServiceRole({ target, runtimeRole: runtime, a, b });
+    await checkCommServiceRole({ target, runtimeRole: runtime, a, b, adminUrl: targetUrl.toString() });
+    const { checkCommP1Schema } = await import("./lib/comm-p1-schema-check");
+    await checkCommP1Schema({ target, adminUrl: targetUrl.toString(), runtimeUrl, runtimeRole: runtime, a, b });
+    const { checkSecretKeyring } = await import("./lib/secret-keyring-check");
+    await checkSecretKeyring({ target, runtimeRole: runtime, a, b });
     if (process.argv.includes("--check-notification-ids")) {
       const { checkNotificationIds } = await import("./lib/notification-id-check");
       await checkNotificationIds({ target, runtimeUrl, runtimeRole: runtime, a, b });

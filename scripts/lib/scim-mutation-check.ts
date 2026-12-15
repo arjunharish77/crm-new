@@ -45,7 +45,7 @@ export async function checkScimMutations({ target, runtimeRole, a, b }: { target
       grant select,update on "Tenant","TenantFeature","ApiKey" to "${runtimeRole}"`);
     if (feature) await target.query('update "TenantFeature" set "apiAccessEnabled"=true where "tenantId"=$1', [a.tenantId]);
     else await target.query('insert into "TenantFeature" (id,"tenantId","apiAccessEnabled","updatedAt") values ($1,$2,true,now())', [featureId,a.tenantId]);
-    await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,\'{"users":"full"}\',$5,now())', [key,a.tenantId,marker,sealSecret(randomUUID()),a.id]);
+    await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,\'{"users":"full"}\',$5,now())', [key,a.tenantId,marker,sealSecret(randomUUID(), {purpose:"api_key.secret",tenantId:a.tenantId}),a.id]);
     for (const [id, permissions] of [[rep,{}],[other,{}],[admin,{modules:{admin:"full"}}]] as const) await target.query('insert into "Role" (id,"tenantId",name,permissions,"updatedAt") values ($1,$2,$3,$4,now())', [id,a.tenantId,`${marker} ${id}`,permissions]);
     await target.query('insert into "SalesGroup" (id,"tenantId",name,"updatedAt") values ($1,$2,$3,now())', [sales,a.tenantId,marker]);
     for (const enforcement of ["false", "true"]) {

@@ -32,8 +32,8 @@ describe("draftFromServer", () => {
 
 describe("draftToPayload", () => {
   it("never sends server-managed or display-only fields back", () => {
-    const payload = draftToPayload(draftFromServer({ config: { provider: "plivo", webhookSecret: "s", previousWebhookSecret: "set", hasPlivoAuthToken: true }, isActive: true, callUpdateUrl: "https://x", routingLookupUrl: "https://y" }));
-    for (const key of ["webhookSecret", "previousWebhookSecret", "previousWebhookSecretExpiresAt", "hasPlivoAuthToken", "hasConnectorApiKey", "callUpdateUrl", "routingLookupUrl", "clickToCallMode"]) expect(payload).not.toHaveProperty(key);
+    const payload = draftToPayload(draftFromServer({ config: { provider: "plivo", webhookSecret: { configured: true, lastChangedAt: "2026-12-01T00:00:00.000Z" }, previousWebhookSecret: { configured: true, expiresAt: null }, hasPlivoAuthToken: true }, isActive: true, callUpdateUrl: "https://x", routingLookupUrl: "https://y" }));
+    for (const key of ["webhookSecret", "previousWebhookSecret", "hasWebhookSecret", "webhookSecretChangedAt", "hasPreviousWebhookSecret", "previousWebhookSecretExpiresAt", "hasPlivoAuthToken", "hasConnectorApiKey", "callUpdateUrl", "routingLookupUrl", "clickToCallMode"]) expect(payload).not.toHaveProperty(key);
     expect(payload.provider).toBe("plivo");
   });
   it("sends an empty provider when none is chosen", () => {

@@ -44,7 +44,7 @@ async function main() {
     await q(`insert into "MarketplaceApp" (id, "tenantId", name, "ownerId", "updatedAt") values ($1, $2, 'Smoke app', $3, now())`, [appId, tenantId, user.id]);
     const oldSigning = "old-signing-secret-value";
     await q(`insert into "TenantAppSecret" (id, "tenantId", "appId", secret, "signingSecret", "createdAt") values ($1, $2, $3, $4, $5, now())`,
-      [randomUUID(), tenantId, appId, encryptSecretAtRest("old-api-secret"), encryptSecretAtRest(oldSigning)]);
+      [randomUUID(), tenantId, appId, encryptSecretAtRest("old-api-secret", { purpose: "marketplace.app_secret", tenantId }), encryptSecretAtRest(oldSigning, { purpose: "marketplace.signing_secret", tenantId })]);
     const signingRow = async () => (await q(`select ${APP_SIGNING_COLUMNS} from "TenantAppSecret" where "appId" = $1`, [appId])).rows[0];
 
     const apiRotation: any = await rotateAppSecret(user, appId);
@@ -54,10 +54,10 @@ async function main() {
     check(signingRotation.signingSecret.length >= 32 && signingRotation.signingSecret !== oldSigning, "rotating the signing secret returns a new one");
     const timestamp = "1700000000";
     const body = '{"hello":"world"}';
-    const during = appSignatureHeaders(await signingRow(), timestamp, body);
+    const during = appSignatureHeaders(await signingRow(), tenantId, timestamp, body);
     check(during["x-app-signature"] === sign(signingRotation.signingSecret, timestamp, body), "deliveries are signed with the new secret");
     check(during["x-app-signature-previous"] === sign(oldSigning, timestamp, body), "and, for 24 hours, also with the old one");
-    const after = appSignatureHeaders(await signingRow(), timestamp, body, Date.now() + 25 * 3_600_000);
+    const after = appSignatureHeaders(await signingRow(), tenantId, timestamp, body, Date.now() + 25 * 3_600_000);
     check(!("x-app-signature-previous" in after) && after["x-app-signature"] === during["x-app-signature"], "after 24 hours only the new secret signs");
 
     const masked: any = (await listAppSecretsMaskedForTenant(user)).find((row: any) => row.appId === appId);

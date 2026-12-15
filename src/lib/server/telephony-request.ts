@@ -127,10 +127,27 @@ export function buildProviderRequest(template: ProviderRequestTemplate, tokens: 
 
 const MASK = "••••••";
 
+function secretForms(secret: string): string[] {
+  const forms = [secret, encodeURIComponent(secret), new URLSearchParams([["", secret]]).toString().slice(1), JSON.stringify(secret).slice(1, -1), secret.replace(/[\u0000-\u001f\u007f]/g, "")];
+  try {
+    forms.push(encodeURI(secret));
+    // What new URL(...).toString() makes of an encoded value in the query (it turns ' into %27) or the path.
+    const encoded = encodeURIComponent(secret);
+    forms.push(new URL(`https://x.invalid/?${encoded}`).search.slice(1), new URL(`https://x.invalid/?${secret}`).search.slice(1), new URL(`https://x.invalid/${secret}`).pathname.slice(1));
+  } catch { /* a lone surrogate can't be encoded */ }
+  // A JSON body may also carry an URL-encoded copy, and a query string a JSON-escaped one.
+  forms.push(JSON.stringify(encodeURIComponent(secret)).slice(1, -1), encodeURIComponent(JSON.stringify(secret).slice(1, -1)));
+  // A form cut short by a "#" in the key must not mask unrelated short text.
+  return forms.filter((form) => form.length >= Math.min(secret.length, 4));
+}
+
 export function maskSecretTokens(request: BuiltProviderRequest, secrets: string[]): BuiltProviderRequest {
   const present = secrets.filter(Boolean);
-  // A secret can appear raw or URL-encoded (in a query string), so both forms are hidden.
-  const variants = present.flatMap((secret) => [...new Set([secret, encodeURIComponent(secret)])]).sort((a, b) => b.length - a.length);
+  // A secret can appear in every form the request builder writes it in, so all of them are hidden:
+  // raw, encodeURIComponent (URL and form tokens), URLSearchParams (form and query fields: space as
+  // "+", ! ' ( ) ~ percent-encoded), the WHATWG URL serializer (encodeURI-like), JSON-escaped
+  // (" and \ in a JSON body) and with control characters stripped (headers).
+  const variants = [...new Set(present.flatMap((secret) => secretForms(secret)))].filter(Boolean).sort((a, b) => b.length - a.length);
   const mask = (value: string) => variants.reduce((result, secret) => result.split(secret).join(MASK), value);
   return {
     ...request,

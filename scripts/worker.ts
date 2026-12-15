@@ -23,6 +23,21 @@ import { processDueAppSyncs } from "@/lib/server/marketplace-sync";
 import { expireCallRecordings } from "@/lib/server/call-recordings";
 import { processDueDataRetentionEnforcement } from "@/lib/server/retention";
 import { processDueSuppressionExpiry } from "@/lib/server/communications";
+import { processDueTenantSuppressionExpiry, resolveLegacyMigrationIssues } from "@/lib/server/comm-preferences";
+import { materializeDueCampaignOccurrences } from "@/lib/server/communication-campaign-schedule";
+import { processDueAudienceExpansions, processDueAudienceSnapshots } from "@/lib/server/communication-audience-expansion";
+import { evaluateCommunicationReputation } from "@/lib/server/comm-reputation";
+import { processCampaignExecution } from "@/lib/server/communication-campaign-execution";
+import { processAutomationEngagement, processDueAutomationFallbacks, purgeAutomationEngagementHistory } from "@/lib/server/automation-engagement";
+import { processCommunicationAnalytics, processCommunicationAnalyticsRetention, reconcileCommunicationRollups } from "@/lib/server/comm-analytics-rollups";
+import { processLowCreditAlerts, processMessageHistoryRetention, syncMessageTimelines } from "@/lib/server/comm-timeline";
+import { processEmailRoutingRollbackExpiry } from "@/lib/server/comm-email-routing";
+import { projectProviderEvents } from "@/lib/server/comm-projection";
+import { expireCommIntents, reconcileCommAttempts } from "@/lib/server/comm-intent-jobs";
+import { purgeAllExpiredCommNonces } from "@/lib/server/comm-internal-nonce";
+import { runCreditReconciliation } from "@/lib/server/comm-credit-reconcile";
+import { processSentSnapshotRetention } from "@/lib/server/comm-sent-snapshots";
+import { parseCommDuration } from "@/lib/server/comm-operation-support";
 import { processApplicationDocumentReminders } from "@/lib/repositories/applications-postgres";
 import { processAutomationEventBacklog, purgeArchivedAutomations } from "@/lib/repositories/automations-postgres";
 import { purgeArchivedForms } from "@/lib/repositories/forms-postgres";
@@ -42,6 +57,7 @@ import * as Sentry from "@sentry/node";
 import { writeFileSync } from "fs";
 import Redis from "ioredis";
 import { reportError, sentryOptions } from "@/lib/server/error-reporting";
+import { redactForLog } from "@/lib/log-redaction";
 import { WORKER_HEARTBEAT_KEY } from "@/lib/server/system-health";
 import { queryOneAsSystem } from "@/lib/db/query";
 import {
@@ -76,9 +92,18 @@ dotenv.config({ path: "../.env", override: false });
 // Which queue a job runs on, and how often, come from job-registry.ts only; startup fails if a
 // recurring job in the registry has no processor here or this table names one the registry
 // doesn't have.
+// p1-3 3.5: how long an unmatched provider event keeps being retried before it is left quarantined
+// for manual review (`30s`/`90m`/`24h`/`2d`, default 24h). Read here so src/ reads no new variable.
+function commUnmatchedWindowMs(): number {
+  return parseCommDuration(process.env.COMM_UNMATCHED_QUARANTINE_AFTER, 24 * 3600, "COMM_UNMATCHED_QUARANTINE_AFTER") * 1000;
+}
+
 const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   // realtime
   "communications.processDue": () => processCommunicationOutbox(50),
+  "communications.projectProviderEvents": () => projectProviderEvents({ limit: 500, timeBudgetMs: 4_500, unmatchedWindowMs: commUnmatchedWindowMs() }),
+  "communications.expirePlatformIntents": () => expireCommIntents({ limit: 200 }),
+  "communications.syncMessageTimelines": () => syncMessageTimelines({ limit: 200 }),
   "webhooks.processOutbox": () => processWebhookOutbox(25),
   "tasks.processReminders": () => processDueTaskReminders(),
   "tasks.processReminderEscalations": () => processTaskReminderEscalations(),
@@ -105,7 +130,25 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "voiceBots.refreshKnowledge": () => refreshDueKnowledge(50),
   "voiceBots.dispatchCalls": () => dispatchVoiceBotCalls(),
   "transfers.recoverStale": () => recoverStaleTransfers(50),
-  "communications.processSuppressionExpiry": () => processDueSuppressionExpiry(100),
+  "communications.processSuppressionExpiry": async () => ({ legacy: await processDueSuppressionExpiry(100), tenant: await processDueTenantSuppressionExpiry(100), migration: await resolveLegacyMigrationIssues(100) }),
+  "communications.reconcileAttempts": () => reconcileCommAttempts({ limit: 200 }),
+  "communications.materializeCampaignOccurrences": () => materializeDueCampaignOccurrences({ limit: 100 }),
+  "communications.lowCreditAlerts": () => processLowCreditAlerts({}),
+  "communications.messageHistoryRetention": () => processMessageHistoryRetention({ batchSize: 1000, maxBatches: 10 }),
+  "communications.emailRoutingRollbackExpiry": () => processEmailRoutingRollbackExpiry({ limit: 100 }),
+  "communications.executeCampaignRuns": () => processCampaignExecution({ timeBudgetMs: 25_000, chunkSize: 100, maxChunks: 300 }),
+  "automation.processEngagement": () => processAutomationEngagement({}),
+  "automation.processEngagementFallbacks": () => processDueAutomationFallbacks({ limit: 100 }),
+  "automation.purgeEngagementHistory": () => purgeAutomationEngagementHistory({}),
+  "communications.analyticsRollups": () => processCommunicationAnalytics({ limit: 5000, maxBuckets: 500, timeBudgetMs: 50_000 }),
+  "communications.analyticsReconcile": () => reconcileCommunicationRollups({ days: 3 }),
+  "communications.analyticsRetention": () => processCommunicationAnalyticsRetention({ batchSize: 2000, maxBatches: 10 }),
+  "communications.evaluateReputation": () => evaluateCommunicationReputation({ batchSize: 500 }),
+  "communications.buildAudienceSnapshots": () => processDueAudienceSnapshots({ limit: 5, timeBudgetMs: 45_000 }),
+  "communications.expandCampaignAudiences": () => processDueAudienceExpansions({ limit: 5, timeBudgetMs: 45_000, chunkSize: 500 }),
+  "communications.purgeServiceNonces": () => purgeAllExpiredCommNonces({ batch: 5_000, maxBatches: 20 }),
+  "communications.reconcileCredits": () => runCreditReconciliation(),
+  "communications.snapshotRetention": () => processSentSnapshotRetention({ batchSize: 200, maxBatches: 5 }),
   "cases.processSlaEscalations": () => processCaseSlaEscalations(200),
   "modules.processTrials": () => processModuleTrials(),
   "modules.processHealth": () => processModuleHealth(20),
@@ -274,7 +317,8 @@ function wireWorkerLifecycle(label: string, worker: Worker) {
     console.log(`[worker:${label}] ${job.name}#${job.id}: completed`);
   });
   worker.on("failed", (job, error) => {
-    console.error(`[worker:${label}] ${job?.name || "unknown"}#${job?.id || "unknown"}: failed`, error);
+    // G5 §3.6 rule 2: job errors (often a provider's) are logged through the shared redactor.
+    console.error(`[worker:${label}] ${job?.name || "unknown"}#${job?.id || "unknown"}: failed`, redactForLog(error));
     if (!job) return;
 
     const attemptsLimit = job.opts?.attempts ?? 1;
@@ -295,13 +339,13 @@ function wireWorkerLifecycle(label: string, worker: Worker) {
 
     // B16: a failed export or import used to tell nobody; the person who asked is notified.
     if (isFinalAttempt && (job.name === "exports.process" || job.name === "imports.process")) {
-      notifyFailedTransfer(job, error).catch((notifyError) => console.error(`[worker:${label}] failed to notify about ${job.name}#${job.id}`, notifyError));
+      notifyFailedTransfer(job, error).catch((notifyError) => console.error(`[worker:${label}] failed to notify about ${job.name}#${job.id}`, redactForLog(notifyError)));
     }
 
     // Round-2 plan O5: a job that has used up its attempts (or a recurring tick, which has one)
     // is reported to Sentry, which emails on each new kind of failure.
     if (isFinalAttempt) {
-      console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "job.failed", queue: worker.name, job: job.name, jobId: job.id, tenantId: tenantIdFromJobData(job.data), attempts: job.attemptsMade, error: error?.message }));
+      console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "job.failed", queue: worker.name, job: job.name, jobId: job.id, tenantId: tenantIdFromJobData(job.data), attempts: job.attemptsMade, error: redactForLog(error?.message) }));
       reportError(error, { job: job.name, queue: worker.name, tenantId: tenantIdFromJobData(job.data) ?? "none" });
     }
 
@@ -319,12 +363,12 @@ function wireWorkerLifecycle(label: string, worker: Worker) {
         errorMessage: error?.message || "Unknown error",
         attemptsMade: job.attemptsMade,
       }).catch((dlqError) => {
-        console.error(`[worker:${label}] failed to record dead-letter row for ${job.name}#${job.id}`, dlqError);
+        console.error(`[worker:${label}] failed to record dead-letter row for ${job.name}#${job.id}`, redactForLog(dlqError));
       });
     }
   });
   worker.on("error", (error) => {
-    console.error(`[worker:${label}] redis error`, error);
+    console.error(`[worker:${label}] redis error`, redactForLog(error));
   });
 }
 
@@ -407,6 +451,13 @@ async function notifyFailedTransfer(job: Job, error: Error) {
 
 async function main() {
   enforceSettingsAtStartup("worker");
+  // G5 (G5_CREDENTIAL_CONTRACT.md §3.3, §3.5): keyring + key-check canary (production stops on a
+  // wrong key); secret access counts are written every 60 s and at shutdown, as "worker".
+  const { enforceSecretKeyringAtStartup } = await import("@/lib/server/secret-key-check");
+  const { setSecretAccessPrincipal, startSecretAccessFlusher, stopSecretAccessFlusher } = await import("@/lib/server/secret-access");
+  setSecretAccessPrincipal("worker");
+  await enforceSecretKeyringAtStartup("worker");
+  startSecretAccessFlusher();
   // Round-2 plan O5: background-job errors go to Sentry when SENTRY_DSN_WORKER is set.
   if (process.env.SENTRY_DSN_WORKER) Sentry.init(sentryOptions(process.env.SENTRY_DSN_WORKER, "worker"));
   assertRegistryConsistency();
@@ -461,6 +512,7 @@ async function main() {
     heartbeats.forEach(clearInterval);
     await Promise.all(JOB_QUEUE_CLASSES.map((queueClass) => workers[queueClass].close()));
     await Promise.all(JOB_QUEUE_CLASSES.map((queueClass) => queues[queueClass].close()));
+    await stopSecretAccessFlusher();
     await Sentry.close(2000).catch(() => undefined);
     heartbeatRedis?.disconnect();
     process.exit(0);
@@ -470,6 +522,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("[worker] fatal", error);
+  console.error("[worker] fatal", redactForLog(error));
   process.exit(1);
 });

@@ -4,3 +4,91 @@ title = "crm"
 
 [extend]
 useDefault = true
+
+# Final gate (C5), reviewed 15 Dec 2026: false positives in lines the Communications P2/P3 + tenant
+# branding commit adds. .gitleaksignore fingerprints carry the commit hash, so they can't be written
+# before that commit exists; these allowlists are used instead.
+#
+# Each entry is scoped to ONE rule, ONE exact file path and the EXACT matched value (condition AND:
+# the path and the value must both match). Anything else in these files, any other value, and any
+# other file still fails CI. Format: rule-level [[rules.allowlists]], merged into the default rule of
+# the same id (supported by the gitleaks v8.24.3 that CI pins; top-level [[allowlists]] needs v8.25).
+# The values are made-up test fixtures, public content hashes or prose, never credentials.
+
+[[rules]]
+id = "generic-api-key"
+
+  # SHA-256 content hashes of source files in the UI review's source inventory (not secrets).
+  [[rules.allowlists]]
+  condition = "AND"
+  paths = ['''^docs/ui-review-2026-12-14/source-inventory\.json$''']
+  regexes = [
+    '''^4e5a49eb848f35069ecbf27b3ea9716ad7a8c8dbf81a2ee0228bb88ad1ea9804$''',
+    '''^362a8004214cc151bc657229e7040f1a3c9d3c104ea705e72b6d97f738410af7$''',
+    '''^a830379f518aeead874c16327ddb84f2e8c4cce772d9d55ae36f27e58bef3151$''',
+    '''^02c5e43f617f02bd09fd4cd99f67d5932de5008788081a299eb39584f5d4d00b$''',
+    '''^1a39576d89814baf574ce4fc74285aec078b512875ea133292d9c39114e93876$''',
+    '''^eb998c4d5c0b3e78d7bb7ff4e185ea4467785f796f2874398be0c8f5906c21ee$''',
+    '''^52bfce78e7d0644b50e07a5ef818e0daddf48f31752add06188d549e78e6116d$''',
+    '''^22127a5cb4c62d8979e8cb0f3185aef91f9d1266f2a045cc531c6c1335c1bae0$''',
+  ]
+
+  # Prose in the secret-keys runbook (the rotation list; two words after a comma read as a key value).
+  [[rules.allowlists]]
+  condition = "AND"
+  paths = ['''^docs/runbooks/SECRET_KEYS\.md$''']
+  regexes = ['''^inbound/telephony$''']
+
+  # Dummy Groq key in the voice bots smoke (its value says what it is).
+  [[rules.allowlists]]
+  condition = "AND"
+  paths = ['''^scripts/voice-bots-smoke\.ts$''']
+  regexes = ['''^gsk_smoke_1234567890$''']
+
+  # Made-up workflow idempotency key in a unit test.
+  [[rules.allowlists]]
+  condition = "AND"
+  paths = ['''^tests/automation-engagement-routing\.test\.ts$''']
+  regexes = ['''^wf\.0123456789abcdef$''']
+
+  # Fake SNS subscription token in the communications service's event test helpers.
+  [[rules.allowlists]]
+  condition = "AND"
+  paths = ['''^tests/communications-service/events/helpers\.ts$''']
+  regexes = ['''^2336412f37fb687f5d51e6e2425c464de12884c0$''']
+
+  # A test database password the log-redaction tests prove is never logged.
+  [[rules.allowlists]]
+  condition = "AND"
+  paths = ['''^tests/communications-service/helpers\.ts$''']
+  regexes = ['''^dbPassw0rdNeverLogged$''']
+
+  # Made-up current/previous webhook secrets in the secret-view unit tests.
+  [[rules.allowlists]]
+  condition = "AND"
+  paths = ['''^tests/inbound-webhook-secret-view\.test\.ts$''']
+  regexes = [
+    '''^0123456789abcdef0123456789abcdef0123456789abcdef$''',
+    '''^fedcba9876543210fedcba9876543210fedcba9876543210$''',
+  ]
+
+  [[rules.allowlists]]
+  condition = "AND"
+  paths = ['''^tests/telephony-secret-view\.test\.ts$''']
+  regexes = [
+    '''^whsec0123456789abcdef0123456789ab$''',
+    '''^oldsec0123456789abcdef0123456789$''',
+  ]
+
+[[rules]]
+id = "aws-access-token"
+
+  # The alphabet-sequence fake AWS access key id the log-redaction test feeds the redactor, and the
+  # final-gate report that names that fixture.
+  [[rules.allowlists]]
+  condition = "AND"
+  paths = [
+    '''^tests/communications-service/log-redaction\.test\.ts$''',
+    '''^docs/communications-p2/reports/FINAL-GATE-REPORT\.md$''',
+  ]
+  regexes = ['''^AKIAABCDEFGHIJKLMNOP$''']

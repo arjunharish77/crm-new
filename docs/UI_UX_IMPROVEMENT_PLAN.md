@@ -1,5 +1,9 @@
 # CRM UI/UX Improvement Plan
 
+> **Implementation follow-up — 14 December 2026:** tenant branding and one tenant-owned CRM subdomain are implemented locally; live-domain acceptance is pending. Workspace profile reflow passed the tested viewport/theme scenarios. UI-03/R2-U19 was refined after tracing the intentionally fixed day/month/year backend/formatter policy; the redundant outgoing field is removed. See [branding handoff](TENANT_BRANDING_HANDOFF.md) and the consolidated UI backlog for exact checks and remaining work. This is not a whole-CRM or production acceptance claim.
+
+> **Current revalidation — 14 December 2026:** the original dates, line numbers, counts and blanket status claims below describe historical snapshots. They are not the current completion record. See [UI_UX_CONSOLIDATED_REVIEW_2026-12-14.md](UI_UX_CONSOLIDATED_REVIEW_2026-12-14.md) for verified resolved findings, partial/open work, current route/file coverage and the next implementation plan. DONE-SOURCE means only the named source complaint is resolved, not browser or production acceptance. Tenant branding is the owner's first priority: workspace, tenant login and public forms, with tenant links and verified custom domains. This update changes documentation only.
+
 **Status:** Proposal with decisions recorded (§9: 35 decisions), the enterprise-polish deep dive (§10), the complete file-by-file UI review (§11) and the gap check of actions, wiring, back end and logic (§12). Detail is in [UI_UX_FINDINGS_BY_FILE.md](UI_UX_FINDINGS_BY_FILE.md). All written 2026-10-01. **Implemented 2026-10-02 to 2026-10-03:** Step 0, Step 0b, Phases 1–3, the deferred items, the large-file split and the §8 checks (see the results in §7 and §9 and the statuses in §8 and §10.6). The logo (decision 2) was added on 2026-10-03, so nothing in the plan is open.
 **Date:** 2026-10-01
 **Scope:** The CRM app under `src/app` and `src/components`, including the platform-admin screens. The Unnati Vidya website (`apps/unnatividya`) is out of scope.
@@ -1496,3 +1500,21 @@ No other broken calls: all other 876 calls resolve to an existing route and meth
 - **Phase 1** gains G1 (error, 404 and loading pages), G2 (page titles) and G5 (formatting).
 - **Phases 2–3** gain the feature homes in §12.3, the stage editor (G6, decision 34) and the removals (G8, decision 35).
 - **Out of scope (§8)** gains G7 (verify CSS sanitising) and W4.
+
+## 13. Current delivery revalidation — 14 December 2026
+
+The October statement that nothing is open is historical. The shared foundation was delivered, but later modules and remaining acceptance gaps require the consolidated plan. Do not rerun the whole redesign.
+
+| Outcome | Current status | Evidence / follow-up |
+|---|---|---|
+| Shared confirm/reason dialogs | DONE-SOURCE | DialogsProvider/useConfirm/useAskText are active; two actual native navigation guards remain separately tracked |
+| Neutral surfaces, status tokens, table sorting | DONE-SOURCE for foundation | Current globals/status/DataTable paths exist; module consistency and visual acceptance remain |
+| Search client filter bug | DONE-SOURCE | GlobalSearch has shouldFilter=false; broader search coverage remains UI-07 |
+| First-100 opportunity lead picker | DONE-SOURCE | OpportunityForm mounts RecordPicker |
+| Personal account/security area | DONE-SOURCE | /dashboard/account and preferences/security components exist independently of admin settings |
+| Personal currency relabelling | DONE-SOURCE | GeneralSettingsProvider uses tenant currency; active preference override removed |
+| Contextual Case/Application creation | DONE-SOURCE for entry/prefill | Header/record dialogs and application links exist; related lists remain UI-08 |
+| Static Unnatify logo | DONE-SOURCE for October asset only | BrandLogo exists; tenant-owned branding is OPEN and now first priority UI-01 |
+| Responsive consistency | PARTIAL | Core samples fit; Workspace profile reproduced at 345px document for 320px viewport |
+| Whole app accessibility/mobile workflow | OPEN | Radio/tab semantics, skip/focus, mobile actions and populated real-role acceptance remain UI-06/11/12/24 |
+| Entire historical file-by-file backlog | VERIFY / mixed | Use the per-file index; removed files and shared fixes do not close every sub-finding |

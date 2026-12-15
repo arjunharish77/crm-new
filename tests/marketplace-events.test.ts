@@ -108,7 +108,7 @@ describe("marketplace app event bus", () => {
     it("marks a delivery DELIVERED on a successful response", async () => {
       mockClaimedRow();
       dbMocks.queryOne.mockResolvedValueOnce({ webhookUrl: "https://example.com/hook", name: "Test App" });
-      dbMocks.queryOne.mockResolvedValueOnce({ signingSecret: encryptSecretAtRest("sign-secret") });
+      dbMocks.queryOne.mockResolvedValueOnce({ signingSecret: encryptSecretAtRest("sign-secret", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) });
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => "ok" }));
 
       const result = await processAppEventDeliveries(5);
@@ -121,7 +121,7 @@ describe("marketplace app event bus", () => {
     it("signs every delivery with the app's own signingSecret", async () => {
       mockClaimedRow();
       dbMocks.queryOne.mockResolvedValueOnce({ webhookUrl: "https://example.com/hook", name: "Test App" });
-      dbMocks.queryOne.mockResolvedValueOnce({ signingSecret: encryptSecretAtRest("sign-secret") });
+      dbMocks.queryOne.mockResolvedValueOnce({ signingSecret: encryptSecretAtRest("sign-secret", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) });
       const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => "ok" });
       vi.stubGlobal("fetch", fetchMock);
 

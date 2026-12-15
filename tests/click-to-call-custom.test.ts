@@ -160,7 +160,7 @@ describe("click-to-call through the custom connector", () => {
   });
 
   it("never shows a rep the URL, request, raw answer or API key", async () => {
-    primeSettings({ provider: "custom", clickToCallUrl: "https://d.example.com/call?key=url-key", connectorApiKeyEncrypted: sealSecret("api-secret-key"),
+    primeSettings({ provider: "custom", clickToCallUrl: "https://d.example.com/call?key=url-key", connectorApiKeyEncrypted: sealSecret("api-secret-key", { purpose: "telephony.connector_api_key", tenantId: "tenant-1" }),
       clickToCallTemplate: '{"k":"{{connector.apiKey}}"}', clickToCallResponseCallIdPath: "callid" });
     transport.sendTelephonyRequest.mockResolvedValueOnce(ok('{"msg":"success","callid":"C1","detail":"internal-detail"}'));
 
@@ -173,7 +173,7 @@ describe("click-to-call through the custom connector", () => {
   });
 
   it("masks the API key in what an admin sees", async () => {
-    primeSettings({ provider: "custom", clickToCallUrl: "https://d.example.com/call", connectorApiKeyEncrypted: sealSecret("api-secret-key"), clickToCallTemplate: '{"k":"{{connector.apiKey}}"}' });
+    primeSettings({ provider: "custom", clickToCallUrl: "https://d.example.com/call", connectorApiKeyEncrypted: sealSecret("api-secret-key", { purpose: "telephony.connector_api_key", tenantId: "tenant-1" }), clickToCallTemplate: '{"k":"{{connector.apiKey}}"}' });
     transport.sendTelephonyRequest.mockResolvedValueOnce(ok("success"));
     const result = await buildClickToCallPayloadForTenant(admin, { phoneNumber: "9876543210" });
     expect(JSON.stringify(result)).not.toContain("api-secret-key");

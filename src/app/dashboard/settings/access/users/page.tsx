@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { apiFetch } from "@/lib/api";
 import { ColumnDef } from "@tanstack/react-table";
-import { Copy, MoreHorizontal, KeyRound, Laptop, Pencil, Shield, ShieldOff, UserPlus, UserX, Users } from "lucide-react";
+import { Copy, MailX, MoreHorizontal, KeyRound, Laptop, Pencil, Send, Shield, ShieldOff, UserPlus, UserX, Users } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { DataTable } from "@/components/ui/data-table";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -23,6 +23,23 @@ import { BulkAssignManagerDialog } from "./bulk-assign-manager-dialog";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { PhoneText } from "@/components/common/phone-text";
+
+// WP-10: per-user onboarding state for admins (GET /api/users/access-status).
+type InvitationState = { id: string; status: "PENDING" | "EXPIRED" | "ACCEPTED" | "REVOKED" | "SUPERSEDED"; expiresAt: string; invitedAt: string; delivery: "NOT_SENT" | "QUEUED" | "SENT" | "FAILED" | null };
+type AccessState = { userId: string; mustChangePassword: boolean; mustChangePasswordSetAt: string | null; invitation: InvitationState | null };
+
+function accessBadges(state: AccessState | undefined) {
+    if (!state) return [];
+    const badges: { label: string; title: string }[] = [];
+    if (state.mustChangePassword) badges.push({ label: "Password change pending", title: state.mustChangePasswordSetAt ? `Temporary password set ${formatWorkspaceDateTime(state.mustChangePasswordSetAt)}` : "Temporary password not yet replaced" });
+    const invitation = state.invitation;
+    if (invitation?.status === "PENDING") {
+        const delivery = invitation.delivery === "NOT_SENT" ? " (email not sent)" : invitation.delivery === "FAILED" ? " (email failed)" : "";
+        badges.push({ label: `Invited${delivery}`, title: `Link valid until ${formatWorkspaceDateTime(invitation.expiresAt)}` });
+    } else if (invitation?.status === "EXPIRED") badges.push({ label: "Invitation expired", title: `Expired ${formatWorkspaceDateTime(invitation.expiresAt)}` });
+    else if (invitation?.status === "REVOKED") badges.push({ label: "Invitation revoked", title: "No link works; resend to invite again" });
+    return badges;
+}
 
 export default function UsersPage() {
     const confirm = useConfirm();
@@ -45,6 +62,17 @@ export default function UsersPage() {
     const [resettingMfaId, setResettingMfaId] = useState<string | null>(null);
     const [generatingResetLinkId, setGeneratingResetLinkId] = useState<string | null>(null);
     const [resetLink, setResetLink] = useState<{ userName: string; url: string; expiresAt: string } | null>(null);
+    const [accessStates, setAccessStates] = useState<Record<string, AccessState>>({});
+    const [invitationBusyId, setInvitationBusyId] = useState<string | null>(null);
+
+    const fetchAccessStates = useCallback(async () => {
+        try {
+            const data = await apiFetch<{ users: AccessState[] }>("/users/access-status");
+            setAccessStates(Object.fromEntries((data?.users ?? []).map((state) => [state.userId, state])));
+        } catch {
+            setAccessStates({});
+        }
+    }, []);
 
     const fetchUsers = useCallback(async () => {
         setLoading(true);
@@ -64,7 +92,38 @@ export default function UsersPage() {
 
     useEffect(() => {
         fetchUsers();
-    }, [fetchUsers]);
+        fetchAccessStates();
+    }, [fetchUsers, fetchAccessStates]);
+
+    const resendInvitation = async (user: User) => {
+        setInvitationBusyId(user.id);
+        try {
+            const result = await apiFetch<{ invitation: InvitationState }>(`/admin/users/${user.id}/invitation`, { method: "POST" });
+            const delivery = result?.invitation?.delivery;
+            if (delivery === "SENT" || delivery === "QUEUED") toast.success("New invitation sent. The previous link no longer works.");
+            else if (delivery === "FAILED") toast.error("New invitation created, but the email couldn't be sent. The previous link no longer works.");
+            else toast.success("New invitation created. Invitation emails aren't switched on yet, so nothing was sent. The previous link no longer works.");
+            fetchAccessStates();
+        } catch (error: any) {
+            toast.error(error?.message || "Failed to resend the invitation");
+        } finally {
+            setInvitationBusyId(null);
+        }
+    };
+
+    const revokeInvitation = async (user: User) => {
+        if (!(await confirm({ title: `Revoke the invitation for ${user.name || user.email}?`, description: "The link in their email stops working. You can send a new invitation later.", confirmLabel: "Revoke invitation", destructive: true }))) return;
+        setInvitationBusyId(user.id);
+        try {
+            await apiFetch(`/admin/users/${user.id}/invitation`, { method: "DELETE" });
+            toast.success("Invitation revoked");
+            fetchAccessStates();
+        } catch (error: any) {
+            toast.error(error?.message || "Failed to revoke the invitation");
+        } finally {
+            setInvitationBusyId(null);
+        }
+    };
 
     const handleEdit = (user: User) => {
         setUserToEdit(user);
@@ -225,16 +284,21 @@ export default function UsersPage() {
                 const status = row.original.status;
                 const isActive = status === 'ACTIVE';
                 return (
-                    <Badge
-                        variant="outline"
-                        className={
-                            isActive
-                                ? "border-primary/20 bg-primary/10 font-bold uppercase text-primary"
-                                : "border-border bg-muted font-bold uppercase text-muted-foreground"
-                        }
-                    >
-                        {status}
-                    </Badge>
+                    <div className="flex flex-col items-start gap-1">
+                        <Badge
+                            variant="outline"
+                            className={
+                                isActive
+                                    ? "border-primary/20 bg-primary/10 font-bold uppercase text-primary"
+                                    : "border-border bg-muted font-bold uppercase text-muted-foreground"
+                            }
+                        >
+                            {status}
+                        </Badge>
+                        {accessBadges(accessStates[row.original.id]).map((badge) => (
+                            <span key={badge.label} title={badge.title} className="text-xs text-muted-foreground">{badge.label}</span>
+                        ))}
+                    </div>
                 );
             },
         },
@@ -262,6 +326,12 @@ export default function UsersPage() {
                         <DropdownMenuContent align="end">
                             <DropdownMenuItem onSelect={() => viewSessions(row.original)}><Laptop className="size-4" />View active sessions</DropdownMenuItem>
                             <DropdownMenuItem disabled={generatingResetLinkId === row.original.id} onSelect={() => generatePasswordResetLink(row.original)}><KeyRound className="size-4" />Generate password reset link</DropdownMenuItem>
+                            {accessStates[row.original.id]?.invitation && accessStates[row.original.id]?.invitation?.status !== "ACCEPTED" && row.original.status === 'ACTIVE' ? (
+                                <DropdownMenuItem disabled={invitationBusyId === row.original.id} onSelect={() => resendInvitation(row.original)}><Send className="size-4" />Resend invitation</DropdownMenuItem>
+                            ) : null}
+                            {accessStates[row.original.id]?.invitation && ["PENDING", "EXPIRED"].includes(accessStates[row.original.id]?.invitation?.status ?? "") ? (
+                                <DropdownMenuItem disabled={invitationBusyId === row.original.id} onSelect={() => revokeInvitation(row.original)}><MailX className="size-4" />Revoke invitation</DropdownMenuItem>
+                            ) : null}
                             <DropdownMenuItem disabled={resettingMfaId === row.original.id} onSelect={() => resetUserMfa(row.original)}><ShieldOff className="size-4" />Reset MFA</DropdownMenuItem>
                             {row.original.status === 'ACTIVE' && <DropdownMenuItem disabled={deactivating} onSelect={() => handleDeactivate([row.original.id])}><UserX className="size-4" />Deactivate user</DropdownMenuItem>}
                         </DropdownMenuContent>
@@ -269,7 +339,7 @@ export default function UsersPage() {
                 </div>
             ),
         },
-    ], [handleDeactivate, resettingMfaId, generatingResetLinkId, deactivating]);
+    ], [handleDeactivate, resettingMfaId, generatingResetLinkId, deactivating, accessStates, invitationBusyId]);
 
     const [assignManagerDialogOpen, setAssignManagerDialogOpen] = useState(false);
 
@@ -331,6 +401,7 @@ export default function UsersPage() {
                 onSuccess={() => {
                     setDialogOpen(false);
                     fetchUsers();
+                    fetchAccessStates();
                 }}
             />
 

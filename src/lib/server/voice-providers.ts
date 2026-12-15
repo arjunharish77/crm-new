@@ -1,8 +1,10 @@
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import { randomUUID } from "crypto";
 import { executeAsSystem, queryAsSystem, queryOne, queryOneAsSystem, execute } from "@/lib/db/query";
-import { decryptSecretAtRest, encryptSecretAtRest } from "@/lib/server/secret-encryption";
+import { encryptSecretAtRest, readStoredSecret, type SecretContext } from "@/lib/server/secret-encryption";
+import { credentialRef } from "@/lib/server/secret-locations";
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
+import { redactText } from "@/lib/log-redaction";
 
 // AI and voice providers for voice bots (voice bot plan §3, §3a; decisions 7, 22, 27–30). Keys
 // are entered in Voice bots › Providers and stored encrypted; they never go back to
@@ -35,6 +37,11 @@ export const DEFAULT_CLAUDE_CAP_USD = 160;
 
 const KEY_FIELDS: Record<VoiceProvider, keyof StoredConfig> = { groq: "groqKey", claude: "claudeKey", google: "googleKey", azure: "azureKey" };
 
+// G5: keys are sealed for their workspace (AAD); the settings row is keyed by workspace.
+function voiceKeyContext(tenantId: string): SecretContext {
+    return { purpose: "voice_provider.key", tenantId, ref: credentialRef("voice_provider.key", tenantId) };
+}
+
 function currentMonth(now = new Date()) {
     return now.toISOString().slice(0, 7);
 }
@@ -51,7 +58,7 @@ async function readStored(tenantId: string) {
 export async function providerKey(tenantId: string, provider: VoiceProvider) {
     const { config } = await readStored(tenantId);
     const stored = config[KEY_FIELDS[provider]];
-    return typeof stored === "string" && stored ? decryptSecretAtRest(stored) : null;
+    return typeof stored === "string" && stored ? readStoredSecret(stored, voiceKeyContext(tenantId)) : null;
 }
 
 export async function azureRegion(tenantId: string) {
@@ -59,14 +66,30 @@ export async function azureRegion(tenantId: string) {
     return config.azureRegion || null;
 }
 
-function keyHint(encrypted: string | null | undefined) {
-    if (!encrypted) return null;
+// G5 §3.6 rule 1: a key hint is an allowed exception to "never show a stored secret", within limits:
+// at most the last 4 characters, only for keys of at least 16 characters, and each hint shown is
+// audited as REVEAL (reason "hint", SecretAccess + tenant AuditLog). Hints are only worked out for
+// a named viewer (the Providers settings endpoint); other readers (dashboards, smokes) get none and
+// don't open the keys. If the audit row can't be written, no hint is shown.
+export const KEY_HINT_MIN_LENGTH = 16;
+export type KeyHintViewer = { id: string; tenantId: string | null; isPlatformAdmin?: boolean; apiKeyId?: string | null; isImpersonating?: boolean | null; impersonatedBy?: string | null };
+
+async function keyHint(tenantId: string, provider: VoiceProvider, encrypted: string | null | undefined, viewer?: KeyHintViewer): Promise<string | null> {
+    if (!encrypted || !viewer) return null;
+    let key: string;
     try {
-        const key = decryptSecretAtRest(encrypted);
-        return key.length > 8 ? `…${key.slice(-4)}` : "saved";
+        key = readStoredSecret(encrypted, voiceKeyContext(tenantId)) ?? "";
     } catch {
-        return "saved";
+        return null;
     }
+    if (key.length < KEY_HINT_MIN_LENGTH) return null;
+    try {
+        const { recordSecretReveal } = await import("@/lib/server/secret-access");
+        await recordSecretReveal({ actor: viewer, purpose: "voice_provider.key", tenantId, rowId: tenantId, field: KEY_FIELDS[provider], reason: "hint" });
+    } catch {
+        return null;
+    }
+    return `…${key.slice(-4)}`;
 }
 
 export async function claudeSpendThisMonth(tenantId: string) {
@@ -77,27 +100,31 @@ export async function claudeSpendThisMonth(tenantId: string) {
     return Number(row?.cost ?? 0) / 1_000_000;
 }
 
-export async function getVoiceProviderSettings(tenantId: string) {
+// `viewer`: the signed-in admin the settings are shown to. Only then are key hints included (and
+// audited); without it every keyHint is null.
+export async function getVoiceProviderSettings(tenantId: string, viewer?: KeyHintViewer) {
     const { config, updatedAt } = await readStored(tenantId);
     const cap = Number(config.claudeMonthlyCapUsd);
     const spent = await claudeSpendThisMonth(tenantId);
+    const hints: Partial<Record<VoiceProvider, string | null>> = {};
+    for (const provider of VOICE_PROVIDERS) hints[provider] = await keyHint(tenantId, provider, config[KEY_FIELDS[provider]] as string | null | undefined, viewer);
     return {
-        groq: { configured: !!config.groqKey, keyHint: keyHint(config.groqKey) },
+        groq: { configured: !!config.groqKey, keyHint: hints.groq ?? null },
         claude: {
             configured: !!config.claudeKey,
-            keyHint: keyHint(config.claudeKey),
+            keyHint: hints.claude ?? null,
             monthlyCapUsd: Number.isFinite(cap) && cap > 0 ? cap : DEFAULT_CLAUDE_CAP_USD,
             spentThisMonthUsd: Math.round(spent * 100) / 100,
             month: currentMonth(),
             alertLevels: CLAUDE_ALERT_LEVELS,
         },
-        google: { configured: !!config.googleKey, keyHint: keyHint(config.googleKey) },
-        azure: { configured: !!config.azureKey, keyHint: keyHint(config.azureKey), region: config.azureRegion ?? "" },
+        google: { configured: !!config.googleKey, keyHint: hints.google ?? null },
+        azure: { configured: !!config.azureKey, keyHint: hints.azure ?? null, region: config.azureRegion ?? "" },
         updatedAt,
     };
 }
 
-export async function saveVoiceProviderSettings(tenantId: string, userId: string, input: ProviderSettingsInput) {
+export async function saveVoiceProviderSettings(tenantId: string, userId: string, input: ProviderSettingsInput, viewer?: KeyHintViewer) {
     const { config } = await readStored(tenantId);
     const next: StoredConfig = { ...config };
     for (const provider of VOICE_PROVIDERS) {
@@ -105,7 +132,7 @@ export async function saveVoiceProviderSettings(tenantId: string, userId: string
         const value = input[field as keyof ProviderSettingsInput];
         if (typeof value === "string" && value.trim()) {
             if (value.trim().length > 4000) throw new Error("VOICE_PROVIDER_KEY_INVALID");
-            (next as any)[field] = encryptSecretAtRest(value.trim());
+            (next as any)[field] = encryptSecretAtRest(value.trim(), voiceKeyContext(tenantId));
         }
         if (input.remove?.includes(provider)) (next as any)[field] = null;
     }
@@ -124,7 +151,16 @@ export async function saveVoiceProviderSettings(tenantId: string, userId: string
          on conflict ("tenantId") do update set config = excluded.config, "updatedBy" = excluded."updatedBy", "updatedAt" = now()`,
         [tenantId, next, userId],
     );
-    return getVoiceProviderSettings(tenantId);
+    // G5 §3.5: one CREDENTIAL_CHANGED row naming the keys that were replaced or removed (never values).
+    const changed = VOICE_PROVIDERS.filter((provider) => {
+        const value = input[KEY_FIELDS[provider] as keyof ProviderSettingsInput];
+        return (typeof value === "string" && value.trim()) || input.remove?.includes(provider);
+    }).map((provider) => KEY_FIELDS[provider]);
+    if (changed.length) {
+        const { recordCredentialChange } = await import("@/lib/server/secret-access");
+        await recordCredentialChange({ actor: { id: userId, tenantId }, purpose: "voice_provider.key", tenantId, rowId: tenantId, fields: changed });
+    }
+    return getVoiceProviderSettings(tenantId, viewer);
 }
 
 // ---- Connection tests (no calls placed, nothing billed) -----------------------------------------
@@ -572,8 +608,9 @@ export async function callClaude(tenantId: string, request: ClaudeRequest) {
     const body = await response.json().catch(() => null);
     if (!response.ok) {
         const code = claudeErrorCode(response.status, body);
-        // Anthropic's reason, for the server log (it never contains the key).
-        console.warn(JSON.stringify({ level: "warn", msg: "CLAUDE_REQUEST_FAILED", code, status: response.status, type: body?.error?.type ?? null, reason: String(body?.error?.message ?? "").slice(0, 300) }));
+        // Anthropic's reason, for the server log (it never contains the key; G5 §3.6 rule 2: still
+        // passed through the shared redactor, and never the raw request headers or body).
+        console.warn(JSON.stringify({ level: "warn", msg: "CLAUDE_REQUEST_FAILED", code, status: response.status, type: body?.error?.type ?? null, reason: redactText(String(body?.error?.message ?? "").slice(0, 300)) }));
         throw new Error(code);
     }
     if (body?.usage) {

@@ -1,10 +1,13 @@
 import { query } from "@/lib/db/query";
+import { campaignRightsFor } from "@/lib/communication-campaigns/state-machine";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { approvePayout } from "@/lib/server/payouts";
 import { updateMarketingCampaignStatusForTenant } from "@/lib/server/marketing-communications";
 import { setTemplateApprovalStatusForTenant } from "@/lib/server/communications";
 import { approveExportRequest, rejectExportRequest } from "@/lib/server/exports";
 import { promoteScoringModelVersion } from "@/lib/server/self-learning-scoring";
+import { decideCampaignApprovalItem, isEngineCampaignApprovalTarget, listCampaignApprovalInbox } from "@/lib/server/communication-campaigns";
+import { assertTemplateVersionApprovable } from "@/lib/server/communication-template-catalogue";
 import { approvePartnerChangeRequest, rejectPartnerChangeRequest } from "@/lib/server/partner-change-requests";
 
 type TenantUser = {
@@ -14,6 +17,10 @@ type TenantUser = {
   email?: string | null;
   isPlatformAdmin?: boolean;
   isTenantAdmin?: boolean;
+  isPartner?: boolean;
+  roleId?: string | null;
+  role?: { permissions?: unknown } | string | null;
+  permissionTemplates?: Array<{ permissions?: unknown }> | null;
 };
 
 export type ApprovalEntityType = "PAYOUT" | "CAMPAIGN" | "TEMPLATE" | "EXPORT_REQUEST" | "SCORING_MODEL_VERSION" | "PARTNER_CHANGE_REQUEST";
@@ -26,6 +33,10 @@ export type ApprovalInboxItem = {
   requestedByName: string | null;
   requestedAt: string;
   canReject: boolean;
+  /** P3 WP-3O: the decision needs a reason when rejecting (engine email campaigns). */
+  reasonRequired?: boolean;
+  /** P3 WP-3O: a review page for this exact item, when it isn't the type's list page. */
+  reviewHref?: string;
 };
 
 // Gap checklist Module 10's "approval inbox" item -- a real, unified cross-module inbox, not the
@@ -61,13 +72,16 @@ async function listPendingPayouts(user: TenantUser): Promise<ApprovalInboxItem[]
   }));
 }
 
+// Legacy campaigns only. Engine (COMM_V1) campaigns are their own list source below (P3 WP-3H:
+// listCampaignApprovalInbox, one item per open approval level, bound to the version hash). Deciding a
+// legacy campaign still refuses its author or submitter (updateMarketingCampaignStatusForTenant, P3-F2).
 async function listPendingCampaigns(user: TenantUser): Promise<ApprovalInboxItem[]> {
   if (!(await isModuleEnabledForTenant(user.tenantId, "MARKETING"))) return [];
   const rows = await query<any>(
     `select c.id, c.name, c.channel, c."createdAt", u.name as "createdByName", u.email as "createdByEmail"
      from "MarketingCampaign" c
      left join "User" u on u.id = c."createdBy"
-     where c."tenantId" = $1 and c.status = 'PENDING_APPROVAL'
+     where c."tenantId" = $1 and c.status = 'PENDING_APPROVAL' and c.engine = 'LEGACY'
      order by c."createdAt" asc`,
     [user.tenantId],
   );
@@ -165,11 +179,27 @@ async function listPendingPartnerChanges(user: TenantUser): Promise<ApprovalInbo
   }));
 }
 
+// Engine campaign approval levels (P3 WP-3H). Shown to anyone holding "Email campaigns: Approve" who may
+// decide the level (not their own campaign, named by the level's approver rule).
+function listPendingEngineCampaigns(user: TenantUser): Promise<ApprovalInboxItem[]> {
+  return listCampaignApprovalInbox({ ...user, tenantId: user.tenantId ?? null });
+}
+
+/** True when the person may use the inbox at all: workspace admins, and holders of the campaign Approve right. */
+export function canUseApprovalInbox(user: TenantUser): boolean {
+  return !!user.isTenantAdmin || !!user.isPlatformAdmin || campaignRightsFor(user).approve;
+}
+
 export async function listPendingApprovalsForTenant(user: TenantUser): Promise<ApprovalInboxItem[]> {
   if (!user.tenantId) return [];
+  // A non-admin approver (campaign Approve right only) sees only the engine campaign levels.
+  if (!user.isTenantAdmin && !user.isPlatformAdmin) {
+    return (await listPendingEngineCampaigns(user).catch(() => [])).sort((a, b) => new Date(a.requestedAt).getTime() - new Date(b.requestedAt).getTime());
+  }
   const results = await Promise.all([
     listPendingPayouts(user).catch(() => []),
     listPendingCampaigns(user).catch(() => []),
+    listPendingEngineCampaigns(user).catch(() => []),
     listPendingTemplates(user).catch(() => []),
     listPendingExportRequests(user).catch(() => []),
     listPendingScoringModelVersions(user).catch(() => []),
@@ -191,6 +221,11 @@ export async function decideApprovalItem(
   decision: "APPROVE" | "REJECT",
   comment?: string | null,
 ) {
+  // Engine campaigns (P3 WP-3H) carry their own rights check ("Email campaigns: Approve", no self-approval,
+  // the level's approver rule), so a non-admin approver may decide them here.
+  if (entityType === "CAMPAIGN" && (await isEngineCampaignApprovalTarget({ ...user, tenantId: user.tenantId ?? null }, entityId))) {
+    return decideCampaignApprovalItem({ ...user, tenantId: user.tenantId ?? null }, entityId, decision, comment ?? null);
+  }
   if (!user.isTenantAdmin && !user.isPlatformAdmin) throw new Error("FORBIDDEN");
 
   if (entityType === "PAYOUT") {
@@ -201,6 +236,9 @@ export async function decideApprovalItem(
     return updateMarketingCampaignStatusForTenant(user, entityId, decision === "APPROVE" ? "APPROVED" : "CANCELLED");
   }
   if (entityType === "TEMPLATE") {
+    // WP-3B follow-up (check built by WP-3C, applied here by WP-3H): the inbox can't approve a block,
+    // rich-text or custom-HTML version that has no rendered (or sanitized) HTML.
+    if (decision === "APPROVE") await assertTemplateVersionApprovable({ ...user, tenantId: user.tenantId ?? null }, entityId);
     return setTemplateApprovalStatusForTenant(user, entityId, decision === "APPROVE" ? "APPROVED" : "REJECTED");
   }
   if (entityType === "EXPORT_REQUEST") {

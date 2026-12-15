@@ -11,13 +11,15 @@ import { Label } from "@/components/ui/label";
 import { KeyRound, Loader2, CheckCircle2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { fadeInUp } from "@/lib/motion";
-import { BrandLogo } from "@/components/brand/brand-logo";
+import { TenantBrand, usePublicTenantBranding } from "@/components/brand/tenant-brand";
+import { brandedAuthPath } from "@/lib/tenant-branding";
 
 // Reached via a one-hour, single-use token an admin generated and shared out-of-band -- see
 // admin/users/[id]/password-reset-token and the comment in migration 0079 for why this app
 // has no email-delivered reset link. The token in the URL is the whole credential; no session
 // is required (or created afterward -- the user logs in fresh with the new password).
 function ResetPasswordForm() {
+    const tenantBrand = usePublicTenantBranding();
     const searchParams = useSearchParams();
     const router = useRouter();
     const token = searchParams.get("token") || "";
@@ -66,7 +68,7 @@ function ResetPasswordForm() {
     return (
         <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-6">
             <motion.div variants={fadeInUp} initial="initial" animate="animate" className="w-full max-w-[440px]">
-                <BrandLogo className="mx-auto mb-6 h-9" />
+                <div className="mb-6 flex min-w-0 justify-center"><TenantBrand {...tenantBrand} className="h-9" /></div>
                 <Card className="overflow-hidden rounded-3xl shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
                     <div className="px-5 pt-6 pb-4 text-center sm:px-8">
                         <div className="mx-auto mb-6 flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
@@ -81,13 +83,13 @@ function ResetPasswordForm() {
                     </div>
                     <CardContent className="p-5 sm:p-8">
                         {done ? (
-                            <Button onClick={() => router.push("/login")} className="h-14 w-full rounded-2xl text-base font-bold">
+                            <Button onClick={() => router.push(brandedAuthPath("/login", tenantBrand.branding))} className="h-14 w-full rounded-2xl text-base font-bold">
                                 Go to sign in
                             </Button>
                         ) : linkState === "checking" ? (
                             <p role="status" className="text-center text-sm text-muted-foreground">Checking your link…</p>
                         ) : linkState === "invalid" ? (
-                            <div className="space-y-4"><p role="alert" className="text-sm text-destructive">{token ? "This reset link has expired or has already been used. Links work once, for an hour." : "This reset link is incomplete."} Ask your administrator for a new one.</p><Button variant="outline" className="w-full" onClick={() => router.push("/login")}>Back to sign in</Button></div>
+                            <div className="space-y-4"><p role="alert" className="text-sm text-destructive">{token ? "This reset link has expired or has already been used. Links work once, for an hour." : "This reset link is incomplete."} Ask your administrator for a new one.</p><Button variant="outline" className="w-full" onClick={() => router.push(brandedAuthPath("/login", tenantBrand.branding))}>Back to sign in</Button></div>
                         ) : (
                             <form onSubmit={submit} className="space-y-6">
                                 <div className="space-y-2">

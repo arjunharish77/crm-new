@@ -1,0 +1,11 @@
+{
+  "Type": "Notification",
+  "MessageId": "8f0c3b2e-5d1a-4c7e-9a40-2b6d1e9f7a11",
+  "TopicArn": "arn:aws:sns:ap-south-1:433464105528:unnatify-ses-events",
+  "Message": "Successfully validated SNS topic for Amazon SES event publishing.",
+  "Timestamp": "2026-12-13T14:05:12.345Z",
+  "SignatureVersion": "2",
+  "Signature": "FIXTURE-NOT-A-REAL-SIGNATURE",
+  "SigningCertURL": "https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-0000000000000000000000.pem",
+  "UnsubscribeURL": "https://sns.ap-south-1.amazonaws.com/?Action=Unsubscribe&SubscriptionArn=arn:aws:sns:ap-south-1:433464105528:unnatify-ses-events:00000000-0000-4000-8000-000000000000"
+}

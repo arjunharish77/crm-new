@@ -149,7 +149,7 @@ describe("startMfaEnrollment / confirmMfaEnrollment", () => {
     expect(result.qrCodeDataUri).toContain("data:image/png");
     const [sql, params] = dbMocks.execute.mock.calls[0];
     expect(sql).toContain('"mfaSecret"');
-    expect(decryptSecretAtRest(params[0])).toBe("SECRET123");
+    expect(decryptSecretAtRest(params[0], { purpose: "user.mfa_secret", tenantId: "tenant-1" })).toBe("SECRET123");
     expect(params[1]).toBe("user-1");
   });
 

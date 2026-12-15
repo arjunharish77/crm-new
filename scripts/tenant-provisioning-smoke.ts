@@ -12,7 +12,7 @@ async function main(){
  const actor=(await q(`select u.id from "User" u join "PlatformAdmin" p on p."userId"=u.id where p."isActive" and u."deletedAt" is null and coalesce(u.status,'ACTIVE')='ACTIVE' order by u."createdAt" limit 1`)).rows[0];assert.ok(actor,'An active local platform administrator is required');
  const result=await createTenantWithAdmin(input,actor);ids.push(result.tenantId);
  const catalog=(await q('select "key","isCore" from "PlatformModule"')).rows;
- const entitlements=await getTenantModuleEntitlements(result.tenantId);check(entitlements.length===catalog.length);check(entitlements.length===29);check(entitlements.filter(e=>e.isCore).every(e=>e.status==='ENABLED'));
+ const entitlements=await getTenantModuleEntitlements(result.tenantId);check(entitlements.length===catalog.length);check(entitlements.length===34);/* final gate 2026-12-15: 29 + the five COMMUNICATIONS* modules of 0179 (WP-A) */check(entitlements.filter(e=>e.isCore).every(e=>e.status==='ENABLED'));
  for(const key of ['COUNSELING','QUALITY_MANAGEMENT','DEVOPS_OPS','VOICE_BOT'])check(entitlements.find(e=>e.key===key)?.status==='DISABLED'); // unbuilt modules and Voice bots start off
  check(entitlements.find(e=>e.key==='TELEPHONY')?.status==='ENABLED');
  await assert.rejects(()=>createTenantWithAdmin({...input,adminEmail:randomUUID()+'@example.invalid',modules:{COUNSELING:true}},actor),/MODULE_NOT_AVAILABLE/);checks++;

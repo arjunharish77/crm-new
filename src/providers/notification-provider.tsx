@@ -4,6 +4,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useAuth } from './auth-provider';
 import { toast } from "sonner";
+import { REALTIME_RESYNC_EVENT, RECORD_INVALIDATED_EVENT } from "@/lib/realtime-events";
 
 interface Notification {
     id?: string;
@@ -68,7 +69,17 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
             if (payload?.type === 'heartbeat') return;
 
+            // Communications P2 WP-L: record-scoped invalidations (opaque refs only, no content).
+            // Open timelines listen for these window events and refetch through the normal API.
+            if (payload?.type === "record_invalidated" || payload?.type === "record_resync") {
+                const refs = Array.isArray(payload.refs) ? payload.refs.filter((ref: unknown) => typeof ref === "string") : [];
+                window.dispatchEvent(new CustomEvent(payload.type === "record_resync" ? REALTIME_RESYNC_EVENT : RECORD_INVALIDATED_EVENT, { detail: { refs } }));
+                return;
+            }
+
             if (payload?.type === "snapshot") {
+                // Sent on every (re)connect: anything missed while disconnected is refetched.
+                window.dispatchEvent(new CustomEvent(REALTIME_RESYNC_EVENT));
                 const items = Array.isArray(payload.notifications) ? payload.notifications : [];
                 const normalized: Notification[] = items.map((item: NotificationSnapshotItem) => ({
                     id: item.id,

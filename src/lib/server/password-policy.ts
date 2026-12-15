@@ -10,7 +10,9 @@ import { withTransaction } from "@/lib/db/transaction";
 import { withClient } from "@/lib/db/pool";
 import { assertCommitted } from "@/lib/db/transaction-safety";
 import { getTenantContext } from "@/lib/db/tenant-context";
-import { appBaseUrl, emailLogoHtml, isSystemEmailConfigured, sendSystemEmail } from "@/lib/server/system-email";
+import { isSystemEmailConfigured, sendSystemEmail } from "@/lib/server/system-email";
+import { platformAppBaseUrl, platformReplyTo, renderPlatformTemplate } from "@/lib/server/platform-email-templates";
+import { enqueuePlatformEmailInOwnTransaction, platformAuthEmailRoute } from "@/lib/server/comm-platform-producer";
 
 const RESET_TOKEN_HOURS = 1;
 
@@ -65,11 +67,15 @@ export function passwordRuleForForms(policy: PasswordPolicy) {
   };
 }
 
-// The rule for a reset link's workspace, or null when the link isn't valid any more.
-export async function passwordRuleForResetToken(rawToken: string) {
+// A link only works on the page for its own purpose (WP-10): a reset link is not an invitation
+// and an invitation is not a reset link.
+export type PasswordTokenPurpose = "RESET" | "INVITE";
+
+// The rule for a reset link's (or invitation's) workspace, or null when the link isn't valid any more.
+export async function passwordRuleForResetToken(rawToken: string, purpose: PasswordTokenPurpose = "RESET") {
   const row = await queryOneAsSystem<TenantUser>(
-    `select "userId" as id, "tenantId" from "PasswordResetToken" where "tokenHash" = $1 and "usedAt" is null and "expiresAt" > now()`,
-    [hashToken(rawToken)],
+    `select "userId" as id, "tenantId" from "PasswordResetToken" where "tokenHash" = $1 and purpose = $2 and "usedAt" is null and "expiresAt" > now()`,
+    [hashToken(rawToken), purpose],
   );
   if (!row) return null;
   return passwordRuleForForms(await getEffectiveSecurityPolicyForAuthUser(row));
@@ -90,7 +96,7 @@ export function isPasswordExpired(passwordChangedAt: string | null, policy: { pa
   return Date.now() > deadline;
 }
 
-type LockedPasswordUser = TenantUser & { password: string | null; passwordChangedAt: string | null };
+type LockedPasswordUser = TenantUser & { password: string | null; passwordChangedAt: string | null; mustChangePassword?: boolean | null };
 
 // Private auth-only transaction selection. Tenant writes use the normal restricted path.
 // Null-tenant platform accounts cannot use tenant RLS: only already-proven auth flows reach
@@ -111,7 +117,7 @@ async function passwordTransaction<T>(user: TenantUser, work: (client: Queryable
 
 async function lockPasswordUser(user: TenantUser, client: Queryable): Promise<LockedPasswordUser> {
   const row = await queryOne<LockedPasswordUser>(
-    `select u.id,u."tenantId",u.password,u."passwordChangedAt"
+    `select u.id,u."tenantId",u.password,u."passwordChangedAt",u."mustChangePassword"
      from "User" u where u.id=$1 and u."tenantId" is not distinct from $2::text
        and u."deletedAt" is null and u.status='ACTIVE'
      for update of u`, [user.id, user.tenantId], client,
@@ -143,8 +149,10 @@ async function applyNewPassword(user: LockedPasswordUser, newPassword: string, p
     }
   }
   const passwordHash = await bcrypt.hash(newPassword, 10);
+  // Setting one's own password by any path (change, expired change, reset link, invitation) ends
+  // an administrator-required change (WP-10, owner decision 2).
   const changed = await execute(
-    `update "User" set password=$1,"passwordChangedAt"=clock_timestamp()
+    `update "User" set password=$1,"passwordChangedAt"=clock_timestamp(),"mustChangePassword"=false,"mustChangePasswordSetAt"=null
      where id=$2 and "tenantId" is not distinct from $3::text and password is not distinct from $4::text`,
     [passwordHash, user.id, user.tenantId, user.password], client,
   );
@@ -212,11 +220,19 @@ export async function changeOwnPassword(user: TenantUser, currentPassword: strin
     const locked = await lockPasswordUser(user, client);
     if (!locked.password || !await bcrypt.compare(currentPassword, locked.password)) throw new Error("INVALID_CURRENT_PASSWORD");
     const policy = assertPasswordMeetsPolicy(await getEffectiveSecurityPolicy(user.tenantId, client), newPassword);
+    // A required change (administrator-set temporary password) must actually replace it, even
+    // where the workspace allows password reuse.
+    if (locked.mustChangePassword && await bcrypt.compare(newPassword, locked.password)) throw new PasswordPolicyError(["Choose a password that is different from the temporary one"]);
     await applyNewPassword(locked, newPassword, policy, client);
+    // The session making the change stays; every other one ends (it may have been opened with the
+    // temporary password by someone else).
     const currentSessionId = (user as { sessionId?: string | null }).sessionId;
     if (currentSessionId) await revokeAllOtherSessions(user.id, currentSessionId, user.id, client);
     else await revokeAllSessionsForUser(user.id, "PASSWORD_CHANGED", client);
     await auditPasswordChange(user, "PASSWORD_CHANGED", client);
+    if (locked.mustChangePassword && user.tenantId) {
+      await createAuditLog(user as any, "REQUIRED_PASSWORD_CHANGE_COMPLETED", "USER", user.id, { mustChangePassword: true }, { mustChangePassword: false }, { otherSessionsRevoked: true }, client);
+    }
   });
 }
 
@@ -267,7 +283,11 @@ export async function adminGeneratePasswordResetToken(adminUser: TenantUser, tar
 // replaces any earlier unused one.
 export async function requestPasswordResetByEmail(emailInput: string) {
   const email = emailInput.trim().toLowerCase();
-  if (!email || !isSystemEmailConfigured()) return;
+  // Intent mode (WP-12A, G-3): the SMTP account is needed only if the intent is routed to SMTP; an
+  // SES-routed intent is created without it, and an SMTP-routed one is recorded FAILED
+  // (SYSTEM_EMAIL_NOT_CONFIGURED) with no fallback. Default (smtp) mode: unchanged.
+  const intentMode = platformAuthEmailRoute() === "intent";
+  if (!email || (!intentMode && !isSystemEmailConfigured())) return;
   const user = await queryOneAsSystem<{ id: string; tenantId: string | null; name: string | null; status: string; tenantStatus: string | null }>(
     `select u.id, u."tenantId", u.name, u.status, t.status as "tenantStatus"
      from "User" u left join "Tenant" t on t.id = u."tenantId"
@@ -275,37 +295,73 @@ export async function requestPasswordResetByEmail(emailInput: string) {
     [email],
   );
   if (!user || user.status !== "ACTIVE" || user.tenantStatus === "SUSPENDED") return;
+  if (intentMode) return requestPasswordResetThroughIntent(user, email);
 
   const rawToken = randomBytes(32).toString("hex");
   const now = new Date();
   const expiresAt = new Date(now.getTime() + RESET_TOKEN_HOURS * 60 * 60 * 1000).toISOString();
-  await executeAsSystem(`update "PasswordResetToken" set "expiresAt" = $1 where "userId" = $2 and "usedAt" is null and "expiresAt" > $1`, [now.toISOString(), user.id]);
+  // Earlier reset links end; a pending invitation (purpose INVITE) is left alone.
+  await executeAsSystem(`update "PasswordResetToken" set "expiresAt" = $1 where "userId" = $2 and purpose = 'RESET' and "usedAt" is null and "expiresAt" > $1`, [now.toISOString(), user.id]);
   await executeAsSystem(
     `insert into "PasswordResetToken" (id, "userId", "tenantId", "tokenHash", "expiresAt", "createdBy", "createdAt")
      values ($1, $2, $3, $4, $5, $2, $6)`,
     [randomUUID(), user.id, user.tenantId, hashToken(rawToken), expiresAt, now.toISOString()],
   );
-  const link = `${appBaseUrl()}/reset-password?token=${rawToken}`;
-  const greeting = user.name ? `Hi ${user.name.split(" ")[0]},` : "Hi,";
-  await sendSystemEmail({
-    to: email,
-    subject: "Reset your password",
-    text: `${greeting}\n\nSomeone asked to reset the password for your account. To choose a new password, open this link within the next hour:\n\n${link}\n\nThe link works once. If you didn't ask for this, you can ignore this email; your password hasn't changed.\n`,
-    html: `${emailLogoHtml()}<p>${escapeHtml(greeting)}</p><p>Someone asked to reset the password for your account. To choose a new password, open this link within the next hour:</p><p><a href="${escapeHtml(link)}">Reset your password</a></p><p>The link works once. If you didn't ask for this, you can ignore this email; your password hasn't changed.</p>`,
-  });
+  // P1-4.1: the text lives in the versioned platform template (moved verbatim). P1-4.2 (token and
+  // sealed intent in one transaction) is requestPasswordResetThroughIntent, behind
+  // PLATFORM_AUTH_EMAIL_ROUTE=intent; by default this is the SMTP path exactly as before.
+  const rendered = renderPlatformTemplate("auth.password_reset", { name: user.name, link: `${platformAppBaseUrl()}/reset-password?token=${rawToken}` });
+  await sendSystemEmail({ to: email, subject: rendered.subject, text: rendered.text, html: rendered.html, replyTo: platformReplyTo() });
   await recordAccountSecurityEvent({ id: user.id, tenantId: user.tenantId }, "PASSWORD_RESET_REQUESTED", { anonymous: true });
 }
 
-function escapeHtml(value: string) {
-  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
+// P1-4.2 (WP-12A), PLATFORM_AUTH_EMAIL_ROUTE=intent: the same token rules, but the earlier links'
+// end, the new token and its sealed intent ("reset:<tokenId>") commit together in one CRM owner
+// transaction (platform users included, D23), and a newer link cancels the older link's still-queued
+// intent so an outdated link is not delivered after a newer one. The only network work is the single
+// send of an SMTP-routed intent after the commit; an SES-routed intent is sent by the service. No
+// SMTP fallback. The raw token exists only in the rendered email (sealed for SES).
+async function requestPasswordResetThroughIntent(user: { id: string; tenantId: string | null; name: string | null }, email: string) {
+  const rawToken = randomBytes(32).toString("hex");
+  const tokenId = randomUUID();
+  await enqueuePlatformEmailInOwnTransaction(async (tx, producer) => {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + RESET_TOKEN_HOURS * 60 * 60 * 1000);
+    const ended = (await tx.query<{ id: string }>(
+      `update "PasswordResetToken" set "expiresAt" = $1 where "userId" = $2 and purpose = 'RESET' and "usedAt" is null and "expiresAt" > $1 returning id`,
+      [now.toISOString(), user.id],
+    )).rows;
+    await tx.query(
+      `insert into "PasswordResetToken" (id, "userId", "tenantId", "tokenHash", "expiresAt", "createdBy", "createdAt")
+       values ($1, $2, $3, $4, $5, $2, $6)`,
+      [tokenId, user.id, user.tenantId, hashToken(rawToken), expiresAt.toISOString(), now.toISOString()],
+    );
+    for (const row of ended) await producer.cancel(tx, `reset:${row.id}`);
+    const rendered = renderPlatformTemplate("auth.password_reset", { name: user.name, link: `${platformAppBaseUrl()}/reset-password?token=${rawToken}` });
+    return producer.enqueue(tx, {
+      purpose: "AUTH_PASSWORD_RESET", subjectUserId: user.id, subjectTenantId: user.tenantId, recipient: email,
+      rendered, expiresAt, idempotencyKey: `reset:${tokenId}`,
+    });
+  });
+  await recordAccountSecurityEvent({ id: user.id, tenantId: user.tenantId }, "PASSWORD_RESET_REQUESTED", { anonymous: true });
 }
 
 // WP07 (F04): PRE_AUTH, disposition B -- the token is opaque; which tenant it belongs to is
 // exactly what this lookup discovers, so it must search across every tenant with no context.
 export async function resetPasswordWithToken(rawToken: string, newPassword: string) {
+  return consumePasswordToken(rawToken, newPassword, "RESET");
+}
+
+// WP-10 (Q6): an invitation is a single-use set-password link with the same rules as a reset link;
+// it only works for purpose INVITE. Audited as an accepted invitation.
+export async function acceptInvitationWithToken(rawToken: string, newPassword: string) {
+  return consumePasswordToken(rawToken, newPassword, "INVITE");
+}
+
+async function consumePasswordToken(rawToken: string, newPassword: string, purpose: PasswordTokenPurpose) {
   const tokenHash = hashToken(rawToken);
   const row = await queryOneAsSystem<{ id: string; userId: string; tenantId: string | null }>(
-    `select id,"userId","tenantId" from "PasswordResetToken" where "tokenHash"=$1 and "usedAt" is null and "expiresAt">clock_timestamp()`, [tokenHash],
+    `select id,"userId","tenantId" from "PasswordResetToken" where "tokenHash"=$1 and purpose=$2 and "usedAt" is null and "expiresAt">clock_timestamp()`, [tokenHash, purpose],
   );
   if (!row) throw new Error("INVALID_OR_EXPIRED_TOKEN");
   const user = { id: row.userId, tenantId: row.tenantId };
@@ -316,14 +372,18 @@ export async function resetPasswordWithToken(rawToken: string, newPassword: stri
     const valid = await queryOne<{ id: string }>(
       `update "PasswordResetToken" set "usedAt"=clock_timestamp()
        where id=$1 and "userId"=$2 and "tenantId" is not distinct from $3::text
-         and "tokenHash"=$4 and "usedAt" is null and "expiresAt">clock_timestamp() returning id`,
-      [row.id, user.id, user.tenantId, tokenHash], client,
+         and "tokenHash"=$4 and purpose=$5 and "usedAt" is null and "expiresAt">clock_timestamp() returning id`,
+      [row.id, user.id, user.tenantId, tokenHash, purpose], client,
     );
     if (!valid) throw new Error("INVALID_OR_EXPIRED_TOKEN");
     const policy = assertPasswordMeetsPolicy(await getEffectiveSecurityPolicyForAuthUser(user, client), newPassword);
     await applyNewPassword(locked, newPassword, policy, client);
-    await revokeAllSessionsForUser(user.id, "PASSWORD_RESET", client);
-    await auditPasswordChange(user, "PASSWORD_RESET_COMPLETED", client);
+    await revokeAllSessionsForUser(user.id, purpose === "INVITE" ? "INVITATION_ACCEPTED" : "PASSWORD_RESET", client);
+    if (purpose === "INVITE" && user.tenantId) {
+      await createAuditLog(user as any, "USER_INVITATION_ACCEPTED", "USER", user.id, null, null, { invitationId: row.id }, client);
+    } else {
+      await auditPasswordChange(user, "PASSWORD_RESET_COMPLETED", client);
+    }
   });
 }
 

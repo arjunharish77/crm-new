@@ -13,11 +13,11 @@ import {
   type BuiltProviderRequest,
   type ProviderRequestTemplate,
 } from "@/lib/server/telephony-request";
-import { callUpdateUrl } from "@/lib/server/telephony-call-update-token";
+import { secretTelephonyUrls } from "@/lib/server/telephony-call-update-token";
 import { resolveAgentForUser } from "@/lib/server/telephony-agents";
 import { callerIdForUser } from "@/lib/server/telephony-routing";
 import { sendTelephonyRequest } from "@/lib/server/telephony-transport";
-import { openClickToCallHeaders, openConnectorApiKey } from "@/lib/server/telephony-secrets";
+import { openClickToCallHeaders, openConnectorApiKey, telephonyHeaderContext } from "@/lib/server/telephony-secrets";
 import { UnsafeDestinationError } from "@/lib/server/outbound-request-guard";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { errorDetail, logEvent } from "@/lib/server/logger";
@@ -91,12 +91,12 @@ const iso = (value: unknown) => {
 };
 const str = (value: unknown) => (value === null || value === undefined ? "" : String(value));
 
-function templateFromConfig(config: Record<string, unknown>): ProviderRequestTemplate {
+function templateFromConfig(config: Record<string, unknown>, tenantId: string): ProviderRequestTemplate {
   return {
     url: str(config.callDispositionUrl),
     method: str(config.callDispositionMethod ?? "POST").toUpperCase() === "GET" ? "GET" : "POST",
     requestType: telephonyRequestType(config.callDispositionRequestType),
-    headers: openClickToCallHeaders(config.callDispositionHeaders),
+    headers: openClickToCallHeaders(config.callDispositionHeaders, telephonyHeaderContext("callDispositionHeaders", tenantId)),
     bodyTemplate: str(config.callDispositionTemplate).trim() ? str(config.callDispositionTemplate) : DEFAULT_BODY_TEMPLATE,
   };
 }
@@ -109,8 +109,8 @@ export async function buildDispositionRequest(
   dispositionId: string,
   options: { dryRun?: boolean } = {},
 ): Promise<BuiltProviderRequest> {
-  const template = templateFromConfig(config);
-  const apiKey = openConnectorApiKey(config);
+  const template = templateFromConfig(config, tenantId);
+  const apiKey = openConnectorApiKey(config, tenantId);
   const customerFormat = isPhoneFormat(config.phoneFormat) ? config.phoneFormat : "DASHED";
   const agentFormat = isPhoneFormat(config.agentPhoneFormat) ? config.agentPhoneFormat : "E164";
   if (options.dryRun) {
@@ -156,7 +156,7 @@ export async function buildDispositionRequest(
   const callerId = str((inbound ? call?.toNumber : call?.fromNumber) ?? "") || (await callerIdForUser(tenantId, config, agent.userId));
 
   const setting = await queryOne<{ id: string; webhookToken: string | null }>(`select id, "webhookToken" from "IntegrationSetting" where type = 'TELEPHONY' and "tenantId" = $1 limit 1`, [tenantId]);
-  const callbackUrl = setting?.id && setting.webhookToken ? callUpdateUrl(setting.id, setting.webhookToken) : "";
+  const callbackUrl = secretTelephonyUrls(setting, tenantId)?.callUpdateUrl ?? "";
   const lead = await withCustomFields("LEAD", leadRow ? { ...leadRow, phone: dialled || leadRow.phone } : { phone: dialled });
   const tokens = await buildTelephonyTokens(
     {

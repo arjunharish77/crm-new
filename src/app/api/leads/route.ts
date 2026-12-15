@@ -1,7 +1,9 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { NextResponse } from "next/server";
 import { createLeadForTenant, listLeadsForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, conflict, serverError, unauthorized } from "@/lib/server/http";
+import { flagAccessForUser, prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 
 export async function GET(request: Request) {
   try {
@@ -44,9 +46,14 @@ export async function POST(request: Request) {
       return badRequest("Lead name is required");
     }
 
+    // P3 WP-3M: optional do-not-contact flags (JSON booleans), under the user's field permissions.
+    const flags = prepareApiFlagIntake(payload, flagAccessForUser(user), { source: "USER", actor: { kind: "USER", userId: user.id }, sourceRef: "api:leads" });
+    if (!flags.ok) return badRequest(flags.message);
+
     const idempotencyKey = request.headers.get("idempotency-key");
-    const lead = await createLeadForTenant(user, payload, idempotencyKey);
-    return NextResponse.json(lead);
+    const lead = await createLeadForTenant(user, payload, idempotencyKey, flags.intake ? { contactFlags: flags.intake } : undefined);
+    const contactFlagResults = flags.results();
+    return NextResponse.json(contactFlagResults ? { ...lead, contactFlagResults } : lead);
   } catch (error) {
     if (error instanceof Error && error.message === "LEAD_STATUS_UNKNOWN") {
       return badRequest("Unknown lead status. Use one of the workspace's lead statuses (key or label).");
@@ -58,7 +65,7 @@ export async function POST(request: Request) {
       return conflict("This Idempotency-Key was already used with a different request body");
     }
 
-    console.error("Lead create failed", error);
+    console.error("Lead create failed", redactForLog(error));
     return serverError("Failed to create lead", error);
   }
 }

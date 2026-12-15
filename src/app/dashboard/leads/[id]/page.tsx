@@ -24,7 +24,7 @@ import { RecordHistory } from "@/components/governance/record-history";
 import { RelatedTasksPanel } from "@/components/tasks/related-tasks-panel";
 import { ApplyPlaybookDialog } from "@/components/tasks/apply-playbook-dialog";
 import { CommunicationEventsPanel } from "@/components/communications/communication-events-panel";
-import { ConsentCard } from "@/components/communications/consent-card";
+import { ContactFlagsCard } from "@/components/leads/contact-flags-card";
 import { CreateCaseButton } from "@/components/cases/create-case-button";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { canUseApplications } from "@/lib/application-access";
@@ -291,6 +291,7 @@ export default function LeadDetailPage() {
                                 </li>
                             </ul>
                         </section>
+                        <ContactFlagsCard entityType="LEAD" entityId={lead.id} />
                         <section aria-labelledby="lead-facts-heading" className="border-b px-4 pb-2 pt-4">
                             <h2 id="lead-facts-heading" className="text-sm font-semibold">Key facts</h2>
                             <DescriptionList compact items={[
@@ -388,7 +389,6 @@ export default function LeadDetailPage() {
 
                             {tab === "communications" && (
                                 <div className="space-y-4">
-                                    <ConsentCard entityType="LEAD" entityId={lead.id} />
                                     <CommunicationEventsPanel entityType="LEAD" entityId={lead.id} />
                                     <CallRecordingsPanel entityType="LEAD" entityId={lead.id} />
                                 </div>

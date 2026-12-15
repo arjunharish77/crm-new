@@ -1,5 +1,6 @@
 import { getRealtimePool } from "@/lib/db/pool";
 import { findNotificationRecipients, readNotificationBatch, type NotificationReaderScope } from "@/lib/server/notification-reader";
+import { parseRecordInvalidation, recordRealtimeRef, RECORD_INVALIDATION_CHANNEL } from "@/lib/server/realtime-record-refs";
 import type { PoolClient } from "pg";
 
 export type NotificationSubscriber = NotificationReaderScope & {
@@ -24,6 +25,14 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let flushing = false;
 let generation = 0;
 let reconnectDelay = 1000;
+// Communications P2 WP-L: record-scoped invalidations (realtime-record-refs.ts) on the same shared
+// connection. Coalesced per workspace; only opaque refs reach a browser, and only that workspace's.
+const RECORD_COALESCE_MS = 250;
+const MAX_PENDING_RECORD_REFS = 1000;
+const MAX_REFS_PER_MESSAGE = 100;
+const pendingRecordRefs = new Map<string, Set<string>>();
+let pendingRecordRefCount = 0;
+let recordFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scopeKey(scope: NotificationReaderScope) {
   return JSON.stringify([scope.tenantId, scope.userId, !!scope.isPlatformAdmin]);
@@ -42,6 +51,10 @@ function stopIfIdle() {
   if (flushTimer) clearTimeout(flushTimer);
   if (reconnectTimer) clearTimeout(reconnectTimer);
   flushTimer = reconnectTimer = null;
+  if (recordFlushTimer) clearTimeout(recordFlushTimer);
+  recordFlushTimer = null;
+  pendingRecordRefs.clear();
+  pendingRecordRefCount = 0;
   pendingIds.clear();
   recentIds.clear();
   if (sharedClient) discard(sharedClient);
@@ -87,6 +100,7 @@ async function ensureListening(): Promise<PoolClient> {
     client.on("end", () => connectionLost(client));
     try {
       await client.query("listen crm_notifications");
+      await client.query(`listen ${RECORD_INVALIDATION_CHANNEL}`);
       if (version !== generation || !subscribers.size) throw new Error("NOTIFICATION_LISTENER_SUPERSEDED");
       sharedClient = client;
       reconnectDelay = 1000;
@@ -110,7 +124,57 @@ function scheduleFlush() {
   flushTimer.unref?.();
 }
 
+function sendToWorkspace(tenantId: string, payload: unknown) {
+  for (const subscriber of [...subscribers]) {
+    if (subscriber.tenantId !== tenantId) continue;
+    try { subscriber.send(payload); } catch { subscribers.delete(subscriber); }
+  }
+}
+
+function flushRecordInvalidations() {
+  recordFlushTimer = null;
+  const work = [...pendingRecordRefs.entries()];
+  pendingRecordRefs.clear();
+  pendingRecordRefCount = 0;
+  for (const [tenantId, refs] of work) {
+    const list = [...refs];
+    for (let offset = 0; offset < list.length; offset += MAX_REFS_PER_MESSAGE) {
+      sendToWorkspace(tenantId, { type: "record_invalidated", refs: list.slice(offset, offset + MAX_REFS_PER_MESSAGE) });
+    }
+  }
+}
+
+function handleRecordInvalidation(payload: string | undefined) {
+  const parsed = parseRecordInvalidation(payload);
+  if (!parsed) return;
+  // Nobody of that workspace is listening on this process: nothing to do.
+  if (![...subscribers].some((subscriber) => subscriber.tenantId === parsed.tenantId)) return;
+  let ref: string;
+  try { ref = recordRealtimeRef(parsed.tenantId, parsed.entityType, parsed.entityId); } catch { return; }
+  const refs = pendingRecordRefs.get(parsed.tenantId) ?? new Set<string>();
+  if (!refs.has(ref)) {
+    if (pendingRecordRefCount >= MAX_PENDING_RECORD_REFS) {
+      // A burst bigger than one message is worth: every open timeline of that workspace refetches.
+      refs.clear();
+      pendingRecordRefs.delete(parsed.tenantId);
+      sendToWorkspace(parsed.tenantId, { type: "record_resync" });
+      return;
+    }
+    refs.add(ref);
+    pendingRecordRefCount++;
+  }
+  pendingRecordRefs.set(parsed.tenantId, refs);
+  if (!recordFlushTimer) {
+    recordFlushTimer = setTimeout(flushRecordInvalidations, RECORD_COALESCE_MS);
+    recordFlushTimer.unref?.();
+  }
+}
+
 function handleNotification(message: { channel: string; payload?: string }) {
+  if (message.channel === RECORD_INVALIDATION_CHANNEL) {
+    if (subscribers.size) handleRecordInvalidation(message.payload);
+    return;
+  }
   if (message.channel !== "crm_notifications" || !message.payload || !subscribers.size) return;
   let id: unknown;
   try { id = JSON.parse(message.payload)?.id; } catch { return; }

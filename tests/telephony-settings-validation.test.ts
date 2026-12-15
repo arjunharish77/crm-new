@@ -9,7 +9,7 @@ vi.mock("@/lib/server/module-entitlements", async (orig) => ({ ...(await orig<ty
 vi.mock("@/lib/repositories/leads-postgres", async (orig) => ({ ...(await orig<typeof import("@/lib/repositories/leads-postgres")>()), createAuditLog: vi.fn(async () => undefined) }));
 
 import { saveTelephonySettingsForTenant } from "@/lib/server/telephony-settings";
-import { isEncryptedSecret } from "@/lib/server/secret-encryption";
+import { isEncryptedSecret, sealSecret } from "@/lib/server/secret-encryption";
 
 const admin = { id: "user-1", tenantId: "tenant-1", isTenantAdmin: true } as any;
 const base = {
@@ -56,11 +56,13 @@ describe("telephony settings save validation", () => {
   });
 
   it("keeps the saved API key when the client sends a blank one", async () => {
+    const kept = sealSecret("saved-api-key", { purpose: "telephony.connector_api_key", tenantId: "tenant-1" });
     db.queryOne
-      .mockResolvedValueOnce({ id: "setting-1", config: { connectorApiKeyEncrypted: "v1:kept" }, webhookToken: "t".repeat(64) })
+      .mockResolvedValueOnce({ id: "setting-1", config: { clickToCallUrl: base.clickToCallUrl, connectorApiKeyEncrypted: kept }, webhookToken: "t".repeat(64) })
       .mockImplementationOnce(async (_sql: string, params: unknown[]) => ({ id: "setting-1", config: params[0], webhookToken: "t".repeat(64) }));
     const saved = await saveTelephonySettingsForTenant(admin, { ...base, connectorApiKey: "  " });
-    expect((saved as any).config.connectorApiKeyEncrypted).toBe("v1:kept");
+    // Sealed for the current write, so it is kept exactly as stored.
+    expect((saved as any).config.connectorApiKeyEncrypted).toBe(kept);
   });
 
   it("moves an old free-text provider name to customProviderName", async () => {

@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { NextResponse } from "next/server";
 import { createActivityForTenant, listActivitiesForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "ACTIVITY_LINK_REQUIRED") return badRequest("Choose the lead or opportunity this activity is for");
     if (error instanceof Error && error.message === "ACTIVITY_RECORD_NOT_ACCESSIBLE") return notFound("Lead or opportunity not found");
     if (error instanceof Error && ACTIVITY_REFUSALS[error.message]) return userMessage(ACTIVITY_REFUSALS[error.message]);
-    console.error("Activity create failed", error);
+    console.error("Activity create failed", redactForLog(error));
     return serverError("Failed to create activity", error);
   }
 }

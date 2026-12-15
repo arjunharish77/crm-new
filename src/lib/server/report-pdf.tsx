@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import React from "react";
 import type { Styles } from "@react-pdf/renderer";
 
@@ -143,7 +144,7 @@ export async function renderReportTablePdf(props: { title: string; generatedAt: 
     const { renderToBuffer } = await loadPdfLib();
     return await renderToBuffer(<ReportTableDocument {...props} />);
   } catch (error) {
-    console.error("REPORT_TABLE_REACT_PDF_FAILED", error);
+    console.error("REPORT_TABLE_REACT_PDF_FAILED", redactForLog(error));
     return renderFallbackPdf(props.title, props.generatedAt, props.rows);
   }
 }
@@ -269,7 +270,7 @@ export async function renderDashboardTabPdf(props: { tabName: string; generatedA
     const { renderToBuffer } = await loadPdfLib();
     return await renderToBuffer(<DashboardTabDocument {...props} />);
   } catch (error) {
-    console.error("DASHBOARD_TAB_REACT_PDF_FAILED", error);
+    console.error("DASHBOARD_TAB_REACT_PDF_FAILED", redactForLog(error));
     return renderFallbackDashboardPdf(props.tabName, props.generatedAt, props.widgets);
   }
 }

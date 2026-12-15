@@ -41,7 +41,7 @@ export async function checkDelegatedApiKeys({ target, runtimeRole, a, b }: { tar
     for (let i=0;i<2;i++) {
       if (features.some(f => f.tenantId === subjects[i].tenantId)) await target.query('update "TenantFeature" set "apiAccessEnabled"=true where "tenantId"=$1', [subjects[i].tenantId]);
       else { const id=randomUUID(); featureIds.push(id); await target.query('insert into "TenantFeature" (id,"tenantId","apiAccessEnabled","updatedAt") values ($1,$2,true,now())', [id,subjects[i].tenantId]); }
-      await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,$5,$6,now())', [keys[i],subjects[i].tenantId,`Generated B12 ${keys[i]}`,sealSecret(secrets[i]),{users:"full",leads:"full",opportunities:"full"},subjects[i].id]);
+      await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,$5,$6,now())', [keys[i],subjects[i].tenantId,`Generated B12 ${keys[i]}`,sealSecret(secrets[i], {purpose:"api_key.secret",tenantId:subjects[i].tenantId}),{users:"full",leads:"full",opportunities:"full"},subjects[i].id]);
     }
     const { GET: usersGet, POST: usersPost } = await import("../../src/app/api/scim/v2/Users/route");
     const { GET: userGet } = await import("../../src/app/api/scim/v2/Users/[id]/route");
@@ -87,11 +87,11 @@ export async function checkDelegatedApiKeys({ target, runtimeRole, a, b }: { tar
       for(const malformed of [digest+"zz",digest+"00",digest.slice(0,-1),"g".repeat(64)]) await fail("INVALID_SIGNATURE",signed(secrets[0],{timestamp,digest:malformed}));
       for(const change of [{...ctx,method:"GET"},{...ctx,path:"/api/v1/opportunities"},{...ctx,rawBody:"{}"}]) await fail("INVALID_SIGNATURE",signed(),change);
       await fail("STALE_TIMESTAMP",signed(secrets[0],{timestamp:"100"})); await fail("INVALID_SECRET",request(0,ctx.path,ctx.method,ctx.rawBody,"wrong"));
-      await setKey('"previousSecret"=$1,"previousSecretExpiresAt"=now()+interval \'1 hour\'',[sealSecret("generated-previous")]);
+      await setKey('"previousSecret"=$1,"previousSecretExpiresAt"=now()+interval \'1 hour\'',[sealSecret("generated-previous", {purpose:"api_key.secret",tenantId:subjects[0].tenantId})]);
       assert.equal((await empty(()=>authenticateApiKeyRequest(signed("generated-previous"),ctx))).mode,"signed");
       assert.equal((await empty(()=>authenticateApiKeyRequest(request(0,ctx.path,ctx.method,ctx.rawBody,"generated-previous"),ctx))).mode,"bearer");
       await setKey('"previousSecretExpiresAt"=now()-interval \'1 hour\''); await fail("INVALID_SECRET",request(0,ctx.path,ctx.method,ctx.rawBody,"generated-previous"));
-      await setKey('secret=$1',[secrets[0]]); assert.equal((await empty(()=>authenticateApiKeyRequest(request(),ctx))).mode,"bearer"); await setKey('secret=$1',[sealSecret(secrets[0])]);
+      await setKey('secret=$1',[secrets[0]]); assert.equal((await empty(()=>authenticateApiKeyRequest(request(),ctx))).mode,"bearer"); await setKey('secret=$1',[sealSecret(secrets[0], {purpose:"api_key.secret",tenantId:subjects[0].tenantId})]);
       await setKey('"isActive"=false'); await fail("API_KEY_REVOKED"); await setKey('"isActive"=true,"expiresAt"=now()-interval \'1 minute\''); await fail("API_KEY_EXPIRED"); await setKey('"expiresAt"=null');
       await target.query('update "Tenant" set status=\'SUSPENDED\' where id=$1',[a.tenantId]); await fail("WORKSPACE_SUSPENDED"); await target.query('update "Tenant" set status=\'ACTIVE\' where id=$1',[a.tenantId]);
       await target.query('update "TenantFeature" set "apiAccessEnabled"=false where "tenantId"=$1',[a.tenantId]); await fail("FEATURE_DISABLED"); await target.query('update "TenantFeature" set "apiAccessEnabled"=true where "tenantId"=$1',[a.tenantId]);

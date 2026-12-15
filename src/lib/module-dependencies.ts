@@ -12,6 +12,13 @@ export const MODULE_DEPENDENCIES: Record<string, readonly string[]> = {
   JOURNEY_ORCHESTRATION: ["AUTOMATIONS", "MARKETING"],
   PAYOUTS: ["PARTNERS"],
   VOICE_BOT: ["TELEPHONY"],
+  // Communications P2 WP-A (communication-gates/registry.ts "requires"): every Communications
+  // email feature needs Email through Unnatify; workflow email runs in Automations; campaigns (P3)
+  // build on bulk email and Marketing Communications.
+  COMMUNICATIONS_EMAIL_BULK: ["COMMUNICATIONS_EMAIL"],
+  COMMUNICATIONS_EMAIL_WORKFLOW: ["COMMUNICATIONS_EMAIL", "AUTOMATIONS"],
+  COMMUNICATIONS_EMAIL_API: ["COMMUNICATIONS_EMAIL"],
+  COMMUNICATIONS_EMAIL_CAMPAIGNS: ["COMMUNICATIONS_EMAIL_BULK", "MARKETING"],
 };
 
 /**

@@ -15,7 +15,8 @@ import { appBaseUrlString } from "@/lib/app-url";
 // Until host and from address are set, nothing is sent and the "Forgot password?" link stays
 // hidden. Credentials are never logged.
 
-export type SystemEmail = { to: string; subject: string; text: string; html?: string };
+// replyTo: the platform support mailbox (SYSTEM_EMAIL_REPLY_TO, platform-email-templates.ts); omitted when unset.
+export type SystemEmail = { to: string; subject: string; text: string; html?: string; replyTo?: string };
 
 let transporter: Transporter | null = null;
 let testTransporter: Transporter | null = null;
@@ -62,6 +63,7 @@ export async function sendSystemEmail(message: SystemEmail) {
         subject: message.subject,
         text: message.text,
         html: message.html,
+        ...(message.replyTo ? { replyTo: message.replyTo } : {}),
     });
 }
 

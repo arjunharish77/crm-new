@@ -19,7 +19,8 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@comm/contracts/*": ["./packages/communication-contracts/src/*"]
     }
   },
   "include": [

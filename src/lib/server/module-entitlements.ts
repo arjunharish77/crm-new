@@ -5,6 +5,7 @@ import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { dependencyViolations, dependentModules, moduleChangeBlockedReason, type ModuleStates } from "@/lib/module-dependencies";
 import { MODULE_FEATURE_KEYS, type TenantFeatureKey } from "@/lib/tenant-provisioning";
 import { platformModuleAvailability } from "@/lib/server/platform-modules";
+import { hasInlineTrialExpiry, isEntitlementStatusOn, moduleStatusWhenNoRow } from "@/lib/module-availability";
 import { pauseModuleWork, restoreModuleWork } from "@/lib/server/module-lifecycle";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
@@ -36,11 +37,12 @@ export async function getTenantModuleEntitlements(tenantId: string, client?: Que
   const entitlementByKey = new Map(entitlements.map((row) => [row.moduleKey, row]));
   // A module with no explicit row defaults to ENABLED -- matches the same "missing ->
   // enabled" convention already established by TenantFeature's DEFAULT_TENANT_FEATURE_FLAGS,
-  // so introducing a new module never silently locks out existing tenants.
+  // so introducing a new module never silently locks out existing tenants. Exception (P2 WP-A,
+  // audit F13): the Communications keys default to DISABLED (module-availability.ts).
   return catalog.map((catalogEntry) => ({
     ...catalogEntry,
     availability: platformModuleAvailability(catalogEntry.key),
-    status: (entitlementByKey.get(catalogEntry.key)?.status as ModuleStatus) ?? "ENABLED",
+    status: (entitlementByKey.get(catalogEntry.key)?.status as ModuleStatus) ?? moduleStatusWhenNoRow(catalogEntry.key),
     reason: entitlementByKey.get(catalogEntry.key)?.reason ?? null,
     trialEndsAt: entitlementByKey.get(catalogEntry.key)?.trialEndsAt ?? null,
     // Live items this module paused when it was switched off; restored when it is switched on.
@@ -54,13 +56,17 @@ export async function getTenantModuleEntitlements(tenantId: string, client?: Que
 export async function isModuleEnabledForTenant(tenantId: string | null | undefined, moduleKey: string, client?: Queryable): Promise<boolean> {
   if (!tenantId) return false;
   if (platformModuleAvailability(moduleKey) !== "AVAILABLE") return false;
-  const row = await queryOne<{ status: ModuleStatus }>(
-    `select status from "TenantModuleEntitlement" where "tenantId" = $1 and "moduleKey" = $2 limit 1`,
+  // Only keys with inline trial expiry need the end date; other keys keep the original statement.
+  const row = await queryOne<{ status: ModuleStatus; trialEndsAt?: string | Date | null }>(
+    hasInlineTrialExpiry(moduleKey)
+      ? `select status, "trialEndsAt" from "TenantModuleEntitlement" where "tenantId" = $1 and "moduleKey" = $2 limit 1`
+      : `select status from "TenantModuleEntitlement" where "tenantId" = $1 and "moduleKey" = $2 limit 1`,
     [tenantId, moduleKey],
     client,
   );
-  if (!row?.status) return true; // no explicit row (or no status) -> defaults enabled
-  return row.status === "ENABLED" || row.status === "TRIAL";
+  // No explicit row (or no status) -> ENABLED, except the Communications keys (DISABLED); their
+  // TRIAL also ends inline at trialEndsAt (P2 WP-A, module-availability.ts).
+  return isEntitlementStatusOn(moduleKey, row?.status, row?.trialEndsAt);
 }
 
 /** assertModuleEnabled for a request user (platform admins bypass, matching the rest of the app). */
@@ -96,7 +102,7 @@ async function rows<T extends QueryResultRow>(tx: TransactionClient | undefined,
 export async function getEffectiveModuleStates(tenantId: string, tx?: TransactionClient) {
   const reads = [
     () => rows<{ key: string; name: string }>(tx, `select "key", name from "PlatformModule"`, []),
-    () => rows<{ moduleKey: string; status: string }>(tx, `select "moduleKey", status from "TenantModuleEntitlement" where "tenantId" = $1`, [tenantId]),
+    () => rows<{ moduleKey: string; status: string; trialEndsAt: string | Date | null }>(tx, `select "moduleKey", status, "trialEndsAt" from "TenantModuleEntitlement" where "tenantId" = $1`, [tenantId]),
   ] as const;
   // One pg client runs one query at a time (concurrent calls on a client are deprecated in pg), so
   // inside a transaction read sequentially; outside one, the pool can serve them in parallel.
@@ -104,19 +110,20 @@ export async function getEffectiveModuleStates(tenantId: string, tx?: Transactio
     ? [await reads[0](), await reads[1]()]
     : await Promise.all([reads[0](), reads[1]()]);
   const statusByKey = new Map(entitlements.map((row) => [row.moduleKey, row.status]));
+  const trialEndByKey = new Map(entitlements.map((row) => [row.moduleKey, row.trialEndsAt]));
+  const on = (key: string) => platformModuleAvailability(key) === "AVAILABLE" && isEntitlementStatusOn(key, statusByKey.get(key), trialEndByKey.get(key));
   const states: ModuleStates = {};
   const names: Record<string, string> = {};
   // The module entitlement alone decides (decision 15, migration 0126): the six feature flags
   // that overlapped a module are no longer read.
   for (const entry of catalog) {
     names[entry.key] = entry.name;
-    const status = statusByKey.get(entry.key);
-    states[entry.key] = platformModuleAvailability(entry.key) === "AVAILABLE" && (status === undefined || ENABLED_STATUSES.has(status));
+    states[entry.key] = on(entry.key);
   }
   return {
     states,
     names,
-    entitled: (key: string) => { const status = statusByKey.get(key); return platformModuleAvailability(key) === "AVAILABLE" && (status === undefined || ENABLED_STATUSES.has(status)); },
+    entitled: on,
     // Kept for callers written when a feature flag could also switch a module off; always on now.
     flagOn: (_key: string) => true,
   };

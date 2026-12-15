@@ -74,7 +74,7 @@ import {
   updateAppRecordScopeForInstall,
 } from "@/lib/repositories/marketplace-postgres";
 import { DatabaseError } from "@/lib/db/errors";
-import { encryptSecretAtRest } from "@/lib/server/secret-encryption";
+import { encryptSecretAtRest, readStoredSecret } from "@/lib/server/secret-encryption";
 
 const user = { id: "user-1", tenantId: "tenant-a" };
 
@@ -539,14 +539,16 @@ describe("rotateAppSecret", () => {
 
   it("moves the current secret into previousSecret and returns a new plaintext secret", async () => {
     dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "secret-1", secret: "old-secret", signingSecret: encryptSecretAtRest("sign-1") })
-      .mockResolvedValueOnce({ id: "secret-1", secret: "new-secret", previousSecret: "old-secret", signingSecret: encryptSecretAtRest("sign-1") });
+      .mockResolvedValueOnce({ id: "secret-1", secret: "old-secret", signingSecret: encryptSecretAtRest("sign-1", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) })
+      .mockResolvedValueOnce({ id: "secret-1", secret: "new-secret", previousSecret: "old-secret", signingSecret: encryptSecretAtRest("sign-1", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) });
 
     const result = await rotateAppSecret(user, "app-1");
 
     expect(result.secret).not.toBe("old-secret");
     const updateCall = dbMocks.queryOne.mock.calls[1];
-    expect(updateCall[1]).toContain("old-secret");
+    // G5: the outgoing secret is re-sealed under the current key, never copied as ciphertext or plain text.
+    expect(updateCall[1]).not.toContain("old-secret");
+    expect(readStoredSecret(updateCall[1][1], { purpose: "marketplace.app_secret", tenantId: "tenant-1" })).toBe("old-secret");
   });
 });
 
@@ -774,8 +776,8 @@ describe("platform-admin cross-tenant controls", () => {
     it("rotates a specific tenant's secret, not just the app owner's, and audit-logs it against that tenant", async () => {
       dbMocks.queryOne
         .mockResolvedValueOnce({ tenantId: "tenant-owner" })
-        .mockResolvedValueOnce({ id: "secret-1", secret: "old-secret", signingSecret: encryptSecretAtRest("sign-1") })
-        .mockResolvedValueOnce({ id: "secret-1", secret: "new-secret", signingSecret: encryptSecretAtRest("sign-1") });
+        .mockResolvedValueOnce({ id: "secret-1", secret: "old-secret", signingSecret: encryptSecretAtRest("sign-1", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) })
+        .mockResolvedValueOnce({ id: "secret-1", secret: "new-secret", signingSecret: encryptSecretAtRest("sign-1", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) });
 
       const result = await rotateAppSecretAsPlatformAdmin(platformAdmin, "app-1", "tenant-installer");
 

@@ -45,7 +45,7 @@ async function main() {
     const second: any = await requestGamificationRedemption(admin, { redemptionType: "INTERNAL_PERK", rewardName: "Day off", catalogItemKey: "perk" } as any);
     const done: any = await updateGamificationRedemptionStatus(admin, second.id, { status: "FULFILLED" });
     check(done?.status === "FULFILLED" && (await getPointsBalanceForUser(admin, adminId)) === 60, "a fulfilled redemption keeps the spend");
-    await assert.rejects(q(`update "GamificationPointsLedger" set points = 0 where "tenantId" = $1`, [tenantId]), /append-only|cannot|not allowed|prevent/i); checks++;
+    await assert.rejects(q(`update "GamificationPointsLedger" set points = 0 where "tenantId" = $1`, [tenantId]), /append-only|cannot|not allowed|prevent|permission denied for table GamificationPointsLedger/i); checks++; // final gate 2026-12-15: since G-W2 the app login has no UPDATE on this ledger (privilege refusal)
 
     // SLA pause / resume
     const theCase: any = await createCaseForTenant(admin, { subject: "SLA check" });

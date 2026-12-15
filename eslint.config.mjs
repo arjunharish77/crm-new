@@ -38,6 +38,32 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-require-imports": "off",
     },
   },
+  // Communications P1 (p1-1 Task P1-1.3, D01): the communications service and the shared
+  // contracts package never import the CRM graph, Next.js or React. The contracts package also
+  // stays free of database, queue and AWS clients. tests/communications-service/import-boundary
+  // and tests/communication-contracts check the same rules (including relative paths).
+  {
+    files: ["apps/communications/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          group: ["@/*", "next", "next/*", "react", "react/*", "react-dom", "react-dom/*"],
+          message: "The communications service must not import the CRM, Next.js or React (D01); use packages/communication-contracts.",
+        }],
+      }],
+    },
+  },
+  {
+    files: ["packages/communication-contracts/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          group: ["@/*", "next", "next/*", "react", "react/*", "react-dom", "react-dom/*", "pg", "ioredis", "bullmq", "@aws-sdk/*"],
+          message: "The communications contracts package may import only Node built-ins and zod.",
+        }],
+      }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

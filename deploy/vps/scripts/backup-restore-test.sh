@@ -12,9 +12,18 @@
 #     equals the manifest's;
 #   - the files archive lists exactly manifest.fileCount entries and holds 20 random local FileObject
 #     keys created before the dump (expired exports excluded: their files are deleted on purpose);
-#   - the env copy does NOT carry the master key (spec §19: the secret key stays out of backups), and
-#     the LIVE master key from this server's deploy/vps/.env opens the sealed values in the restored
-#     database (checked in the CRM image with no network; the key travels on stdin only).
+#   - the env copy does NOT carry the master key or any keyring key (spec §19: the secret keys stay
+#     out of backups);
+#   - the server's LIVE keys open the restored database (checked in the CRM image with no network):
+#       * keyring configured (CRM_SECRET_KEYRING_HOST_FILE in .env; G5 rollout step 1 onwards): the
+#         keyring file is mounted read-only and scripts/ops/secret-key-check.ts --canary checks the
+#         restored "SecretKeyCheck" canary rows (every keyring key with a row opens it; the current
+#         key must have one) and a few sampled v1/v2 sealed values (a v2 value under a key id that is
+#         not in the keyring fails). G5 contract §3.3 "How a restore gets it", §4.1 step 5;
+#       * no keyring (installs before G5 step 1): the master key from deploy/vps/.env travels on stdin
+#         and must open sampled v1 values, as before.
+#     Key material never goes into an argument, an environment variable or a log; only key ids and
+#     env NAMES are printed. Run as root (the keyring host file is uid 1001, mode 0400).
 # Every decrypted file and the container are removed on success and on failure.
 #
 # Exit codes: 0 passed, 2 configuration, 3 download or checksum failed (or no complete set),
@@ -127,8 +136,28 @@ CRM_VERSION="$(env_value "$ENV_FILE" CRM_VERSION)"
 CRM_IMAGE_REF="${CRM_IMAGE:-unnatify-crm}:${CRM_VERSION:-local}"
 APP_BUCKET="$(env_value "$ENV_FILE" FILE_STORAGE_S3_BUCKET)"
 # The LIVE master key, from this server's protected env file; never from the backup. Not printed.
+# Gone from .env after G5 step 4; then the keyring alone is checked.
 LIVE_KEY="$(env_value "$ENV_FILE" MARKETPLACE_SECRET_ENCRYPTION_KEY)"
-[ -n "$LIVE_KEY" ] || fail 2 "MARKETPLACE_SECRET_ENCRYPTION_KEY is not set in the live .env; the sealed-value check needs it"
+# The LIVE keyring (G5): the host file Compose mounts into web and worker. Read here as root only by
+# keyring_tool.py (in memory, names printed) and mounted read-only into the no-network check container.
+KEYRING_FILE="$(env_value "$ENV_FILE" CRM_SECRET_KEYRING_HOST_FILE)"
+KEYRING_TOOL="$SCRIPT_DIR/keyring_tool.py"
+KEYRING_MOUNT="/run/secrets/crm_secret_keyring"
+# Key ids removed from the keyring whose canary rows older backups may still hold (comma-separated,
+# e.g. "k202512,legacyv1"); list each for 31 days after removing it (docs/runbooks/SECRET_KEYS.md).
+# Any other canary row for a key id the keyring lacks fails the check (G5 review M9).
+RETIRED_IDS="$(env_value "$ENV_FILE" CRM_SECRET_KEY_RETIRED_IDS)"
+if [ -n "$RETIRED_IDS" ]; then
+  printf '%s' "$RETIRED_IDS" | grep -Eq '^[a-z0-9]{2,16}(,[a-z0-9]{2,16})*$' || fail 2 "CRM_SECRET_KEY_RETIRED_IDS must be comma-separated key ids"
+fi
+if [ -n "$KEYRING_FILE" ]; then
+  printf '%s' "$KEYRING_FILE" | grep -Eq '^/[A-Za-z0-9._/-]+$' || fail 2 "CRM_SECRET_KEYRING_HOST_FILE must be an absolute path (letters, digits, . _ - /)"
+  [ -f "$KEYRING_FILE" ] && [ -r "$KEYRING_FILE" ] || fail 2 "the keyring file named by CRM_SECRET_KEYRING_HOST_FILE is missing or unreadable (run as root)"
+  command -v python3 >/dev/null 2>&1 || fail 2 "python3 is needed to compare the env copy with the keyring"
+  [ -f "$KEYRING_TOOL" ] || fail 2 "missing $KEYRING_TOOL"
+elif [ -z "$LIVE_KEY" ]; then
+  fail 2 "neither CRM_SECRET_KEYRING_HOST_FILE nor MARKETPLACE_SECRET_ENCRYPTION_KEY is set in the live .env; the key check needs one"
+fi
 DC=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
 backup_cli() {
   "${DC[@]}" --profile ops run --rm --no-deps -T -e "FILE_STORAGE_S3_BUCKET=$APP_BUCKET" backup node_modules/.bin/tsx scripts/ops/backup-s3.ts "$@"
@@ -170,12 +199,19 @@ for required in globals.sql crm.dump env; do
   [ -s "$WORK/$required" ] || fail 3 "the set has no $required"
 done
 
-# --- 3. the env copy must not carry the master key (spec §19) ------------------------------------
+# --- 3. the env copy must not carry the master key or a keyring key (spec §19) -------------------
 if grep -Eq '^[[:space:]]*(export[[:space:]]+)?MARKETPLACE_SECRET_ENCRYPTION_KEY=.' "$WORK/env"; then
   fail 6 "the backup's env copy carries MARKETPLACE_SECRET_ENCRYPTION_KEY; it must stay out of backups"
 fi
-if grep -qF -- "$LIVE_KEY" "$WORK/env"; then
+if [ -n "$LIVE_KEY" ] && grep -qF -- "$LIVE_KEY" "$WORK/env"; then
   fail 6 "a line in the backup's env copy holds the live master key's value"
+fi
+if [ -n "$KEYRING_FILE" ]; then
+  # Any line containing legacyV1 or a keyring key; keyring_tool.py prints env names (or line:N) only.
+  HOLDERS="$(python3 "$KEYRING_TOOL" env-holders --keyring "$KEYRING_FILE" --env "$WORK/env" | tr '\n' ' ')" \
+    || fail 2 "the keyring file could not be read or is invalid (content not shown; run keyring-add-key.sh --status)"
+  HOLDERS="$(printf '%s' "$HOLDERS" | tr -cd 'A-Za-z0-9_: ' | sed 's/ *$//')"
+  [ -z "$HOLDERS" ] || fail 6 "the backup's env copy holds keyring key material in: $HOLDERS"
 fi
 grep -Eq '^POSTGRES_PASSWORD=.+' "$WORK/env" || fail 6 "the backup's env copy has no POSTGRES_PASSWORD line"
 
@@ -248,10 +284,21 @@ EOF
   [ "$MISSING" = 0 ] || fail 6 "$MISSING of $FILES_CHECKED sampled FileObject files are missing from the archive"
 fi
 
-# --- 8. the live master key opens the restored sealed values -------------------------------------
-# Samples sealed "v1:" values from columns whose names suggest secrets (secretConfig, webhookToken,
-# mfaSecret, config, ...). The temporary function lives only in this throwaway database session.
-# psql also prints the CREATE FUNCTION status line, so only "v1:" lines are kept.
+# --- 8. the live keys open the restored database ------------------------------------------------
+# Samples sealed values from columns whose names suggest secrets (secretConfig, webhookToken,
+# mfaSecret, config, ...): "v1:" only without a keyring (as before G5), "v1:" and "v2:<keyId>:" with
+# one. The temporary function lives only in this throwaway database session. psql also prints the
+# CREATE FUNCTION status line, so only sealed-value lines are kept.
+B64='[A-Za-z0-9+/=]'
+if [ -n "$KEYRING_FILE" ]; then
+  SEALED_RE="(v1:$B64+:$B64+:$B64*|v2:[a-z0-9]{2,16}:$B64+:$B64+:$B64+:$B64*)"
+  SEALED_LIKE='v_:'
+  SEALED_KEEP='^v[12]:'
+else
+  SEALED_RE="v1:$B64+:$B64+:$B64*"
+  SEALED_LIKE='v1:'
+  SEALED_KEEP='^v1:'
+fi
 SEALED="$(q "create function pg_temp.sealed_samples(max_rows int) returns setof text language plpgsql as \$fn\$
 declare r record; v text; n int := 0;
 begin
@@ -260,18 +307,40 @@ begin
            where c.table_schema = 'public' and c.data_type in ('text', 'character varying', 'jsonb')
              and c.column_name ~* '(secret|token|key|config|password|seed|header|credential)'
   loop
-    for v in execute format('select substring(%I::text from ''v1:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]*'') from %I.%I where %I::text like ''%%v1:%%'' limit 2',
+    for v in execute format('select substring(%I::text from ''$SEALED_RE'') from %I.%I where %I::text like ''%%$SEALED_LIKE%%'' limit 2',
                             r.column_name, r.table_schema, r.table_name, r.column_name)
     loop
       if v is not null then return next v; n := n + 1; if n >= max_rows then return; end if; end if;
     end loop;
   end loop;
 end \$fn\$;
-select * from pg_temp.sealed_samples(5);" | { grep -E '^v1:' || true; })" || fail 6 "sampling sealed values failed"
-KEY_RESULT="$( { printf '%s\n' "$LIVE_KEY"; [ -z "$SEALED" ] || printf '%s\n' "$SEALED"; } \
-  | docker run --rm -i --network none "$CRM_IMAGE_REF" node_modules/.bin/tsx scripts/ops/secret-key-check.ts)" \
-  || fail 6 "the live master key does not open the sealed values in this backup"
-SEALED_CHECKED="$(printf '%s' "$KEY_RESULT" | tail -1 | sed -n 's/.*"checked":\([0-9]*\).*/\1/p')"
+select * from pg_temp.sealed_samples(5);" | { grep -E "$SEALED_KEEP" || true; })" || fail 6 "sampling sealed values failed"
+CANARY_IDS=null
+if [ -n "$KEYRING_FILE" ]; then
+  # G5 §3.3: the canary rows (a v2 seal of a public constant per key id; "legacyv1" a v1 seal).
+  CANARY="$(q 'select '\''canary '\'' || "keyId" || '\'' '\'' || ciphertext from "SecretKeyCheck" order by "keyId"' | { grep -E '^canary ' || true; })" \
+    || fail 6 "reading the SecretKeyCheck canary failed (is migration 0170 in this backup?)"
+  KEY_RESULT="$( { [ -z "$CANARY" ] || printf '%s\n' "$CANARY"; [ -z "$SEALED" ] || printf '%s\n' "$SEALED"; } \
+    | docker run --rm -i --network none -v "$KEYRING_FILE:$KEYRING_MOUNT:ro" -e "SECRET_KEYRING_FILE=$KEYRING_MOUNT" \
+      "$CRM_IMAGE_REF" node_modules/.bin/tsx scripts/ops/secret-key-check.ts --canary ${RETIRED_IDS:+"--retired=$RETIRED_IDS"})"
+  KEY_RC=$?
+  # The result holds key ids, error codes and counts only.
+  KEY_LINE="$(printf '%s' "$KEY_RESULT" | tail -1 | tr -cd 'A-Za-z0-9_:,"{}[] .-')"
+  if [ "$KEY_RC" -ne 0 ]; then
+    log "key check: $KEY_LINE"
+    [ "$KEY_RC" != 2 ] || fail 2 "the key check could not run: the CRM image can't load the keyring (owner uid 1001, mode 0400?) or got bad input; code above"
+    fail 6 "the live keyring does not match this backup (canary or sealed values; ids above)"
+  fi
+  CANARY_IDS="$(printf '%s' "$KEY_LINE" | sed -n 's/.*"canaryKeyIds":\(\[[^]]*\]\).*/\1/p')"
+  printf '%s' "$CANARY_IDS" | grep -Eq '^\[("[a-z0-9]{2,16}"(,"[a-z0-9]{2,16}")*)?\]$' || fail 6 "the canary check gave no key ids"
+  [ "$CANARY_IDS" != "[]" ] || fail 6 "the canary check opened no key"
+else
+  KEY_RESULT="$( { printf '%s\n' "$LIVE_KEY"; [ -z "$SEALED" ] || printf '%s\n' "$SEALED"; } \
+    | docker run --rm -i --network none "$CRM_IMAGE_REF" node_modules/.bin/tsx scripts/ops/secret-key-check.ts)" \
+    || fail 6 "the live master key does not open the sealed values in this backup"
+  KEY_LINE="$(printf '%s' "$KEY_RESULT" | tail -1)"
+fi
+SEALED_CHECKED="$(printf '%s' "$KEY_LINE" | sed -n 's/.*"checked":\([0-9]*\).*/\1/p')"
 [ -n "$SEALED_CHECKED" ] || fail 6 "the sealed-value check gave no result"
 [ "$SEALED_CHECKED" != 0 ] || log "note: the restored database holds no sealed values yet; the key check had nothing to open"
 
@@ -279,7 +348,7 @@ SEALED_CHECKED="$(printf '%s' "$KEY_RESULT" | tail -1 | sed -n 's/.*"checked":\(
 remove_container
 rm -rf "$WORK"
 WORK=""
-printf '{"ok":true,"prefix":"%s","tenants":%s,"users":%s,"appliedMigrations":%s,"latestMigration":"%s","fileEntries":%s,"filesChecked":%s,"sealedChecked":%s,"memAfterRestore":"%s","seconds":%s}\n' \
-  "$PREFIX" "$TENANTS" "$USERS" "$APPLIED" "$LATEST" "$FILE_ENTRIES" "$FILES_CHECKED" "$SEALED_CHECKED" "$MEM" "$(( $(date +%s) - STARTED_EPOCH ))"
+printf '{"ok":true,"prefix":"%s","tenants":%s,"users":%s,"appliedMigrations":%s,"latestMigration":"%s","fileEntries":%s,"filesChecked":%s,"sealedChecked":%s,"canaryKeyIds":%s,"memAfterRestore":"%s","seconds":%s}\n' \
+  "$PREFIX" "$TENANTS" "$USERS" "$APPLIED" "$LATEST" "$FILE_ENTRIES" "$FILES_CHECKED" "$SEALED_CHECKED" "$CANARY_IDS" "$MEM" "$(( $(date +%s) - STARTED_EPOCH ))"
 heartbeat "$HB_URL"
 exit 0

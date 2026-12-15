@@ -9,7 +9,15 @@ import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { assertNotImpersonating } from "@/lib/server/sessions";
 import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
-import { readStoredSecret, sealSecret } from "@/lib/server/secret-encryption";
+import { readStoredSecret, resealStoredSecretOrNull, sealSecret, type SecretContext } from "@/lib/server/secret-encryption";
+import { credentialRef } from "@/lib/server/secret-locations";
+import { recordSecretReveal } from "@/lib/server/secret-access";
+
+// G5: key secrets are sealed for their workspace (AAD), so a ciphertext copied into another
+// workspace's key fails to open instead of authenticating there.
+function apiKeySecretContext(tenantId: string, keyId: string): SecretContext {
+  return { purpose: "api_key.secret", tenantId, ref: credentialRef("api_key.secret", keyId) };
+}
 
 type TenantUser = {
   id: string;
@@ -87,11 +95,13 @@ export async function createApiKeyForTenant(user: TenantUser, input: ApiKeySetti
           (id, "tenantId", name, secret, permissions, "ipAllowlist", "rateLimitPerMinute", "expiresAt", "isActive", "createdBy", "createdAt", "updatedAt")
          values ($1, $2, $3, $4, $5, $6, $7, $8, true, $9, $10, $10)
          returning ${COLUMNS}`,
-        [id, user.tenantId, settings.name, sealSecret(secret), settings.permissions, settings.ipAllowlist, settings.rateLimitPerMinute, settings.expiresAt, user.id, now],
+        [id, user.tenantId, settings.name, sealSecret(secret, apiKeySecretContext(user.tenantId!, id)), settings.permissions, settings.ipAllowlist, settings.rateLimitPerMinute, settings.expiresAt, user.id, now],
         tx,
       );
       if (!created) throw new Error("API_KEY_INSERT_FAILED");
       await createAuditLog(user, "CREATE", "API_KEY", id, null, toPublicApiKey(created), { operation: "CREATE" }, tx);
+      // The one-time display of the new secret is a REVEAL (G5 §3.6), in the same transaction.
+      await recordSecretReveal({ actor: user, purpose: "api_key.secret", tenantId: user.tenantId!, rowId: id, field: "secret", reason: "create" }, tx);
       return created;
     });
     // The only time the plaintext secret is ever returned -- callers must copy it now.
@@ -173,11 +183,12 @@ export async function rotateApiKeyForTenant(user: TenantUser, id: string, approv
     const now = new Date(), secret = randomBytes(24).toString("hex");
     const row = await queryOne<ApiKeyRow>(`update "ApiKey" set secret=$1,"previousSecret"=$2,"previousSecretExpiresAt"=$3,"updatedAt"=$4
       where id=$5 and "tenantId"=$6 returning ${COLUMNS}`,
-      [sealSecret(secret),sealSecret(existing.secret),new Date(now.getTime()+ROTATION_GRACE_MS).toISOString(),now.toISOString(),id,user.tenantId],tx);
+      [sealSecret(secret,apiKeySecretContext(existing.tenantId,id)),resealStoredSecretOrNull(existing.secret,apiKeySecretContext(existing.tenantId,id)),new Date(now.getTime()+ROTATION_GRACE_MS).toISOString(),now.toISOString(),id,user.tenantId],tx);
     if (!row) throw new Error("API_KEY_ROTATE_FAILED");
     if (approvalRequestId && await execute(`update "PrivilegedActionRequest" set status='EXECUTED',"executedAt"=$1
       where id=$2 and "tenantId"=$3 and status='APPROVED'`,[now.toISOString(),approvalRequestId,user.tenantId],tx)!==1) throw new Error("REQUEST_NOT_APPROVED");
     await createAuditLog(user,"UPDATE","API_KEY",id,toPublicApiKey(existing),toPublicApiKey(row),{operation:"ROTATE_SECRET",...(approvalRequestId?{requestId:approvalRequestId}:{})},tx);
+    await recordSecretReveal({actor:user,purpose:"api_key.secret",tenantId:existing.tenantId,rowId:id,field:"secret",reason:"rotate"},tx);
     return {...toPublicApiKey(row),secret};
   });
 }
@@ -264,10 +275,19 @@ export class ApiKeyAuthenticationError extends Error {
 
 // Secrets are stored encrypted (legacy rows may still be plain text until backfilled); compare
 // against the decrypted values. The previous secret counts only inside its rotation grace window.
+// A secret that can't be opened (wrong or retired key, tampered, copied from another workspace)
+// matches nothing; the failure is recorded (DECRYPT_FAILED + platform alert) by the crypto module.
 function storedSecrets(row: ApiKeyRow) {
-  const current = readStoredSecret(row.secret);
+  const ctx = apiKeySecretContext(row.tenantId, row.id);
+  const open = (value: string | null) => {
+    try {
+      return readStoredSecret(value, ctx);
+    } catch {
+      return null;
+    }
+  };
   const previousLive = !!row.previousSecret && !!row.previousSecretExpiresAt && new Date(row.previousSecretExpiresAt).getTime() > Date.now();
-  return { current, previous: previousLive ? readStoredSecret(row.previousSecret) : null };
+  return { current: open(row.secret), previous: previousLive ? open(row.previousSecret) : null };
 }
 
 function matchesSecret(candidate: string, row: ApiKeyRow) {

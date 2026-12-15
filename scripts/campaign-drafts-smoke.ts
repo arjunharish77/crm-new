@@ -35,6 +35,10 @@ async function main() {
     const userId = randomUUID();
     await q(`insert into "User" (id, "tenantId", email, name, password, "roleId", "updatedAt") values ($1, $2, $3, 'Smoke', 'x', $4, now())`, [userId, tenantId, `campaigns.${userId.slice(0, 8)}@smoke.invalid`, roleId]);
     const user = { id: userId, tenantId, isTenantAdmin: true, role: { permissions: { recordAccess: "ALL" } } } as any;
+    // Final gate 2026-12-15: owner decision P3-Q3 (WP-3A) forbids self-approval, so a second admin decides.
+    const approverId = randomUUID();
+    await q(`insert into "User" (id, "tenantId", email, name, password, "roleId", "updatedAt") values ($1, $2, $3, 'Approver', 'x', $4, now())`, [approverId, tenantId, `campaigns.${approverId.slice(0, 8)}@smoke.invalid`, roleId]);
+    const approver = { id: approverId, tenantId, isTenantAdmin: true, role: { permissions: { recordAccess: "ALL" } } } as any;
     const base = { name: "Spring offer", channel: "EMAIL", campaignType: "BROADCAST", audienceType: "MANUAL", audienceConfig: { recipients: ["a@smoke.invalid"] }, subject: "Hello", body: "Our spring offer" } as any;
     const status = async (id: string) => (await q(`select status, "approvedBy" from "MarketingCampaign" where id = $1`, [id])).rows[0];
 
@@ -44,7 +48,7 @@ async function main() {
     check((await status(id)).status === "DRAFT", "a Draft campaign saves freely");
 
     await updateMarketingCampaignStatusForTenant(user, id, "PENDING_APPROVAL");
-    await updateMarketingCampaignStatusForTenant(user, id, "APPROVED");
+    await updateMarketingCampaignStatusForTenant(approver, id, "APPROVED");
     const current: any = await upsertMarketingCampaignForTenant(user, { ...base, id, body: "Our spring offer, now 10% off" });
     check((await status(id)).status === "APPROVED" && !current.approvalReset, "saving an approved campaign unchanged keeps the approval");
     await upsertMarketingCampaignForTenant(user, { ...base, id, name: "Spring offer (final)", body: "Our spring offer, now 10% off" });
@@ -60,7 +64,7 @@ async function main() {
     check((await status(id)).status === "DRAFT", "changing the audience of a pending campaign puts it back in Draft too");
 
     await updateMarketingCampaignStatusForTenant(user, id, "PENDING_APPROVAL");
-    await updateMarketingCampaignStatusForTenant(user, id, "APPROVED");
+    await updateMarketingCampaignStatusForTenant(approver, id, "APPROVED");
     await q(`update "MarketingCampaign" set status = 'RUNNING' where id = $1`, [id]);
     await rejects(() => upsertMarketingCampaignForTenant(user, { ...base, id, body: "Something else" }), "CAMPAIGN_LOCKED", "once it has started, what it sends can't change");
 

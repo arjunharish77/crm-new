@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { Client } from "pg";
 import { subscribeToNotifications } from "../../src/lib/server/realtime-notifications";
 import { readNotificationBatch, readUnreadNotificationSnapshot } from "../../src/lib/server/notification-reader";
+import { RECORD_INVALIDATION_CHANNEL } from "../../src/lib/server/realtime-record-refs";
 
 type FixtureUser = { id: string; tenantId: string };
 async function waitFor(check: () => boolean | Promise<boolean>, label: string) {
@@ -108,7 +109,9 @@ export async function checkNotificationIds(input: { target: Client; runtimeUrl: 
     await target.query('update "PlatformAdmin" set "isActive"=false where "userId"=$1', [platformUser]);
     assert.deepEqual(await readNotificationBatch({ userId: platformUser, tenantId: null, isPlatformAdmin: true }, [platformNotification]), []);
 
-    const currentPid = async () => (await target.query<{ pid: number }>(`select pid from pg_stat_activity where datname=current_database() and usename=current_user and query='listen crm_notifications' order by pid limit 1`)).rows[0]?.pid;
+    // Final gate 2026-12-15: the shared listener also LISTENs on the record-invalidation channel (WP-L), so
+    // its last query is either LISTEN.
+    const currentPid = async () => (await target.query<{ pid: number }>(`select pid from pg_stat_activity where datname=current_database() and usename=current_user and query in ('listen crm_notifications', 'listen ${RECORD_INVALIDATION_CHANNEL}') order by pid limit 1`)).rows[0]?.pid;
     const oldPid = await currentPid();
     assert.ok(oldPid);
     // The PID is discovered only in the generated database and belongs to this test's listener.

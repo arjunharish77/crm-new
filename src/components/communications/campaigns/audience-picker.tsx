@@ -1,0 +1,211 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { nanoid } from "nanoid";
+import { apiFetch } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { FilterBuilder } from "@/components/filters/filter-builder";
+import { getSmartViewFields } from "@/components/views/smart-view-fields";
+import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
+import type { FilterConfig, FilterOperator } from "@/types/filters";
+import { EXCLUSION_REASON_TEXT, apiProblem, formatNumber, type AudiencePreviewView, type CampaignAudience, type FilterAstGroup } from "@/components/communications/campaigns/types";
+
+// Communications P3 WP-3O: the WP-3D audience picker. CRM records only (P3-Q16): a lead list, a saved
+// view (its leads or opportunities tab), a lead filter, or opportunities matching a filter (the recipient
+// is the linked lead's email). "Preview" asks POST /api/communications/audiences/preview: the exact record
+// count under your record access, the eligibility breakdown over the first records, and masked samples.
+// Nothing is saved or sent by a preview.
+
+export const SELECT_CLASS = "h-10 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
+
+type Option = { id: string; name: string };
+type SourceType = CampaignAudience["type"];
+
+const SOURCE_LABELS: Record<SourceType, string> = {
+  LEAD_LIST: "A lead list",
+  SAVED_VIEW: "A saved view",
+  FILTER: "Leads matching a filter",
+  OPPORTUNITY: "Opportunities matching a filter (emails go to the linked lead)",
+};
+
+/** CRM filter AST (one level of groups) ↔ the FilterBuilder's single group. */
+export function astToFilterConfig(groups: FilterAstGroup[] | undefined): FilterConfig {
+  const group = groups?.[0];
+  return {
+    logic: group?.logic === "OR" ? "OR" : "AND",
+    conditions: (group?.conditions ?? []).map((condition) => ({ id: nanoid(8), field: condition.field, operator: (condition.operator ?? "equals") as FilterOperator, value: condition.value ?? "" })),
+  };
+}
+
+export function filterConfigToAst(config: FilterConfig): FilterAstGroup[] {
+  const conditions = config.conditions.filter((condition) => condition.field).map((condition) => ({ field: condition.field, operator: condition.operator, value: condition.value }));
+  return conditions.length ? [{ logic: config.logic, conditions }] : [];
+}
+
+function asOptions(value: unknown): Option[] {
+  const rows = Array.isArray(value) ? value : Array.isArray((value as { items?: unknown })?.items) ? (value as { items: unknown[] }).items : [];
+  return rows
+    .map((row) => row as { id?: unknown; name?: unknown })
+    .filter((row) => typeof row.id === "string" || typeof row.id === "number")
+    .map((row) => ({ id: String(row.id), name: typeof row.name === "string" && row.name ? row.name : String(row.id) }));
+}
+
+export function AudiencePreviewSummary({ preview }: { preview: AudiencePreviewView }) {
+  const reasons = Object.entries(preview.sample.byReason).filter(([, count]) => count > 0);
+  return (
+    <div className="space-y-3 rounded-lg border bg-muted/30 p-3 text-sm" data-audience-preview>
+      <p>
+        <span className="text-lg font-semibold tabular-nums">{formatNumber(preview.totalRecords)}</span>{" "}
+        {preview.module === "OPPORTUNITY" ? "opportunities" : "leads"} match, counted under your record access.
+      </p>
+      <p className="text-muted-foreground">
+        {preview.sample.complete ? "Checked all of them: " : `Checked the first ${formatNumber(preview.sample.records)}: `}
+        <span className="font-medium text-foreground">{formatNumber(preview.sample.eligible)} can be emailed</span>, {formatNumber(preview.sample.excluded)} can&apos;t.
+        {" "}Eligibility is checked again when the campaign sends.
+      </p>
+      {reasons.length ? (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground">Why some can&apos;t be emailed</p>
+          <ul className="mt-1 space-y-0.5">
+            {reasons.map(([reason, count]) => <li key={reason} className="flex justify-between gap-3"><span>{EXCLUSION_REASON_TEXT[reason] ?? reason}</span><span className="tabular-nums">{formatNumber(count)}</span></li>)}
+          </ul>
+        </div>
+      ) : null}
+      {preview.samples.length ? (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground">Examples (addresses masked)</p>
+          <ul className="mt-1 space-y-0.5">
+            {preview.samples.map((sample) => (
+              <li key={`${sample.entityType}:${sample.entityId}`} className="flex flex-wrap justify-between gap-2">
+                <span className="font-mono text-xs">{sample.address ?? "no address"}</span>
+                {sample.eligible ? <Badge tone="success">Can be emailed</Badge> : <Badge tone="neutral">{EXCLUSION_REASON_TEXT[sample.reason ?? ""] ?? sample.reason ?? "Excluded"}</Badge>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {preview.fields.length ? <p className="text-xs text-muted-foreground">Fields used: {preview.fields.join(", ")}</p> : null}
+    </div>
+  );
+}
+
+export function AudiencePicker({ id, value, onChange, previewContext, error, disabled }: {
+  id: string;
+  value: CampaignAudience | null;
+  onChange: (audience: CampaignAudience | null) => void;
+  /** What personalisation the preview checks for field access (the template and the texts). */
+  previewContext: { templateIds: string[]; subject: string; body: string };
+  error?: string | null;
+  disabled?: boolean;
+}) {
+  const type: SourceType | "" = value?.type ?? "";
+  const [lists, setLists] = useState<Option[] | null>(null);
+  const [views, setViews] = useState<Option[] | null>(null);
+  const statuses = useLeadStatusOptions();
+  const [preview, setPreview] = useState<AudiencePreviewView | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const viewModule = value?.type === "SAVED_VIEW" ? value.module ?? "LEADS" : "LEADS";
+
+  useEffect(() => {
+    if (type === "LEAD_LIST" && lists === null) apiFetch("/lead-lists").then((rows) => setLists(asOptions(rows))).catch(() => setLists([]));
+  }, [type, lists]);
+  useEffect(() => {
+    if (type !== "SAVED_VIEW") return;
+    let active = true;
+    apiFetch(`/saved-views?module=${viewModule}`).then((rows) => { if (active) setViews(asOptions(rows)); }).catch(() => { if (active) setViews([]); });
+    return () => { active = false; };
+  }, [type, viewModule]);
+  useEffect(() => { setPreview(null); }, [value]);
+
+  const fields = useMemo(() => getSmartViewFields(type === "OPPORTUNITY" ? "OPPORTUNITIES" : "LEADS", { leadStatuses: statuses }), [type, statuses]);
+
+  const setType = (next: string) => {
+    if (next === "LEAD_LIST") onChange({ type: "LEAD_LIST", leadListId: "" });
+    else if (next === "SAVED_VIEW") onChange({ type: "SAVED_VIEW", savedViewId: "", module: "LEADS" });
+    else if (next === "FILTER") onChange({ type: "FILTER", filters: [] });
+    else if (next === "OPPORTUNITY") onChange({ type: "OPPORTUNITY", filters: [] });
+    else onChange(null);
+  };
+
+  const ready = !!value && (value.type === "LEAD_LIST" ? !!value.leadListId : value.type === "SAVED_VIEW" ? !!value.savedViewId : true);
+
+  const runPreview = async () => {
+    if (!value || !ready) return;
+    setPreviewing(true);
+    setPreviewError(null);
+    try {
+      const body = {
+        source: value,
+        ...(previewContext.templateIds.length ? { templateIds: previewContext.templateIds.slice(0, 4) } : {}),
+        ...(previewContext.subject ? { subject: previewContext.subject } : {}),
+        ...(previewContext.body ? { body: previewContext.body } : {}),
+        samples: 5,
+      };
+      setPreview(await apiFetch<AudiencePreviewView>("/communications/audiences/preview", { method: "POST", body: JSON.stringify(body) }));
+    } catch (caught) {
+      const problem = apiProblem(caught, "The preview couldn't be made.");
+      setPreviewError(problem.fields.length ? `${problem.message} (${problem.fields.join(", ")})` : problem.message);
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const describedBy = [error ? `${id}-error` : null, `${id}-help`].filter(Boolean).join(" ");
+  return (
+    <fieldset className="space-y-3" aria-describedby={describedBy}>
+      <legend className="text-sm font-medium">Audience<span aria-hidden className="text-destructive"> *</span></legend>
+      <p id={`${id}-help`} className="text-xs text-muted-foreground">Only records in this CRM. People marked Do not Email, suppressed addresses and duplicates are left out when the campaign sends.</p>
+      <div className="space-y-1.5">
+        <label htmlFor={id} className="text-xs font-medium">Who receives it</label>
+        <select id={id} className={SELECT_CLASS} value={type} disabled={disabled} aria-invalid={error ? true : undefined} aria-required onChange={(event) => setType(event.target.value)}>
+          <option value="">Choose…</option>
+          {(Object.keys(SOURCE_LABELS) as SourceType[]).map((key) => <option key={key} value={key}>{SOURCE_LABELS[key]}</option>)}
+        </select>
+      </div>
+      {value?.type === "LEAD_LIST" ? (
+        <div className="space-y-1.5">
+          <label htmlFor={`${id}-list`} className="text-xs font-medium">Lead list</label>
+          <select id={`${id}-list`} className={SELECT_CLASS} value={value.leadListId} disabled={disabled || lists === null} onChange={(event) => onChange({ type: "LEAD_LIST", leadListId: event.target.value })}>
+            <option value="">{lists === null ? "Loading…" : lists.length ? "Choose a list…" : "No lists yet"}</option>
+            {(lists ?? []).map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}
+          </select>
+        </div>
+      ) : null}
+      {value?.type === "SAVED_VIEW" ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label htmlFor={`${id}-view-module`} className="text-xs font-medium">Records</label>
+            <select id={`${id}-view-module`} className={SELECT_CLASS} value={viewModule} disabled={disabled} onChange={(event) => onChange({ type: "SAVED_VIEW", savedViewId: "", module: event.target.value === "OPPORTUNITIES" ? "OPPORTUNITIES" : "LEADS" })}>
+              <option value="LEADS">Leads</option>
+              <option value="OPPORTUNITIES">Opportunities (emails go to the linked lead)</option>
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor={`${id}-view`} className="text-xs font-medium">Saved view</label>
+            <select id={`${id}-view`} className={SELECT_CLASS} value={value.savedViewId} disabled={disabled || views === null} onChange={(event) => onChange({ type: "SAVED_VIEW", savedViewId: event.target.value, module: viewModule })}>
+              <option value="">{views === null ? "Loading…" : views.length ? "Choose a view…" : "No saved views"}</option>
+              {(views ?? []).map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}
+            </select>
+          </div>
+        </div>
+      ) : null}
+      {value?.type === "FILTER" || value?.type === "OPPORTUNITY" ? (
+        <div className="rounded-lg border p-3">
+          <p className="mb-2 text-xs text-muted-foreground">{value.type === "FILTER" ? "No condition means every lead you can see." : "No condition means every opportunity you can see."}</p>
+          <FilterBuilder fields={fields} value={astToFilterConfig(value.filters)} onChange={(config) => onChange({ type: value.type, filters: filterConfigToAst(config) })} />
+        </div>
+      ) : null}
+      {error ? <p id={`${id}-error`} className="text-xs text-destructive">{error}</p> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={runPreview} disabled={!ready || disabled} isLoading={previewing}>Preview audience</Button>
+        <span className="text-xs text-muted-foreground">Counts and masked examples; nothing is sent.</span>
+      </div>
+      <div aria-live="polite" className="min-w-0">
+        {previewError ? <p role="alert" className="text-sm text-destructive">{previewError}</p> : null}
+        {preview ? <AudiencePreviewSummary preview={preview} /> : null}
+      </div>
+    </fieldset>
+  );
+}

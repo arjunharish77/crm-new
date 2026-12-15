@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     const config = setting?.config;
     if (config?.provider !== "plivo" || !config.plivoAuthId || !config.plivoAuthTokenEncrypted) return NextResponse.json({ error: "Save Plivo credentials first" }, { status: 400 });
     const response = await fetch(`https://api.plivo.com/v1/Account/${encodeURIComponent(config.plivoAuthId)}/`, {
-      headers: { Authorization: `Basic ${Buffer.from(`${config.plivoAuthId}:${decryptSecretAtRest(config.plivoAuthTokenEncrypted)}`).toString("base64")}` },
+      headers: { Authorization: `Basic ${Buffer.from(`${config.plivoAuthId}:${decryptSecretAtRest(config.plivoAuthTokenEncrypted, { purpose: "telephony.plivo_auth_token", tenantId: user.tenantId })}`).toString("base64")}` },
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) return NextResponse.json({ error: `Plivo account check failed (${response.status})` }, { status: 502 });

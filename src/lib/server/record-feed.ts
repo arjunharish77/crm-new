@@ -8,11 +8,22 @@ import { loadCustomFieldValues } from "@/lib/repositories/custom-field-values-po
 import { NOTE_COLUMNS } from "@/lib/repositories/notes-postgres";
 import { assertRecordVisibleForUser } from "@/lib/server/crm";
 import { CANT_OPEN_LEAD, CANT_OPEN_OPPORTUNITY, fieldValue, groupChangeEntries, loadHistoryContext, snapshotFields, toChangeEntry, type AuditRowLike, type HistoryContext } from "@/lib/server/change-history";
+import { listMessageEvents } from "@/lib/server/comm-timeline";
+import { recordRealtimeRef } from "@/lib/server/realtime-record-refs";
+import { entryPointLabel, latestActivityWord, timelineReason } from "@/lib/communication-timeline/events";
 import type { ChangeEntry, FeedField, FeedItem, FeedPage } from "@/types/record-feed";
 
 // The Activity tab: activities, notes and tombstones of one lead or
 // opportunity, newest first, 25 at a time. Read-only. Everything is hydrated per page in a fixed
 // number of queries (no per-item lookups).
+//
+// Communications P2 WP-L (spec §10): activities are ordered by their sort key,
+// coalesce("activitySortAt", "createdAt"), so a client-domain email moves up when a newer eligible
+// event arrives (comm-timeline.ts) while its card keeps its original time. Keyset paging on
+// (sort key, id): no OFFSET, stable under inserts. Such an email's card carries its nested history
+// (CommunicationMessageEvent) and a reference for the sandboxed history modal; its content is never
+// read here (it exists only in the sealed snapshot). The page also carries the record's opaque
+// realtime ref (realtime-record-refs.ts), returned only after the record-visibility check.
 
 type FeedUser = { id: string; tenantId: string | null; role?: any; permissionTemplates?: any[] | null; teamId?: string | null; isTenantAdmin?: boolean | null; isPlatformAdmin?: boolean | null; recordScopeActorId?: string | null };
 export type FeedEntity = "LEAD" | "OPPORTUNITY";
@@ -58,6 +69,9 @@ export function userNotes(notes: string | null | undefined, kind: "call" | "mess
   return kept || null;
 }
 
+// The activity sort key (spec §5 index: activity_sort_at DESC, id DESC; migration 0194 indexes this expression).
+export const ACTIVITY_SORT_KEY = 'coalesce("activitySortAt", "createdAt")';
+
 export function buildFeedQuery(user: FeedUser, entityType: FeedEntity, entityId: string, options: { kind: string; cursor: Cursor | null; since: string | null; limit: number }) {
   // Notes-only pages never use the activity scope, and an unused parameter would fail to bind.
   const scope = options.kind === "notes" ? null : buildWhere(user as any, null);
@@ -71,7 +85,7 @@ export function buildFeedQuery(user: FeedUser, entityType: FeedEntity, entityId:
   const branches: string[] = [];
   if (options.kind !== "notes") {
     const type = options.kind !== "all" ? p(options.kind) : null;
-    branches.push(`select 'activity' as kind, id, "createdAt" as at from "Activity" ${scope!.sql} and "${link}" = ${record}${type ? ` and "typeId" = ${type}` : ""}${window('"createdAt"', "id")}`);
+    branches.push(`select 'activity' as kind, id, ${ACTIVITY_SORT_KEY} as at from "Activity" ${scope!.sql} and "${link}" = ${record}${type ? ` and "typeId" = ${type}` : ""}${window(ACTIVITY_SORT_KEY, "id")}`);
     branches.push(`select 'deleted' as kind, id, "createdAt" as at from "AuditLog" where "tenantId" = ${tenant} and action = 'DELETE' and "entityType" = 'ACTIVITY' and before->>'${link}' = ${record}${type ? ` and before->>'typeId' = ${type}` : ""}${window('"createdAt"', "id")}`);
   }
   if (options.kind === "all" || options.kind === "notes") {
@@ -132,7 +146,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const tombstoneIds = ids("deleted");
 
   const [activities, notes, tombstones, audits, calls, messages, customValues, types] = await Promise.all([
-    query<any>(`select ${ACTIVITY_COLUMNS} from "Activity" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, activityIds]),
+    query<any>(`select ${ACTIVITY_COLUMNS}, "latestEventAt", "latestEventType", "activitySortAt" from "Activity" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, activityIds]),
     query<any>(`select ${NOTE_COLUMNS} from "Note" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, noteIds]),
     query<AuditRowLike>(`select id, action, "entityType", "entityId", before, after, diff, metadata, "userId", "createdAt" from "AuditLog" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, tombstoneIds]),
     query<AuditRowLike>(
@@ -143,10 +157,21 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       [tenantId, activityIds, noteIds],
     ),
     query<any>(`select id, "activityId"::text as "activityId", direction, "fromNumber", "toNumber", duration, "recordingUrl", "agentId", status from "TelephonyCallLog" where "tenantId" = $1 and "activityId"::text = any($2::text[])`, [tenantId, activityIds]),
-    query<any>(`select "activityId", channel, recipient, subject, body, status from "CommunicationOutbox" where "tenantId" = $1 and "activityId" = any($2::text[])`, [tenantId, activityIds]),
+    query<any>(`select id, "activityId", channel, recipient, subject, body, status, dispatcher, "deliveryState", "senderIdentityId", "entryPoint", error, "acceptedAt", "snapshotId"
+      from "CommunicationOutbox" where "tenantId" = $1 and "activityId" = any($2::text[])`, [tenantId, activityIds]),
     loadCustomFieldValues(tenantId, "ACTIVITY", activityIds),
     listActivityTypesForTenant(user as any),
   ]);
+
+  // Client-domain emails (WP-J rows): their nested history and sender, in two fixed queries.
+  const commMessages = messages.filter((row) => row.dispatcher === "COMM_SERVICE");
+  const commIds = commMessages.map((row) => row.id);
+  const [eventsByMessage, senders] = await Promise.all([
+    listMessageEvents((sql, values) => query<any>(sql, values), tenantId, commIds),
+    query<{ id: string; name: string | null; address: string }>(`select id, name, address from "SenderIdentity" where "tenantId" = $1 and id = any($2::text[])`,
+      [tenantId, [...new Set(commMessages.map((row) => row.senderIdentityId).filter(Boolean))]]),
+  ]);
+  const senderById = new Map(senders.map((row) => [row.id, row]));
 
   const userIds = [
     ...activities.flatMap((row) => [row.createdBy, row.updatedBy]),
@@ -165,12 +190,27 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const leadHidden = ctx.hidden("LEAD", null);
   const contextLink = entityType === "LEAD" ? "leadId" : "opportunityId";
 
-  const activityItem = (raw: any): FeedItem => {
+  const commMessageFields = (message: any, activity: any): FeedField[] => {
+    const sender = message.senderIdentityId ? senderById.get(message.senderIdentityId) : null;
+    return [
+      ...field("Channel", "TEXT", "Email"),
+      ...field("From", "TEXT", sender ? (sender.name ? `${sender.name} <${sender.address}>` : sender.address) : null),
+      ...(leadHidden.has("email") ? [] : field("To", "TEXT", message.recipient)),
+      ...field("Delivery status", "TEXT", statusDisplay("delivery", activity.outcome ?? message.status).label),
+      ...field("Latest activity", "TEXT", activity.latestEventType ? latestActivityWord(activity.latestEventType) : null),
+      ...field("Accepted for delivery", "DATETIME", iso(message.acceptedAt)),
+      ...field("Sent by", "TEXT", entryPointLabel(message.entryPoint)),
+      ...field("Reason", "TEXT", ["FAILED", "SUPPRESSED", "CANCELLED", "EXPIRED"].includes(message.status) ? timelineReason(message.error) : null),
+    ];
+  };
+
+  const activityItem = (raw: any, sortAt: string | null): FeedItem => {
     const activity = maskActivityForUser(user as any, { ...raw, customFields: customValues.get(raw.id) ?? {} });
     const type = typeById.get(activity.typeId);
     const call = callByActivity.get(activity.id);
     const message = messageByActivity.get(activity.id);
-    const notes = userNotes(activity.notes, call ? "call" : message ? "message" : null, message);
+    const comm = message?.dispatcher === "COMM_SERVICE" ? message : null;
+    const notes = userNotes(activity.notes, call ? "call" : message ? "message" : null, comm ? null : message);
     const added = actorOf(activity.createdSource, activity.createdBy, ctx);
     const modified = lastModified(activity, ctx);
     const custom = Object.entries(activity.customFields ?? {}).flatMap(([key, value]) => {
@@ -196,11 +236,21 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       color: type?.color ?? null,
       title: type?.name ?? "Activity",
       outcome: activity.outcome ? statusDisplay(message ? "delivery" : "outcome", activity.outcome) : null,
-      excerpt: message ? message.subject || firstLine(message.body) : firstLine(notes),
+      excerpt: comm ? null : message ? message.subject || firstLine(message.body) : firstLine(notes),
       addedBy: added,
+      // Only when an event moved the card (the browser groups by it; the card keeps its own time).
+      ...(sortAt && Math.floor(Date.parse(sortAt)) !== Date.parse(iso(activity.createdAt)!) ? { sortAt: new Date(Date.parse(sortAt)).toISOString() } : {}),
+      ...(comm ? {
+        message: {
+          ref: comm.id,
+          latest: raw.latestEventType && raw.latestEventAt ? { type: raw.latestEventType, label: latestActivityWord(raw.latestEventType), at: iso(raw.latestEventAt)! } : null,
+          events: eventsByMessage.get(comm.id) ?? [],
+          hasContent: !!comm.snapshotId,
+        },
+      } : {}),
       details: [
         ...field("Notes", "LONG_TEXT", notes),
-        ...(message ? [
+        ...(comm ? commMessageFields(comm, activity) : message ? [
           ...field("Channel", "TEXT", CHANNEL_LABEL[String(message.channel).toUpperCase()] ?? message.channel),
           ...(leadHidden.has("email") || leadHidden.has("phone") ? [] : field("To", "TEXT", message.recipient)),
           ...field("Subject", "TEXT", message.subject),
@@ -268,11 +318,15 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const noteById = new Map(notes.map((row) => [row.id, row]));
   const tombstoneById = new Map(tombstones.map((row) => [row.id, row]));
   const items = rows.flatMap((row): FeedItem[] => {
-    if (row.kind === "activity" && activityById.has(row.id)) return [activityItem(activityById.get(row.id))];
+    if (row.kind === "activity" && activityById.has(row.id)) return [activityItem(activityById.get(row.id), row.atText ?? iso(row.at))];
     if (row.kind === "note" && noteById.has(row.id)) return [noteItem(noteById.get(row.id))];
     if (row.kind === "deleted" && tombstoneById.has(row.id)) return [tombstoneItem(tombstoneById.get(row.id)!)];
     return [];
   });
   const last = rows[rows.length - 1];
-  return { items, nextCursor: found.length > limit && last ? encodeFeedCursor({ at: last.atText ?? iso(last.at)!, id: last.id }) : null };
+  return {
+    items,
+    nextCursor: found.length > limit && last ? encodeFeedCursor({ at: last.atText ?? iso(last.at)!, id: last.id }) : null,
+    realtime: { ref: recordRealtimeRef(tenantId, entityType, entityId) },
+  };
 }

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { fakeVps, type FakeVps } from "./helpers/shell-stubs";
+import { newKey, writeKeyringFile, type KeyringFixture } from "./helpers/keyring-fixtures";
 
 // Phase B B1-2 (OPS-1, PA-12, OPS-11 part): the nightly off-server backup orchestrator. Docker, age,
 // curl and df are stubs; tar, shasum/sha256sum and the rest are the real host tools.
@@ -61,7 +62,9 @@ function onlySet(vps: FakeVps) {
   return join(vps.vps, "backups/staging", sets[0]);
 }
 
-describe("backup-offsite.sh (OPS-1)", () => {
+// Shell-stub tests start many processes; under load the 5 s default times out (as in
+// tests/aws-p1-event-pipeline-scripts.test.ts).
+describe("backup-offsite.sh (OPS-1)", { timeout: 30_000 }, () => {
   it("refuses to run without an age recipient (encryption is never optional)", () => {
     const vps = fakeVps([SCRIPT], { ".env": ENV_FILE, ".env.backup": "" });
     ["docker", "age", "curl", "df"].forEach((name) => vps.stub(name));
@@ -233,6 +236,83 @@ describe("backup-offsite.sh (OPS-1)", () => {
     const result = vps.run("backup-offsite.sh", ["--label", "predeploy", "--tag", "sha-1a2b3c4"]);
     expect(result.status, result.stderr).toBe(0);
     expect(vps.calls().find((call) => call.includes("put-set"))).toMatch(/put-set \/backups\/staging\/\d{8}T\d{6}Z-sha-1a2b3c4 predeploy\/\d{8}T\d{6}Z-sha-1a2b3c4$/);
+  });
+
+  describe("with the G5 keyring (CRM_SECRET_KEYRING_HOST_FILE)", () => {
+    const TOOL = "deploy/vps/scripts/keyring_tool.py";
+    const LEGACY = "legacy-master-key-0123456789abcdef0123456789";
+    const KEYS = { k202612: newKey(), k202701: newKey() };
+    const RING: KeyringFixture = { current: "k202701", keys: KEYS, legacyV1: LEGACY };
+    // After G5 step 4: the master-key line is gone, but JWT_SECRET still equals legacyV1 (an install
+    // that skipped the reissue) and a stray copy of a keyring key sits under another name.
+    const STEP4_ENV = `POSTGRES_DB=crm\nPOSTGRES_USER=crm_app\nPOSTGRES_PASSWORD=pg-password\nFILE_STORAGE_DRIVER=local\nJWT_SECRET="${LEGACY}"\nOLD_KEY_COPY='${KEYS.k202612}'\nML_SERVICE_SECRET=ml-own-value\n`;
+
+    function keyringVps(envBody: string) {
+      const holder = fakeVps([], {});
+      const path = writeKeyringFile(join(holder.root, "secret_keyring"), RING);
+      const vps = fakeVps([SCRIPT, TOOL], { ".env": `${envBody}CRM_SECRET_KEYRING_HOST_FILE=${path}\n`, ".env.backup": BACKUP_ENV });
+      stubHappyPath(vps);
+      return vps;
+    }
+    function expectNoKeyMaterial(vps: FakeVps, result: { stdout: string; stderr: string }) {
+      const everything = readFileSync(vps.log, "utf8") + result.stdout + result.stderr;
+      for (const secret of [LEGACY, ...Object.values(KEYS)]) expect(everything).not.toContain(secret);
+    }
+
+    it("drops every line whose value equals legacyV1 or a keyring key, recording names only", () => {
+      const vps = keyringVps(STEP4_ENV);
+      const result = vps.run("backup-offsite.sh", []);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      const set = onlySet(vps);
+      const env = readFileSync(join(set, "env.age"), "utf8");
+      for (const secret of [LEGACY, ...Object.values(KEYS)]) expect(env).not.toContain(secret);
+      expect(env).toContain("# JWT_SECRET=<removed");
+      expect(env).toContain("# OLD_KEY_COPY=<removed");
+      expect(env).toMatch(/^ML_SERVICE_SECRET=ml-own-value$/m);
+      expect(env).toMatch(/^POSTGRES_PASSWORD=pg-password$/m);
+      const manifestText = readFileSync(join(set, "manifest.json"), "utf8");
+      expect(JSON.parse(manifestText).envRemovedKeys).toEqual(["JWT_SECRET", "OLD_KEY_COPY"]);
+      for (const secret of [LEGACY, ...Object.values(KEYS)]) expect(manifestText).not.toContain(secret);
+      expect(result.stdout).toContain("env copy written without: JWT_SECRET OLD_KEY_COPY");
+      expectNoKeyMaterial(vps, result);
+    });
+
+    it("still strips by the master key's value while that line exists (G5 steps 1-3)", () => {
+      const vps = keyringVps(`${STEP4_ENV}MARKETPLACE_SECRET_ENCRYPTION_KEY=${LEGACY}\n`);
+      const result = vps.run("backup-offsite.sh", []);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      const set = onlySet(vps);
+      expect(readFileSync(join(set, "env.age"), "utf8")).not.toContain(LEGACY);
+      expect(JSON.parse(readFileSync(join(set, "manifest.json"), "utf8")).envRemovedKeys).toEqual(["JWT_SECRET", "OLD_KEY_COPY", "MARKETPLACE_SECRET_ENCRYPTION_KEY"]);
+      expectNoKeyMaterial(vps, result);
+    });
+
+    it("refuses (exit 3, nothing encrypted or uploaded) when key material survives inside a longer value", () => {
+      const vps = keyringVps(`${STEP4_ENV}SOME_URL=https://x.example/?k=${KEYS.k202701}\n`);
+      const result = vps.run("backup-offsite.sh", []);
+      expect(result.status).toBe(3);
+      expect(result.stdout).toContain("keyring key material is still in the env copy (SOME_URL)");
+      expect(vps.calls().some((call) => call.includes("age -r") || call.includes("put-set"))).toBe(false);
+      expect(stagedFiles(vps).filter((name) => PLAINTEXT.test(name))).toEqual([]);
+      expectNoKeyMaterial(vps, result);
+    });
+
+    it("exits 2 before dumping when the configured keyring file is missing", () => {
+      const vps = fakeVps([SCRIPT, TOOL], { ".env": `${STEP4_ENV}CRM_SECRET_KEYRING_HOST_FILE=/nonexistent/secret_keyring\n`, ".env.backup": BACKUP_ENV });
+      stubHappyPath(vps);
+      expect(vps.run("backup-offsite.sh", []).status).toBe(2);
+      expect(vps.calls().some((call) => call.includes("pg_dump"))).toBe(false);
+    });
+
+    it("without a keyring the env copy is made exactly as before (JWT_SECRET kept when nothing matches it)", () => {
+      const vps = fakeVps([SCRIPT], { ".env": STEP4_ENV, ".env.backup": BACKUP_ENV });
+      stubHappyPath(vps);
+      const result = vps.run("backup-offsite.sh", []);
+      expect(result.status, result.stderr).toBe(0);
+      const set = onlySet(vps);
+      expect(readFileSync(join(set, "env.age"), "utf8")).toMatch(/^JWT_SECRET="legacy-master-key-/m);
+      expect(JSON.parse(readFileSync(join(set, "manifest.json"), "utf8")).envRemovedKeys).toEqual([]);
+    });
   });
 
   it("keeps only the last 2 local sets after a success", () => {

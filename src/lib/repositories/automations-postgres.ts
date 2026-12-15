@@ -1,7 +1,21 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { formatPhone, formatPhonePayload, isPhoneFormat } from "@/lib/phone";
 import { recordPhoneTokens } from "@/lib/server/phone-tokens";
 import { renderTokens } from "@/lib/phone-token-names";
 import { randomUUID } from "crypto";
+import { splitTestIndex, splitTestKey, splitTestRoll } from "@/lib/automation-split-test";
+import {
+  WAIT_FOR_ENGAGEMENT_NODE,
+  fallbackDelayMinutes,
+  routedSendIdempotencyKey,
+  sendStepTemplateId,
+  templateStepProblem,
+  waitBranchEdges,
+  waitOutcome,
+  waitStepConfig,
+  type TemplateStepProblem,
+  type WaitState,
+} from "@/lib/automation-engagement";
 import { webhookDeliveryMode, webhookMethod, webhookStepProblem, type WebhookStepProblem } from "@/lib/automation-webhook-step";
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
 import { automationWebhookRequest, callAutomationWebhook } from "@/lib/server/automation-webhook";
@@ -49,7 +63,7 @@ export type AfterCommitTasks = CreateUnitOfWork["afterCommit"];
 
 async function runAfterCommit(tasks: AfterCommitTasks) {
   for (const task of tasks) {
-    await task().catch((error) => console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_AFTER_COMMIT_FAILED", error: error instanceof Error ? error.message : String(error) })));
+    await task().catch((error) => console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_AFTER_COMMIT_FAILED", error: redactForLog(error instanceof Error ? error.message : String(error)) })));
   }
 }
 
@@ -181,23 +195,26 @@ export function automationConditionMatches(record: Record<string, unknown>, node
   return String(actual ?? "").toLowerCase() === String(expected ?? "").toLowerCase();
 }
 
-function automationBranchLabelForNode(record: Record<string, unknown>, nodeData: Record<string, unknown>, edgeCount = 0) {
+function automationBranchLabelForNode(record: Record<string, unknown>, nodeData: Record<string, unknown>, edgeCount = 0, splitKey?: string) {
   const nodeType = String(nodeData.type ?? "");
   if (nodeType === "split_test") {
     if (edgeCount <= 0) return null;
+    // Deterministic per enrollment (automation, record, step): the same record always takes the same branch,
+    // so the path taken and the step log agree and a resumed run doesn't re-roll.
+    const key = splitKey ?? splitTestKey({ entityId: String(record.id ?? ""), nodeId: String(nodeData.id ?? nodeData.label ?? "") });
     const splits = Array.isArray(nodeData.splits) ? nodeData.splits as Array<Record<string, unknown>> : [];
     if (splits.length > 0) {
-      const roll = Math.random() * 100;
+      const roll = splitTestRoll(key);
       let cumulative = 0;
       for (let index = 0; index < splits.length; index += 1) {
         const split = splits[index];
         cumulative += Math.max(0, Number(split.percentage ?? 0));
-        if (roll <= cumulative) return String(split.label ?? `Variant ${index + 1}`).toLowerCase();
+        if (roll < cumulative) return String(split.label ?? `Variant ${index + 1}`).toLowerCase();
       }
       const last = splits[splits.length - 1];
       return String(last?.label ?? `Variant ${splits.length}`).toLowerCase();
     }
-    return `__index:${Math.floor(Math.random() * edgeCount)}`;
+    return `__index:${splitTestIndex(key, edgeCount)}`;
   }
   if (nodeType === "multi_if_else") {
     if (automationConditionMatches(record, nodeData)) return "if 1";
@@ -218,11 +235,11 @@ function automationBranchLabelForNode(record: Record<string, unknown>, nodeData:
   return automationConditionMatches(record, nodeData) ? "yes" : "no";
 }
 
-function automationNextEdges(edges: any[], nodeId: string, record: Record<string, unknown>, nodeData: Record<string, unknown>) {
+function automationNextEdges(edges: any[], nodeId: string, record: Record<string, unknown>, nodeData: Record<string, unknown>, splitKey?: string) {
   const nextEdges = edges.filter((edge) => edge.source === nodeId);
   const nodeType = String(nodeData.type ?? "");
   if (!["condition", "if_else", "compare", "multi_if_else", "split_test"].includes(nodeType)) return nextEdges;
-  const branchLabel = automationBranchLabelForNode(record, nodeData, nextEdges.length);
+  const branchLabel = automationBranchLabelForNode(record, nodeData, nextEdges.length, splitKey);
   if (branchLabel?.startsWith("__index:")) {
     const index = Number(branchLabel.replace("__index:", ""));
     return nextEdges[index] ? [nextEdges[index]] : [];
@@ -499,6 +516,154 @@ async function loadCurrentRecord(user: TenantUser, entityType: string, entityId:
   return row ? { ...record, ...row } : record;
 }
 
+// P3 WP-3N: a send step can stop its branch until later (its throttle / quiet hours on the routed path).
+export const STEP_DEFERRAL = "__automationStepDeferral" as const;
+export type StepDeferral = { [STEP_DEFERRAL]: true; until: string; reason: string };
+function isStepDeferral(value: unknown): value is StepDeferral {
+  return !!value && typeof value === "object" && (value as Record<string, unknown>)[STEP_DEFERRAL] === true && typeof (value as Record<string, unknown>).until === "string";
+}
+
+export class AutomationTemplateStepInvalidError extends Error {
+  readonly nodeId: string;
+  readonly problem: TemplateStepProblem;
+  constructor(nodeId: string, problem: TemplateStepProblem) {
+    super(`AUTOMATION_TEMPLATE_STEP_INVALID:${problem}`);
+    this.name = "AutomationTemplateStepInvalidError";
+    this.nodeId = nodeId;
+    this.problem = problem;
+  }
+}
+
+type SendStepTemplate = { id: string; name: string; purpose: string };
+async function loadSendStepTemplate(tenantId: string, templateId: string, client?: Queryable) {
+  return queryOne<{ id: string; name: string; channel: string; approvalStatus: string | null; isActive: boolean | null; purpose: string | null }>(
+    'select id, name, channel, "approvalStatus", "isActive", purpose from "CommunicationTemplate" where "tenantId" = $1 and id = $2 limit 1',
+    [tenantId, templateId],
+    client,
+  );
+}
+
+export type SendStepMessage = {
+  channel: "EMAIL" | "WHATSAPP" | "SMS";
+  recipient: string;
+  subject: string | null;
+  body: string;
+  template: SendStepTemplate | null;
+  emailIntent: { category: string | null; purposeKey: string | null } | null;
+  fallback: { channel: "EMAIL" | "WHATSAPP" | "SMS"; recipient: string; subject: string | null; body: string; delayMinutes: number; immediate: boolean } | null;
+  deliveryControls: { throttlePerMinute: number | null; quietHours: Record<string, unknown> | null; throttleKey: string } | null;
+};
+
+/**
+ * The message a send step asks for, with the record's values merged into its text: recipient, subject, body
+ * (or the approved template version, P3 WP-3N), the channel fallback and the throttle / quiet hours. Null when
+ * the step has nothing to send (no recipient, no text). Also used to rebuild a delayed fallback from the
+ * automation version when it fires (automation-engagement.ts), so no message text is stored for it.
+ */
+export async function buildSendStepMessage(user: TenantUser, entityType: string, record: Record<string, unknown>, nodeData: Record<string, unknown>, client?: Queryable): Promise<SendStepMessage | null> {
+  const type = String(nodeData.type ?? "send_email");
+  const channel = String(nodeData.channel ?? "EMAIL").toUpperCase();
+  const recipient = String(nodeData.to ?? (channel === "EMAIL" ? record.email : record.phone) ?? "").trim();
+  const rawBody = String(nodeData.message ?? nodeData.body ?? "").trim();
+  const templateId = sendStepTemplateId(nodeData);
+  if (!["EMAIL", "WHATSAPP", "SMS"].includes(channel) || !recipient || (!rawBody && !templateId)) return null;
+  // P3 WP-3N: an approved template version from the catalogue, checked again at run time (it was checked
+  // when the automation was published). Its purpose is the email category (WP-J refuses a mismatch).
+  let template: SendStepTemplate | null = null;
+  if (templateId) {
+    const row = user.tenantId ? await loadSendStepTemplate(user.tenantId, templateId, client) : null;
+    const problem = templateStepProblem(nodeData, row);
+    if (problem || !row) throw new AutomationTemplateStepInvalidError(String(nodeData.id ?? nodeData.label ?? type), problem ?? "TEMPLATE_NOT_FOUND");
+    template = { id: row.id, name: row.name, purpose: String(row.purpose) };
+  }
+  // Merge the lead's and owner's values into the step text; only the phone tokens and the four
+  // text tokens below resolve, everything else stays literal. Email is sent as text/plain, so bodies are not escaped.
+  const lead = (entityType === "LEAD" ? record : (record.lead as Record<string, any> | null | undefined)) ?? null;
+  const opportunity = entityType === "OPPORTUNITY" ? record : null;
+  const ownerId = (lead as Record<string, any> | null)?.ownerId ?? (opportunity as Record<string, any> | null)?.ownerId;
+  const ownerName = ownerId && user.tenantId
+    ? (await queryOne<{ name: string | null }>('select name from "User" where "tenantId" = $1 and id = $2', [user.tenantId, ownerId], client))?.name ?? ""
+    : "";
+  const mergeTokens: Record<string, unknown> = {
+    ...(user.tenantId ? await recordPhoneTokens(user.tenantId, { lead, opportunity }, { client }) : {}),
+    "lead.name": lead?.name ?? "", "lead.email": lead?.email ?? "", "lead.company": lead?.company ?? "", "owner.name": ownerName,
+  };
+  // Tokens outside the known set stay as typed rather than vanishing.
+  const mergeText = (text: string, escape: "html" | "header" | "none") => {
+    const tokens = { ...mergeTokens };
+    for (const match of text.matchAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*(?:\|[^{}]*)?\}\}/g)) {
+      if (!Object.prototype.hasOwnProperty.call(tokens, match[1])) tokens[match[1]] = match[0];
+    }
+    return renderTokens(text, tokens, { escape });
+  };
+  // A subject is plain text: values keep their characters, only line breaks are removed.
+  const mergeSubject = (text: string) => mergeText(text, "header");
+
+  // Channel fallback/throttle (gap checklist Module 8, item 8), configured per node --
+  // journeys have no single canonical "campaign row" the way MarketingCampaign steps do,
+  // so this node resolves and embeds the controls directly on the outbox row instead.
+  const fallbackChannel = String(nodeData.fallbackChannel ?? "").toUpperCase();
+  const fallbackCondition = String(nodeData.fallbackCondition ?? "BLOCKED_OR_FAILED");
+  const fallbackRecipient = String(nodeData.fallbackTo ?? (fallbackChannel === "EMAIL" ? record.email : record.phone) ?? "").trim();
+  const fallback =
+    ["EMAIL", "WHATSAPP", "SMS"].includes(fallbackChannel) && fallbackRecipient && nodeData.fallbackMessage
+      ? {
+          channel: fallbackChannel as "EMAIL" | "WHATSAPP" | "SMS",
+          recipient: fallbackRecipient,
+          subject: nodeData.fallbackSubject ? mergeText(String(nodeData.fallbackSubject), "header") : null,
+          body: mergeText(String(nodeData.fallbackMessage), "none"),
+          delayMinutes: Number(nodeData.fallbackDelayMinutes ?? 0),
+          // "BLOCKED_OR_FAILED" (default) fires immediately if the primary send is
+          // suppressed/fatigue-capped, AND (separately) from the delayed FAILED-branch path
+          // if it later exhausts retries. "FAILED_ONLY" suppresses the immediate branch.
+          immediate: fallbackCondition !== "FAILED_ONLY",
+        }
+      : null;
+  const throttlePerMinute = nodeData.throttlePerMinute ? Number(nodeData.throttlePerMinute) : null;
+  const deliveryControls =
+    throttlePerMinute || nodeData.quietHours
+      ? {
+          throttlePerMinute,
+          quietHours: (nodeData.quietHours as Record<string, unknown> | undefined) ?? null,
+          throttleKey: `${user.tenantId}:${entityType}:${nodeData.label ?? type}`,
+        }
+      : null;
+  const emailIntent = channel !== "EMAIL"
+    ? null
+    : template
+      ? { category: template.purpose, purposeKey: nodeData.purposeKey ? String(nodeData.purposeKey) : null }
+      : nodeData.emailCategory || nodeData.purposeKey
+        ? { category: nodeData.emailCategory ? String(nodeData.emailCategory) : null, purposeKey: nodeData.purposeKey ? String(nodeData.purposeKey) : null }
+        : null;
+  return {
+    channel: channel as SendStepMessage["channel"],
+    recipient,
+    subject: template ? null : nodeData.subject ? mergeSubject(String(nodeData.subject)) : null,
+    body: template ? "" : mergeText(rawBody, "none"),
+    template,
+    emailIntent,
+    fallback,
+    deliveryControls,
+  };
+}
+
+/** P3 WP-3N: links a routed (Communications) email to the step and record that sent it. Idempotent. */
+async function recordAutomationMessageLink(client: Queryable | undefined, input: {
+  tenantId: string; outboxId: string; automationId: string; nodeId: string; entityType: string; entityId: string;
+  throttleKey: string | null; fallback: SendStepMessage["fallback"];
+}) {
+  const version = await queryOne<{ publishedVersion: number | null }>('select "publishedVersion" from "AutomationV2" where id = $1 and "tenantId" = $2', [input.automationId, input.tenantId], client);
+  await execute(
+    `insert into "AutomationMessageLink"
+       ("tenantId", "outboxId", "automationId", "automationVersion", "nodeId", "entityType", "entityId", "throttleKey", "fallbackState", "fallbackDelayMinutes")
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     on conflict ("tenantId", "outboxId") do nothing`,
+    [input.tenantId, input.outboxId, input.automationId, Number(version?.publishedVersion ?? 0), input.nodeId.slice(0, 200), String(input.entityType).toUpperCase(), input.entityId,
+      input.throttleKey ? input.throttleKey.slice(0, 300) : null, input.fallback ? "PENDING" : "NONE", fallbackDelayMinutes(input.fallback?.delayMinutes)],
+    client,
+  );
+}
+
 async function executeAutomationAction(
   user: TenantUser,
   entityType: string,
@@ -514,7 +679,7 @@ async function executeAutomationAction(
 ): Promise<unknown> {
   const type = String(nodeData.type ?? "");
   // A node without a type is a plain step (older workflows have them): nothing to do.
-  if (!type || ["trigger", "branch", "delay", "wait", "wait_until_activity", "split_test"].includes(type)) return;
+  if (!type || ["trigger", "branch", "delay", "wait", "wait_until_activity", "split_test", WAIT_FOR_ENGAGEMENT_NODE].includes(type)) return;
 
   if (type === "update_field" || type === "update_lead" || type === "update_opportunity") {
     const updates = Array.isArray(nodeData.updates) ? nodeData.updates as Array<Record<string, unknown>> : nodeData.field ? [{ field: nodeData.field, value: nodeData.value }] : [];
@@ -919,34 +1084,8 @@ async function executeAutomationAction(
   }
 
   if (type === "send_email") {
-    const channel = String(nodeData.channel ?? "EMAIL").toUpperCase();
-    const recipient = String(nodeData.to ?? (channel === "EMAIL" ? record.email : record.phone) ?? "").trim();
-    const rawBody = String(nodeData.message ?? nodeData.body ?? "").trim();
-    if (!["EMAIL", "WHATSAPP", "SMS"].includes(channel) || !recipient || !rawBody) return;
-    // Merge the lead's and owner's values into the step text; only the phone tokens and the four
-    // text tokens below resolve, everything else stays literal. Email is sent as text/plain, so bodies are not escaped.
-    const lead = (entityType === "LEAD" ? record : (record.lead as Record<string, any> | null | undefined)) ?? null;
-    const opportunity = entityType === "OPPORTUNITY" ? record : null;
-    const ownerId = lead?.ownerId ?? opportunity?.ownerId;
-    const ownerName = ownerId && user.tenantId
-      ? (await queryOne<{ name: string | null }>('select name from "User" where "tenantId" = $1 and id = $2', [user.tenantId, ownerId], client))?.name ?? ""
-      : "";
-    const mergeTokens: Record<string, unknown> = {
-      ...(user.tenantId ? await recordPhoneTokens(user.tenantId, { lead, opportunity }, { client }) : {}),
-      "lead.name": lead?.name ?? "", "lead.email": lead?.email ?? "", "lead.company": lead?.company ?? "", "owner.name": ownerName,
-    };
-    // Tokens outside the known set stay as typed rather than vanishing.
-    const mergeText = (text: string, escape: "html" | "header" | "none") => {
-      const tokens = { ...mergeTokens };
-      for (const match of text.matchAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*(?:\|[^{}]*)?\}\}/g)) {
-        if (!Object.prototype.hasOwnProperty.call(tokens, match[1])) tokens[match[1]] = match[0];
-      }
-      return renderTokens(text, tokens, { escape });
-    };
-    const merge = (text: string) => mergeText(text, "none");
-    // A subject is plain text: values keep their characters, only line breaks are removed.
-    const mergeSubject = (text: string) => mergeText(text, "header");
-    const body = merge(rawBody);
+    const message = await buildSendStepMessage(user, entityType, record, nodeData, client);
+    if (!message) return;
     // Routed through the same consent/suppression checks every other send path uses
     // (queueCommunicationForTenant) instead of a raw insert -- this node previously
     // inserted 'QUEUED' unconditionally, so an automation (including every Marketing
@@ -954,45 +1093,13 @@ async function executeAutomationAction(
     // avoids a top-level circular import: communications.ts already imports
     // runAutomationsForEvent from this file.
     const { queueCommunicationForTenant } = await import("@/lib/server/communications");
-
-    // Channel fallback/throttle (gap checklist Module 8, item 8), configured per node --
-    // journeys have no single canonical "campaign row" the way MarketingCampaign steps do,
-    // so this node resolves and embeds the controls directly on the outbox row instead.
-    const fallbackChannel = String(nodeData.fallbackChannel ?? "").toUpperCase();
-    const fallbackCondition = String(nodeData.fallbackCondition ?? "BLOCKED_OR_FAILED");
-    const fallbackRecipient = String(nodeData.fallbackTo ?? (fallbackChannel === "EMAIL" ? record.email : record.phone) ?? "").trim();
-    const mergeFallback = (text: string) => mergeText(text, "none");
-    const fallback =
-      ["EMAIL", "WHATSAPP", "SMS"].includes(fallbackChannel) && fallbackRecipient && nodeData.fallbackMessage
-        ? {
-            channel: fallbackChannel as "EMAIL" | "WHATSAPP" | "SMS",
-            recipient: fallbackRecipient,
-            subject: nodeData.fallbackSubject ? mergeText(String(nodeData.fallbackSubject), "header") : null,
-            body: mergeFallback(String(nodeData.fallbackMessage)),
-            delayMinutes: Number(nodeData.fallbackDelayMinutes ?? 0),
-            // "BLOCKED_OR_FAILED" (default) fires immediately if the primary send is
-            // suppressed/fatigue-capped, AND (separately) from the delayed FAILED-branch path
-            // if it later exhausts retries. "FAILED_ONLY" suppresses the immediate branch.
-            immediate: fallbackCondition !== "FAILED_ONLY",
-          }
-        : null;
-    const throttlePerMinute = nodeData.throttlePerMinute ? Number(nodeData.throttlePerMinute) : null;
-    const deliveryControls =
-      throttlePerMinute || nodeData.quietHours
-        ? {
-            throttlePerMinute,
-            quietHours: (nodeData.quietHours as Record<string, unknown> | undefined) ?? null,
-            throttleKey: `${user.tenantId}:${entityType}:${nodeData.label ?? type}`,
-          }
-        : null;
-
-    await queueCommunicationForTenant(
+    const result = await queueCommunicationForTenant(
       user,
       {
-        channel: channel as "EMAIL" | "WHATSAPP" | "SMS",
-        recipient,
-        subject: nodeData.subject ? mergeSubject(String(nodeData.subject)) : null,
-        body,
+        channel: message.channel,
+        recipient: message.recipient,
+        subject: message.subject,
+        body: message.body,
         sourceType: "AUTOMATION",
         sourceId: entityId,
         entityType,
@@ -1000,12 +1107,38 @@ async function executeAutomationAction(
         payload: { automationNode: nodeData.label ?? type, sourceRecord: record },
         // The node's message is written in the builder with no record values merged in.
         expandSnippets: true,
-        fallback,
-        deliveryControls,
+        fallback: message.fallback,
+        deliveryControls: message.deliveryControls,
+        // P3 WP-3N: an approved template version (catalogue) goes to the Communications intent by id.
+        ...(message.template ? { templateId: message.template.id, templateStep: true } : {}),
+        // P2 WP-N: when the workspace's email is routed to SES, this step goes through the WORKFLOW
+        // intent (enqueueWorkflowSendIntent's entry point) as MARKETING with the workspace's marketing
+        // purpose, unless the node declares another category / consent purpose. Ignored on B10.
+        // P3 WP-3N: a template step's category is the template version's purpose.
+        emailIntent: message.emailIntent,
+        // P3 WP-3N: one routed send per run segment, step and record (a retried segment answers the
+        // message it already queued). Ignored on the legacy path.
+        // P3 WP-3N / WP-3J: routing rules can match on the workflow (a journey runs on its own automation).
+        automationId,
+        idempotencyKey: user.tenantId && run ? routedSendIdempotencyKey({ tenantId: user.tenantId, automationId, nodeId: String(run.nodeId ?? nodeData.id ?? nodeData.label ?? type), idempotencyBase: run.idempotencyBase, entityType, entityId }) : null,
       },
       client,
     );
-    return;
+    // P3 WP-3N: the step's throttle / quiet hours on the routed path: run this step again later.
+    if (result && result.status === "DEFERRED" && typeof result.deferUntil === "string") {
+      return { [STEP_DEFERRAL]: true, until: result.deferUntil, reason: String(result.deferReason ?? "DEFERRED") } satisfies StepDeferral;
+    }
+    // P3 WP-3N: which step and record sent a routed email (throttle count, wait-for-engagement steps and the
+    // delayed fallback after a confirmed failure). In the run's transaction; the outbox row was committed by
+    // the intent (P2 WP-N transaction boundary), so a rolled-back segment leaves an unlinked message only.
+    if (result && result.dispatcher === "COMM_SERVICE" && result.status === "QUEUED" && result.id && automationId && user.tenantId) {
+      await recordAutomationMessageLink(client, {
+        tenantId: user.tenantId, outboxId: String(result.id), automationId, nodeId: String(run?.nodeId ?? nodeData.id ?? nodeData.label ?? type),
+        entityType, entityId, throttleKey: message.deliveryControls?.throttleKey ?? null, fallback: message.fallback,
+      });
+    }
+    if (!message.template) return undefined;
+    return result?.status === "SUPPRESSED" ? `Not sent: ${String(result.refusal ?? "SUPPRESSED")}` : `Template queued: ${message.template.name}`;
   }
 
   if (type === "assign_case" || type === "add_case_comment") {
@@ -1399,9 +1532,35 @@ export async function executeAutomationWorkflow(
       stepLog.status = "STOPPED";
       stepLog.reason = nodeData.reason ?? null;
     } else if (branchTypes.includes(nodeType)) {
-      const nextEdges = automationNextEdges(edges, node.id, record, nodeData);
-      stepLog.result = automationBranchLabelForNode(record, nodeData, edges.filter((edge) => edge.source === node.id).length);
+      const splitKey = splitTestKey({ automationId: automation.id ?? null, entityType, entityId, nodeId: node.id });
+      const nextEdges = automationNextEdges(edges, node.id, record, nodeData, splitKey);
+      stepLog.result = automationBranchLabelForNode(record, nodeData, edges.filter((edge) => edge.source === node.id).length, splitKey);
       queue.push(...nextEdges.map((edge) => edge.target));
+    } else if (nodeType === WAIT_FOR_ENGAGEMENT_NODE) {
+      // P3 WP-3N "wait for engagement": waits until the record opens / clicks an email this automation sent
+      // (woken by the durable engagement processor, automation-engagement.ts), else takes the other branch at
+      // the deadline. TEST runs don't wait: they follow the "No engagement" branch.
+      const config = waitStepConfig(nodeData);
+      const outgoing = edges.filter((edge) => edge.source === node.id);
+      if (mode !== "LIVE") {
+        stepLog.status = "TEST_WAIT_SKIPPED";
+        queue.push(...waitBranchEdges(outgoing, false).map((edge) => edge.target));
+      } else {
+        const now = new Date();
+        const outcome = waitOutcome(record, node.id, config, now);
+        if (outcome.kind === "ENGAGED" || outcome.kind === "TIMED_OUT") {
+          const engaged = outcome.kind === "ENGAGED";
+          stepLog.result = engaged ? "Engaged" : "No engagement";
+          queue.push(...waitBranchEdges(outgoing, engaged).map((edge) => edge.target));
+        } else {
+          const waits = { ...((record.__engagementWaits as Record<string, WaitState> | undefined) ?? {}) };
+          waits[node.id] = { since: waits[node.id]?.since ?? now.toISOString(), deadline: outcome.deadline.toISOString() };
+          stepLog.status = "WAITING";
+          stepLog.runAt = outcome.deadline.toISOString();
+          stepLog.resumeNodeIds = [node.id];
+          if (user.tenantId) await scheduleAutomationResume(user, automation, entityType, entityId, { ...record, __engagementWaits: waits }, [node.id], outcome.deadline, node.id, options.client);
+        }
+      }
     } else if (["delay", "wait", "wait_until_activity"].includes(nodeType)) {
       const nextNodeIds = automationNextEdges(edges, node.id, record, nodeData).map((edge) => edge.target);
       if (nodeType === "wait_until_activity" && mode === "LIVE") {
@@ -1453,6 +1612,17 @@ export async function executeAutomationWorkflow(
       if (mode === "LIVE") {
         try {
           const outcome = await executeAutomationAction(user, entityType, entityId, record, nodeData, String((automation.trigger as Record<string, unknown> | undefined)?.type ?? "AUTOMATION"), options.client, visitedAutomationIds, automation.id ?? null, options.afterCommit, { ...run, nodeId: node.id });
+          // P3 WP-3N: the step must wait (its throttle / quiet hours on the routed path): this branch stops
+          // here and the same step runs again at `until` (a new resume row; nothing was sent).
+          if (isStepDeferral(outcome)) {
+            stepLog.status = "WAITING";
+            stepLog.result = `Waiting (${outcome.reason === "QUIET_HOURS" ? "quiet hours" : outcome.reason === "THROTTLE" ? "throttle" : outcome.reason})`;
+            stepLog.runAt = outcome.until;
+            stepLog.resumeNodeIds = [node.id];
+            if (user.tenantId) await scheduleAutomationResume(user, automation, entityType, entityId, record, [node.id], new Date(outcome.until), node.id, options.client);
+            log.push(stepLog);
+            continue;
+          }
           if (outcome !== undefined) stepLog.result = outcome;
         } catch (error) {
           // The run fails; its step log shows how far it got and which step failed.
@@ -1508,7 +1678,7 @@ export async function getAutomationForTenant(user: TenantUser, id: string) {
 // executeAutomationAction must handle.
 export const AUTOMATION_FLOW_NODE_TYPES: ReadonlySet<string> = new Set([
   "trigger", "branch", "condition", "if_else", "compare", "multi_if_else", "split_test",
-  "delay", "wait", "wait_until_activity", "stop", "call_with_voice_bot",
+  "delay", "wait", "wait_until_activity", WAIT_FOR_ENGAGEMENT_NODE, "stop", "call_with_voice_bot",
 ]);
 
 // Step types a workflow may contain (voice bot plan wave A): every step the builder offers plus
@@ -1518,7 +1688,7 @@ export const AUTOMATION_FLOW_NODE_TYPES: ReadonlySet<string> = new Set([
 export const AUTOMATION_RETIRED_STEP_TYPES: ReadonlySet<string> = new Set(["increment_score"]);
 
 export const AUTOMATION_NODE_TYPES: ReadonlySet<string> = new Set([
-  "trigger", "condition", "if_else", "multi_if_else", "compare", "branch", "split_test", "wait", "delay", "wait_until_activity", "stop",
+  "trigger", "condition", "if_else", "multi_if_else", "compare", "branch", "split_test", "wait", "delay", "wait_until_activity", WAIT_FOR_ENGAGEMENT_NODE, "stop",
   "update_lead", "update_opportunity", "update_activity", "update_field", "clear_field", "add_activity", "create_activity", "add_opportunity",
   "distribute_lead", "distribute_opportunity", "assign_owner", "change_stage", "share_opportunity", "stop_share_opportunity",
   "calculate_commission", "award_points", "evaluate_badges", "tag_lead", "remove_tag", "add_to_list", "remove_from_list", "star_lead",
@@ -1688,6 +1858,33 @@ export async function assertWebhookStepsValid(workflow: unknown) {
   }
 }
 
+// P3 WP-3N: a send step that sends a template must name an APPROVED email version of this workspace whose
+// purpose is the step's category. Checked when a workflow goes live (like the webhook check; drafts stay
+// unchecked) and again at run time. Going live binds the version: markTemplateVersionUsed (WP-3B) makes it
+// undeletable, like a campaign version that names it.
+export async function assertTemplateStepsValid(tenantId: string | null, workflow: unknown, client: Queryable | undefined) {
+  const nodes = workflow && typeof workflow === "object" && Array.isArray((workflow as any).nodes) ? (workflow as any).nodes : [];
+  const bound = new Set<string>();
+  for (const node of nodes) {
+    const data = (node?.data ?? {}) as Record<string, unknown>;
+    if (data.type !== "send_email") continue;
+    const templateId = sendStepTemplateId(data);
+    const mode = String(data.contentMode ?? "").toUpperCase();
+    const nodeId = String(node?.id ?? "");
+    if (!templateId) {
+      if (mode === "TEMPLATE" && String(data.channel ?? "EMAIL").toUpperCase() === "EMAIL") throw new AutomationTemplateStepInvalidError(nodeId, "TEMPLATE_NOT_FOUND");
+      continue;
+    }
+    const row = tenantId ? await loadSendStepTemplate(tenantId, templateId, client) : null;
+    const problem = templateStepProblem(data, row);
+    if (problem) throw new AutomationTemplateStepInvalidError(nodeId, problem);
+    bound.add(templateId);
+  }
+  if (!bound.size || !tenantId || !client) return;
+  const { markTemplateVersionUsed } = await import("@/lib/server/communication-template-catalogue");
+  for (const templateId of bound) await markTemplateVersionUsed(client as TransactionClient, tenantId, templateId);
+}
+
 // `asDraft` (the builder): a new automation starts as an unpublished draft and stays off until
 // published. Other callers (journeys, the API, apps) create a live automation as before, which
 // is recorded as version 1.
@@ -1705,6 +1902,7 @@ export async function createAutomationForTenant(user: TenantUser, payload: Recor
       await assertWorkflowFieldsWritable(user.tenantId, definition.workflow, client);
       await assertWorkflowLeadStatusesKnown(user.tenantId, definition.trigger, definition.workflow, client);
       await assertWebhookStepsValid(definition.workflow);
+      await assertTemplateStepsValid(user.tenantId, definition.workflow, client);
     }
     const row = await queryOne<any>(
       `insert into "AutomationV2" (id, "tenantId", name, description, trigger, steps, workflow, "isActive", "createdAt", "updatedAt", draft, "draftUpdatedAt", "draftUpdatedBy", "publishedVersion", "publishedAt", "createdBy")
@@ -1785,6 +1983,7 @@ export async function publishAutomationForTenant(user: TenantUser, id: string, n
     await assertWorkflowFieldsWritable(user.tenantId, definition.workflow, client);
     await assertWorkflowLeadStatusesKnown(user.tenantId, definition.trigger, definition.workflow, client);
     await assertWebhookStepsValid(definition.workflow);
+    await assertTemplateStepsValid(user.tenantId, definition.workflow, client);
     const version = Number(existing.publishedVersion ?? 0) + 1;
     const row = await queryOne<any>(
       `update "AutomationV2"
@@ -1847,6 +2046,7 @@ export async function updateAutomationForTenant(user: TenantUser, id: string, pa
       // automation that still names a retired status stays possible.
       if (changesWhatRuns || switchesOn) await assertWorkflowLeadStatusesKnown(user.tenantId, payload.trigger ?? existing.trigger, payload.workflow, client);
       await assertWebhookStepsValid(payload.workflow);
+      if (changesWhatRuns || switchesOn) await assertTemplateStepsValid(user.tenantId, payload.workflow, client);
     }
     const patch = {
       name: payload.name,
@@ -2170,7 +2370,7 @@ export async function runAutomationInSegments(input: {
 // it as FAILED for that one run so the caller's loop carries on with the next item.
 async function recordRunnerCrash(user: TenantUser, automation: any, entityType: string, entityId: string, executionId: string, context: Record<string, unknown>, error: unknown) {
   const message = error instanceof Error ? error.message : "Automation failed";
-  console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_RUN_CRASHED", automationId: automation.id, entityType, entityId, error: message }));
+  console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_RUN_CRASHED", automationId: automation.id, entityType, entityId, error: redactForLog(message) }));
   await withTransaction(user, (client) => saveFailedAutomationExecution({
     id: executionId, tenantId: user.tenantId, automationId: automation.id, entityType, entityId, context, log: { steps: [] },
     workflow: automation.workflow ?? null, startedAt: new Date().toISOString(), error: message,
@@ -2265,6 +2465,56 @@ export async function runAutomationsForEvent(user: TenantUser, eventType: string
   return results;
 }
 
+/**
+ * P3 WP-3N: the live, published automations of a workspace whose trigger matches an event (the same rule as
+ * matchingAutomations), read on the caller's transaction. For the durable engagement processor.
+ */
+export async function findTriggeredAutomations(client: Queryable, tenantId: string, eventType: string, record: Record<string, unknown>) {
+  const automations = await query<any>(
+    `select id, name, trigger, workflow, "isActive", "publishedAt", "createdAt"
+     from "AutomationV2"
+     where "tenantId" = $1 and "isActive" = true and "deletedAt" is null and "publishedVersion" > 0 and trigger->>'type' = $2`,
+    [tenantId, eventType],
+    client,
+  );
+  if (!automations.length) return [];
+  const country = await getTenantPhoneCountry(tenantId, client);
+  return automations.filter((automation) => triggerMatches(normalizePhoneConditionValues((automation.trigger ?? {}) as Record<string, unknown>, country), eventType, record));
+}
+
+/**
+ * P3 WP-3N: queues an event for the given automations on the caller's transaction (one backlog row, one
+ * QUEUED run per automation, with the execution ids the caller chose), so the caller can write its own
+ * exactly-once ledger in the same transaction. processAutomationEventBacklog runs them (claiming each
+ * QUEUED run once). Returns false when the workspace's backlog is full (nothing written).
+ */
+export async function enqueueAutomationEventOnClient(
+  client: Queryable, user: TenantUser, eventType: string, entityType: string, entityId: string, record: Record<string, unknown>,
+  executions: Array<{ automationId: string; executionId: string }>, context: Record<string, unknown> = {},
+): Promise<boolean> {
+  if (!executions.length) return true;
+  const waiting = await queryOne<{ count: number }>(
+    `select count(*)::int as count from (select 1 from "AutomationEventBacklog" where "tenantId" = $1 and status in ('PENDING', 'PROCESSING') limit ${AUTOMATION_BACKLOG_MAX_WAITING}) w`,
+    [user.tenantId],
+    client,
+  );
+  if ((waiting?.count ?? 0) >= AUTOMATION_BACKLOG_MAX_WAITING) return false;
+  const queuedAt = new Date().toISOString();
+  await execute(
+    `insert into "AutomationEventBacklog" (id, "tenantId", actor, "eventType", "entityType", "entityId", record, executions, status, attempts, "createdAt")
+     values ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', 0, now())`,
+    [randomUUID(), user.tenantId, { id: user.id, tenantId: user.tenantId, name: user.name ?? null, email: user.email ?? null }, eventType, entityType, entityId, jsonbParam(record), jsonbParam(executions)],
+    client,
+  );
+  for (const item of executions) {
+    await saveAutomationExecution({
+      id: item.executionId, tenantId: user.tenantId, automationId: item.automationId, entityType, entityId, status: "QUEUED",
+      context: { eventType, queuedAt, ...context }, log: { steps: [] }, workflow: null, startedAt: queuedAt,
+    }, client);
+  }
+  return true;
+}
+
 // One backlog row for the event, and a QUEUED run-history row per matched automation (the ids the
 // worker later runs into), in one transaction.
 async function enqueueMatchedAutomationEvent(user: TenantUser, eventType: string, entityType: string, entityId: string, record: Record<string, unknown>, matched: any[]) {
@@ -2347,7 +2597,7 @@ export async function processAutomationEventBacklog(options: { tenantId?: string
         // An error here leaves the event PROCESSING under its lease: this workspace waits (the
         // oldest event stays the oldest) and the event is retried when the lease runs out.
         const ok = await runBacklogEvent(event).catch((error) => {
-          console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_BACKLOG_EVENT_CRASHED", tenantId, eventId: event.id, error: error instanceof Error ? error.message : String(error) }));
+          console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_BACKLOG_EVENT_CRASHED", tenantId, eventId: event.id, error: redactForLog(error instanceof Error ? error.message : String(error)) }));
           return false;
         });
         if (ok) processed += 1;
@@ -2560,7 +2810,7 @@ async function processDueAutomationJobsInternal(input: { tenantId?: string; fall
       `update "AutomationExecution" set status = 'FAILED', error = 'AUTOMATION_RUN_INTERRUPTED', "completedAt" = now()
         where status = 'RUNNING' and "startedAt" < now() - interval '15 minutes'
           and "tenantId" in (select id from "Tenant" where status = 'ACTIVE')`,
-    ).catch((error) => console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_STALE_RUN_SWEEP_FAILED", error: error instanceof Error ? error.message : String(error) })));
+    ).catch((error) => console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "AUTOMATION_STALE_RUN_SWEEP_FAILED", error: redactForLog(error instanceof Error ? error.message : String(error)) })));
   }
   const values: unknown[] = [new Date().toISOString(), input.limit];
   const tenantClause = scoped ? ' and q."tenantId" = $3' : "";

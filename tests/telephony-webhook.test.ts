@@ -27,6 +27,10 @@ const authAdminMocks = vi.hoisted(() => ({ getCurrentUserById: vi.fn(async (id: 
 vi.mock("@/lib/repositories/auth-admin-postgres", () => authAdminMocks);
 vi.mock("@/lib/server/notifications", () => notificationsMocks);
 vi.mock("@/lib/server/call-queues", () => callQueuesMocks);
+// Owner decision 14 Dec 2026: the lead's Do not Call flag is read in a tenant transaction.
+const contactFlagMocks = vi.hoisted(() => ({ phoneChannelBlockedByFlag: vi.fn().mockResolvedValue(false) }));
+vi.mock("@/lib/server/contact-flags", () => contactFlagMocks);
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: async (_ctx: unknown, work: (tx: unknown) => unknown) => work({ query: vi.fn() }) }));
 
 import {
   checkTelephonyComplianceForCall,
@@ -73,6 +77,14 @@ describe("telephony webhook security", () => {
   });
 
   describe("checkTelephonyComplianceForCall", () => {
+    it("blocks a lead marked Do not Call (the flag, alongside the do-not-call list), before quiet hours", async () => {
+      contactFlagMocks.phoneChannelBlockedByFlag.mockResolvedValueOnce(true);
+      const result = await checkTelephonyComplianceForCall(TENANT_ID, "+919999999999", { entityType: "OPPORTUNITY", entityId: "opp-1" }, new Date("2026-12-03T06:00:00.000Z"));
+      expect(result).toEqual({ allowed: false, reason: "DO_NOT_CALL" });
+      expect(contactFlagMocks.phoneChannelBlockedByFlag).toHaveBeenCalledWith(expect.anything(), TENANT_ID, "doNotCall", { entity: { entityType: "OPPORTUNITY", entityId: "opp-1" }, phone: "+919999999999" });
+      expect(dbMocks.queryOne).not.toHaveBeenCalled();
+    });
+
     it("allows the call when nothing blocks it", async () => {
       dbMocks.queryOne.mockResolvedValueOnce({ id: "setting-1", config: {}, isActive: true });
       // 11:30 IST: outside the default 21:00-09:00 quiet hours.
@@ -152,7 +164,7 @@ describe("telephony webhook security", () => {
 
   describe("verifyTelephonyWebhookRequest", () => {
     it("accepts a signature made with a secret that is stored encrypted", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "setting-1", config: { webhookSecret: sealSecret(SECRET) }, isActive: true });
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "setting-1", config: { webhookSecret: sealSecret(SECRET, { purpose: "telephony.webhook_secret", tenantId: "tenant-1" }) }, isActive: true });
       const timestamp = String(Math.floor(Date.now() / 1000));
       expect(await verifyTelephonyWebhookRequest(TENANT_ID, "{}", { timestamp, signature: sign(SECRET, timestamp, "{}") })).toEqual({ ok: true, mode: "hmac" });
     });
@@ -160,7 +172,7 @@ describe("telephony webhook security", () => {
     it("accepts the encrypted previous secret within the grace window", async () => {
       dbMocks.queryOne.mockResolvedValueOnce({
         id: "setting-1",
-        config: { webhookSecret: sealSecret("new-secret"), previousWebhookSecret: sealSecret(SECRET), previousWebhookSecretExpiresAt: new Date(Date.now() + 60_000).toISOString() },
+        config: { webhookSecret: sealSecret("new-secret", { purpose: "telephony.webhook_secret", tenantId: "tenant-1" }), previousWebhookSecret: sealSecret(SECRET, { purpose: "telephony.webhook_secret", tenantId: "tenant-1" }), previousWebhookSecretExpiresAt: new Date(Date.now() + 60_000).toISOString() },
         isActive: true,
       });
       const timestamp = String(Math.floor(Date.now() / 1000));
@@ -233,10 +245,10 @@ describe("telephony webhook security", () => {
 
       expect(result.hasPreviousSecret).toBe(true);
       const updateCall = dbMocks.queryOne.mock.calls[1];
-      expect(readStoredSecret(updateCall[1][0].previousWebhookSecret)).toBe(SECRET);
+      expect(readStoredSecret(updateCall[1][0].previousWebhookSecret, { purpose: "telephony.webhook_secret", tenantId: "tenant-1" })).toBe(SECRET);
       expect(isEncryptedSecret(updateCall[1][0].previousWebhookSecret)).toBe(true);
       expect(isEncryptedSecret(updateCall[1][0].webhookSecret)).toBe(true);
-      expect(readStoredSecret(updateCall[1][0].webhookSecret)).toBe(result.webhookSecret);
+      expect(readStoredSecret(updateCall[1][0].webhookSecret, { purpose: "telephony.webhook_secret", tenantId: "tenant-1" })).toBe(result.webhookSecret);
       expect(result.webhookSecret).toMatch(/^[0-9a-f]{32}$/);
     });
   });

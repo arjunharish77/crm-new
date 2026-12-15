@@ -72,6 +72,25 @@ describe("telephony tokens and requests", () => {
     expect(maskSecretTokens(built, ["k3y"]).url).toBe("https://d.example.com/c?key=••••••");
   });
 
+  it("masks the connector key in every form the builder writes it in (G5 review fix)", async () => {
+    const key = `k!'()~ "q\\z-${"x".repeat(4)}`;
+    const tokens = { ...(await buildTelephonyTokens({ ...ctx, connectorApiKey: key }, { customerFormat: "E164", agentFormat: "E164" })) };
+    const requests = [
+      buildProviderRequest({ url: "https://d.example.com/c", method: "GET", requestType: "QUERY", headers: [{ key: "X-Key", value: "{{connector.apiKey}}" }], bodyTemplate: '{"k":"{{connector.apiKey}}"}' }, tokens),
+      buildProviderRequest({ url: "https://d.example.com/c?u={{connector.apiKey}}", method: "POST", requestType: "FORM", headers: [], bodyTemplate: "k={{connector.apiKey}}" }, tokens),
+      buildProviderRequest({ url: "https://d.example.com/c", method: "POST", requestType: "JSON", headers: [], bodyTemplate: '{"k":"{{connector.apiKey}}"}' }, tokens),
+    ];
+    for (const built of requests) {
+      const text = JSON.stringify(built);
+      // The key really is in the request (in some encoding) before masking...
+      expect(text.includes("xxxx")).toBe(true);
+      const masked = JSON.stringify(maskSecretTokens(built, [key]));
+      // ...and no recognisable part of it is left after.
+      expect(masked).not.toContain("xxxx");
+      expect(masked).toContain("••••••");
+    }
+  });
+
   it("reads the provider's call id by key or dotted path", () => {
     expect(readResponseCallId('{"msg":"success","callid":"C-1"}', "callid")).toBe("C-1");
     expect(readResponseCallId('{"data":{"calls":[{"id":42}]}}', "data.calls[0].id")).toBe("42");

@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { INBUILT_REPORT_OPTIONS, formatReportCell, useVoiceBotReports } from "./report-shared";
 import { REPORT_FILTER_SUPPORT, ReportFilterBar, reportFilterParams, storedReportFilters, useReportFilters } from "./report-filter-bar";
+import { EmailReportGroupBySelect, EmailReportMeta, emailReportParams } from "@/components/communications/reports/email-report-panel";
 
 
 const ROLLUP_STATUS_STYLES: Record<string, string> = {
@@ -76,6 +77,7 @@ export function InbuiltReportsSection({ reportKey }: { reportKey?: string } = {}
     const [periodPreset, setPeriodPreset] = useState("THIS_MONTH_VS_LAST");
     const [cohortDimension, setCohortDimension] = useState("CREATED_DATE");
     const [funnelSegment, setFunnelSegment] = useState("SOURCE");
+    const [emailGroupBy, setEmailGroupBy] = useState<string | null>(null); // Communications P2 WP-M
     const [refreshingRollup, setRefreshingRollup] = useState(false);
     const [refreshStates, setRefreshStates] = useState<any[]>([]);
     const [intervalDraft, setIntervalDraft] = useState("");
@@ -122,7 +124,7 @@ export function InbuiltReportsSection({ reportKey }: { reportKey?: string } = {}
                             ? { dimension: cohortDimension }
                             : option.value === "funnel_explorer"
                                 ? { segment: funnelSegment }
-                                : {},
+                                : emailReportParams(option.value, emailGroupBy),
             );
             // The report on screen uses the filter bar; another report opens with its remembered filters.
             const optionFilters = option.value === selected.value ? filterParams : reportFilterParams(storedReportFilters(option.value), REPORT_FILTER_SUPPORT[option.value]);
@@ -339,6 +341,7 @@ export function InbuiltReportsSection({ reportKey }: { reportKey?: string } = {}
                                         </SelectContent>
                                     </Select>
                                 ) : null}
+                                <EmailReportGroupBySelect reportKey={selected.value} value={emailGroupBy} onChange={setEmailGroupBy} />
                                 {report?.generatedAt ? (
                                     <Badge variant="outline" className="w-fit rounded-md">
                                         Generated {formatWorkspaceDate(report.generatedAt)}
@@ -347,6 +350,7 @@ export function InbuiltReportsSection({ reportKey }: { reportKey?: string } = {}
                             </div>
                         </div>
 
+                        <EmailReportMeta report={report?.reportKey === selected.value ? report : null} />
                         {!report ? (
                             <div className="flex min-h-[260px] items-center justify-center p-8 text-center text-sm text-muted-foreground">
                                 {reportKey ? (running ? "Running the report…" : "Run the report to see its rows.") : "Select a report and run it to see preview rows here."}

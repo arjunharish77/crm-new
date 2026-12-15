@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { randomUUID } from "crypto";
 import { isIP } from "node:net";
 import type { PoolClient } from "pg";
@@ -106,6 +107,17 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   SIGN_IN_NETWORKS_CHANGED: tenantAdmin(NETWORK_FIELDS),
   SECURITY_POLICY_CHANGED: { actors: ADMIN, tenant: "optional", tenantClient: true, fields: SECURITY_POLICY_FIELDS },
   TENANT_USAGE_LIMITS_CHANGED: tenantAdmin(USAGE_LIMIT_FIELDS),
+  // Communications P2 domain setup (Q4): the per-workspace email-domain switch and limit.
+  COMMUNICATION_EMAIL_DOMAINS_CHANGED: tenantAdmin(["enabled", "domainLimit"]),
+  // DKIM verification restart by the provisioner (owner approval 14 Dec 2026, G-W6): state and DKIM
+  // status before/after; domain, trigger (TENANT/SCHEDULED) and job id in metadata.
+  COMMUNICATION_DOMAIN_DKIM_RESTARTED: { actors: ["SYSTEM"], tenant: "required", tenantClient: true, fields: ["state", "dkimStatus"] },
+  // Communications P2 WP-I (comm-credit-admin.ts): manual credit settlement, always with a reason.
+  COMMUNICATION_CREDIT_ACCOUNT_CHANGED: tenantAdmin(["currency", "includedQuotaPerPeriod", "postpaidEnabled", "postpaidCapCredits"], true),
+  COMMUNICATION_CREDIT_GRANTED: tenantAdmin(["bucketId", "credits", "amountMinor", "currency", "expiresAt", "reference"], true),
+  COMMUNICATION_CREDIT_ADJUSTED: tenantAdmin(["bucketId", "deltaCredits", "grantedCredits"], true),
+  COMMUNICATION_CREDIT_SETTLEMENT_RECORDED: tenantAdmin(["amountMinor", "currency", "settlementKind", "reference"], true),
+  COMMUNICATION_PRICE_VERSION_CREATED: { actors: ADMIN, tenant: "optional", tenantClient: true, reason: true, fields: ["priceVersionId", "currency", "unitPriceMinor", "unitCredits", "effectiveFrom", "label"] },
   RETENTION_POLICY_CHANGED: tenantAdmin(RETENTION_FIELDS),
   TENANT_ENVIRONMENT_CHANGED: tenantAdmin(["environment"]),
   TENANT_MAINTENANCE_BANNER_CHANGED: tenantAdmin(["maintenanceActive", "maintenanceMessage"]),
@@ -133,10 +145,48 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   MARKETPLACE_APP_TRUST_LEVEL_SET: marketplace,
   MARKETPLACE_APP_TENANT_BLOCKED: marketplace,
   MARKETPLACE_APP_TENANT_UNBLOCKED: marketplace,
+  // G5 credential storage (key ids, counts and purposes only; never key material or values).
+  SECRET_KEYRING_LOADED: { actors: ["SYSTEM"], tenant: "forbidden", fields: [] },
+  SECRET_KEY_CHECK_CREATED: { actors: ["SYSTEM"], tenant: "forbidden", fields: [] },
+  SECRET_KEY_CHECK_FAILED: { actors: ["SYSTEM"], tenant: "forbidden", fields: [] },
+  SECRET_KEY_CHECK_REPLACED: { actors: ["SYSTEM"], tenant: "forbidden", fields: [] },
+  SECRET_KEY_CHECK_RETIRED: { actors: ["SYSTEM"], tenant: "forbidden", fields: [] },
+  SECRET_DECRYPT_FAILED: { actors: ["SYSTEM"], tenant: "forbidden", fields: [] },
+  SECRET_REWRAP_STARTED: { actors: ["SYSTEM"], tenant: "optional", fields: [] },
+  SECRET_REWRAP_FINISHED: { actors: ["SYSTEM"], tenant: "optional", fields: [] },
+  // Communications P1 WP-9: platform email suppression from a hard bounce/complaint (reason, domain
+  // and ids in metadata; never the address).
+  PLATFORM_EMAIL_SUPPRESSION_ADDED: { actors: ["SYSTEM"], tenant: "forbidden", fields: [] },
+  // Communications P1-4.7 Super Admin console (platform-comm-console.ts). A reason is always
+  // required; ids, counts, route names and domains only, never an address.
+  PLATFORM_EMAIL_ROUTE_CHANGED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["systemEmailRoute"] },
+  PLATFORM_EMAIL_CANARY_USER_ADDED: { actors: ADMIN, tenant: "optional", reason: true, fields: ["canaryUserIds"] },
+  PLATFORM_EMAIL_CANARY_USER_REMOVED: { actors: ADMIN, tenant: "optional", reason: true, fields: ["canaryUserIds"] },
+  PLATFORM_EMAIL_INTENTS_CANCELLED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: [] },
+  PLATFORM_EMAIL_SUPPRESSION_MANUAL_ADDED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: [] },
+  PLATFORM_EMAIL_SUPPRESSION_REVOKED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["revoked"] },
+  PLATFORM_EMAIL_SUPPRESSION_REVEALED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: [] },
+  PLATFORM_EMAIL_INTENT_TREATED_AS_SENT: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["status", "needsManualDecision", "errorCode"] },
+  PLATFORM_EMAIL_INTENT_TREATED_AS_FAILED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["status", "needsManualDecision", "errorCode"] },
+  PLATFORM_EMAIL_INTENT_FLAG_CLEARED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["status", "needsManualDecision", "errorCode"] },
+  // Communications P2 WP-A (comm-gates.ts): the platform emergency stop for tenant communications.
+  // Per-workspace Communications feature changes use TENANT_MODULE_CHANGED (module registry).
+  COMMUNICATION_EMERGENCY_STOP_STARTED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["active", "version"] },
+  COMMUNICATION_EMERGENCY_STOP_LIFTED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["active", "version"] },
+  // Communications P2 WP-N (comm-email-routing.ts): a workspace's email route (LEGACY -> SES_CANARY -> SES,
+  // emergency rollback), always with a reason; the daily job blocks the legacy email connector after the
+  // 14-day rollback window (Q14). Counts and states only, never user ids or addresses.
+  COMMUNICATION_EMAIL_ROUTING_CHANGED: tenantAdmin(["state", "canaryPercent", "canaryUserCount", "canarySources", "marketingPurposeKey", "sesSince", "legacyRollbackUntil", "version"], true),
+  COMMUNICATION_EMAIL_ROUTING_BLOCKED: { actors: ["SYSTEM"], tenant: "required", tenantClient: true, fields: ["state", "legacyRollbackUntil", "blockedAt", "version"] },
+  COMMUNICATION_REPUTATION_RESTORED: tenantAdmin(["scope", "scopeKey", "state", "observedState", "version"], true),
+  COMMUNICATION_REPUTATION_PAUSED: tenantAdmin(["scope", "scopeKey", "state", "observedState", "version"], true),
+  COMMUNICATION_REPUTATION_RESTRICTED: tenantAdmin(["scope", "scopeKey", "state", "observedState", "version"], true),
+  COMMUNICATION_REPUTATION_WARMUP_CHANGED: tenantAdmin(["scope", "scopeKey", "warmupStage", "capOverride", "version"], true),
+  COMMUNICATION_REPUTATION_SETTINGS_CHANGED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["bounceWarnPpm", "bounceRestrictPpm", "bouncePausePpm", "complaintWarnPpm", "complaintRestrictPpm", "complaintPausePpm", "window7dMinAccepted", "window24hMinAccepted", "warmupBaseCap", "warmupHealthyDays", "warmupAccountSharePpm", "warmupMinAcceptedPerDay", "warmupMaxStage", "accountDailyQuota", "version"] },
 };
 
 /** Named CRM jobs allowed to write as SYSTEM (only for actions that list SYSTEM). */
-export const PLATFORM_AUDIT_SYSTEM_JOBS: ReadonlySet<string> = new Set(["tenant-provisioning-script"]);
+export const PLATFORM_AUDIT_SYSTEM_JOBS: ReadonlySet<string> = new Set(["tenant-provisioning-script", "secret-keyring", "secret-access-monitor", "secret-rewrap", "communications-projection", "communications-email-routing", "communications-provisioner"]);
 
 export const PLATFORM_AUDIT_SNAPSHOT_MAX_BYTES = 16 * 1024;
 export const PLATFORM_AUDIT_METADATA_MAX_BYTES = 8 * 1024;
@@ -369,7 +419,7 @@ export async function recordPlatformAuditBestEffort(entry: PlatformAuditEntry): 
   } catch (error) {
     console.error(JSON.stringify({
       ts: new Date().toISOString(), level: "error", msg: "PLATFORM_AUDIT_WRITE_FAILED", action: entry.action,
-      error: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+      error: error instanceof Error ? redactForLog(error.message).slice(0, 200) : "unknown",
     }));
     return null;
   }

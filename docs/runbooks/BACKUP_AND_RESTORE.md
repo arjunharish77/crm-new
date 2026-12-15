@@ -128,6 +128,7 @@ Keep these as separate entries:
 - `deploy/vps/.env.backup`;
 - the `age` key (`crm-backup.agekey`);
 - **the master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` and `FILE_DOWNLOAD_SIGNING_SECRET`, as their own entry**, plus a sealed printout. The backups don't carry them; a rebuild needs this copy;
+- once G5 is live, **the keyring** (`/opt/unnatify-secrets/crm/secret_keyring`) as its own entry plus a sealed printout, kept apart from the `age` key's copies (G5 Q3 = A; [SECRET_KEYS.md](SECRET_KEYS.md) §2);
 - after B2-5, `deploy/vps/.env.db-admin`.
 
 ### 1.8 Old local dumps (OPS-13)
@@ -194,7 +195,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 | `unnatividya.dump.age` | the website database, when `UNNATIVIDYA_POSTGRES_DB` is set (read-only dump) |
 | `files.tar.gz.age` | the `app-storage` volume in local file mode: uploads, recordings, documents, exports **and the ml-service's scoring models** |
 | `files-in-s3.txt` | instead of the tarball, in S3 file mode (the app bucket's versioning protects files) |
-| `env.age` | `deploy/vps/.env` **without** `MARKETPLACE_SECRET_ENCRYPTION_KEY`, `FILE_DOWNLOAD_SIGNING_SECRET` or any line sharing the master key's value |
+| `env.age` | `deploy/vps/.env` **without** `MARKETPLACE_SECRET_ENCRYPTION_KEY`, `FILE_DOWNLOAD_SIGNING_SECRET` or any line sharing the master key's value. With the G5 keyring configured (`CRM_SECRET_KEYRING_HOST_FILE`), any line whose value equals the keyring's `legacyV1` or one of its keys is dropped too (compared in memory as root by `keyring_tool.py env-holders`; names only in `envRemovedKeys`), and the run stops with exit 3 if key material still appears anywhere in the copy |
 | `manifest.json` | plain, no secrets: time, `CRM_VERSION`, PostgreSQL version, latest migration, file count, `envRemovedKeys`, each file's size and SHA-256 |
 
 How it is protected:
@@ -216,7 +217,7 @@ The last 2 encrypted sets also stay on the server in `deploy/vps/backups/staging
   - Each script calls `<url>/start`, then `<url>` on success or `<url>/fail` (body `exit=<code>`) on failure. A missed heartbeat also alerts, so a server that is down or a cron that never ran is caught. If the monitor doesn't support `/start`, the script logs a warning and carries on.
 - **Logs:** `/var/log/unnatify-backup.log` and `/var/log/unnatify-restore-test.log`. Each run ends with one JSON line:
   - backup: `{"ok":true,"prefix":"daily/…","bytes":…,"seconds":…}`;
-  - restore test: `{"ok":true,"prefix":…,"tenants":…,"users":…,"appliedMigrations":…,"latestMigration":…,"fileEntries":…,"filesChecked":…,"sealedChecked":…,"memAfterRestore":…,"seconds":…}`.
+  - restore test: `{"ok":true,"prefix":…,"tenants":…,"users":…,"appliedMigrations":…,"latestMigration":…,"fileEntries":…,"filesChecked":…,"sealedChecked":…,"canaryKeyIds":…,"memAfterRestore":…,"seconds":…}`. `canaryKeyIds` is `null` without a keyring (the master key from `.env` opened sampled `v1` values, as before G5). With the keyring configured it lists the key ids (never keys) whose `SecretKeyCheck` canary row in the restored database the live keyring opened, for example `["k202612","legacyv1"]`.
   - A failure prints `ERROR: <reason>` and the exit code. The bucket CLI prints `{"ok":false,"error":"<CODE>"}`, for example `BACKUP_OBJECT_EXISTS`, `BACKUP_CHECKSUM_MISMATCH:<file>`, `BACKUP_PLAINTEXT_REFUSED:<file>`, `BACKUP_BUCKET_MUST_DIFFER_FROM_APP_BUCKET`, or an AWS error name such as `AccessDenied`.
 - **Freshness by hand:**
 
@@ -231,6 +232,8 @@ The last 2 encrypted sets also stay on the server in `deploy/vps/backups/staging
   - exit 6 with a lock older than 12 hours: the script takes it over by itself. A fresh lock means another run is active; check with `ps aux | grep backup-offsite`.
   - exit 7: free disk is under twice the previous set (or 5 GB on the first run). Clean up `deploy/vps/backups/` (old manual dumps), not `staging/`.
   - restore test exit 6 "N of M sampled FileObject files are missing": the sample skips exports whose request is EXPIRED (the expiry job deletes those files on purpose after 7 days). Any other missing file is real: find which with a read-only join of `FileObject` to `ExportRequest` (status, `expiresAt`) and the volume listing before changing anything.
+  - restore test exit 6 "the live keyring does not match this backup": the line before it is the checker's JSON (key ids and codes only). `failed` = a key that no longer opens its canary (mistyped or regenerated key, or the keyring of another install); `currentMissing` = the keyring's `current` key has no canary row in the backup (the backup predates that key, or it is not this install's keyring); `unknownKeyIds` = sampled sealed values under a key id the keyring no longer holds (retired too early: put it back from the offline copy, [SECRET_KEYS.md](SECRET_KEYS.md)). A keyring key with no canary row that is not `current` is only reported (`missing`). Restore test exit 6 "holds keyring key material in: NAMES": that set's `env.age` carries keyring material; delete nothing, rotate the named secrets and the key (SECRET_KEYS §7).
+  - restore test exit 2 about the keyring: `CRM_SECRET_KEYRING_HOST_FILE` names a file that is missing, unreadable (run as root) or invalid, or the CRM image can't load it (owner uid 1001, mode 0400).
   - exit 5 with `AccessDenied`: the backup user's key or policy. Exit 5 with `BACKUP_OBJECT_EXISTS`: a set with that stamp already exists (two runs in the same second); rerun.
 
 ---
@@ -283,7 +286,8 @@ Use this only when the production database itself is lost or corrupted. For a ne
    sudo RESTORE_ALLOW_PRODUCTION_TARGET=yes deploy/vps/scripts/restore-postgres.sh "$PWD/$W/unnatividya.dump" unnatividya
    ```
 
-   (`restore-postgres.sh` uses `--clean --if-exists --no-owner`. Roles still exist on the same server, so `globals.sql` is needed only if roles were lost: `docker compose exec -T postgres psql -U crm_app -d postgres -f /backups/manual/<dir>/globals.sql`.)
+   (`restore-postgres.sh` uses `--clean --if-exists` and keeps the owners recorded in the dump (`crm_owner` for the CRM after the restricted-login release, `unnatividya_app` for the website); it runs as `POSTGRES_ADMIN_USER` (falling back to `POSTGRES_USER`). Roles still exist on the same server, so `globals.sql` is needed only if roles were lost: `sudo $DC exec -T postgres psql -U crm_admin -d postgres -f /backups/manual/<dir>/globals.sql` (`-U crm_app` before the restricted-login release). If `pg_restore` reports a missing role, restore `globals.sql` first, or rerun with `RESTORE_NO_OWNER=1` and repair ownership as in step 4a.)
+4a. **If the restricted-login release (B2-6) is live:** `sudo deploy/vps/scripts/harden-db-roles.sh --check`. If it says NOT HARDENED (for example after `RESTORE_NO_OWNER=1`), run `sudo deploy/vps/scripts/harden-db-roles.sh` with web, worker and ml-service still stopped. It moves every object back to `crm_owner` and re-applies the grants (`.env` and `.env.db-admin` must hold the current passwords). The last line must say `HARDENED` before step 6.
 5. Restore files (local mode):
 
    ```bash
@@ -305,9 +309,11 @@ Use this only when the production database itself is lost or corrupted. For a ne
 | `age` public key | `.env.backup` `BACKUP_AGE_RECIPIENT`; each `manifest.json` | anyone (not secret) | Yes (manifest) |
 | Backup KMS key | AWS KMS `alias/unnatify-crm-backups` (automatic yearly rotation) | the backup IAM user (encrypt/decrypt), account admins | — |
 | Backup IAM access key | `.env.backup`; password manager | root on the VPS | No |
-| **Master key** `MARKETPLACE_SECRET_ENCRYPTION_KEY` (+ `FILE_DOWNLOAD_SIGNING_SECRET`) | live `deploy/vps/.env`; its own password-manager entry; sealed printout (G5 moves it to a keyring file later) | owner; root on the VPS | **Never** (spec §19). The restore test fails if it finds it |
+| **Master key** `MARKETPLACE_SECRET_ENCRYPTION_KEY` (+ `FILE_DOWNLOAD_SIGNING_SECRET`) | live `deploy/vps/.env` until G5 step 4, then only as `legacyV1` in the keyring until G5 step 6; its own password-manager entry; sealed printout | owner; root on the VPS | **Never** (spec §19). The restore test fails if it finds it |
+| **Keyring** (G5 master keys, `secret_keyring`) | `/opt/unnatify-secrets/crm/secret_keyring` (folder root 0700; file uid 1001, 0400; mounted into web and worker only); its own password-manager entry; sealed printout, kept **apart from the `age` key's copies** (G5 Q3 = A) | owner; root on the VPS; the CRM container user | **Never**. Outside `deploy/vps/` and every set; the restore test proves the match via the `SecretKeyCheck` canary (G5 step 5) |
+| App-files S3 IAM key | `.env` today; after [SECRET_KEYS.md](SECRET_KEYS.md) §5.1, `/opt/unnatify-secrets/crm/aws_app_files` (uid 1001, 0400) | root; web and worker | Today in `env.age`; after the move, never |
 
-Why the master key is excluded: `crm.dump` holds every tenant credential sealed with that key. A set that carried both, plus the `age` key, would expose all of them. Keeping the key out means a stolen set and `age` key are still not enough.
+Why the master key is excluded: `crm.dump` holds every tenant credential sealed with that key. A set that carried both, plus the `age` key, would expose all of them. Keeping the key out means a stolen set and `age` key are still not enough. For the same reason the keyring's offline copies are kept apart from the `age` key's.
 
 **Rotating the `age` key** (yearly, or at once if exposed):
 1. `age-keygen -o new.agekey` on the laptop; store it as in §1.5.
@@ -317,7 +323,7 @@ Why the master key is excluded: `crm.dump` holds every tenant credential sealed 
 
 **Rotating the backup IAM key** (every 90 days): create a second access key, update `.env.backup`, run `backup-s3.ts latest daily` (§1.9), then delete the old key in IAM.
 
-**The master key** is not rotated here. Its rotation needs the G5 keyring and a rewrap job. Until then: "never change it".
+**The master key** is not rotated here: never edit the `.env` value. Its rotation (only when there is a reason, G5 Q2 = C) goes through the keyring and the rewrap job: [SECRET_KEYS.md](SECRET_KEYS.md) §4. Retired keys stay in the offline copy for 31 days after the rewrap, so every set still in the bucket can be read.
 
 ---
 
@@ -329,5 +335,6 @@ Why the master key is excluded: `crm.dump` holds every tenant credential sealed 
 | Caddy certificates (`caddy-data`) | Caddy re-issues them by itself (mind Let's Encrypt rate limits on a rebuild) |
 | Docker images | the CRM image is in GHCR at the manifest's `CRM_VERSION`; voice-bot and ml-service are built on the server (OPS-2) |
 | The master key and `FILE_DOWNLOAD_SIGNING_SECRET` | spec §19: restored from their offline copy, never from a backup |
+| The keyring and the other G5 secret files (`/opt/unnatify-secrets/crm/*`) | spec §19 / G5: never in a backup set (they sit outside `deploy/vps/`); restored from the owner's offline copy ([SECRET_KEYS.md](SECRET_KEYS.md) §2), or reissued (AWS key) |
 | `.env.backup`, `.env.db-admin`, the `age` key | in the password manager; a backup can't hold the key that opens it |
 | App files in S3 mode | the app bucket's versioning protects them (Communications group 5) |

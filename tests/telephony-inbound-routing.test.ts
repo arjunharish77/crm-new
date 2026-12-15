@@ -135,3 +135,12 @@ describe("inbound routing lookup: the lead's owner only", () => {
     expect(response.status).toBe(413);
   });
 });
+
+describe("inbound routing lookup with a sealed token (G5 review fix 7)", () => {
+  it("opens the sealed token and still refuses a wrong one", async () => {
+    const { sealSecret } = await import("@/lib/server/secret-encryption");
+    db.queryOneAsSystem.mockResolvedValue({ ...setting, webhookToken: sealSecret(TOKEN, { purpose: "telephony.call_update_token", tenantId: "tenant-1" }) });
+    expect((await get("caller=9123456780")).status).toBe(200);
+    expect((await get("caller=9123456780", "d".repeat(64))).status).toBe(404);
+  });
+});

@@ -8,8 +8,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
+// G5 §3.6: never the secret itself; it is shown once at create/rotate, then only through Reveal.
 export interface InboundWebhookSettings {
-    currentSecret: string;
+    configured: boolean;
+    lastChangedAt: string | null;
     hasPreviousSecret: boolean;
     previousSecretExpiresAt: string | null;
     isActive: boolean;
@@ -113,6 +115,8 @@ export interface ImportPreview {
     wouldFail: number;
     isDestructive: boolean;
     sampleErrors: { row: number; message: string }[];
+    flagCellsSkipped?: number;
+    sampleWarnings?: { row: number; message: string }[];
 }
 
 
@@ -158,7 +162,11 @@ export interface CommunicationProvider {
     publicConfig?: Record<string, any>;
     secretConfig?: Record<string, any>;
     rateLimitPerMinute?: number;
-    // This connector's own delivery-webhook address (admin settings only).
+    // This connector's own delivery-webhook address (admin settings only, G5 §3.6): lists carry only
+    // whether it exists and the URL with its token masked. The full URL arrives once in the answer
+    // that creates the connector (or replaces the URL), and otherwise only through the audited reveal.
+    webhookConfigured?: boolean;
+    webhookUrlMasked?: string | null;
     webhookUrl?: string | null;
 }
 
@@ -205,6 +213,11 @@ export const IMPORT_FIELDS = {
         { key: 'company', label: 'Company' },
         { key: 'source', label: 'Source' },
         { key: 'status', label: 'Status' },
+        // P3 WP-3M: true/false, yes/no or 1/0; blank = unchanged (false for a new lead). Imports only turn a flag on.
+        { key: 'doNotEmail', label: 'Do not Email' },
+        { key: 'doNotCall', label: 'Do not Call' },
+        { key: 'doNotSms', label: 'Do not SMS' },
+        { key: 'doNotWhatsapp', label: 'Do not WhatsApp' },
     ],
     OPPORTUNITY: [
         { key: 'title', label: 'Opportunity Title', required: true },
@@ -214,6 +227,11 @@ export const IMPORT_FIELDS = {
         { key: 'amount', label: 'Amount' },
         { key: 'expectedCloseDate', label: 'Expected Close Date' },
         { key: 'priority', label: 'Priority' },
+        // The flags live on the lead: these columns are applied to the opportunity's linked lead.
+        { key: 'doNotEmail', label: 'Do not Email (linked lead)' },
+        { key: 'doNotCall', label: 'Do not Call (linked lead)' },
+        { key: 'doNotSms', label: 'Do not SMS (linked lead)' },
+        { key: 'doNotWhatsapp', label: 'Do not WhatsApp (linked lead)' },
     ],
     ACTIVITY: [
         { key: 'typeId', label: 'Activity Type ID', required: true },

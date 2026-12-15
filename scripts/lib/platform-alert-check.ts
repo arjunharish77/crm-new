@@ -18,6 +18,8 @@ export async function checkPlatformAlerts({ target, runtimeRole, a, b }: { targe
   assert.match((await target.query<{ db: string }>("select current_database() as db")).rows[0].db, /^comm_p0_check_[a-f0-9]+$/);
   await target.query(`grant select,insert,update,delete on "DomainEventOutbox","TenantUsageLimit","TenantUsageAlert","TenantUsageCounter","TenantConfig","Notification","CommunicationOutbox","TenantModuleEntitlement","TenantModuleAuditLog","ModulePausedItem" to "${runtimeRole}"`);
   await target.query(`grant select on "User","Role","PlatformModule","CommunicationSuppression" to "${runtimeRole}"`);
+  // Final gate 2026-12-15: since P2 (0179 emergency stop) the legacy queue path also reads these.
+  await target.query(`grant select on "CommunicationEmergencyStop","CommunicationReputationSettings","CommunicationSendingState","TenantEmailRouting","CommunicationSuppressionEntry","Lead","CommunicationConsentState","CommunicationRecipient" to "${runtimeRole}"`);
   await target.query(`revoke all on "PlatformAdmin" from "${runtimeRole}"`);
   const roleA = (await target.query('select "roleId" from "User" where id=$1', [a.id])).rows[0].roleId;
   const oldPermissions = (await target.query('select permissions from "Role" where id=$1', [roleA])).rows[0].permissions;

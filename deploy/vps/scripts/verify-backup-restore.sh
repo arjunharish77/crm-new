@@ -36,7 +36,7 @@ if [ -f "$VPS_DIR/.env" ]; then
   set +a
 fi
 
-ADMIN_USER="${POSTGRES_USER:-crm_app}"
+ADMIN_USER="${POSTGRES_ADMIN_USER:-${POSTGRES_USER:-crm_app}}"
 
 cleanup() {
   docker compose -f "$COMPOSE_FILE" exec -T postgres \
@@ -68,6 +68,10 @@ esac
 echo "Creating disposable verification database: $VERIFY_DB"
 docker compose -f "$COMPOSE_FILE" exec -T postgres \
   psql -U "$ADMIN_USER" -d postgres -c "create database \"$VERIFY_DB\";"
+# Phase B B2 review M10: the scratch copy must not be reachable by other logins (the app login after
+# the restricted-login release); its contents are production data.
+docker compose -f "$COMPOSE_FILE" exec -T postgres \
+  psql -U "$ADMIN_USER" -d postgres -c "revoke connect, temporary on database \"$VERIFY_DB\" from public;"
 
 echo "Restoring $BACKUP_NAME into $VERIFY_DB ..."
 docker compose -f "$COMPOSE_FILE" exec -T postgres \

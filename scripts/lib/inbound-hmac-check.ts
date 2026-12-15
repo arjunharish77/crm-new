@@ -30,7 +30,7 @@ export async function checkInboundHmac({target,runtimeRole,a,b}:{target:Client;r
     for(const table of ["InboundWebhookEvent","CaseInboundMessage","Lead"]) rows.push((await target.query(`select * from "${table}" where "tenantId"=any($1) order by id`,[tenants])).rows);
     return JSON.stringify(rows);
   };
-  const config=(current=secrets.a)=>({currentSecret:sealSecret(current),previousSecret:sealSecret(secrets.old),previousSecretExpiresAt:new Date(Date.now()+60000).toISOString()});
+  const config=(current=secrets.a)=>({currentSecret:sealSecret(current, {purpose:"inbound_webhook.secret",tenantId:a.tenantId}),previousSecret:sealSecret(secrets.old, {purpose:"inbound_webhook.secret",tenantId:a.tenantId}),previousSecretExpiresAt:new Date(Date.now()+60000).toISOString()});
   const request=(path:string,body:string,secret=secrets.a,extra:Record<string,string>={})=>{
     const h=headers(secret,body);
     return new Request(`http://localhost/api/integrations/inbound/${path}/${a.tenantId}`,{method:"POST",headers:{"content-type":"application/json","x-webhook-signature":h.signature,"x-webhook-timestamp":h.timestamp,...extra},body});

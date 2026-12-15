@@ -10,12 +10,14 @@ import { telephonySource } from "@/lib/change-source";
 import { ANSWERED_CALL_STATUSES as ANSWERED_STATUSES, MISSED_CALL_STATUSES as MISSED_STATUSES, FAILED_CALL_STATUSES as FAILED_STATUSES, TERMINAL_CALL_STATUSES as TERMINAL_STATUSES } from "@/lib/telephony-call-status";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { isPhoneOptedOut, isPhoneSuppressed } from "@/lib/server/communications";
+import { withTransaction } from "@/lib/db/transaction";
+import { phoneChannelBlockedByFlag } from "@/lib/server/contact-flags";
 import { getInboundCallerContextForTenant, scopeInboundCallerContext } from "@/lib/server/inbound-caller-context";
 import { createUserNotification } from "@/lib/server/notifications";
 import { queueTelephonyCall } from "@/lib/server/call-queues";
 import { externalPopupUrl, providerDisplayName, resolveInboundPopupRecipients } from "@/lib/server/telephony-routing";
-import { sealSecret } from "@/lib/server/secret-encryption";
-import { openStoredSecretOrNull } from "@/lib/server/telephony-secrets";
+import { resealStoredSecretOrNull, sealSecret } from "@/lib/server/secret-encryption";
+import { openStoredSecretOrNull, telephonySecretContext } from "@/lib/server/telephony-secrets";
 
 type TenantUser = {
   id: string;
@@ -68,7 +70,7 @@ function computeRecordingExpiresAt(config: any, hasRecording: boolean, reference
   return new Date(new Date(referenceIso).getTime() + days * 24 * 60 * 60 * 1000).toISOString();
 }
 
-export type TelephonyComplianceResult = { allowed: true } | { allowed: false; reason: "SUPPRESSED" | "OPTED_OUT" | "QUIET_HOURS" };
+export type TelephonyComplianceResult = { allowed: true } | { allowed: false; reason: "SUPPRESSED" | "OPTED_OUT" | "DO_NOT_CALL" | "QUIET_HOURS" };
 
 // Outbound-only by design: DND/consent/quiet-hours are about calls a tenant places, not calls
 // a tenant receives -- there's no sense in which an *inbound* call could be "suppressed" by
@@ -82,6 +84,11 @@ export async function checkTelephonyComplianceForCall(
 ): Promise<TelephonyComplianceResult> {
   if (await isPhoneSuppressed(tenantId, phoneNumber)) return { allowed: false, reason: "SUPPRESSED" };
   if (await isPhoneOptedOut(tenantId, context.entityType, context.entityId)) return { allowed: false, reason: "OPTED_OUT" };
+  // Owner decision 14 Dec 2026: the lead's Do not Call flag (an opportunity reads its linked lead; with no
+  // record, any lead with this number), alongside the phone do-not-call list above. One tenant-scoped read.
+  if (await withTransaction({ id: "", tenantId }, tx => phoneChannelBlockedByFlag(tx, tenantId, "doNotCall", {
+    entity: context.entityType && context.entityId ? { entityType: context.entityType, entityId: context.entityId } : null, phone: phoneNumber,
+  }))) return { allowed: false, reason: "DO_NOT_CALL" };
   const setting = await getTelephonySetting(tenantId);
   const quietHours = setting?.config?.callingQuietHours;
   if ((quietHours?.enabled ?? DEFAULT_CALLING_QUIET_HOURS_ENABLED) && isWithinQuietHours(now, quietHours, await getTenantTimeZone(tenantId))) {
@@ -104,19 +111,24 @@ export async function rotateTelephonyWebhookSecret(user: TenantUser) {
   // paste into the provider. A legacy plain-text current secret is encrypted as it moves to "previous".
   const newSecret = randomUUID().replace(/-/g, "");
   const existingSecret = typeof setting.config?.webhookSecret === "string" && setting.config.webhookSecret ? setting.config.webhookSecret : null;
+  // G5: the outgoing secret is opened and re-sealed under the current key, never copied as ciphertext.
+  const ctx = telephonySecretContext("telephony.webhook_secret", user.tenantId, setting.id);
+  // Review fix M4: only the signing-secret fields are written (jsonb merge below), so a rotation never
+  // copies the row's other ciphertexts (Plivo token, connector key, headers) back over a rewrap.
   const nextConfig = {
-    ...setting.config,
-    webhookSecret: sealSecret(newSecret),
-    previousWebhookSecret: existingSecret ? sealSecret(existingSecret) : null,
+    webhookSecret: sealSecret(newSecret, ctx),
+    previousWebhookSecret: existingSecret ? resealStoredSecretOrNull(existingSecret, ctx) : null,
     previousWebhookSecretExpiresAt: existingSecret ? new Date(now.getTime() + ROTATION_GRACE_MS).toISOString() : null,
+    // G5 Q4: the settings screen shows when the secret last changed, never the secret itself.
+    webhookSecretChangedAt: now.toISOString(),
   };
   const updated = await queryOne<{ id: string; config: any }>(
-    `update "IntegrationSetting" set config = $1, "updatedAt" = $2 where id = $3 returning id, config`,
+    `update "IntegrationSetting" set config = coalesce(config, '{}'::jsonb) || $1::jsonb, "updatedAt" = $2 where id = $3 returning id, config`,
     [nextConfig, now.toISOString(), setting.id],
   );
   if (!updated) throw new Error("TELEPHONY_WEBHOOK_ROTATE_FAILED");
   await createAuditLog(user, "UPDATE", "TELEPHONY_WEBHOOK_SECRET", setting.id, null, null, { action: "rotate" });
-  return { webhookSecret: newSecret, hasPreviousSecret: !!existingSecret, previousWebhookSecretExpiresAt: nextConfig.previousWebhookSecretExpiresAt };
+  return { settingId: setting.id, webhookSecret: newSecret, hasPreviousSecret: !!existingSecret, previousWebhookSecretExpiresAt: nextConfig.previousWebhookSecretExpiresAt, webhookSecretChangedAt: nextConfig.webhookSecretChangedAt };
 }
 
 function hmacHex(secret: string, payload: string) {
@@ -147,13 +159,14 @@ export async function verifyTelephonyWebhookRequest(
   if (Math.abs(Date.now() / 1000 - timestampSeconds) > REPLAY_WINDOW_SECONDS) return { ok: false, reason: "STALE_TIMESTAMP" };
 
   const setting = await getTelephonySetting(tenantId);
-  const currentSecret = openStoredSecretOrNull(setting?.config?.webhookSecret);
+  const ctx = telephonySecretContext("telephony.webhook_secret", tenantId, setting?.id);
+  const currentSecret = openStoredSecretOrNull(setting?.config?.webhookSecret, ctx);
   if (!currentSecret) return { ok: false, reason: "NOT_CONFIGURED" };
 
   const signedPayload = `${headers.timestamp}.${rawBody}`;
   if (safeEqualHex(hmacHex(currentSecret, signedPayload), headers.signature)) return { ok: true, mode: "hmac" };
 
-  const previousSecret = openStoredSecretOrNull(setting?.config?.previousWebhookSecret);
+  const previousSecret = openStoredSecretOrNull(setting?.config?.previousWebhookSecret, ctx);
   const previousExpiresAt = setting?.config?.previousWebhookSecretExpiresAt ? new Date(setting.config.previousWebhookSecretExpiresAt).getTime() : 0;
   if (previousSecret && previousExpiresAt > Date.now() && safeEqualHex(hmacHex(previousSecret, signedPayload), headers.signature)) {
     return { ok: true, mode: "hmac" };

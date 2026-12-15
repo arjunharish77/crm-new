@@ -9,7 +9,7 @@ vi.mock("@/lib/db/pool", () => ({
   getPool: () => ({ connect: db.legacyConnect }),
   getRuntimePool: () => ({ connect: db.runtimeConnect }),
 }));
-import { withRestrictedTenantTransaction, withTransaction } from "@/lib/db/transaction";
+import { RESTRICTED_CONTEXT_SQL, withRestrictedTenantTransaction, withTransaction } from "@/lib/db/transaction";
 
 const safeRole = { superuser: false, bypass: false, createRole: false, createDatabase: false, ownsTables: false, ownsSchema: false, privilegedMembership: false, callableDefiner: false };
 
@@ -37,9 +37,9 @@ describe("restricted transactions", () => {
       return "scoped";
     })).resolves.toBe("scoped");
     expect(db.legacyConnect).not.toHaveBeenCalled();
-    expect(db.runtime.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([
-      ["app.tenant_id", "a"], ["app.user_id", "u"], ["app.role_id", "r"],
-    ]);
+    // WP-3P F6: the three settings in one round trip, in this order.
+    expect(db.runtime.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([["a", "u", "r"]]);
+    expect(db.runtime.query.mock.calls.find(c => c[0].includes("set_config"))![0]).toBe(RESTRICTED_CONTEXT_SQL);
     expect(db.runtime.release).toHaveBeenCalledOnce();
   });
 
@@ -74,9 +74,7 @@ describe("restricted transactions", () => {
   it("clears all settings for a missing context rather than inheriting a pooled session's tenant", async () => {
     vi.stubEnv("ENFORCE_TENANT_RLS", "true");
     await withTransaction(null, async () => undefined);
-    expect(db.runtime.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([
-      ["app.tenant_id", ""], ["app.user_id", ""], ["app.role_id", ""],
-    ]);
+    expect(db.runtime.query.mock.calls.filter(c => c[0].includes("set_config")).map(c => c[1])).toEqual([["", "", ""]]);
   });
 
   it("rolls back callback failures and rejects an aborted commit", async () => {

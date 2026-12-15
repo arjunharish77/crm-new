@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { isPlatformHostname, requestHostname } from "@/lib/server/tenant-branding-rules";
 
 // Gap checklist: "Add security headers and browser protections" -- CSRF protection for
 // mutating routes. Confirmed by direct audit that this app's auth model already makes classic
@@ -67,7 +68,7 @@ function continueWithRequestId(request: NextRequest, requestId: string) {
   return response;
 }
 
-export function proxy(request: NextRequest) {
+function platformProxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (!pathname.startsWith("/api/")) {
     return pageRedirect(request) ?? NextResponse.next();
@@ -90,11 +91,25 @@ export function proxy(request: NextRequest) {
   return continueWithRequestId(request, requestId);
 }
 
+export function proxy(request: NextRequest) {
+  if (process.env.TENANT_CUSTOM_DOMAINS_ENABLED !== "true" && isPlatformHostname(requestHostname(request))) return platformProxy(request);
+  return import("@/lib/server/tenant-domain-host").then(async ({ guardTenantHostname }) => {
+    try { return await guardTenantHostname(request) ?? platformProxy(request); }
+    catch { return NextResponse.json({ message: "The workspace address could not be verified. Try again shortly." }, { status: 503, headers: { "Cache-Control": "no-store" } }); }
+  });
+}
+
 export const config = {
   matcher: [
     "/api/:path*",
     "/dashboard/:path*",
     "/platform-admin/:path*",
     "/register/:path*",
+    "/login",
+    "/forgot-password",
+    "/reset-password",
+    "/",
+    "/f/:path*",
+    "/public-form/:path*",
   ],
 };

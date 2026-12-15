@@ -14,10 +14,9 @@ export type RequestValues = { url: string; method: string; requestType: string; 
 
 // URL, method, request type, headers and body template for one provider request. Used for the
 // click-to-call request and for the after-the-call outcome request.
-export function RequestFields({ idPrefix, values, baseline, onChange, tokenRows, templateLabel }: {
+export function RequestFields({ idPrefix, values, onChange, tokenRows, templateLabel }: {
   idPrefix: string;
   values: RequestValues;
-  baseline: HeaderRow[];
   onChange: (patch: Partial<RequestValues>) => void;
   tokenRows: PhoneTokenHelpRow[];
   templateLabel: string;
@@ -54,7 +53,7 @@ export function RequestFields({ idPrefix, values, baseline, onChange, tokenRows,
           {(Object.keys(REQUEST_TYPE_LABELS) as Array<keyof typeof REQUEST_TYPE_LABELS>).map((type) => <SelectItem key={type} value={type}>{REQUEST_TYPE_LABELS[type]}</SelectItem>)}
         </SelectField>
       </div>
-      <HeadersEditor label="Headers" rows={values.headers} baseline={baseline} onChange={(headers) => onChange({ headers })} />
+      <HeadersEditor label="Headers" rows={values.headers} onChange={(headers) => onChange({ headers })} />
       <div className="space-y-1.5">
         <Label htmlFor={`${id}-template`}>{templateLabel}</Label>
         <Textarea id={`${id}-template`} ref={area} rows={6} spellCheck={false} className="font-mono text-sm" aria-describedby={`${id}-template-help`} value={values.template} onChange={(event) => onChange({ template: event.target.value })} />

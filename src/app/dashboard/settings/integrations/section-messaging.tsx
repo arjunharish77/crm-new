@@ -2,7 +2,8 @@
 import { PhoneFormatSelect } from "@/components/common/phone-format-select";
 import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 
-import { Info, MessageSquareText } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import { Eye, Info, MessageSquareText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -14,14 +15,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { useConfirm } from "@/components/common/dialogs-provider";
-import { CHANNELS, FieldInput, FieldTextarea } from "./integrations-shared";
+import { CHANNELS, FieldInput, FieldTextarea, type CommunicationProvider } from "./integrations-shared";
+import { RevealedSecretValue, useHideSecretOnLeave } from "./revealed-secret";
 import { TemplateApprovalCard } from "./template-approval-card";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 
 // The "messaging" section of Settings › Integrations, moved here from page.tsx unchanged.
 export function MessagingSection({ s }: { s: IntegrationsSettings }) {
-    const { communicationProviders, setCommunicationProviders, communicationTemplates, setCommunicationTemplates, communicationOutbox, communicationChannel, setCommunicationChannel, communicationProvider, setCommunicationProvider, communicationTemplate, setCommunicationTemplate, savingCommunication, loading, sectionState, fetchMessaging, selectCommunicationChannel, updateCommunicationJson, handleSaveCommunicationProvider, handleSaveCommunicationTemplate } = s;
-    const confirm = useConfirm();
+    const { communicationProviders, communicationTemplates, setCommunicationTemplates, communicationOutbox, communicationChannel, setCommunicationChannel, communicationProvider, setCommunicationProvider, communicationTemplate, setCommunicationTemplate, savingCommunication, loading, sectionState, fetchMessaging, selectCommunicationChannel, updateCommunicationJson, handleSaveCommunicationProvider, handleSaveCommunicationTemplate } = s;
     return (
         <div className="min-w-0 space-y-4">{sectionState.messaging === 'loading' ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading messaging…</p> : sectionState.messaging === 'error' ? <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load messaging. <Button variant="outline" size="sm" onClick={fetchMessaging}>Retry</Button></div> : <>
                     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -110,12 +111,15 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                         value={JSON.stringify(communicationProvider.publicConfig ?? {}, null, 2)}
                                         onChange={(value) => updateCommunicationJson('publicConfig', value, communicationProvider.publicConfig)}
                                     />
-                                    <FieldTextarea
-                                        label="Secret Config JSON"
-                                        rows={8}
-                                        value={JSON.stringify(communicationProvider.secretConfig ?? {}, null, 2)}
-                                        onChange={(value) => updateCommunicationJson('secretConfig', value, communicationProvider.secretConfig)}
-                                    />
+                                    <div className="min-w-0 space-y-1">
+                                        <FieldTextarea
+                                            label="Secret Config JSON"
+                                            rows={8}
+                                            value={JSON.stringify(communicationProvider.secretConfig ?? {}, null, 2)}
+                                            onChange={(value) => updateCommunicationJson('secretConfig', value, communicationProvider.secretConfig)}
+                                        />
+                                        <p className="text-xs text-muted-foreground">Saved values show as ******** and are kept when you save. Type a new value to replace one, or set a key to null to remove it.</p>
+                                    </div>
                                 </div>
 
                                 <div className="flex justify-end">
@@ -165,37 +169,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                                         {provider.isActive ? 'Active' : 'Off'}
                                                     </Badge>
                                                 </button>
-                                                {provider.webhookUrl && (
-                                                    <div className="flex min-w-0 flex-wrap items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
-                                                        <span className="shrink-0">Delivery webhook</span>
-                                                        <code className="min-w-0 flex-1 truncate" title={provider.webhookUrl}>{provider.webhookUrl}</code>
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            variant="ghost"
-                                                            onClick={() => navigator.clipboard.writeText(provider.webhookUrl ?? "").then(() => toast.success("Webhook URL copied"), () => toast.error("Couldn't copy"))}
-                                                        >
-                                                            Copy
-                                                        </Button>
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            variant="ghost"
-                                                            onClick={async () => {
-                                                                if (!(await confirm({ title: "Make a new webhook URL?", description: "The current one stops working, so update it in your provider's dashboard.", confirmLabel: "Make new URL" }))) return;
-                                                                try {
-                                                                    const updated = await apiFetch<any>(`/communications/providers/${provider.id}/webhook-token`, { method: "POST" });
-                                                                    setCommunicationProviders((current) => current.map((item) => (item.id === updated.id ? { ...item, webhookUrl: updated.webhookUrl } : item)));
-                                                                    toast.success("New webhook URL ready. Paste it into your provider.");
-                                                                } catch {
-                                                                    toast.error("Couldn't make a new webhook URL");
-                                                                }
-                                                            }}
-                                                        >
-                                                            New URL
-                                                        </Button>
-                                                    </div>
-                                                )}
+                                                {provider.id && (provider.webhookConfigured || provider.webhookUrlMasked) ? <ProviderDeliveryWebhook s={s} provider={provider} /> : null}
                                             </div>
                                         );
                                     })
@@ -307,5 +281,68 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                         </Card>
                     </div>
                 </>}</div>
+    );
+}
+
+// G5 §3.6: a connector's delivery-webhook URL carries its token, so the list shows it masked. The full
+// URL is shown once right after the connector is created or the URL is replaced, and otherwise only
+// after Reveal (audited, 5 a minute). A shown URL is hidden again on Hide, when the tab is left and
+// when the browser tab is hidden.
+export function ProviderDeliveryWebhook({ s, provider }: { s: IntegrationsSettings; provider: CommunicationProvider }) {
+    const { shownProviderWebhook, setShownProviderWebhook, setCommunicationProviders } = s;
+    const confirm = useConfirm();
+    const [busy, setBusy] = useState(false);
+    const block = useRef<HTMLDivElement>(null);
+    const shown = shownProviderWebhook && shownProviderWebhook.providerId === provider.id ? shownProviderWebhook : null;
+    const hide = useCallback(() => setShownProviderWebhook((current) => (current && current.providerId === provider.id ? null : current)), [provider.id, setShownProviderWebhook]);
+    useHideSecretOnLeave(!!shown, hide, block);
+    const copy = (value: string) => navigator.clipboard.writeText(value).then(() => toast.success("Webhook URL copied"), () => toast.error("Couldn't copy"));
+
+    const reveal = async () => {
+        if (!(await confirm({ title: "Reveal this connector's webhook URL?", description: "Anyone with the full URL can post delivery updates for this connector. The reveal is recorded in the audit log with your name.", confirmLabel: "Reveal URL" }))) return;
+        setBusy(true);
+        try {
+            const result = await apiFetch<{ webhookUrl: string }>(`/communications/providers/${provider.id}/webhook-token/reveal`, { method: "POST" });
+            setShownProviderWebhook({ providerId: provider.id!, value: result.webhookUrl, once: false });
+        } catch (error: any) {
+            toast.error(error?.status === 429 ? "Too many reveals. Wait a minute and try again." : error?.message || "Couldn't reveal the webhook URL");
+        } finally {
+            setBusy(false);
+        }
+    };
+    const replace = async () => {
+        if (!(await confirm({ title: "Make a new webhook URL?", description: "The current one stops working, so update it in your provider's dashboard. The new URL is shown once.", confirmLabel: "Make new URL" }))) return;
+        setBusy(true);
+        try {
+            const { webhookUrl, ...updated } = await apiFetch<CommunicationProvider & { id: string }>(`/communications/providers/${provider.id}/webhook-token`, { method: "POST" });
+            setCommunicationProviders((current) => current.map((item) => (item.id === updated.id ? { ...item, webhookConfigured: updated.webhookConfigured, webhookUrlMasked: updated.webhookUrlMasked } : item)));
+            if (webhookUrl) setShownProviderWebhook({ providerId: updated.id, value: webhookUrl, once: true });
+            toast.success("New webhook URL ready. Paste it into your provider.");
+        } catch (error: any) {
+            toast.error(error?.message || "Couldn't make a new webhook URL");
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div ref={block} className="min-w-0 space-y-2 border-t px-3 py-2 text-xs text-muted-foreground">
+            {shown ? (
+                <>
+                    <span className="block">Delivery webhook</span>
+                    <RevealedSecretValue id={`provider-webhook-${provider.id}`} label="Delivery webhook URL" shown={shown} onCopy={copy} onHide={hide}
+                        onceNote="Copy this URL now and paste it into your provider's dashboard. You won't see it again here; later an admin can Reveal it, and each reveal is recorded in the audit log." />
+                </>
+            ) : (
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="shrink-0">Delivery webhook</span>
+                    <code className="min-w-0 flex-1 truncate" title={provider.webhookUrlMasked ?? undefined}>{provider.webhookUrlMasked}</code>
+                    <Button type="button" size="sm" variant="ghost" disabled={busy} aria-busy={busy || undefined} onClick={reveal}>
+                        <Eye className="size-4" aria-hidden />Reveal
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={replace}>New URL</Button>
+                </div>
+            )}
+        </div>
     );
 }

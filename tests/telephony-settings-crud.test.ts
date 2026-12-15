@@ -40,7 +40,7 @@ describe("saveTelephonySettingsForTenant", () => {
     const stored = dbMocks.queryOne.mock.calls[1][1][0].clickToCallHeaders;
     expect(stored[0].key).toBe("X-Api-Key");
     expect(isEncryptedSecret(stored[0].value)).toBe(true);
-    expect(readStoredSecret(stored[0].value)).toBe("dialer-key");
+    expect(readStoredSecret(stored[0].value, { purpose: "telephony.click_to_call_header", tenantId: "tenant-1" })).toBe("dialer-key");
   });
 
   it("preserves the existing webhook secret even when the client payload omits it", async () => {
@@ -51,7 +51,9 @@ describe("saveTelephonySettingsForTenant", () => {
     await saveTelephonySettingsForTenant(user, { provider: "new", clickToCallUrl: "https://dialer.example.com/call", isActive: true });
 
     const updateCall = dbMocks.queryOne.mock.calls[1];
-    expect(updateCall[1][0].webhookSecret).toBe("live-secret");
+    // A legacy plain-text secret is carried over sealed (G5 review fix M4), never dropped.
+    expect(isEncryptedSecret(updateCall[1][0].webhookSecret)).toBe(true);
+    expect(readStoredSecret(updateCall[1][0].webhookSecret, { purpose: "telephony.webhook_secret", tenantId: "tenant-a" })).toBe("live-secret");
     expect(updateCall[1][0]).toMatchObject({ provider: "custom", customProviderName: "new" });
   });
 
@@ -63,7 +65,7 @@ describe("saveTelephonySettingsForTenant", () => {
     await saveTelephonySettingsForTenant(user, { provider: "new", clickToCallUrl: "https://dialer.example.com/call", webhookSecret: "stale-client-side-value", isActive: true });
 
     const updateCall = dbMocks.queryOne.mock.calls[1];
-    expect(updateCall[1][0].webhookSecret).toBe("live-secret");
+    expect(readStoredSecret(updateCall[1][0].webhookSecret, { purpose: "telephony.webhook_secret", tenantId: "tenant-a" })).toBe("live-secret");
   });
 
   it("leaves the secret null when creating telephony settings for the first time", async () => {

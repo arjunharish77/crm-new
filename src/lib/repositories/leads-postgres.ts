@@ -1,3 +1,4 @@
+import { redactForLog } from "@/lib/log-redaction";
 import { phoneKey } from "@/lib/phone";
 import type { CreateUnitOfWork } from "./create-unit-of-work";
 import { getTenantPhoneCountry, tenantPhoneColumns } from "@/lib/server/phone";
@@ -23,6 +24,8 @@ import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { loadActiveLeadScoringRules, ruleScoreForLead } from "@/lib/server/lead-rule-score";
 import { isSystemSource, type ChangeSource } from "@/lib/change-source";
 import { writeAuditRow } from "@/lib/server/audit-write";
+import { applySuppressedAddressToLead } from "@/lib/server/contact-flags";
+import { applyFlagIntakeToLead, type FlagIntake } from "@/lib/server/contact-flag-intake";
 
 type TenantUser = {
   apiKeyId?: string;
@@ -57,7 +60,13 @@ type LeadFilterInput =
       conditions?: LeadFilterCondition[];
     };
 
-export const LEAD_COLUMNS = '"duplicateWarnings", "phoneReviewReason", "phoneCountryCode", "phoneNational", id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId"';
+// The do-not-contact flags (owner decision 14 Dec 2026, migration 0197) are read like any other field, so
+// the field-level permissions mask them ("hidden") in every response. They change only through
+// src/lib/server/contact-flags-service.ts (single and bulk, history-audited) and the CRM's own
+// automatic setting (contact-flags.ts), never through the generic lead update.
+export type LeadWriteOptions = { contactFlags?: FlagIntake };
+
+export const LEAD_COLUMNS = '"duplicateWarnings", "phoneReviewReason", "phoneCountryCode", "phoneNational", id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId", "doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp"';
 
 // WP09 (F12): predictive-score fields compile as an inline `id in (select ...)` subquery against
 // "RecordScore" (see the `subquery` descriptor on FilterColumnEntry in query-filters.ts) so they
@@ -526,7 +535,7 @@ function hashIdempotentRequestBody(payload: Record<string, unknown>) {
 // (voice bot plan wave F). Never fails the lead's creation.
 export async function queueEnquiryCall(tenantId: string, lead: { id: string; source?: unknown }) {
   const { queueEnquiryVoiceBotCall } = await import("@/lib/server/voice-bot-calls");
-  await queueEnquiryVoiceBotCall(tenantId, lead).catch((error) => console.warn("Voice bot enquiry call not queued", error instanceof Error ? error.message : error));
+  await queueEnquiryVoiceBotCall(tenantId, lead).catch((error) => console.warn("Voice bot enquiry call not queued", redactForLog(error instanceof Error ? error.message : error)));
 }
 
 // What follows the creation of any lead, once it is committed (forms, the app, the API and
@@ -540,7 +549,10 @@ export async function runLeadCreatedAfterCommit(user: TenantUser, lead: Record<s
   await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
 }
 
-export async function createLeadForTenant(user: TenantUser, payload: Record<string, unknown>, idempotencyKey?: string | null, unit?: CreateUnitOfWork) {
+// `options.contactFlags` (P3 WP-3M): do-not-contact flags that arrived with the lead (import, API, website
+// push), already validated and permission-mapped by the caller; written in the same transaction, after the
+// suppressed-address rule (src/lib/server/contact-flag-intake.ts). Without it the flags start false.
+export async function createLeadForTenant(user: TenantUser, payload: Record<string, unknown>, idempotencyKey?: string | null, unit?: CreateUnitOfWork, options: LeadWriteOptions = {}) {
   const requestHash = idempotencyKey ? hashIdempotentRequestBody(payload) : null;
 
   // Checked before any other work (including getObjectId) -- a cache hit should be as cheap as
@@ -592,6 +604,14 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
         client,
       );
       if (!lead) throw new Error("LEAD_INSERT_FAILED");
+      // Owner decision Q3 (14 Dec 2026): a lead created or imported with a suppressed address (on the
+      // suppression list, or unsubscribed through a preference link) starts with Do not Email.
+      const suppressedAddressFlagged = !!(user.tenantId && lead.email && (await applySuppressedAddressToLead(client, user.tenantId, id, lead.email)));
+      if (suppressedAddressFlagged) lead.doNotEmail = true;
+      if (user.tenantId && options.contactFlags) {
+        const intake = await applyFlagIntakeToLead(client, user.tenantId, id, options.contactFlags, { suppressedAddressFlagged });
+        if (intake) Object.assign(lead, intake.flags);
+      }
       if (user.tenantId) await saveCustomFieldValues(user.tenantId, "LEAD", id, null, leadCustomFieldInput(user, payload), client);
       const leadWithFields = await withLeadCustomFields(user.tenantId, lead, client);
       // Raw (unmasked) shape for audit/distribution/automations/webhooks/NBA -- see the comment
@@ -673,7 +693,9 @@ export async function getLeadForTenant(user: TenantUser, id: string) {
   };
 }
 
-export async function updateLeadForTenant(user: TenantUser, id: string, payload: Record<string, unknown>) {
+// `options.contactFlags` (P3 WP-3M): flags sent with the update; only ever turned ON here (see
+// contact-flag-intake.ts). The generic payload's flag keys are still ignored.
+export async function updateLeadForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: LeadWriteOptions = {}) {
   const existing = await fetchRawLead(user, id);
   if (!existing) return null;
 
@@ -742,6 +764,14 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
       client,
     );
     if (!lead) return null;
+    // A new email that is on the suppression list gets Do not Email too (owner decision Q3).
+    const suppressedAddressFlagged = !!(user.tenantId && sanitized.email !== undefined && lead.email && lead.email !== locked.email
+        && (await applySuppressedAddressToLead(client, user.tenantId, id, lead.email)));
+    if (suppressedAddressFlagged) lead.doNotEmail = true;
+    if (user.tenantId && options.contactFlags) {
+      const intake = await applyFlagIntakeToLead(client, user.tenantId, id, options.contactFlags, { suppressedAddressFlagged });
+      if (intake) Object.assign(lead, intake.flags);
+    }
     if (user.tenantId) await saveCustomFieldValues(user.tenantId, "LEAD", id, null, leadCustomFieldInput(user, payload), client);
     const leadWithFields = await withLeadCustomFields(user.tenantId, lead, client);
     // Raw (unmasked) shape for the audit trail and internal system consumers (automations,

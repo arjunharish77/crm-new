@@ -64,6 +64,24 @@ const realtimeEntries = makeRegistry({
     isTenantScoped: false,
     description: "Drains the due communication outbox (processCommunicationOutbox) across all tenants.",
   },
+  // Communications P1 WP-9: committed provider events -> platform message state, suppression, quarantine.
+  "communications.projectProviderEvents": {
+    name: "communications.projectProviderEvents", queueClass: "realtime", isRecurring: true,
+    repeatMs: 5_000, isTenantScoped: false,
+    description: "Projects committed provider events (comm.provider_event_inbox) onto platform and tenant messages: state, suppression, quarantine. Batches of 500 looped within a 4.5 s budget per tick (WP-3P F5).",
+  },
+  // Communications P2 WP-L: tenant message lifecycle -> timeline activities and nested history.
+  "communications.syncMessageTimelines": {
+    name: "communications.syncMessageTimelines", queueClass: "realtime", isRecurring: true,
+    repeatMs: 5_000, isTenantScoped: false,
+    description: "Projects tenant message status changes and missed provider events onto timeline activities and their nested history (Communications P2 WP-L).",
+  },
+  // Communications P1 WP-5: expires due platform message intents (UNKNOWN_ACCEPTANCE included), at most 200 per run.
+  "communications.expirePlatformIntents": {
+    name: "communications.expirePlatformIntents", queueClass: "realtime", isRecurring: true,
+    repeatMs: 30_000, isTenantScoped: false,
+    description: "Expires due platform message intents and clears their sealed payloads (Communications P1 WP-5).",
+  },
   "webhooks.processOutbox": {
     name: "webhooks.processOutbox",
     queueClass: "realtime",
@@ -234,7 +252,109 @@ const operationalEntries = makeRegistry({
     queueClass: "operational",
     isRecurring: true,
     isTenantScoped: false,
-    description: "Expires due communication suppressions across all tenants.",
+    description: "Expires due communication suppressions across all tenants (legacy rows deleted; tenant suppression rows revoked, never deleted) and finishes the 0181 migration's non-ASCII legacy addresses.",
+  },
+  // Communications P1 WP-5: matches attempts without a result against provider evidence; flags manual decisions.
+  // Communications P2 WP-L: low-credit alerts and message-history retention.
+  "communications.lowCreditAlerts": {
+    name: "communications.lowCreditAlerts", queueClass: "operational", isRecurring: true,
+    repeatMs: 15 * 60 * 1000, isTenantScoped: false,
+    description: "Alerts workspace admins once per low-credit episode when the communications credit balance falls below the threshold (Communications P2 WP-L).",
+  },
+  "communications.messageHistoryRetention": {
+    name: "communications.messageHistoryRetention", queueClass: "operational", isRecurring: true,
+    repeatMs: 60 * 60 * 1000, isTenantScoped: false,
+    description: "Deletes tenant message history rows past the 2-year retention, in bounded batches (Communications P2 WP-L).",
+  },
+  // Communications P2 WP-N: expired 14-day legacy rollback windows become BLOCKED.
+  "communications.emailRoutingRollbackExpiry": {
+    name: "communications.emailRoutingRollbackExpiry", queueClass: "operational", isRecurring: true,
+    repeatMs: 24 * 60 * 60 * 1000, isTenantScoped: false,
+    description: "Moves workspaces whose 14-day legacy email rollback window has passed to BLOCKED and notifies tenant and platform admins (Communications P2 WP-N).",
+  },
+  // Communications P3 WP-3F: campaign execution (start, chunked dispatch through the P2 send intent, control, completion).
+  "communications.executeCampaignRuns": {
+    name: "communications.executeCampaignRuns", queueClass: "operational", isRecurring: true,
+    repeatMs: 30_000, isTenantScoped: false,
+    description: "Starts due email-campaign runs after re-checking approval, gates, reputation and price; dispatches expanded runs in chunks of at most 100 through the P2 send intent (budget, recipient cap, per-tenant backpressure, warm-up and account headroom; round-robin across tenants); releases queued messages of paused/cancelled runs; completes runs and alerts on stalled runs (Communications P3 WP-3F).",
+  },
+  // Communications P3 WP-3L: campaign analytics rollups, reconciliation and tracking-event retention.
+  "communications.analyticsRollups": {
+    name: "communications.analyticsRollups", queueClass: "operational", isRecurring: true,
+    repeatMs: 60_000, isTenantScoped: false,
+    description: "Recomputes changed hourly/daily email campaign analytics buckets (idempotent full-bucket recompute) and snapshots message dimensions (Communications P3 WP-3L).",
+  },
+  "communications.analyticsReconcile": {
+    name: "communications.analyticsReconcile", queueClass: "operational", isRecurring: true,
+    repeatMs: 24 * 60 * 60 * 1000, isTenantScoped: false,
+    description: "Reconciles the last 3 days of email analytics rollups against the outbox, events and credit ledger, recording and repairing mismatches (Communications P3 WP-3L).",
+  },
+  "communications.analyticsRetention": {
+    name: "communications.analyticsRetention", queueClass: "operational", isRecurring: true,
+    repeatMs: 60 * 60 * 1000, isTenantScoped: false,
+    description: "Deletes raw email tracking events after 90 days and aggregates after 2 years, in bounded batches (Communications P3 WP-3L).",
+  },
+  // Communications P3 WP-3N: durable engagement triggers, confirmed-failure fallbacks, engagement history purge.
+  "automation.processEngagement": {
+    name: "automation.processEngagement", queueClass: "operational", isRecurring: true,
+    repeatMs: 15_000, isTenantScoped: false,
+    description: "Feeds email engagement events (delivered/opened/clicked/bounced/complained/unsubscribed) to automation triggers and wait-for-engagement steps, exactly once per event per automation (Communications P3 WP-3N).",
+  },
+  "automation.processEngagementFallbacks": {
+    name: "automation.processEngagementFallbacks", queueClass: "operational", isRecurring: true,
+    repeatMs: 60_000, isTenantScoped: false,
+    description: "Fires journey email fallbacks only after a confirmed failure, never after a possible acceptance (Communications P3 WP-3N).",
+  },
+  "automation.purgeEngagementHistory": {
+    name: "automation.purgeEngagementHistory", queueClass: "operational", isRecurring: true,
+    repeatMs: 24 * 60 * 60 * 1000, isTenantScoped: false,
+    description: "Purges old automation engagement delivery history in bounded batches (Communications P3 WP-3N).",
+  },
+  // Communications P3 WP-3K: rolling bounce/complaint rates, warn/restrict/pause (observe-only by default), warm-up.
+  "communications.evaluateReputation": {
+    name: "communications.evaluateReputation", queueClass: "operational", isRecurring: true,
+    repeatMs: 300_000, isTenantScoped: false,
+    description: "Evaluates per-tenant and per-domain sending reputation from projected events (warn/restrict/pause; observe-only unless COMM_REPUTATION_ENFORCE) and advances warm-up caps (Communications P3 WP-3K).",
+  },
+  // Communications P3 WP-3D: snapshot audiences (SNAPSHOT policy) in bounded chunks; never sends.
+  "communications.buildAudienceSnapshots": {
+    name: "communications.buildAudienceSnapshots", queueClass: "operational", isRecurring: true, isTenantScoped: false,
+    description: "Builds due campaign audience snapshots across all tenants in bounded keyset chunks under a lease (P3 WP-3D); never sends.",
+  },
+  // Communications P3 WP-3D: expands due campaign runs into per-address recipient rows; never sends.
+  "communications.expandCampaignAudiences": {
+    name: "communications.expandCampaignAudiences", queueClass: "operational", isRecurring: true, isTenantScoped: false,
+    description: "Expands due campaign runs (campaign RUNNING) into per-address recipient rows with eligibility and reasons, holding runs above their approved cap (P3 WP-3D); never sends.",
+  },
+  // Communications P3 WP-3E: one run per due scheduled campaign occurrence; never sends.
+  "communications.materializeCampaignOccurrences": {
+    name: "communications.materializeCampaignOccurrences", queueClass: "operational", isRecurring: true,
+    repeatMs: 60_000, isTenantScoped: false,
+    description: "Creates one run per due scheduled email-campaign occurrence (unique occurrence key); skips occurrences more than 30 minutes late unless late send is on (at most 24 h) and notifies the author; never sends (Communications P3 WP-3E).",
+  },
+  "communications.reconcileAttempts": {
+    name: "communications.reconcileAttempts", queueClass: "operational", isRecurring: true,
+    repeatMs: 60_000, isTenantScoped: false,
+    description: "Reconciles communications-service attempt results that were recorded but never reported, and flags aged UNKNOWN_ACCEPTANCE messages, at most 200 per run (Communications P1 WP-5).",
+  },
+  // Communications P1 WP-3: the signed internal API's replay nonces expire after their window (review I-4: every minute, looped).
+  "communications.purgeServiceNonces": {
+    name: "communications.purgeServiceNonces", queueClass: "operational", isRecurring: true,
+    repeatMs: 60_000, isTenantScoped: false,
+    description: "Deletes expired communications-service request nonces (CommServiceNonce) in 5 000-row batches until none are left, at most 100 000 per run (Communications P1 WP-3, review I-4).",
+  },
+  // Communications P2 WP-I: ticks hourly, works once per platform day (run row per day): prepaid
+  // expiry entries, ledger vs captures vs accepted attempts mismatches, metered platform mail rollup.
+  "communications.reconcileCredits": {
+    name: "communications.reconcileCredits", queueClass: "operational", isRecurring: true,
+    repeatMs: 60 * 60 * 1000, isTenantScoped: false,
+    description: "Daily communications credit reconciliation: expires unused prepaid credits, flags journal/bucket/reservation/accepted-attempt mismatches and refreshes metered platform mail counts (Communications P2 WP-I).",
+  },
+  // Communications P2 WP-K (added by WP-I on the coordinator's instruction, so one agent edits this file).
+  "communications.snapshotRetention": {
+    name: "communications.snapshotRetention", queueClass: "operational", isRecurring: true,
+    repeatMs: 60 * 60 * 1000, isTenantScoped: false,
+    description: "Deletes expired sent-content snapshot objects from private storage and marks their rows DELETED (Communications P2 WP-K).",
   },
   "modules.processTrials": {
     name: "modules.processTrials",

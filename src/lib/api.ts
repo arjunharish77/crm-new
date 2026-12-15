@@ -121,6 +121,13 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
             // Special handling for 403
             if (response.status === 403) {
                 debugLog('warn', `[API ${requestId}] Permission denied:`, errorData?.message || errorMessage);
+                // WP-10: an administrator-set temporary password must be replaced first; the server
+                // refuses everything else until then.
+                if (errorData?.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined' && window.location.pathname !== '/change-password') {
+                    // A full navigation on purpose: this runs outside React and must drop the page's state.
+                    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+                    window.location.href = '/change-password';
+                }
             }
 
             // Create error with user-friendly message. A server error carries a reference

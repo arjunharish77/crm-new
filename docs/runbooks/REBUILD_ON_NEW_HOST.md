@@ -6,6 +6,7 @@
 - AWS console access (to read the backup bucket) or the backup IAM user's key from the password manager (`.env.backup` entry);
 - the `age` private key (`crm-backup.agekey`, password manager or sealed printout);
 - **the master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` and `FILE_DOWNLOAD_SIGNING_SECRET`** (their own password-manager entry or sealed printout). **They are not in any backup** (spec §19). Without the master key, the CRM starts but every stored integration secret is unreadable;
+- **once G5 is live: the keyring** (`secret_keyring`, its own password-manager entry "Unnatify CRM keyring" or its sealed printout, kept apart from the `age` key's copies; [SECRET_KEYS.md](SECRET_KEYS.md) §2), and the app-files AWS key if it was moved into `aws_app_files`. **Never in a backup.** After G5 step 4 the keyring is the only copy of the master key;
 - `.env.db-admin` (after B2-5) from the password manager;
 - GHCR read access (a token for `docker login ghcr.io`);
 - DNS access for the app domains.
@@ -54,10 +55,11 @@ Write down the start time. Record each step's duration in the ledger afterwards 
    sudoedit deploy/vps/.env
    ```
 
-   - Replace each `# <KEY>=<removed: restore from the offline copy>` line (the names are in `manifest.json` `envRemovedKeys`) with `KEY=<value from the password manager>`. Always `MARKETPLACE_SECRET_ENCRYPTION_KEY` and `FILE_DOWNLOAD_SIGNING_SECRET`; also `JWT_SECRET` if it was listed (it shared the master key's value).
+   - Replace each `# <KEY>=<removed: restore from the offline copy>` line (the names are in `manifest.json` `envRemovedKeys`) with `KEY=<value from the password manager>`. Always `FILE_DOWNLOAD_SIGNING_SECRET`, and `MARKETPLACE_SECRET_ENCRYPTION_KEY` unless G5 step 4 is done (then it lives only in the keyring, step 6 below, and must not be added back); also `JWT_SECRET` or `ML_SERVICE_SECRET` if listed (they shared the master key's value).
    - **Never generate a new master key here:** stored integration secrets would become unreadable.
    - If the server's IP or domains changed, update `APP_DOMAIN`, `API_DOMAIN`, `UNNATIVIDYA_DOMAIN` now.
 5. Restore `.env.db-admin` from the password manager, if B2-5 is live.
+6. **Restore the keyring from its offline copy, before web is started** (only if the restored `.env` has `CRM_SECRET_KEYRING_HOST_FILE`, i.e. G5 is live). Follow [SECRET_KEYS.md](SECRET_KEYS.md) §2 "Restoring the keyring onto a server": folder `/opt/unnatify-secrets/crm` root 0700, file owner uid 1001, mode 0400, then `sudo deploy/vps/scripts/keyring-add-key.sh --status` must show the key ids recorded in the entry. If `.env` has `CRM_AWS_APP_FILES_HOST_FILE`, recreate `aws_app_files` the same way (SECRET_KEYS.md §5.1; a new IAM key is fine). A configured file that is missing stops web and worker from starting. Never take the keyring from a backup set: it is never in one.
 
 ## 4. Images
 
@@ -89,6 +91,24 @@ sudo $DC pull web worker postgres redis caddy
    ```
 
 4. Check: `sudo $DC exec -T postgres psql -U "$U" -d crm -Atc "select id from \"SchemaMigration\" where status = 'APPLIED' and id ~ '^[0-9]' order by id desc limit 1"` must print the manifest's `latestMigration`.
+5. **Only if the restricted-login release (B2-6) is live** (`POSTGRES_USER=crm_admin` in `.env`, and `.env.db-admin` restored in §3):
+   1. The postgres image gave `crm_admin` the `POSTGRES_PASSWORD` value when it initialised the volume, and `globals.sql` doesn't clear it. `crm_admin` must have **no** password (it is used only through the trusted socket inside the container; a password would make it a superuser login reachable over the Docker network). Remove it:
+
+      ```bash
+      sudo $DC exec -T postgres psql -X -U crm_admin -d postgres -c 'alter role crm_admin password null'
+      ```
+
+   2. Prove a network login as `crm_admin` is refused, from the web container with the env's own `POSTGRES_PASSWORD`. It must print `refused: ...`:
+
+      ```bash
+      sudo $DC run --rm --no-deps web node -e "const {Client}=require('pg');new Client({host:'postgres',user:'crm_admin',password:process.env.POSTGRES_PASSWORD||'x',database:'postgres'}).connect().then(()=>{console.log('ACCEPTED: run step 1 again');process.exit(1)},e=>{console.log('refused:',e.message);process.exit(0)})"
+      ```
+
+   3. Re-apply the role hardening. `globals.sql` and the dumps bring back the roles, owners and the `crm` database's own grants, but a new cluster's `postgres` and `template1` databases have PUBLIC CONNECT again. Nothing else connects yet, so:
+
+      ```bash
+      sudo deploy/vps/scripts/harden-db-roles.sh     # the last line must say HARDENED
+      ```
 
 ## 6. Files (local mode)
 
@@ -109,7 +129,7 @@ sudo SKIP_MIGRATE=1 deploy/vps/scripts/deploy.sh <crmVersion from the manifest>
 sudo $DC up -d ml-service unnatividya-web caddy
 ```
 
-`deploy.sh` starts web and worker and waits for `/api/health`. Caddy waits for web and the website to be healthy.
+`deploy.sh` starts web and worker and waits for `/api/health`. Caddy waits for web and the website to be healthy. With G5 live, run `sudo deploy/vps/scripts/keyring-verify.sh` first: it must show the keyring (uid 1001, mode 400) and `"s3":"ok"` in S3 mode. A wrong keyring makes web refuse to start (startup canary), which is the signal to recheck §3 step 6.
 
 ## 8. DNS
 
@@ -129,5 +149,5 @@ Point the app, API and website domains to the new IP. Caddy issues certificates 
 1. Install `/etc/cron.d/unnatify-crm` and `/etc/logrotate.d/unnatify-crm` (BACKUP_AND_RESTORE §2).
 2. Run `sudo deploy/vps/scripts/backup-offsite.sh` once by hand, and confirm exit 0 and the heartbeat.
 3. **Wipe the decrypted copies:** `sudo rm -rf /opt/unnatify-crm/deploy/vps/backups/restore`.
-4. If the old server may be compromised: rotate the backup IAM key, the `age` key and the passwords in `.env` (BACKUP_AND_RESTORE §6). Treat tenant provider credentials as exposed if the database may have been copied (G5).
+4. If the old server may be compromised: follow [SECRET_KEYS.md](SECRET_KEYS.md) §7 (AWS keys, the master key, shared secrets and passwords in `.env`, the `age` key). Treat tenant provider credentials as exposed if the database may have been copied (G5).
 5. Record the start and end times, the set prefix and any runbook fixes in the ledger.

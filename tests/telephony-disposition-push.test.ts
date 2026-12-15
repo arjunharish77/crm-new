@@ -24,7 +24,7 @@ const config: Record<string, unknown> = {
   provider: "custom", callDispositionEnabled: true,
   callDispositionUrl: "https://dialer.example.com/dispose", callDispositionMethod: "POST", callDispositionRequestType: "FORM",
   callDispositionTemplate: "callid={{call.providerId}}&disposition=@disposition&ref={{call.id}}&notes={{disposition.notes}}",
-  callDispositionHeaders: [{ key: "HTTP_AUTHORIZATION", value: sealSecret("tok-1") }],
+  callDispositionHeaders: [{ key: "HTTP_AUTHORIZATION", value: sealSecret("tok-1", { purpose: "telephony.disposition_header", tenantId: "tenant-1" }) }],
 };
 
 type Prime = { config?: Record<string, unknown>; isActive?: boolean; callProvider?: string };

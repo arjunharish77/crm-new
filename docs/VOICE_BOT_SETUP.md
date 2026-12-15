@@ -8,7 +8,7 @@ This guide covers everything voice bots need **apart from Plivo**:
 
 Plivo has its own guide, [PLIVO_CONNECTOR_SETUP.md](PLIVO_CONNECTOR_SETUP.md). Its section 8 covers what voice bots add.
 
-Keys are entered only in the CRM, under **Voice bots → Providers**. The CRM stores them encrypted and never shows them again, only their last four characters. Don't paste a key into chat, email, a ticket or `.env`.
+Keys are entered only in the CRM, under **Voice bots → Providers**. The CRM stores them encrypted and never shows them again. For a key of at least 16 characters the Providers page shows its last four characters as a reminder, and each time it does so the CRM records a `REVEAL` (reason `hint`) in the audit log; a shorter key just shows "A key is saved". Don't paste a key into chat, email, a ticket or `.env`.
 
 ## 1. What you need
 

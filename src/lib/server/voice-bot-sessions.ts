@@ -275,7 +275,7 @@ export async function claimVoiceBotSession(token: string) {
     let plivo: { authId: string; authToken: string } | null = null;
     if (row.kind === "CALL") {
         const { getActivePlivoConfig, plivoCredentials } = await import("@/lib/server/plivo");
-        plivo = await getActivePlivoConfig(tenantId).then(plivoCredentials).catch(() => null);
+        plivo = await getActivePlivoConfig(tenantId).then((config) => plivoCredentials(config, tenantId)).catch(() => null);
     }
     return {
         sessionId: row.id,

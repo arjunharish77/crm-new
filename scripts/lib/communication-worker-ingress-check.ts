@@ -23,7 +23,7 @@ export async function auditWorkerIngress({ target, runtimeRole, a, b }: { target
     await target.query(`grant select,update on "CommunicationOutbox" to "${runtimeRole}"; grant select on "ReportEmailDelivery","TenantConfig","IntegrationSetting","Tenant" to "${runtimeRole}"`);
     assert.equal((await target.query('select 1 from "CommunicationOutbox" where status in (\'QUEUED\',\'SENDING\')')).rowCount, 0, "Only the generated quiet-hours message may be due");
     assert.equal((await target.query('select 1 from "ReportEmailDelivery" where status=\'PENDING\'')).rowCount, 0);
-    await target.query('insert into "IntegrationSetting" (id,"tenantId",type,config,"isActive","updatedAt") values ($1,$2,\'INBOUND_WEBHOOK\',$3,true,now())', [setting,a.tenantId,{currentSecret:sealSecret(secret)}]);
+    await target.query('insert into "IntegrationSetting" (id,"tenantId",type,config,"isActive","updatedAt") values ($1,$2,\'INBOUND_WEBHOOK\',$3,true,now())', [setting,a.tenantId,{currentSecret:sealSecret(secret, {purpose:"inbound_webhook.secret",tenantId:a.tenantId})}]);
     process.env.ENFORCE_TENANT_RLS="false";
     assert.deepEqual(await empty(() => verifyInboundWebhookRequest(a.tenantId,rawBody,headers)),{ok:true,mode:"hmac"});
     process.env.ENFORCE_TENANT_RLS="true";

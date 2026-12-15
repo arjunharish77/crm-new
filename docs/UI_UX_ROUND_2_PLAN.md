@@ -1,5 +1,9 @@
 # CRM round 2 plan: fixes, UI, messaging channels and whole-codebase review
 
+> **Implementation follow-up — 14 December 2026:** tenant branding and one tenant-owned CRM subdomain are implemented locally; live-domain acceptance is pending. Workspace profile reflow passed the tested viewport/theme scenarios. UI-03/R2-U19 was refined after tracing the intentionally fixed day/month/year backend/formatter policy; the redundant outgoing field is removed. See [branding handoff](TENANT_BRANDING_HANDOFF.md) and the consolidated UI backlog for exact checks and remaining work. This is not a whole-CRM or production acceptance claim.
+
+> **Current revalidation — 14 December 2026:** the original dates, line numbers, counts and blanket status claims below describe historical snapshots. They are not the current completion record. See [UI_UX_CONSOLIDATED_REVIEW_2026-12-14.md](UI_UX_CONSOLIDATED_REVIEW_2026-12-14.md) for verified resolved findings, partial/open work, current route/file coverage and the next implementation plan. DONE-SOURCE means only the named source complaint is resolved, not browser or production acceptance. Tenant branding is the owner's first priority: workspace, tenant login and public forms, with tenant links and verified custom domains. This update changes documentation only.
+
 **Date:** 2026-10-04
 **Status:**
 - Section 1 is **done** (in the working copy, not yet committed or deployed).
@@ -1054,3 +1058,79 @@ The CSRF proxy needed no change (it blocks only browser cross-site requests; Pli
 **Record calls and store audio on this VPS** is off by default. On, the CRM instructs Plivo to record after the second leg answers (up to 4 hours), receives its recording-ready callback, downloads MP3 from Plivo, and stores it under `FILE_STORAGE_ROOT/telephony/<tenant>/<call>.mp3` in the persistent `app-storage` Docker volume. Playback/download require CRM record permissions and are audited. The existing retention-days setting removes expired local audio but keeps call history. Turning recording off stops new capture; it does not delete earlier recordings. A Plivo-hosted copy can remain under the Plivo account until removed there. The previously accepted no-off-server-backup decision in section 6 also applies to this audio.
 
 The setup, test sequence, VPS checks and provider-side steps are in [PLIVO_CONNECTOR_SETUP.md](PLIVO_CONNECTOR_SETUP.md). Before marking a workspace live, run an actual inbound and outbound call with Plivo credentials; unit tests cannot prove provider reachability or account calling permissions.
+
+## 10. Current UI revalidation — 14 December 2026
+
+| ID | Current status | Current evidence / remaining outcome | Next package |
+|---|---|---|---|
+| R2-U1 | **VERIFY** | Integration feature/role visibility needs actual disabled-module acceptance. | UI-14 |
+| R2-U2 | **OPEN** | Integration sections/state hook remain combined; telephony tabs are an improvement, not the whole proposed split. | UI-14 |
+| R2-U3 | **OPEN** | Quick header actions hidden on mobile are not all present in bottom More. | UI-06 |
+| R2-U4 | **PARTIAL** | Duplicate log entry cleaned up; upcoming-task visibility remains incomplete. | UI-09 |
+| R2-U5 | **PARTIAL** | Custom fields render; inline editing and duplicate facts remain. | UI-09 |
+| R2-U6 | **OPEN** | Customize/templates/Saved layouts still separate. | UI-13 |
+| R2-U7 | **IN PROGRESS** | P3 is replacing/extending campaign UX; do not duplicate it. | UI-20 |
+| R2-U8 | **PARTIAL** | Settings search, breadcrumbs and My account description exist; discovery remains work. | UI-14 |
+| R2-U9 | **PARTIAL** | StagePath exists; opportunity contact/channel action parity remains. | UI-15 |
+| R2-U10 | **VERIFY** | Verify each changed summary/owner panel rather than asserting all layouts match. | UI-21 |
+| R2-U11 | **PARTIAL** | Applications mobile cards added; several other tables and mobile actions remain. | UI-12 |
+| R2-U12 | **PARTIAL** | Personal currency relabelling fixed; per-surface hardcoded money symbols still need review. | UI-18 |
+| R2-U13 | **PARTIAL** | Token/type foundation delivered; uppercase/custom styles persist. | UI-21 |
+| R2-U14 | **PARTIAL** | New platform audit/communications pages exist; tenant configuration usability still needs acceptance. | UI-20 |
+| R2-U15 | **OPEN** | Views naming and independent Case detail pattern remain. | UI-15 |
+| R2-U16 | **PARTIAL** | Shared settings breadcrumbs exist; custom subpage headers remain. | UI-14 |
+| R2-U17 | **OPEN** | Direct-entry record Back fallback still absent. | UI-04 |
+| R2-U18 | **OPEN** | Settings security approvals still named Approvals. | UI-14 |
+| R2-U19 | **RESOLVED — local contract** | Backend/formatter intentionally fix day/month/year; redundant outgoing field removed and example shown. | UI-03; branding handoff |
+| R2-U20 | **OPEN** | Multiple report subsections still use hand-built tables. | UI-18 |
+
+The October channel redesign is historical. Communications now has its approved engineering spec and active P1/P2/P3 ledgers; use those before touching campaigns, templates, permissions, consent, credits, routing or sender UI. Part B security/backend/ops findings are not closed by this UI review.
+
+### Current Part B UI/context/accessibility status
+
+| ID | 14 Dec status | Current evidence | Next package |
+|---|---|---|---|
+| N1 | **PARTIAL** | Shared PhoneInput and null blank numbers exist; lead Status/Email metadata remain free-text TEXT. | UI-05 |
+| N2 | **OPEN** | ImportDialog has no active list import entry in inspected leads/opportunities pages. | UI-14 |
+| N4 | **OPEN** | Browser-local presets and separate saved views remain; no unified view switcher on core lists demonstrated. | UI-04 |
+| N5 | **PARTIAL** | Case/Application creation is added; complete go-to/search coverage is not established. | UI-07 |
+| N6 | **PARTIAL** | Start application/Create case and application back-links exist; lead tabs still lack related Cases/Applications. | UI-08 |
+| N8 | **OPEN** | Onboarding pipeline readiness still tests OpportunityType count rather than meaningful configuration. | UI-13 |
+| N10 | **OPEN** | Nav/page/tab terminology still differs (Lists/Lead Lists, Views/Smart Views). | UI-14 |
+| N14 | **OPEN** | ASCII ellipses/dashes and internal/raw copy persist; contextual copy pass remains. | UI-21 |
+| N16 | **PARTIAL** | Application links/contact/stage/history are no longer a disconnected stub; full workflow acceptance remains. | UI-08 |
+| C3 | **PARTIAL** | ActiveCallProvider now tracks callLogId and prompts outcome; independent manual record logging still needs verification. | UI-06 |
+| C4 | **PARTIAL** | Start application/Create case and application back-links exist; lead tabs still lack related Cases/Applications. | UI-08 |
+| C5 | **PARTIAL** | Start application/Create case and application back-links exist; lead tabs still lack related Cases/Applications. | UI-08 |
+| C7 | **OPEN** | No live duplicate-preview integration demonstrated in active LeadForm/DynamicFormRenderer. | UI-05 |
+| C8 | **OPEN** | RecordPicker has no recent-item section; fixed first-100 complaint is separately resolved. | UI-07 |
+| C12 | **PARTIAL** | Case/Application creation is added; complete go-to/search coverage is not established. | UI-07 |
+| A1 | **OPEN** | WorkspaceTabs uses role group/aria-pressed rather than a linked tab/panel pattern. | UI-11 |
+| A2 | **VERIFY** | Touch/keyboard Kanban affordances require an exercised populated board, not source assumptions. | UI-12 |
+| A3 | **VERIFY** | Touch/keyboard Kanban affordances require an exercised populated board, not source assumptions. | UI-12 |
+| A4 | **OPEN** | WorkspaceTabs uses role group/aria-pressed rather than a linked tab/panel pattern. | UI-11 |
+| A5 | **PARTIAL** | Some application/option loaders use role=status; consistent announcements/skeletons across modules not complete. | UI-11 |
+| A6 | **OPEN** | WorkspaceTabs uses role group/aria-pressed rather than a linked tab/panel pattern. | UI-11 |
+| A7 | **OPEN** | Contact WhatsApp anchor contains a size-4 icon without an explicit padded target; measure spacing/equivalent action. | UI-06 |
+| A8 | **VERIFY** | Notification fixed width exists, but collision sizing must be exercised before claiming overflow. | UI-12 |
+| N3 | **DONE-SOURCE** | AuthProvider sets user/tenant storage scope and clears legacy shared state; retain logout tests. | UI-14 |
+| N7 | **PARTIAL** | Custom-field columns and application mobile cards exist; bulk/export/mobile parity remains. | UI-12 |
+| N9 | **PARTIAL** | Current account/automation/connector copy still needs contextual cleanup. | UI-21 |
+| N11 | **OPEN** | Header account menu still lacks Help/docs/what is new. | UI-14 |
+| N12 | **DONE-SOURCE** | Metrics use shared confirmation flows; do not count custom confirm as native. | UI-18 |
+| N13 | **OPEN** | Header shortcut hint still hardcodes Command-K; broader shortcut coverage not established. | UI-14 |
+| N15 | **PARTIAL** | Several empty-state actions exist; setup/import/export dead-end discovery remains. | UI-14 |
+| N17 | **DONE-SOURCE** | Retired custom-object navigation is absent; do not recreate it. | UI-14 |
+| C1 | **DONE-SOURCE** | Shared contextual-record defaults cover lead/opportunity/case/application and header dialogs. | UI-08 |
+| C2 | **DONE-SOURCE** | OpportunityForm now uses RecordPicker. | UI-07 |
+| C6 | **DONE-SOURCE** | Existing opportunity-to-lead defaulting is preserved; no duplicate implementation needed. | UI-08 |
+| C9 | **DONE-SOURCE** | Existing report-filter-bar remains; broader report-library acceptance is separate. | UI-18 |
+| C10 | **DONE-SOURCE** | Shared record context and Case dialog accept requester/lead/opportunity defaults. | UI-08 |
+| C11 | **VERIFY** | No new evidence for this historical criterion. | UI-24 |
+| H1 | **OPEN** | Record-level duplicate/merge discovery still needs contextual entry. | UI-10 |
+| H2 | **OPEN** | Record note composer has no mention picker. | UI-09 |
+| H3 | **OUTSIDE UI** | Product-model/backend enhancement; no UI-only completion claim. | UI-23 |
+| H4 | **PARTIAL** | Lead/opportunity history feed expanded; Case/application/task history parity not complete. | UI-09 |
+| H5 | **OUTSIDE UI** | Backend/data/ML requirement, not closed by UI review. | UI-17 |
+| F10 | **PARTIAL** | Icon/confirmation primitives improved; GlobalSearch accessible DialogTitle still needs work. | UI-11 |
+| M1 | **PARTIAL** | Applications now have mobileCard; Cases/lists/views/submissions still require responsive workflow work. | UI-12 |

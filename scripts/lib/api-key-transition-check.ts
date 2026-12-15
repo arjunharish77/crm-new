@@ -20,7 +20,7 @@ export async function auditApiKeyTransition({ target, runtimeRole, a, b }: { tar
     await target.query(`grant select on "TenantFeature" to "${runtimeRole}"`);
     if (saved) await target.query('update "TenantFeature" set "apiAccessEnabled"=true where "tenantId"=$1', [a.tenantId]);
     else await target.query('insert into "TenantFeature" (id,"tenantId","apiAccessEnabled","updatedAt") values ($1,$2,true,now())', [feature, a.tenantId]);
-    await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,$5,$6,now())', [key, a.tenantId, `Generated B12 ${key}`, sealSecret(secret), { leads: "full" }, a.id]);
+    await target.query('insert into "ApiKey" (id,"tenantId",name,secret,permissions,"createdBy","updatedAt") values ($1,$2,$3,$4,$5,$6,now())', [key, a.tenantId, `Generated B12 ${key}`, sealSecret(secret, { purpose: "api_key.secret", tenantId: a.tenantId }), { leads: "full" }, a.id]);
     process.env.ENFORCE_TENANT_RLS = "false";
     assert.equal((await empty(() => authenticateApiKeyRequest(request(), context))).tenantId, a.tenantId);
     process.env.ENFORCE_TENANT_RLS = "true";

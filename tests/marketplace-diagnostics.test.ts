@@ -51,7 +51,7 @@ describe("sendTestAppEvent", () => {
   it("sends a real signed request and returns the exact request and response, without touching TenantAppDelivery", async () => {
     dbMocks.queryOne
       .mockResolvedValueOnce({ id: "app-1", webhookUrl: "https://example.com/hook", eventSubscriptions: ["LEAD_CREATED"] })
-      .mockResolvedValueOnce({ signingSecret: encryptSecretAtRest("sign-secret") });
+      .mockResolvedValueOnce({ signingSecret: encryptSecretAtRest("sign-secret", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => "ok" });
     vi.stubGlobal("fetch", fetchMock);
 

@@ -67,6 +67,12 @@ const BASE_FIELDS: Record<string, FieldDef[]> = {
         { key: "status", label: "Status", type: "Dropdown" },
         { key: "score", label: "Score", type: "Number" },
         { key: "ownerId", label: "Owner", type: "User" },
+        // Do-not-contact flags (owner decision 14 Dec 2026): hidden / read-only here governs the lead and
+        // opportunity cards and the bulk update in Manage Leads / Manage Opportunities.
+        { key: "doNotEmail", label: "Do not Email", type: "Checkbox" },
+        { key: "doNotCall", label: "Do not Call", type: "Checkbox" },
+        { key: "doNotSms", label: "Do not SMS", type: "Checkbox" },
+        { key: "doNotWhatsapp", label: "Do not WhatsApp", type: "Checkbox" },
     ],
     opportunity: [
         { key: "title", label: "Opportunity Title", type: "Text" },

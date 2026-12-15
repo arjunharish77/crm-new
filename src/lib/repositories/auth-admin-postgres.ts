@@ -47,6 +47,9 @@ type CreateUserInput = {
   teamId?: string;
   managerId?: string;
   skills?: Record<string, string[] | string>;
+  // WP-10: set by server code only (never from a request body) when an administrator chose the
+  // password: the user must set their own before normal access.
+  mustChangePassword?: boolean;
 };
 
 type UpdateUserInput = {
@@ -295,7 +298,7 @@ export async function bootstrapPlatformAdmin(input: { name: string; email: strin
 // function returns, and every query anywhere else in the app runs after that point.
 export async function getCurrentUserById(userId: string) {
   const userRecord = await queryOneAsSystem<any>(
-    'select id, email, name, phone, "tenantId", "roleId", "permissionTemplateId", "mfaEnabled", "teamId", status, "deletedAt" from "User" where id::text = $1 limit 1',
+    'select id, email, name, phone, "tenantId", "roleId", "permissionTemplateId", "mfaEnabled", "teamId", status, "deletedAt", "mustChangePassword" from "User" where id::text = $1 limit 1',
     [userId],
   );
   if (!userRecord) return null;
@@ -397,6 +400,8 @@ export async function getCurrentUserById(userId: string) {
     // Checked on every request (auth.ts): a deactivated or removed user's sessions stop working.
     status: (userRecord.status as string | null) ?? "ACTIVE",
     deletedAt: (userRecord.deletedAt as string | null) ?? null,
+    // WP-10: an administrator-set temporary password not yet replaced (auth.ts gate).
+    mustChangePassword: userRecord.mustChangePassword === true,
   };
 }
 
@@ -493,6 +498,7 @@ export async function createTenantScopedUser(tenantId: string, input: CreateUser
       managerId: input.managerId || null,
       skills: input.skills ?? null,
       passwordChangedAt: now,
+      ...(input.mustChangePassword === true ? { mustChangePassword: true, mustChangePasswordSetAt: now } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -746,7 +752,9 @@ async function seedDefaultOpportunityType(tenantId: string, objectId: string, tx
   }
 }
 
-export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { id: string }, options: { tenantId?: string } = {}) {
+// options.adminMustChangePassword (WP-10): the platform admin chose the new workspace admin's
+// password, so that admin must set their own at first sign-in. Only the HTTP route passes it.
+export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { id: string }, options: { tenantId?: string; adminMustChangePassword?: boolean } = {}) {
   const parent = getTenantContext();
   // Existing context-free owner demo/CI scripts may omit an actor. This is not an HTTP
   // provisioning credential, and cannot be used from a request or restricted execution.
@@ -799,6 +807,7 @@ export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { 
       status: "ACTIVE",
       roleId,
       passwordChangedAt: now,
+      ...(options.adminMustChangePassword === true ? { mustChangePassword: true, mustChangePasswordSetAt: now } : {}),
       createdAt: now,
       updatedAt: now,
     }, "id", tx);

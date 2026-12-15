@@ -20,6 +20,9 @@ import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { WEBHOOK_DELIVERY_MODE_OPTIONS, WEBHOOK_STEP_PROBLEM_TEXT, webhookDeliveryMode, webhookStepProblem } from "@/lib/automation-webhook-step";
 import { MultiValueDropdown, STEP_EXPLANATIONS } from "./builder-shared";
 import type { AutomationBuilder } from "./use-automation-builder";
+import { OPEN_ESTIMATE_CAVEAT, SUSPECTED_AUTOMATED_NOTE } from "@/lib/automation-engagement-copy";
+
+const CATEGORY_LABELS: Record<string, string> = { TRANSACTIONAL: "Transactional", BUSINESS_COMMUNICATION: "Business communication", MARKETING: "Marketing" };
 
 // What the step will send for an example lead, built by the server with the step's own code.
 // Refreshed when the method, format or address change.
@@ -51,7 +54,10 @@ function WebhookStepSample({ url, method, phoneFormat }: { url: string; method: 
 
 // The dialog that configures a step, moved here from page.tsx unchanged.
 export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
-    const { automationId, selectedNode, configDialogOpen, setConfigDialogOpen, description, triggerType, getAvailableTriggerTypes, activityTypes, opportunityTypes, users, teams, otherAutomations, taskPlaybooks, leadLists, availableAppActions, voiceBots, nodeConfig, setNodeConfig, updateNodeConfig, closeStepDialog, updateMultiBranch, addMultiBranch, removeMultiBranch, updateCondition, addCondition, removeCondition, updateFieldUpdate, addFieldUpdate, removeFieldUpdate, updateSplitVariant, addSplitVariant, removeSplitVariant, stageOptions, allConditionFields, defaultConditionField, fieldOptionsForValue, fieldOptionsForNode } = s;
+    const { automationId, selectedNode, configDialogOpen, setConfigDialogOpen, description, triggerType, getAvailableTriggerTypes, activityTypes, opportunityTypes, users, teams, otherAutomations, taskPlaybooks, leadLists, availableAppActions, voiceBots, emailTemplates, nodes, nodeConfig, setNodeConfig, updateNodeConfig, closeStepDialog, updateMultiBranch, addMultiBranch, removeMultiBranch, updateCondition, addCondition, removeCondition, updateFieldUpdate, addFieldUpdate, removeFieldUpdate, updateSplitVariant, addSplitVariant, removeSplitVariant, stageOptions, allConditionFields, defaultConditionField, fieldOptionsForValue, fieldOptionsForNode } = s;
+    // P3 WP-3N: a send step that sends an approved template version (email only), and a wait step's events.
+    const templateMode = selectedNode?.data?.type === 'send_email' && (nodeConfig.channel || 'EMAIL') === 'EMAIL' && (nodeConfig.contentMode === 'TEMPLATE' || (!nodeConfig.contentMode && !!nodeConfig.templateId));
+    const waitEvents: string[] = Array.isArray(nodeConfig.events) && nodeConfig.events.length ? nodeConfig.events.map((value: unknown) => String(value)) : ['CLICKED'];
     // A webhook step can't be saved without a full web address.
     const webhookProblem = selectedNode?.data?.type === 'webhook' ? webhookStepProblem(nodeConfig) : null;
     const webhookUrlError = webhookProblem === 'URL_REQUIRED' || webhookProblem === 'URL_INVALID' ? WEBHOOK_STEP_PROBLEM_TEXT[webhookProblem] : null;
@@ -780,6 +786,66 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             </div>
                         )}
 
+                        {selectedNode.data?.type === 'wait_for_engagement' && (
+                            <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
+                                <p className="text-sm text-muted-foreground md:col-span-2">Waits until the record opens or clicks an email this automation sent through Unnatify email, then follows &ldquo;Engaged&rdquo;; otherwise follows &ldquo;No engagement&rdquo; when the time is up.</p>
+                                <div className="space-y-2">
+                                    <Label htmlFor="wait-engagement-events">Wait for</Label>
+                                    <Select value={waitEvents.length === 2 ? 'BOTH' : waitEvents[0] ?? 'CLICKED'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, events: value === 'BOTH' ? ['OPENED', 'CLICKED'] : [value] })}>
+                                        <SelectTrigger id="wait-engagement-events"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="CLICKED">A link click</SelectItem>
+                                            <SelectItem value="OPENED">An open (estimate)</SelectItem>
+                                            <SelectItem value="BOTH">An open or a click</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="wait-engagement-send">Email</Label>
+                                    <Select value={nodeConfig.sendNodeId || '__any__'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, sendNodeId: value === '__any__' ? undefined : value })}>
+                                        <SelectTrigger id="wait-engagement-send"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__any__">Any email this automation sent</SelectItem>
+                                            {nodes.filter((node) => node.data?.type === 'send_email').map((node) => <SelectItem key={node.id} value={node.id}>{String(node.data?.label || node.id)}</SelectItem>)}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                {waitEvents.includes('CLICKED') && (
+                                    <div className="space-y-2">
+                                        <Label htmlFor="wait-engagement-link">Link label (optional)</Label>
+                                        <Input id="wait-engagement-link" maxLength={100} value={nodeConfig.linkLabel || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, linkLabel: e.target.value })} placeholder="Any link" />
+                                    </div>
+                                )}
+                                <div className="space-y-2">
+                                    <Label htmlFor="wait-engagement-timeout">Give up after</Label>
+                                    <div className="flex gap-2">
+                                        <Input id="wait-engagement-timeout" type="number" inputMode="numeric" min={1} className="max-w-28" value={nodeConfig.timeoutDuration ?? 3} onChange={(e) => setNodeConfig({ ...nodeConfig, timeoutDuration: Math.max(1, Number(e.target.value) || 1) })} />
+                                        <Select value={nodeConfig.timeoutUnit || 'days'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, timeoutUnit: value })}>
+                                            <SelectTrigger className="max-w-36" aria-label="Unit"><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="minutes">Minutes</SelectItem>
+                                                <SelectItem value="hours">Hours</SelectItem>
+                                                <SelectItem value="days">Days</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+                                <div className="flex items-start justify-between gap-3 md:col-span-2">
+                                    <div className="space-y-0.5">
+                                        <Label htmlFor="wait-engagement-suspected">Include events that look automated</Label>
+                                        <p className="text-xs text-muted-foreground">{SUSPECTED_AUTOMATED_NOTE}</p>
+                                    </div>
+                                    <Switch id="wait-engagement-suspected" checked={nodeConfig.includeSuspectedAutomated === true} onCheckedChange={(checked) => setNodeConfig({ ...nodeConfig, includeSuspectedAutomated: checked === true })} />
+                                </div>
+                                {waitEvents.includes('OPENED') && (
+                                    <Alert variant="info" className="md:col-span-2">
+                                        <Info className="size-4" />
+                                        <AlertDescription>{OPEN_ESTIMATE_CAVEAT}</AlertDescription>
+                                    </Alert>
+                                )}
+                            </div>
+                        )}
+
                         {['send_email', 'notify_user', 'webhook'].includes(selectedNode.data?.type) && (
                             <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
                                 {selectedNode.data?.type === 'send_email' ? (
@@ -793,6 +859,40 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                 <SelectItem value="SMS">SMS</SelectItem>
                                             </SelectContent>
                                         </Select>
+                                    </div>
+                                ) : null}
+                                {selectedNode.data?.type === 'send_email' && (nodeConfig.channel || 'EMAIL') === 'EMAIL' ? (
+                                    <div className="space-y-2">
+                                        <Label htmlFor="send-step-content">Content</Label>
+                                        <Select value={templateMode ? 'TEMPLATE' : 'TEXT'} onValueChange={(value) => setNodeConfig(value === 'TEMPLATE' ? { ...nodeConfig, contentMode: 'TEMPLATE' } : { ...nodeConfig, contentMode: 'TEXT', templateId: undefined, templateName: undefined, emailCategory: undefined })}>
+                                            <SelectTrigger id="send-step-content"><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="TEXT">Plain text written here</SelectItem>
+                                                <SelectItem value="TEMPLATE">Approved email template</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                ) : null}
+                                {templateMode ? (
+                                    <div className="space-y-2 md:col-span-2">
+                                        <Label htmlFor="send-step-template">Template version</Label>
+                                        <Select
+                                            value={nodeConfig.templateId || ''}
+                                            onValueChange={(value) => {
+                                                const chosen = emailTemplates.find((template) => template.id === value);
+                                                setNodeConfig({ ...nodeConfig, contentMode: 'TEMPLATE', templateId: value, templateName: chosen ? `${chosen.name} (v${chosen.version})` : nodeConfig.templateName, emailCategory: chosen?.purpose ?? nodeConfig.emailCategory });
+                                            }}
+                                        >
+                                            <SelectTrigger id="send-step-template"><SelectValue placeholder={emailTemplates.length ? "Choose an approved template" : "No approved email templates yet"} /></SelectTrigger>
+                                            <SelectContent>
+                                                {emailTemplates.map((template) => <SelectItem key={template.id} value={template.id}>{template.name} (v{template.version}) · {CATEGORY_LABELS[template.purpose] ?? template.purpose}</SelectItem>)}
+                                                {nodeConfig.templateId && !emailTemplates.some((template) => template.id === nodeConfig.templateId) ? <SelectItem value={nodeConfig.templateId}>{nodeConfig.templateName || 'A template version that is no longer listed'}</SelectItem> : null}
+                                            </SelectContent>
+                                        </Select>
+                                        <p className="text-xs text-muted-foreground">
+                                            {nodeConfig.emailCategory ? `Category: ${CATEGORY_LABELS[nodeConfig.emailCategory] ?? nodeConfig.emailCategory} (from the template). ` : ''}
+                                            The subject and content come from the approved version and are filled in for each record. Sent only through Unnatify email; a workspace still on its own email connector can&apos;t send template steps.
+                                        </p>
                                     </div>
                                 ) : null}
                                 {selectedNode.data?.type === 'notify_user' ? (
@@ -847,13 +947,15 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                             <Label>{selectedNode.data?.type === 'send_email' ? 'To' : 'Title'}</Label>
                                             <Input value={selectedNode.data?.type === 'send_email' ? nodeConfig.to || '' : nodeConfig.title || ''} onChange={(e) => setNodeConfig(selectedNode.data?.type === 'send_email' ? { ...nodeConfig, to: e.target.value } : { ...nodeConfig, title: e.target.value })} />
                                         </div>
-                                        <div className="space-y-2">
-                                            <Label>Subject</Label>
-                                            <Input value={nodeConfig.subject || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, subject: e.target.value })} />
-                                        </div>
+                                        {!templateMode && (
+                                            <div className="space-y-2">
+                                                <Label>Subject</Label>
+                                                <Input value={nodeConfig.subject || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, subject: e.target.value })} />
+                                            </div>
+                                        )}
                                     </>
                                 )}
-                                {selectedNode.data?.type !== 'webhook' && (
+                                {selectedNode.data?.type !== 'webhook' && !templateMode && (
                                     <div className="space-y-2 md:col-span-2">
                                         <Label>Message</Label>
                                         <Textarea rows={3} value={nodeConfig.message || nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, message: e.target.value, body: e.target.value })} />

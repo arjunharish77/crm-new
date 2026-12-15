@@ -65,6 +65,7 @@ describe("platform-modules env switch", () => {
     const { isModelScoringEnabled, platformUnavailableModules } = await import("@/lib/server/platform-modules");
     vi.stubEnv("MODEL_SCORING_ENABLED", "");
     expect(isModelScoringEnabled()).toBe(false);
+    // P3 WP-3A: Email campaigns is built now (switchable per workspace, still off by default).
     expect(platformUnavailableModules()).toEqual({ COUNSELING: "NOT_BUILT", QUALITY_MANAGEMENT: "NOT_BUILT", DEVOPS_OPS: "NOT_BUILT", PREDICTIVE_SCORING: "PLATFORM_OFF" });
     vi.stubEnv("MODEL_SCORING_ENABLED", "true");
     expect(isModelScoringEnabled()).toBe(true);

@@ -15,11 +15,14 @@ import {
 // rather than silently drifting from scripts/worker.ts's own recurring-job arrays (which
 // assertRegistryConsistency() cross-checks against this registry at worker startup).
 describe("JOB_REGISTRY", () => {
-  it("classifies the seven realtime jobs", () => {
+  it("classifies the ten realtime jobs", () => {
     expect(jobNamesForClass("realtime").sort()).toEqual(
       [
         "voiceBots.dispatchCalls",
         "communications.processDue",
+        "communications.projectProviderEvents",
+        "communications.expirePlatformIntents",
+        "communications.syncMessageTimelines",
         "webhooks.processOutbox",
         "tasks.processReminders",
         "tasks.processReminderEscalations",
@@ -29,7 +32,7 @@ describe("JOB_REGISTRY", () => {
     );
   });
 
-  it("classifies the twenty-five operational-automation jobs", () => {
+  it("classifies the forty-three operational-automation jobs", () => {
     expect(jobNamesForClass("operational").sort()).toEqual(
       [
         "voiceBots.refreshKnowledge",
@@ -50,6 +53,24 @@ describe("JOB_REGISTRY", () => {
         "housekeeping.run",
         "transfers.recoverStale",
         "communications.processSuppressionExpiry",
+        "communications.reconcileAttempts",
+        "communications.materializeCampaignOccurrences",
+        "communications.lowCreditAlerts",
+        "communications.messageHistoryRetention",
+        "communications.emailRoutingRollbackExpiry",
+        "communications.executeCampaignRuns",
+        "automation.processEngagement",
+        "automation.processEngagementFallbacks",
+        "automation.purgeEngagementHistory",
+        "communications.analyticsRollups",
+        "communications.analyticsReconcile",
+        "communications.analyticsRetention",
+        "communications.evaluateReputation",
+        "communications.buildAudienceSnapshots",
+        "communications.expandCampaignAudiences",
+        "communications.purgeServiceNonces",
+        "communications.reconcileCredits",
+        "communications.snapshotRetention",
         "cases.processSlaEscalations",
         "modules.processTrials",
         "modules.processHealth",
@@ -101,10 +122,10 @@ describe("JOB_REGISTRY", () => {
     expect(queueNames.size).toBe(4);
   });
 
-  it("totals 42 distinct job names across all four classes (38 recurring + 4 dynamic)", () => {
-    expect(Object.keys(JOB_REGISTRY)).toHaveLength(42);
+  it("totals 63 distinct job names across all four classes (59 recurring + 4 dynamic)", () => {
+    expect(Object.keys(JOB_REGISTRY)).toHaveLength(63);
     const recurringCount = Object.values(JOB_REGISTRY).filter((entry) => entry.isRecurring).length;
-    expect(recurringCount).toBe(38);
+    expect(recurringCount).toBe(59);
   });
 });
 
