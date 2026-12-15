@@ -25,7 +25,7 @@ c606f5ef3e20859f0095eb5c22dd388797b35fbe:scripts/lib/voice-knowledge-check.ts:ge
 c606f5ef3e20859f0095eb5c22dd388797b35fbe:tests/mfa-replay.test.ts:generic-api-key:7
 
 # Communications P2/P3 commit fb122b0 (15 Dec 2026): made-up AWS access key ids in test fixtures and
-# local e2e scripts (e.g. AKIATEST..., ASIAZ3EXAMPLE...), reviewed false positives. The rule-level
+# local e2e scripts (made-up values), reviewed false positives. The rule-level
 # allowlists in .gitleaks.toml are not applied to aws-access-token by the CI-pinned gitleaks v8.24.3.
 fb122b0f7b3479ccd95e393bff0e903661c8f54e:scripts/automation-engagement-e2e.ts:aws-access-token:703
 fb122b0f7b3479ccd95e393bff0e903661c8f54e:scripts/comm-campaign-execution-e2e.ts:aws-access-token:767
@@ -42,3 +42,5 @@ fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/helpers.ts
 fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/helpers.ts:aws-access-token:10
 fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/ses/tenant-adapter.test.ts:aws-access-token:15
 fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/log-redaction.test.ts:aws-access-token:21
+# Commit 11833f2: the P2 ledger note that quoted two of those made-up key ids (reworded since).
+11833f29c93748dac437780c78eccaf97f7d54e0:docs/communications-p2/LEDGER.md:aws-access-token:208
