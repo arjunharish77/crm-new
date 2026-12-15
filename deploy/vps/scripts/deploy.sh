@@ -5,6 +5,7 @@
 #
 #   deploy/vps/scripts/deploy.sh sha-1a2b3c4     # a version from the Actions run or GHCR
 #   deploy/vps/scripts/deploy.sh latest          # newest build of main
+#   LOCAL_IMAGE=1 deploy/vps/scripts/deploy.sh sha-1a2b3c4   # an image built on this server (no pull)
 #
 # 1. Pull the image. If that fails, nothing else happens.
 # 2. Ask the new image which migrations are pending (scripts/check-migrations-applied.js). A DRIFT
@@ -94,11 +95,20 @@ abort() {
 }
 
 set_version "$VERSION"
-echo "==> Pulling the image"
-"${DC[@]}" pull web worker || abort "Couldn't pull $VERSION; nothing was changed. Is the version right, and is this server logged in to ghcr.io?"
+IMAGE_REF="$(env_value CRM_IMAGE)"; IMAGE_REF="${IMAGE_REF:-unnatify-crm}:$VERSION"
+if [ "${LOCAL_IMAGE:-0}" = "1" ]; then
+  # Images built on this server (no registry): LOCAL_IMAGE=1 skips the pull and requires the image
+  # to exist here already, e.g. built with
+  #   sudo CRM_VERSION=<version> docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env build web
+  echo "==> Using the locally built image $IMAGE_REF (LOCAL_IMAGE=1, no pull)"
+  docker image inspect "$IMAGE_REF" > /dev/null 2>&1 \
+    || abort "LOCAL_IMAGE=1 but $IMAGE_REF isn't on this server; build it first. Nothing was changed."
+else
+  echo "==> Pulling the image"
+  "${DC[@]}" pull web worker || abort "Couldn't pull $VERSION; nothing was changed. Is the version right, and is this server logged in to ghcr.io? (For an image built on this server, use LOCAL_IMAGE=1.)"
+fi
 
 # G5: a keyring-era image needs the keyring file (step 1b above).
-IMAGE_REF="$(env_value CRM_IMAGE)"; IMAGE_REF="${IMAGE_REF:-unnatify-crm}:$VERSION"
 IMAGE_KIND="$(docker run --rm --network none --entrypoint sh "$IMAGE_REF" -c 'if [ -f scripts/secrets-rewrap.ts ]; then echo G5_IMAGE; else echo PRE_G5_IMAGE; fi' 2>/dev/null | tail -1 || true)"
 case "$IMAGE_KIND" in
   G5_IMAGE)

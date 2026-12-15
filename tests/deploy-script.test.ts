@@ -19,6 +19,8 @@ type Options = {
   backupEnv?: boolean;
   dbAdminEnv?: boolean;
   pullExit?: number;
+  /** Exit code of `docker image inspect` (LOCAL_IMAGE=1 path). */
+  inspectExit?: number;
   configExit?: number;
   migrateSleep?: number;
   env?: string;
@@ -47,6 +49,7 @@ args="$*"
 case "$args" in
   *"config --services"*) ${opts.configExit ? `echo "yaml: line 3: bad indentation"; exit ${opts.configExit}` : `printf 'web\\nworker\\n'; ${opts.migrateService === false ? "" : "printf 'migrate\\n';"} exit 0`} ;;
   *" pull "*) exit ${opts.pullExit ?? 0} ;;
+  *"image inspect "*) exit ${opts.inspectExit ?? 0} ;;
   *"secrets-rewrap.ts"*) ${opts.image === "g5" ? "echo G5_IMAGE" : opts.image === "unreadable" ? "exit 125" : "echo PRE_G5_IMAGE"} ;;
   *"check-migrations-applied.js"*)
     ${
@@ -263,6 +266,29 @@ describe("deploy.sh safe migration flow (OPS-5, B2-4)", { timeout: 30_000 }, () 
     expect(run.status).toBe(1);
     expect(run.stderr).toContain("Couldn't pull sha-new; nothing was changed");
     expect(idx(vps.calls(), UP)).toBe(-1);
+    expect(idx(vps.calls(), "check-migrations-applied.js")).toBe(-1);
+    expect(envVersion(vps)).toBe("sha-old");
+  });
+
+  it("LOCAL_IMAGE=1 uses an image built on this server: no pull, then the normal backup/stop/migrate/start flow", () => {
+    const vps = setup({ pending: true, pullExit: 1 });
+    const run = vps.run("deploy.sh", ["sha-new"], { LOCAL_IMAGE: "1" });
+    expect(run.status, run.stderr).toBe(0);
+    const calls = vps.calls();
+    expect(idx(calls, " pull ")).toBe(-1);
+    expect(idx(calls, "image inspect unnatify-crm:sha-new")).toBeGreaterThan(-1);
+    expect(idx(calls, "backup-offsite.sh")).toBeGreaterThan(-1);
+    expect(idx(calls, MIGRATE)).toBeGreaterThan(idx(calls, STOP));
+    expect(idx(calls, UP)).toBeGreaterThan(idx(calls, MIGRATE));
+    expect(envVersion(vps)).toBe("sha-new");
+  });
+
+  it("LOCAL_IMAGE=1 stops before anything changes when that image isn't on the server", () => {
+    const vps = setup({ pending: true, inspectExit: 1 });
+    const run = vps.run("deploy.sh", ["sha-new"], { LOCAL_IMAGE: "1" });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("LOCAL_IMAGE=1 but unnatify-crm:sha-new isn't on this server");
+    expect(idx(vps.calls(), STOP)).toBe(-1);
     expect(idx(vps.calls(), "check-migrations-applied.js")).toBe(-1);
     expect(envVersion(vps)).toBe("sha-old");
   });
