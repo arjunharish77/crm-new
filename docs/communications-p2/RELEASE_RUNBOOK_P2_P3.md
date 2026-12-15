@@ -315,7 +315,7 @@ Leave the second line out until A3 is approved and E2 is done (unset = `/dev/nul
 **E5. Read back:**
 
 ```bash
-sudo stat -c '%a %u:%g %n' /opt/unnatify-secrets/comm/aws_ses_provisioner* /opt/unnatify-secrets/comm/aws_ses_sender_tenant* 2>&1
+sudo sh -c "stat -c '%a %u:%g %n' /opt/unnatify-secrets/comm/aws_ses_provisioner* /opt/unnatify-secrets/comm/aws_ses_sender_tenant*" 2>&1   # the glob must expand as root: the folder is 0700
 sudo python3 deploy/vps/scripts/check-upgrade-env.py 2>&1 | grep -iE 'provisioner|tenant sender|rotation' || echo no-warnings
 sudo $DCC config --quiet && echo config-ok
 ```
@@ -405,6 +405,23 @@ Copy `AccessKeyId` and `SecretAccessKey` from the last output straight into a ne
 - **Negative tests** (run on the VPS host in the isolated hidden-input shell of P1 G1, with this user's key; each must end `AccessDenied…`): `sesv2 send-email` from any identity; `sesv2 delete-email-identity --email-identity example.test`; `sesv2 create-configuration-set --configuration-set-name unnatify-prod-platform-x`; `… --configuration-set-name other-x`; `sesv2 put-configuration-set-tracking-options --configuration-set-name unnatify-prod-tenant-x-mkt`; `sesv2 delete-configuration-set --configuration-set-name unnatify-prod-tenant-x-tx`; `sesv2 get-email-identity --email-identity auth.unnatify.com`; (14 Dec 2026) `sesv2 put-email-identity-dkim-attributes --email-identity auth.unnatify.com --signing-enabled`; any call with `--region us-east-1`. A NotFound or validation error **does not count** (it means the call was allowed).
 - **Rollback:** `aws iam list-access-keys --user-name unnatify-prod-comm-provision …`, `aws iam update-access-key … --status Inactive …`; removing the user entirely (delete key, delete user policy, delete user) is a separate owner decision.
 - **DKIM restart (14 Dec 2026, owner approved, G-W6):** `ses:PutEmailIdentityDkimAttributes` is now in `ClientIdentities` above. The provisioner uses it only to restart DKIM verification after VERIFICATION_TIMED_OUT (`SigningEnabled=true`, own tagged identity, DKIM FAILED/TEMPORARY_FAILURE, at most once per 6 h per domain; `reports/DKIM-RESTART-REPORT.md`). If A2 was already applied without it, add the action with `put-user-policy` (same file) before M2; until then a restart ends FAILED `SES_ACCESS_DENIED` and the domain stays timed out.
+
+**A2 amendment 2 (15 Dec 2026, found in production; owner approval required):** the first real domain setup failed `SES_ACCESS_DENIED`. CloudTrail: `GetTenant … on resource: * because no identity-based policy allows the ses:GetTenant action`. For a tenant that doesn't exist yet, SES authorises `GetTenant` (and, by the same logic, `CreateTenant` and its tag-on-create `TagResource`) against `*`, not the tenant ARN, so `ClientTenants` (scoped to `tenant/unnatify-prod-tenant-*`) can't match. The amendment adds `TenantLookupBeforeCreate` (read-only `GetTenant` on `*`, Mumbai only) and `TenantCreateTagged` (`CreateTenant` + `TagResource` on `*`, only with the provisioner's exact tag set `Project=Unnatify`, `Environment=prod`, `ManagedBy=communications`, plus `CrmTenant`). Residual risk: `CreateTenant` has no tenant-name condition key, so the `tenant/unnatify-platform*` deny can't apply at create time; a stolen provisioner key could create an extra, empty, tagged tenant (no sending, no identity). The explicit platform denies still apply to every existing platform resource. **Delivered as a separate customer managed policy** (an inline user policy is limited to 2,048 characters and the amended inline policy was refused with `LimitExceeded`): `unnatify-prod-comm-provision-tenant-create`, attached to the user; the inline policy above stays as it was (its explicit denies still apply across both). Document:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "TenantLookupBeforeCreate", "Effect": "Allow", "Action": "ses:GetTenant", "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "ap-south-1" } } },
+    { "Sid": "TenantCreateTagged", "Effect": "Allow", "Action": ["ses:CreateTenant", "ses:TagResource"], "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "ap-south-1", "aws:RequestTag/ManagedBy": "communications", "aws:RequestTag/Project": "Unnatify", "aws:RequestTag/Environment": "prod" },
+                     "ForAllValues:StringEquals": { "aws:TagKeys": ["Project", "Environment", "ManagedBy", "CrmTenant"] } } }
+  ]
+}
+```
+
+Then the "Retry setup" action on the failed domain (CRM, 15 Dec 2026).
 
 ### F3. A3 — tenant-business send user (needed before M5)
 
@@ -562,7 +579,7 @@ sudo $DCC logs --since 5m communications-provisioner | grep -cE 'provisioning_cy
 sudo $DCC logs --since 5m communications-provisioner | grep -cE 'provisioning_cycle_failed|provisioning_report_not_accepted'
 ```
 
-- **Expect:** provisioner `"ready":true` with `crm_ping` true; the first count above 0 (`provisioning_cycle` lines; an empty claim makes no SES call), the second `0`.
+- **Expect:** provisioner `"ready":true` with `crm_ping` true; the second count `0`. **Amended 15 Dec 2026:** the first count is `0` until a domain job exists, because `provisioning/loop.ts` logs `provisioning_cycle` only when a claim returned work (an empty claim logs nothing and makes no SES call); expect it above 0 only after M2 adds a domain.
 - **Stop if:** `crm_ping` false (signing key or flag), or any AWS error code. **Rollback:** T5.
 
 **Write (Super Admin):** Platform admin › Email domains → enable "Email domains" for the workspace, limit 3 (I2).

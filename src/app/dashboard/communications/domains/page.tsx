@@ -31,6 +31,7 @@ export default function EmailDomainsPage() {
     const [detail, setDetail] = useState<DomainDetailView | null>(null);
     const [saving, setSaving] = useState(false);
     const [checking, setChecking] = useState(false);
+    const [retrying, setRetrying] = useState(false);
     const [addError, setAddError] = useState<string | null>(null);
 
     const loadList = useCallback(async () => {
@@ -84,6 +85,21 @@ export default function EmailDomainsPage() {
             toast.error(caught?.message || "The check couldn't run");
         } finally {
             setChecking(false);
+        }
+    };
+
+    const retrySetup = async () => {
+        if (!detail) return;
+        setRetrying(true);
+        try {
+            const updated = await apiFetch<DomainDetailView>(`/communications/domains/${encodeURIComponent(detail.id)}/retry`, { method: "POST", body: "{}" });
+            setDetail(updated);
+            await loadList();
+            toast.success("Setup restarted. The DNS records appear here in a few minutes.");
+        } catch (caught: any) {
+            toast.error(caught?.message || "Setup couldn't be restarted");
+        } finally {
+            setRetrying(false);
         }
     };
 
@@ -147,7 +163,7 @@ export default function EmailDomainsPage() {
             </Section>
             {detail ? (
                 <Section title="Set up DNS" layout="stacked">
-                    <DomainDetail domain={detail} checking={checking} onCheck={check} onRequestRemoval={requestRemoval} />
+                    <DomainDetail domain={detail} checking={checking} onCheck={check} onRequestRemoval={requestRemoval} retrying={retrying} onRetrySetup={retrySetup} />
                 </Section>
             ) : null}
         </div>

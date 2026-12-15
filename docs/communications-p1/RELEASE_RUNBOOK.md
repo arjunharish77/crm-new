@@ -307,7 +307,7 @@ clear
 **C7. Read back owners and modes** (names only):
 
 ```bash
-sudo stat -c '%a %u:%g %n' /opt/unnatify-secrets/comm/* /opt/unnatify-secrets/crm/comm_signing_keys
+sudo sh -c "stat -c '%a %u:%g %n' /opt/unnatify-secrets/comm/* /opt/unnatify-secrets/crm/comm_signing_keys"   # the glob must expand as root: the folder is 0700
 ```
 
 - **Expect:**
@@ -381,8 +381,8 @@ sudo $DCC config --quiet && echo config-ok
 sudo $DCC config --services | grep -E '^(comm-redis|communications-sender|communications-events|communications-provisioner)$'
 ```
 
-- **Expect:** `config-ok`, then the three service names and **no** `communications-provisioner`.
-- **Stop if:** the config fails (a host file path is wrong), or a provisioner service appears.
+- **Expect:** `config-ok`, then the service names. **Amended 15 Dec 2026:** since the combined P0–P3 release the compose file also defines `communications-provisioner` in profile `comm` (P2), so it **is** listed here. That is expected: `deploy-communications.sh` never starts it without `--with-provisioner`, its key file falls back to `/dev/null`, and D5 checks that no provisioner container runs. Never run a bare `$DCC up -d` (it would start every `comm` service, the provisioner included); always name the services.
+- **Stop if:** the config fails (a host file path is wrong).
 - **Rollback:** `sudo cp -p deploy/vps/.env.before-p1-dark deploy/vps/.env`.
 
 **D3. Recreate web and worker** (web joins `comm-net` and gets the CRM key file; both pick up the Reply-To):
@@ -432,7 +432,7 @@ sudo docker ps --format '{{.Names}}' | grep -c provisioner
   - all three containers `healthy`;
   - sender `"serviceEnabled":false`, checks `file.comm_aws_ses_sender`, `file.comm_database_url`, `file.comm_redis_url`, `file.comm_signing_keys`, `db`, `redis`, `heartbeat`, `shutdown` and `ses` all true, `crm_ping` false;
   - events: its files, `db`, `redis`, `heartbeat` and `shutdown` true;
-  - sender secrets exactly `comm_aws_ses_sender comm_database_url comm_redis_url comm_signing_keys`;
+  - sender secrets exactly `comm_aws_ses_sender comm_database_url comm_redis_url comm_signing_keys`, plus (amended 15 Dec 2026, combined release) `comm_aws_sender_tenant`: P2's optional tenant-send key, mounted from `/dev/null` (empty) until approval A3 and `COMM_AWS_SENDER_TENANT_HOST_FILE`;
   - events secrets exactly `comm_aws_sqs_events comm_database_url comm_redis_url`;
   - a `dark_mode` count of at least 2;
   - provisioner count `0`.

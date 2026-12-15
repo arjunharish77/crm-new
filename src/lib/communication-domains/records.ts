@@ -131,7 +131,7 @@ export const DOMAIN_STATE_TEXT: Record<DomainState, { label: string; tone: "succ
   AWAITING_DNS: { label: "Waiting for DNS", tone: "warning", help: "Add the records below at your DNS provider. We check automatically; DNS changes can take a few hours to show." },
   VERIFIED: { label: "Verified", tone: "success", help: "Verified. Sending from this domain is not available yet." },
   VERIFICATION_TIMED_OUT: { label: "Verification timed out", tone: "danger", help: "Amazon SES stopped checking before it found the records. Add the records below at your DNS provider, then choose Check again to restart verification." },
-  FAILED: { label: "Setup failed", tone: "danger", help: "Setup couldn't finish. Your Super Admin has been shown the reason." },
+  FAILED: { label: "Setup failed", tone: "danger", help: "Setup couldn't finish. Your Super Admin has been shown the reason. Once it's fixed, choose Retry setup." },
   REVIEW_REQUIRED: { label: "Needs review", tone: "danger", help: "This domain needs a check by Unnatify before it can continue. Nothing has been changed." },
   DRIFTED: { label: "Records changed", tone: "danger", help: "This domain was verified, but a record no longer matches. Compare the records below with your DNS." },
   REMOVAL_REQUESTED: { label: "Removal requested", tone: "neutral", help: "An administrator will remove this domain from Amazon SES. Nothing more is checked." },

@@ -327,6 +327,43 @@ async function serviceChecks(db: Client) {
     assert.ok(!standin.state.requests.some(r => r.method === "DELETE"), "never a delete");
     const history = (await db.query(`select kind, outcome, "toState" from "CommunicationDomainCheck" where "domainId" = $1 order by "recordedAt"`, [added.id])).rows.map(r => `${r.kind}:${r.outcome}:${r.toState}`);
     assert.deepEqual(history, ["PROVISION:REQUESTED:REQUESTED", "PROVISION:SUCCEEDED:AWAITING_DNS", "CHECK:SUCCEEDED:AWAITING_DNS", "CHECK:SUCCEEDED:VERIFIED", "CHECK:SUCCEEDED:DRIFTED", "REPAIR:SUCCEEDED:DRIFTED", "CHECK:SUCCEEDED:VERIFIED"]);
+
+    // "Retry setup" (15 Dec 2026): the first production setup failed SES_ACCESS_DENIED on GetTenant
+    // (SES authorises it against "*" for a tenant that doesn't exist yet). A FAILED domain must be
+    // retryable once the permission is fixed, bounded and audited.
+    const deniedApi = { ...api, getTenant: async () => { throw Object.assign(new Error("not authorized"), { name: "AccessDeniedException", $metadata: { httpStatusCode: 403 } }); } };
+    const deniedAdapter = createProvisioningAdapter({ api: deniedApi, expectedAccountId: "433464105528", sleep: async () => undefined });
+    const mailJob = [...c1.jobs, ...c2.jobs].find(job => job.target.domain === "mail.service-a.com")!;
+    const mailId = (await db.query(`select id from "CommunicationDomain" where "tenantId" = $1 and domain = 'mail.service-a.com'`, [tA])).rows[0].id as string;
+    const failed = await provisioning.reportProvisioningResult(await runProvisioningJob(mailJob, deniedAdapter));
+    assert.equal(failed.domainState, "FAILED", "an AccessDenied setup ends FAILED");
+    assert.equal((await db.query(`select "lastErrorCode" from "CommunicationDomain" where id = $1`, [mailId])).rows[0].lastErrorCode, "SES_ACCESS_DENIED");
+    await rejectsWith(domains.recheckDomainForTenant(A, mailId), /DOMAIN_NOT_CHECKABLE/, "a FAILED domain can't be checked");
+    await rejectsWith(domains.retryDomainSetupForTenant(B, mailId), /DOMAIN_NOT_FOUND/, "another workspace can't retry it");
+    await rejectsWith(domains.retryDomainSetupForTenant(A, added.id), /DOMAIN_NOT_RETRYABLE/, "only FAILED domains are retried");
+    await rejectsWith(domains.retryDomainSetupForTenant({ ...A, isTenantAdmin: false }, mailId), /FORBIDDEN/, "only admins retry");
+    const retried = await domains.retryDomainSetupForTenant(A, mailId);
+    assert.equal(retried.state, "REQUESTED", "retry moves the domain back to REQUESTED");
+    const retryJobs = (await db.query(`select kind, state from "CommunicationProvisioningJob" where "domainId" = $1 and state in ('PENDING', 'CLAIMED')`, [mailId])).rows;
+    assert.deepEqual(retryJobs, [{ kind: "PROVISION", state: "PENDING" }], "one fresh PROVISION job");
+    await rejectsWith(domains.retryDomainSetupForTenant(A, mailId), /DOMAIN_NOT_RETRYABLE|SETUP_IN_PROGRESS/, "no second retry while setup is queued");
+    assert.equal((await db.query(`select count(*)::int as n from "AuditLog" where action = 'COMMUNICATION_DOMAIN_SETUP_RETRIED' and "tenantId" = $1 and "entityId" = $2`, [tA, mailId])).rows[0].n, 1, "the retry is audited");
+    const retryHistory = (await db.query(`select outcome, "fromState", "toState", observed->>'previousErrorCode' as prev from "CommunicationDomainCheck" where "domainId" = $1 and observed ? 'retry'`, [mailId])).rows;
+    assert.deepEqual(retryHistory, [{ outcome: "REQUESTED", fromState: "FAILED", toState: "REQUESTED", prev: "SES_ACCESS_DENIED" }], "recorded in the history");
+    // A retry that fails again can't be repeated within 5 minutes; after that it can.
+    const again = await provisioning.claimProvisioningJobs({ contractVersion: 1, workload: "provisioning", max: 10 });
+    const againJob = again.jobs.find(job => job.target.domain === "mail.service-a.com")!;
+    assert.ok(againJob, "the retried setup is claimed");
+    assert.equal((await provisioning.reportProvisioningResult(await runProvisioningJob(againJob, deniedAdapter))).domainState, "FAILED");
+    await rejectsWith(domains.retryDomainSetupForTenant(A, mailId), /RETRY_TOO_SOON/, "at most once per 5 minutes");
+    await domains.retryDomainSetupForTenant(A, mailId, { now: new Date(Date.now() + 6 * 60_000) });
+    // With the permission fixed the same domain provisions normally and reuses nothing it shouldn't.
+    await db.query(`update "CommunicationProvisioningJob" set "nextRunAt" = now() - interval '1 second' where "domainId" = $1 and state = 'PENDING'`, [mailId]);
+    const fixedClaim = await provisioning.claimProvisioningJobs({ contractVersion: 1, workload: "provisioning", max: 10 });
+    const fixedJob = fixedClaim.jobs.find(job => job.target.domain === "mail.service-a.com")!;
+    assert.ok(fixedJob, "the second retry is claimed");
+    assert.equal((await provisioning.reportProvisioningResult(await runProvisioningJob(fixedJob, adapter))).domainState, "AWAITING_DNS", "after the fix setup completes");
+    assert.equal((await domains.getDomainForTenant(A, mailId)).records.length, 5);
   } finally {
     await standin.close();
   }
@@ -549,7 +586,7 @@ async function main() {
     } finally {
       await getPool().end().catch(() => undefined);
     }
-    console.log(`PASS: 0173 applied by the non-superuser owner after hardening (still HARDENED, rerun skipped); registry constraints and ownership trigger; append-only history; restricted-login RLS isolation; service: switch audited, add audited, limit 3, ownership across workspaces, parallel adds, concurrent claims (no double claim), full provision/poll/verify/drift/repair loop with the SES stand-in, fence refusals and NOOP repeats, Check now limits, DKIM verification restart (timeout, scheduled check without DNS, Check again, 6 h bound, one PutEmailIdentityDkimAttributes, audit, fresh window, VERIFIED), removal request, feature-off cancellation, no SenderIdentity change. No secret printed.`);
+    console.log(`PASS: 0173 applied by the non-superuser owner after hardening (still HARDENED, rerun skipped); registry constraints and ownership trigger; append-only history; restricted-login RLS isolation; service: switch audited, add audited, limit 3, ownership across workspaces, parallel adds, concurrent claims (no double claim), full provision/poll/verify/drift/repair loop with the SES stand-in, fence refusals and NOOP repeats, Check now limits, DKIM verification restart (timeout, scheduled check without DNS, Check again, 6 h bound, one PutEmailIdentityDkimAttributes, audit, fresh window, VERIFIED), removal request, feature-off cancellation, Retry setup after a FAILED (AccessDenied) setup (bounded, audited, then completes), no SenderIdentity change. No secret printed.`);
   } finally {
     for (const database of createdDatabases.reverse()) await admin.query(`drop database if exists "${database}" with (force)`).catch(() => undefined);
     for (const role of createdRoles) {

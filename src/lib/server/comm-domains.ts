@@ -53,6 +53,9 @@ export const DOMAIN_ERROR_STATUS = {
   DOMAIN_RECORDS_NOT_READY: 409,
   DOMAIN_NOT_CHECKABLE: 409,
   DOMAIN_REMOVAL_ALREADY_REQUESTED: 409,
+  DOMAIN_NOT_RETRYABLE: 409,
+  SETUP_IN_PROGRESS: 409,
+  RETRY_TOO_SOON: 429,
   CHECK_TOO_SOON: 429,
   CHECK_LIMIT_REACHED: 429,
   INVALID_SETTINGS: 400,
@@ -78,6 +81,9 @@ export const DOMAIN_ERROR_MESSAGES: Record<DomainErrorCode, string> = {
   DOMAIN_RECORDS_NOT_READY: "The DNS records aren't ready yet. Try again in a few minutes.",
   DOMAIN_NOT_CHECKABLE: "This domain isn't being checked any more.",
   DOMAIN_REMOVAL_ALREADY_REQUESTED: "Removal has already been requested for this domain.",
+  DOMAIN_NOT_RETRYABLE: "Only a domain whose setup failed can be set up again.",
+  SETUP_IN_PROGRESS: "Setup is already running for this domain. Wait a few minutes.",
+  RETRY_TOO_SOON: "Setup was retried a moment ago. Try again in a few minutes.",
   CHECK_TOO_SOON: "This domain was checked a moment ago. Try again in a minute.",
   CHECK_LIMIT_REACHED: "Too many checks this hour. Automatic checks continue in the background.",
   INVALID_SETTINGS: "Choose on or off and, optionally, a domain limit between 0 and 50.",
@@ -459,6 +465,65 @@ export async function recheckDomainForTenant(actor: DomainActor, id: string, opt
     }, client);
     const updated = await loadDomain(tenantId, row.id, client);
     return { ...domainDetail(updated, [], dkimRestart), sesCheckScheduled: scheduled };
+  });
+}
+
+/** At most one "Retry setup" per domain in this window (each retry makes a few AWS calls). */
+export const DOMAIN_SETUP_RETRY_MIN_INTERVAL_MS = 5 * 60_000;
+
+/**
+ * "Retry setup" on a domain whose setup failed (state FAILED), for example after the provisioner's
+ * AWS permissions were fixed (15 Dec 2026: SES authorises GetTenant for a tenant that doesn't exist
+ * yet against "*", which the first A2 policy didn't allow, so the first real setup failed
+ * SES_ACCESS_DENIED). Before this, a FAILED domain could not be retried, re-added (it still counts as
+ * live) or removed by the workspace.
+ *
+ * It queues a fresh PROVISION job and moves the domain back to REQUESTED. The provisioner's steps are
+ * idempotent: they reuse what already exists in SES (only when its tags say it is ours, else
+ * REVIEW_REQUIRED) and create what is missing. Bounded: only FAILED domains, never while a job is
+ * open (one open job per domain), at most one retry per DOMAIN_SETUP_RETRY_MIN_INTERVAL_MS (the first retry is never delayed). Recorded in
+ * the append-only history and audited (COMMUNICATION_DOMAIN_SETUP_RETRIED).
+ */
+export async function retryDomainSetupForTenant(actor: DomainActor, id: string, options: { now?: Date } = {}) {
+  const { tenantId } = await assertDomainFeature(actor);
+  if (!actor.isTenantAdmin && !actor.isPlatformAdmin) throw new DomainServiceError("FORBIDDEN");
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  return withTenantOwnerTransaction(tenantId, actor.id, async client => {
+    const locked = await client.query<{ state: string; lastErrorCode: string | null; domain: string }>(
+      `select state, "lastErrorCode", domain from "CommunicationDomain" where "tenantId" = $1 and id = $2 and ${LIVE} for update`, [tenantId, id]);
+    const current = locked.rows[0];
+    if (!current) throw new DomainServiceError("DOMAIN_NOT_FOUND");
+    if (current.state !== "FAILED") throw new DomainServiceError("DOMAIN_NOT_RETRYABLE");
+    const open = await client.query(
+      `select 1 from "CommunicationProvisioningJob" where "tenantId" = $1 and "domainId" = $2 and state in ('PENDING', 'CLAIMED')`, [tenantId, id]);
+    if (open.rowCount) throw new DomainServiceError("SETUP_IN_PROGRESS");
+    const last = await client.query<{ createdAt: string | Date | null }>(
+      `select max("createdAt") as "createdAt" from "CommunicationProvisioningJob"
+       where "tenantId" = $1 and "domainId" = $2 and kind = 'PROVISION' and "idempotencyKey" like 'provision-retry:%'`, [tenantId, id]);
+    const lastAt = last.rows[0]?.createdAt ? new Date(last.rows[0].createdAt) : null;
+    if (lastAt && now.getTime() - lastAt.getTime() < DOMAIN_SETUP_RETRY_MIN_INTERVAL_MS) {
+      throw new DomainServiceError("RETRY_TOO_SOON", Math.max(1, Math.ceil((lastAt.getTime() + DOMAIN_SETUP_RETRY_MIN_INTERVAL_MS - now.getTime()) / 1000)));
+    }
+    const jobId = randomUUID();
+    await client.query(
+      `insert into "CommunicationProvisioningJob" (id, "tenantId", "domainId", kind, "nextRunAt", "idempotencyKey", "createdBy", "createdAt", "updatedAt")
+       values ($1, $2, $3, 'PROVISION', $4, $5, $6, $4, $4)`,
+      [jobId, tenantId, id, nowIso, `provision-retry:${id}:${now.getTime()}`, actor.id]);
+    await client.query(
+      `update "CommunicationDomain" set state = 'REQUESTED', "lastErrorCode" = null, "nextCheckAt" = null, "updatedAt" = $3 where "tenantId" = $1 and id = $2`,
+      [tenantId, id, nowIso]);
+    await client.query(
+      `insert into "CommunicationDomainCheck" (id, "tenantId", "domainId", kind, outcome, "fromState", "toState", "actorUserId", observed)
+       values ($1, $2, $3, 'PROVISION', 'REQUESTED', 'FAILED', 'REQUESTED', $4, $5::jsonb)`,
+      [randomUUID(), tenantId, id, actor.id, JSON.stringify({ retry: true, previousErrorCode: current.lastErrorCode, jobId })]);
+    await writeAuditRow(actor, {
+      action: DOMAIN_AUDIT.SETUP_RETRIED, entityType: "CommunicationDomain", entityId: id,
+      before: { state: "FAILED", lastErrorCode: current.lastErrorCode },
+      after: { state: "REQUESTED", domain: current.domain, jobId },
+    }, client);
+    const row = await loadDomain(tenantId, id, client);
+    return domainDetail(row);
   });
 }
 

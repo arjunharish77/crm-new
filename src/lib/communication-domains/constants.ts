@@ -28,5 +28,7 @@ export const DOMAIN_AUDIT = {
   REMOVAL_REQUESTED: "COMMUNICATION_DOMAIN_REMOVAL_REQUESTED",
   /** A Tenant Admin's "Check again" queued a DKIM verification restart (14 Dec 2026, G-W6). */
   DKIM_RESTART_REQUESTED: "COMMUNICATION_DOMAIN_DKIM_RESTART_REQUESTED",
+  /** A Tenant Admin's "Retry setup" on a domain whose setup failed (15 Dec 2026). */
+  SETUP_RETRIED: "COMMUNICATION_DOMAIN_SETUP_RETRIED",
   SETTINGS_CHANGED: "COMMUNICATION_EMAIL_DOMAINS_CHANGED",
 } as const;

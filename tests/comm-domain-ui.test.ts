@@ -84,6 +84,17 @@ describe("domain detail", () => {
     expect(removed).not.toContain("Request removal</button>");
   });
 
+  it("a failed setup offers Retry setup instead of Check now (15 Dec 2026)", () => {
+    const failed = render(createElement(DomainDetail, { domain: detail({ state: "FAILED", recordsReady: false, records: [] }), onCheck: () => undefined, onRequestRemoval: () => undefined, onRetrySetup: () => undefined }));
+    expect(failed).toContain("Retry setup");
+    expect(failed).toContain("data-retry-setup");
+    expect(failed).not.toContain("Check now");
+    expect(failed).toContain("choose Retry setup");
+    const verified = render(createElement(DomainDetail, { domain: detail({ state: "AWAITING_DNS" }), onCheck: () => undefined, onRetrySetup: () => undefined }));
+    expect(verified).not.toContain("Retry setup");
+    expect(verified).toContain("Check now");
+  });
+
   it("long internationalised domains wrap", () => {
     const html = render(createElement(DomainDetail, { domain: detail({ displayDomain: "bücher-und-mehr-für-alle-leute.example-langer-name.de", domain: "xn--bcher-und-mehr-fr-alle-leute-xyz.example-langer-name.de" }) }));
     expect(html).toContain("break-all");

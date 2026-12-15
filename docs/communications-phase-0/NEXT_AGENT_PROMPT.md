@@ -66,10 +66,10 @@ Verify first, do not assume
   target before running anything against a database.
 
 Open items (full list in docs/communications-p3/HANDOFF.md "Open items")
-- P0 exit: (1) owner commit + green CI; (2) deploy + G5 release steps 1-5;
-  (3) busy-hours capacity snapshot; (4) restricted-login release B2-6 (the
-  tenant runtime gets no comm grant, G-W1); (5) B07 notification window;
-  (6) final evidence review. Open risk: uploaded files are not scanned.
+- P0 exit RECORDED 15 Dec 2026 (PROGRESS P0-44): deployed sha-7eafaae
+  (0170-0205 production-applied), G5 steps 1-5, B2-6 restricted login, B07
+  ID-only notifications. Condition: the 16 Dec manual restore test (B2-6
+  step 7). G5 step 6 on/after 2027-01-15. Open risk: files are not scanned.
 - Owner preparation list (P1 handoff open item 5): support mailbox
   support@unnatify.com, comm_service password entry, alert subscription,
   AWS CLI on the VPS, group 4 numbers, backup + restore test, written release

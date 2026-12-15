@@ -29,17 +29,20 @@ function progressIndex(state: string) {
     return 0;
 }
 
-export function DomainDetail({ domain, checking, onCheck, onRequestRemoval }: {
+export function DomainDetail({ domain, checking, onCheck, onRequestRemoval, retrying, onRetrySetup }: {
     domain: DomainDetailView;
     checking?: boolean;
     onCheck?: () => void;
     onRequestRemoval?: () => void;
+    retrying?: boolean;
+    onRetrySetup?: () => void;
 }) {
     const text = domainStateText(domain.state);
     const reached = progressIndex(domain.state);
     const canCheck = domain.recordsReady && ["AWAITING_DNS", "VERIFIED", "DRIFTED", "VERIFICATION_TIMED_OUT"].includes(domain.state);
     const canRemove = !["REMOVAL_REQUESTED", "REMOVED"].includes(domain.state);
     const timedOut = domain.state === "VERIFICATION_TIMED_OUT";
+    const setupFailed = domain.state === "FAILED";
     const restart = domain.dkimRestart ?? null;
     return (
         <div className="min-w-0 space-y-5" data-domain-state={domain.state}>
@@ -89,7 +92,13 @@ export function DomainDetail({ domain, checking, onCheck, onRequestRemoval }: {
             </div>
 
             <div className="flex flex-wrap gap-2">
-                {onCheck ? (
+                {onRetrySetup && setupFailed ? (
+                    <Button type="button" onClick={onRetrySetup} disabled={retrying} data-retry-setup>
+                        {retrying ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+                        Retry setup
+                    </Button>
+                ) : null}
+                {onCheck && !setupFailed ? (
                     <Button type="button" onClick={onCheck} disabled={!canCheck || checking}>
                         {checking ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
                         {timedOut ? "Check again" : "Check now"}
