@@ -23,3 +23,22 @@ c606f5ef3e20859f0095eb5c22dd388797b35fbe:docs/communications-phase-0/B14_API_KEY
 c606f5ef3e20859f0095eb5c22dd388797b35fbe:docs/phase-a/a1-auth.md:generic-api-key:713
 c606f5ef3e20859f0095eb5c22dd388797b35fbe:scripts/lib/voice-knowledge-check.ts:generic-api-key:41
 c606f5ef3e20859f0095eb5c22dd388797b35fbe:tests/mfa-replay.test.ts:generic-api-key:7
+
+# Communications P2/P3 commit fb122b0 (15 Dec 2026): made-up AWS access key ids in test fixtures and
+# local e2e scripts (e.g. AKIATEST..., ASIAZ3EXAMPLE...), reviewed false positives. The rule-level
+# allowlists in .gitleaks.toml are not applied to aws-access-token by the CI-pinned gitleaks v8.24.3.
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:scripts/automation-engagement-e2e.ts:aws-access-token:703
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:scripts/comm-campaign-execution-e2e.ts:aws-access-token:767
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:scripts/comm-campaign-ab-resend-e2e.ts:aws-access-token:771
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:scripts/comm-wpj-send-intent-e2e.ts:aws-access-token:746
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:scripts/comm-load-e2e.ts:aws-access-token:560
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/aws-p1-event-pipeline-scripts.test.ts:aws-access-token:56
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/credential-check.test.ts:aws-access-token:23
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/credential-check.test.ts:aws-access-token:71
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/dispatch/tenant-dispatch.test.ts:aws-access-token:125
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/events/settings-client.test.ts:aws-access-token:93
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/helpers.ts:aws-access-token:6
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/helpers.ts:aws-access-token:8
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/helpers.ts:aws-access-token:10
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/ses/tenant-adapter.test.ts:aws-access-token:15
+fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/log-redaction.test.ts:aws-access-token:21
