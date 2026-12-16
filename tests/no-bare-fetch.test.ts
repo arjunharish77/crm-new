@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 const ROOTS = ["src/lib/server", "src/lib/repositories", "src/app/api"];
 
 const ALLOWED: Record<string, { count: number; reason: string }> = {
-  "src/lib/server/safe-fetch.ts": { count: 1, reason: "the helper itself" },
+  "src/lib/server/safe-fetch.ts": { count: 2, reason: "the helpers themselves (text, and binary for call recordings: same guard, pinned agent, every redirect re-checked)" },
   "src/lib/server/voice-bot-knowledge.ts": { count: 1, reason: "public web pages: follows redirects on purpose, guard re-checked at every hop" },
   // Fixed vendor hosts (not configurable by a workspace).
   "src/lib/server/plivo.ts": { count: 2, reason: "api.plivo.com / media.plivo.com" },

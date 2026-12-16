@@ -123,6 +123,42 @@ export async function readCallRecordingForTenant(user: TenantUser, callLogId: st
   return readPrivateFile(storageKey);
 }
 
+// The recording for the in-app player and download (16 Dec 2026): a file the CRM stored (Plivo), or the
+// dialler's own link (MCube sends a public URL), fetched by the server so the person's access is checked,
+// the play/download is audited and the link itself never reaches the browser. Guarded download: public
+// addresses only, every redirect checked, 60 s, 50 MB at most.
+const RECORDING_MAX_BYTES = 50 * 1024 * 1024;
+
+function recordingContentType(declared: string | null, url: string) {
+  const type = (declared ?? "").split(";")[0].trim().toLowerCase();
+  if (type.startsWith("audio/")) return type;
+  const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return ""; } })();
+  if (path.endsWith(".wav")) return "audio/wav";
+  if (path.endsWith(".ogg") || path.endsWith(".oga")) return "audio/ogg";
+  if (path.endsWith(".m4a") || path.endsWith(".mp4")) return "audio/mp4";
+  if (path.endsWith(".webm")) return "audio/webm";
+  return "audio/mpeg";
+}
+
+export async function readCallRecordingMediaForTenant(user: TenantUser, callLogId: string, action: "PLAY" | "DOWNLOAD"): Promise<{ bytes: Buffer; contentType: string; extension: string }> {
+  await assertTenantModule(user, "TELEPHONY");
+  const call = await authorizeCallRecording(user, callLogId, action);
+  if (call.recordingUrl.startsWith("vps://")) {
+    const storageKey = call.recordingUrl.slice("vps://".length);
+    if (!/^telephony\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.mp3$/i.test(storageKey)) throw new Error("RECORDING_NOT_LOCAL");
+    return { bytes: await readPrivateFile(storageKey), contentType: "audio/mpeg", extension: "mp3" };
+  }
+  if (!/^https?:\/\//i.test(call.recordingUrl)) throw new Error("RECORDING_NOT_AVAILABLE");
+  const { safeOutboundFetchBytes } = await import("@/lib/server/safe-fetch");
+  const response = await safeOutboundFetchBytes(call.recordingUrl, { timeoutMs: 60_000, maxResponseBytes: RECORDING_MAX_BYTES }).catch((error) => {
+    throw new Error(error instanceof Error && error.message === "OUTBOUND_RESPONSE_TOO_LARGE" ? "RECORDING_TOO_LARGE" : "RECORDING_FETCH_FAILED");
+  });
+  if (!response.ok || !response.bytes.length) throw new Error("RECORDING_FETCH_FAILED");
+  const contentType = recordingContentType(response.headers.get("content-type"), response.finalUrl);
+  const extension = contentType === "audio/wav" ? "wav" : contentType === "audio/ogg" ? "ogg" : contentType === "audio/mp4" ? "m4a" : contentType === "audio/webm" ? "webm" : "mp3";
+  return { bytes: response.bytes, contentType, extension };
+}
+
 // Worker job (telephony.expireRecordings): clears recordingUrl for any call whose
 // recordingExpiresAt has passed, following the exact shape of processExpiredExportFiles
 // (src/lib/server/exports.ts) -- the row and its metadata (status/duration/transcript) stay,

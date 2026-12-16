@@ -128,6 +128,27 @@ function historyFor(rows: AuditRowLike[], ctx: HistoryContext, entity: { type: "
   return groupChangeEntries(rows.map((row) => toChangeEntry(row, ctx, entity)).filter((entry): entry is ChangeEntry => !!entry));
 }
 
+// "8s", "3m 20s", "1h 5m": talk time in the call's one-line summary.
+export function formatCallDuration(seconds: unknown): string | null {
+  const total = Math.round(Number(seconds));
+  if (!Number.isFinite(total) || total <= 0) return null;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = total % 60;
+  if (hours) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
+  if (minutes) return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+  return `${rest}s`;
+}
+
+// "Successful Inbound Call with Ravi Kumar for 3m 20s"; parts that aren't known are left out.
+export function callSummary(call: { direction?: string | null; agentId?: string | null; duration?: number | null; status?: string | null }, outcomeLabel: string | null, ctx: { users: Map<string, { name?: string | null }> }): string {
+  const direction = String(call.direction ?? "").toUpperCase();
+  const agent = call.agentId ? ctx.users.get(call.agentId)?.name ?? null : null;
+  const duration = formatCallDuration(call.duration);
+  const state = outcomeLabel ?? (call.status ? String(call.status).replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()) : null);
+  return [state, direction === "INBOUND" ? "Inbound" : direction === "OUTBOUND" ? "Outbound" : null, "Call", agent ? `with ${agent}` : null, duration ? `for ${duration}` : null].filter(Boolean).join(" ");
+}
+
 export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntity, entityId: string, options: FeedOptions): Promise<FeedPage> {
   await assertRecordVisibleForUser(user as any, entityType, entityId);
   if (!user.tenantId) return { items: [], nextCursor: null };
@@ -234,8 +255,9 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       at: iso(activity.createdAt)!,
       icon: type?.icon ?? null,
       color: type?.color ?? null,
-      title: type?.name ?? "Activity",
-      outcome: activity.outcome ? statusDisplay(message ? "delivery" : "outcome", activity.outcome) : null,
+      // A call reads as one line (16 Dec 2026): "Successful Inbound Call with Ravi for 3m 20s".
+      title: call ? callSummary(call, activity.outcome ? statusDisplay("outcome", activity.outcome).label : null, ctx) : type?.name ?? "Activity",
+      outcome: call ? null : activity.outcome ? statusDisplay(message ? "delivery" : "outcome", activity.outcome) : null,
       excerpt: comm ? null : message ? message.subject || firstLine(message.body) : firstLine(notes),
       addedBy: added,
       // Only when an event moved the card (the browser groups by it; the card keeps its own time).
@@ -275,7 +297,9 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       ],
       links,
       lastModified: modified,
-      history: historyFor(auditsByEntity.get(activity.id) ?? [], ctx, { type: "ACTIVITY", typeId: activity.typeId }),
+      // A call's details above are always its latest state; its change history (the dialler's
+      // updates to the generated notes) is left out (16 Dec 2026).
+      history: call ? [] : historyFor(auditsByEntity.get(activity.id) ?? [], ctx, { type: "ACTIVITY", typeId: activity.typeId }),
     };
   };
 

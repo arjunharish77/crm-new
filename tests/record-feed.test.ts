@@ -85,14 +85,16 @@ describe("getRecordFeedForUser", () => {
     route([{ kind: "activity", id: "act-1", at: "2026-12-03T08:30:00.000Z" }]);
     const page = await getRecordFeedForUser(admin, "LEAD", "lead-1", {});
     const [item] = page.items;
-    expect(item).toMatchObject({ kind: "activity", title: "Call", outcome: { label: "Successful" }, excerpt: "Asked about hostel fees", addedBy: { text: "Plivo (call)" } });
+    // One-line summary (16 Dec 2026): status, direction, agent and talk time; no separate outcome badge.
+    expect(item).toMatchObject({ kind: "activity", title: "Successful Outbound Call with Priya Nair for 3m 12s", outcome: null, excerpt: "Asked about hostel fees", addedBy: { text: "Plivo (call)" } });
     const labels = item.details.map((field) => field.label);
     expect(labels).toEqual(["Notes", "Direction", "From", "To", "Agent", "Duration", "Recording", "Completed", "SLA", "Course", "Added", "Last modified"]);
     expect(item.details.find((field) => field.label === "To")).toMatchObject({ value: "+91-9876543210" });
     expect(item.details.find((field) => field.label === "Recording")).toMatchObject({ href: "/api/telephony/call-recordings/call-1/media" });
     expect(item.details.find((field) => field.label === "Course")).toMatchObject({ value: "MBA" });
     expect(item.details.find((field) => field.label === "Last modified")).toMatchObject({ actor: { text: "Ravi K" }, value: "2026-12-03T09:00:00.000Z" });
-    expect(item.history[0].changes).toEqual([{ field: "outcome", label: "Outcome", type: "TEXT", before: "Follow-up needed", after: "Successful" }]);
+    // A call shows only its latest details: no change history (16 Dec 2026).
+    expect(item.history).toEqual([]);
     expect(labels).not.toContain("Outcome");
   });
 

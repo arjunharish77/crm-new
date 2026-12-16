@@ -107,3 +107,63 @@ export async function safeOutboundFetch(url: string, init: SafeOutboundInit = {}
     dispatcher.destroy().catch(() => undefined);
   }
 }
+
+export type SafeOutboundBytesResponse = { status: number; ok: boolean; headers: Headers; bytes: Buffer; finalUrl: string };
+
+// A binary download (call recordings from the dialler, 16 Dec 2026): the same pinned, guarded
+// connection as safeOutboundFetch, a size cap (refused when exceeded, never truncated) and up to
+// `maxRedirects` redirects, each hop checked by the same guard (recording links often redirect to
+// cloud storage).
+export async function safeOutboundFetchBytes(
+  url: string,
+  options: { timeoutMs?: number; maxResponseBytes: number; maxRedirects?: number },
+): Promise<SafeOutboundBytesResponse> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_OUTBOUND_TIMEOUT_MS;
+  const signal = AbortSignal.timeout(timeoutMs);
+  let current = url;
+  for (let hop = 0; hop <= (options.maxRedirects ?? 3); hop++) {
+    const destination = await new Promise<SafeDestination>((resolve, reject) => {
+      const onAbort = () => reject(new OutboundTimeoutError(timeoutMs));
+      if (signal.aborted) return onAbort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      resolveSafeOutboundDestination(current).then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+    });
+    const dispatcher = createPinnedAgent(destination);
+    try {
+      const response = await fetch(current, { redirect: "manual", signal, dispatcher } as RequestInit);
+      const location = response.headers.get("location");
+      if (response.status >= 300 && response.status < 400 && location) {
+        await response.body?.cancel().catch(() => undefined);
+        current = new URL(location, current).toString();
+        continue;
+      }
+      const declared = Number(response.headers.get("content-length") ?? "0");
+      if (declared > options.maxResponseBytes) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error("OUTBOUND_RESPONSE_TOO_LARGE");
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      if (response.body) {
+        const reader = response.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > options.maxResponseBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error("OUTBOUND_RESPONSE_TOO_LARGE");
+          }
+          chunks.push(Buffer.from(value));
+        }
+      }
+      return { status: response.status, ok: response.ok, headers: response.headers, bytes: Buffer.concat(chunks), finalUrl: current };
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) throw new OutboundTimeoutError(timeoutMs);
+      throw error;
+    } finally {
+      dispatcher.destroy().catch(() => undefined);
+    }
+  }
+  throw new Error("OUTBOUND_TOO_MANY_REDIRECTS");
+}

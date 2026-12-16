@@ -70,23 +70,32 @@ function Value({ field }: { field: FeedField }) {
   return <span className={cn(field.type === "LONG_TEXT" && "whitespace-pre-wrap")}>{text}</span>;
 }
 
+// Changes as a table (16 Dec 2026): Field | Old value | New value. Old rows that stored only the new
+// value show "Not recorded" as the old one.
 export function ChangeList({ changes }: { changes: FieldChange[] }) {
   return (
-    <ul className="space-y-0.5 text-sm">
-      {changes.map((change) => (
-        <li key={change.field} className="break-words [overflow-wrap:anywhere]">
-          <span className="text-muted-foreground">{change.label}: </span>
-          {change.beforeUnknown ? null : (
-            <>
-              <span className="text-muted-foreground">{formatChangeValue(change.type, change.before)}</span>
-              <span aria-hidden> → </span>
-              <span className="sr-only"> changed to </span>
-            </>
-          )}
-          <span className={cn(change.type === "LONG_TEXT" && "whitespace-pre-wrap")}>{formatChangeValue(change.type, change.after)}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="overflow-x-auto rounded-md border">
+      <table className="w-full min-w-[28rem] border-collapse text-sm">
+        <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+          <tr>
+            <th scope="col" className="w-1/4 px-2.5 py-1.5 font-medium">Field</th>
+            <th scope="col" className="px-2.5 py-1.5 font-medium">Old value</th>
+            <th scope="col" className="px-2.5 py-1.5 font-medium">New value</th>
+          </tr>
+        </thead>
+        <tbody>
+          {changes.map((change) => (
+            <tr key={change.field} className="border-t align-top">
+              <th scope="row" className="px-2.5 py-1.5 text-left font-normal text-muted-foreground">{change.label}</th>
+              <td className={cn("px-2.5 py-1.5 break-words text-muted-foreground [overflow-wrap:anywhere]", change.type === "LONG_TEXT" && "whitespace-pre-wrap")}>
+                {change.beforeUnknown ? <span className="italic">Not recorded</span> : formatChangeValue(change.type, change.before)}
+              </td>
+              <td className={cn("px-2.5 py-1.5 break-words [overflow-wrap:anywhere]", change.type === "LONG_TEXT" && "whitespace-pre-wrap")}>{formatChangeValue(change.type, change.after)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
