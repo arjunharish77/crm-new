@@ -94,3 +94,30 @@ export function sanitizeWritePayload<T extends Record<string, unknown>>(
   }
   return { sanitized: sanitized as T, rejectedFields };
 }
+
+// Hidden phone numbers (owner decision, 16 Dec 2026): when a user's Leads field permission hides
+// `phone`, every phone number they could otherwise read from calls is hidden too -- call logs, the
+// call center and call queues, the incoming-call popup, the numbers in call activity notes -- and
+// their calls are placed by record (the server dials the stored number; the browser never has it).
+export function isLeadPhoneHiddenFor(user: TenantUserLike): boolean {
+  return fieldPermissionMap(user, "leads").phone === "hidden";
+}
+
+// The phone columns of rows read straight from the database (call logs, call-center lists) for a
+// user who may not see phone numbers: emptied, with `numbersHidden: true` so the page can say so.
+export function hidePhoneColumnsFor<T extends Record<string, any>>(user: TenantUserLike, rows: T[], columns: string[] = ["fromNumber", "toNumber"]): T[] {
+  if (!isLeadPhoneHiddenFor(user)) return rows;
+  return rows.map((row) => {
+    const next: Record<string, any> = { ...row, numbersHidden: true };
+    for (const column of columns) if (column in next) next[column] = null;
+    return next as T;
+  });
+}
+
+// Lines the CRM writes into a call activity's notes that carry a number ("From: +91…", "To: +91…").
+const CALL_NUMBER_LINE = /^(From|To):\s*\+?[\d\s().-]{6,}$/;
+
+export function stripCallNumberLines(notes: string | null | undefined): string | null | undefined {
+  if (!notes) return notes;
+  return notes.split("\n").filter((line) => !CALL_NUMBER_LINE.test(line.trim())).join("\n");
+}

@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { AudioLines, ClipboardList, GraduationCap, LifeBuoy, ListPlus, Mail, MessageCircle, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Star, Users } from "lucide-react";
+import { AudioLines, ClipboardList, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Star, Users } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Lead } from "@/types/leads";
 import { Opportunity } from "@/types/opportunities";
@@ -60,7 +60,6 @@ import { formatMoney } from "@/lib/display/format";
 import { statusDisplay } from "@/lib/display/status";
 import { leadScoreDisplay } from "@/lib/display/score";
 import { PhoneText } from "@/components/common/phone-text";
-import { telHref, whatsAppHref } from "@/lib/phone-client";
 
 const TABS = ["activity", "details", "opportunities", "tasks", "communications", "scoring", "history"] as const;
 type Tab = (typeof TABS)[number];
@@ -147,10 +146,16 @@ export default function LeadDetailPage() {
     useRecordsChanged(["activity", "opportunity", "task"], () => { loadData(); setFeedKey((key) => key + 1); });
 
     const { call: placeClickToCall } = useClickToCall();
+    // The number, or -- when field permissions hide it -- the lead itself (the server dials it).
     const handleClickToCall = useCallback(async () => {
-        if (!lead?.phone || lead.phoneReviewReason) return;
-        await placeClickToCall(lead.phone, { leadId: lead.id, label: lead.name });
+        if (!lead || lead.phoneReviewReason || (!lead.phone && !lead.phoneHidden)) return;
+        await placeClickToCall(lead.phone || null, { leadId: lead.id, label: lead.name });
     }, [lead, placeClickToCall]);
+    // Clicking the email address opens Send email (the composer re-checks Do not Email etc.).
+    const openEmailComposer = useCallback(async () => {
+        const reason = await emailComposer.openComposer();
+        if (reason) toast.error(reason);
+    }, [emailComposer]);
 
     const openValue = useMemo(
         () => opportunities.filter((item: any) => !item.stage?.isClosed).reduce((sum, item) => sum + Number(item.amount || 0), 0),
@@ -245,8 +250,8 @@ export default function LeadDetailPage() {
     const scoreBand = score ? statusDisplay("scoreBand", score.scoreBand) : null;
     const scoreShown = leadScoreDisplay(lead);
     const scoreFact = scoreShown.kind === "NONE" ? null : scoreShown.kind === "RULE" ? `${scoreShown.value} (rules)` : `${scoreShown.value} · ${scoreBand?.label}`;
-    const phoneTel = lead.phone && !lead.phoneReviewReason ? telHref(lead.phone) : null;
-    const phoneWhatsApp = lead.phone && !lead.phoneReviewReason ? whatsAppHref(lead.phone) : null;
+    // Click-to-call only (no tel: links); a hidden number is still callable by record.
+    const canCall = telephonyEnabled && !lead.phoneReviewReason && (!!lead.phone || !!lead.phoneHidden);
 
     return (
         <div className="mx-auto min-w-0 max-w-[1440px] pb-20 md:pb-0">
@@ -281,17 +286,18 @@ export default function LeadDetailPage() {
                             <ul className="space-y-2 text-sm">
                                 <li className="flex min-w-0 items-center gap-2">
                                     <Mail className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                                    {lead.email ? <a href={`mailto:${lead.email}`} className="min-w-0 break-all hover:underline">{lead.email}</a> : <span className="text-muted-foreground">No email</span>}
+                                    {lead.email ? <button type="button" onClick={openEmailComposer} className="min-w-0 break-all rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lead.email}</button> : <span className="text-muted-foreground">No email</span>}
                                 </li>
                                 <li className="flex min-w-0 items-center gap-2">
                                     <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                                    {lead.phoneReviewReason ? <p role="status" className="text-sm text-status-warning-foreground">{lead.phone} — Needs review. Edit this lead to confirm its country and number.</p> : lead.phone ? (
+                                    {lead.phoneReviewReason ? <p role="status" className="text-sm text-status-warning-foreground">{lead.phone} — Needs review. Edit this lead to confirm its country and number.</p> : lead.phone || lead.phoneHidden ? (
                                         <>
-                                            <a href={phoneTel ?? undefined} className="tabular-nums hover:underline"><PhoneText value={lead.phone} /></a>
-                                            {telephonyEnabled ? <Button size="xs" variant="outline" className="ml-auto" onClick={handleClickToCall}>Call</Button> : null}
-                                            <a href={phoneWhatsApp ?? undefined} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp ${lead.name} (opens WhatsApp)`} className={telephonyEnabled ? "" : "ml-auto"}>
-                                                <MessageCircle className="size-4 text-muted-foreground hover:text-foreground" aria-hidden />
-                                            </a>
+                                            {canCall ? (
+                                                <button type="button" onClick={handleClickToCall} aria-label={`Call ${lead.name}`} className="rounded-sm tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                                    {lead.phone ? <PhoneText value={lead.phone} /> : <span className="text-muted-foreground">Hidden</span>}
+                                                </button>
+                                            ) : lead.phone ? <span className="tabular-nums"><PhoneText value={lead.phone} /></span> : <span className="text-muted-foreground">Hidden</span>}
+                                            {canCall ? <Button size="xs" variant="outline" className="ml-auto" onClick={handleClickToCall}>Call</Button> : null}
                                         </>
                                     ) : <span className="text-muted-foreground">No phone</span>}
                                 </li>
@@ -410,8 +416,8 @@ export default function LeadDetailPage() {
 
             {/* Phones (decision 10): a bottom action bar -- Call · Log · Note · More. */}
             <nav aria-label="Lead actions" className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t bg-card px-2 py-1.5 md:hidden">
-                {phoneTel ? (
-                    <a href={phoneTel} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</a>
+                {canCall ? (
+                    <button type="button" onClick={handleClickToCall} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</button>
                 ) : null}
                 <SendEmailButton variant="bar" blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
                 <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Plus className="size-5" aria-hidden />Log</button>

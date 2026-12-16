@@ -3,6 +3,7 @@ import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query, queryOne, execute } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 
 type TenantUser = {
   id: string;
@@ -147,7 +148,8 @@ export async function listQueuedCallsForTeam(user: TenantUser, teamId: string) {
      limit 200`,
     [tenantId, teamId],
   );
-  return rows
+  // Numbers left out for a user who may not see phone numbers (call back by call id instead).
+  return hidePhoneColumnsFor(user as any, rows)
     .map((row: any) => ({ ...row, priorityRank: PRIORITY_ORDER[String(row.priority)] ?? 0 }))
     .sort((a: any, b: any) => {
       if ((a.claimedBy == null) !== (b.claimedBy == null)) return a.claimedBy == null ? -1 : 1;

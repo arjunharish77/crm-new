@@ -6,6 +6,7 @@ import { listCallDispositionsForTenant } from "@/lib/server/dispositions";
 import { listAgentAvailabilityForTenant } from "@/lib/server/agent-availability";
 import { getCallQueueHealthForTenant } from "@/lib/server/call-queues";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 
 type TenantUser = {
   id: string;
@@ -130,6 +131,11 @@ export async function getCallCenterWorkspaceForTenant(user: TenantUser) {
     listCallDispositionsForTenant(user, { createdBy: user.id }),
   ]);
 
+  // These lists are read straight from the tables: phone numbers are left out here for a user who
+  // may not see them (hidden phone numbers); call-backs then go by record or call id.
+  const calls = <T extends Record<string, any>>(rows: T[]) => hidePhoneColumnsFor(user as any, rows);
+  const callbacks = <T extends Record<string, any>>(rows: T[]) => hidePhoneColumnsFor(user as any, rows, ["leadPhone"]);
+
   let team = null;
   if (isSupervisor) {
     const [liveCalls, missedCallsToday, callbacksDue, agentAvailability, recentDispositions, queueHealth] = await Promise.all([
@@ -140,15 +146,15 @@ export async function getCallCenterWorkspaceForTenant(user: TenantUser) {
       listCallDispositionsForTenant(user, {}),
       getCallQueueHealthForTenant(user),
     ]);
-    team = { liveCalls, missedCallsToday, callbacksDue, agentAvailability, recentDispositions: recentDispositions.slice(0, 20), queueHealth };
+    team = { liveCalls: calls(liveCalls), missedCallsToday: calls(missedCallsToday), callbacksDue: callbacks(callbacksDue), agentAvailability, recentDispositions: recentDispositions.slice(0, 20), queueHealth };
   }
 
   return {
     isSupervisor,
-    myLiveCalls,
-    myMissedCallsToday,
-    myCallbacksDue,
-    myOpenLeads,
+    myLiveCalls: calls(myLiveCalls),
+    myMissedCallsToday: calls(myMissedCallsToday),
+    myCallbacksDue: callbacks(myCallbacksDue),
+    myOpenLeads: hidePhoneColumnsFor(user as any, myOpenLeads, ["phone"]),
     myOpenOpportunities,
     myRecentDispositions: myRecentDispositions.slice(0, 20),
     team,

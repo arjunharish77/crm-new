@@ -13,12 +13,16 @@ import { statusDisplay } from "@/lib/display/status";
 import { leadScoreDisplay } from "@/lib/display/score";
 import { cn } from "@/lib/utils";
 import { PhoneText } from "@/components/common/phone-text";
-import { telHref } from "@/lib/phone-client";
 
 export type LeadColumnActions = {
     // Inline status edit -- resolves once the PATCH settles (or throws), so the cell can
     // roll back optimistic UI on failure without the parent needing to know cell internals.
     onStatusChange: (lead: Lead, status: string) => Promise<void>;
+    // Clicking the phone number places a click-to-call (with a Yes/No confirmation); absent when
+    // phone calling is off, and the number is plain text. Never a tel: link.
+    onCall?: (lead: Lead) => void;
+    // Clicking the email address opens Send email for that lead.
+    onEmail?: (lead: Lead) => void;
 };
 
 // Columns hidden until a user turns them on (decisions 5 and 21). Saved choices are kept.
@@ -145,17 +149,24 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             id: "phone",
             header: "Phone",
             size: 150,
-            cell: ({ row }) => row.original.phoneReviewReason ? <span title={row.original.phoneReviewReason} className="text-status-warning-foreground">{row.original.phone} · Needs review</span> : row.original.phone ? (
-                <a
-                    href={telHref(row.original.phone) ?? undefined}
-                    onClick={(event) => event.stopPropagation()}
-                    className="inline-flex items-center gap-1.5 tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                    <Phone className="size-3.5 text-muted-foreground" aria-hidden />
-                    <span className="sr-only">Call {row.original.name}: </span>
-                    <PhoneText value={row.original.phone} />
-                </a>
-            ) : <span className="text-muted-foreground">—</span>,
+            cell: ({ row }) => {
+                const lead = row.original;
+                if (lead.phoneReviewReason) return <span title={lead.phoneReviewReason} className="text-status-warning-foreground">{lead.phone} · Needs review</span>;
+                if (!lead.phone && !lead.phoneHidden) return <span className="text-muted-foreground">—</span>;
+                const shown = lead.phone ? <PhoneText value={lead.phone} /> : <span className="text-muted-foreground">Hidden</span>;
+                if (!actions.onCall) return <span className="tabular-nums">{shown}</span>;
+                return (
+                    <button
+                        type="button"
+                        onClick={(event) => { event.stopPropagation(); actions.onCall?.(lead); }}
+                        className="inline-flex items-center gap-1.5 rounded-sm tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                        <Phone className="size-3.5 text-muted-foreground" aria-hidden />
+                        <span className="sr-only">Call {lead.name}: </span>
+                        {shown}
+                    </button>
+                );
+            },
         },
         {
             accessorKey: "status",
@@ -212,7 +223,15 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             id: "email",
             header: "Email",
             size: 220,
-            cell: ({ row }) => row.original.email ? <span className="block max-w-56 truncate text-muted-foreground">{row.original.email}</span> : <span className="text-muted-foreground">—</span>,
+            cell: ({ row }) => !row.original.email ? <span className="text-muted-foreground">—</span> : actions.onEmail ? (
+                <button
+                    type="button"
+                    onClick={(event) => { event.stopPropagation(); actions.onEmail?.(row.original); }}
+                    className="block max-w-56 truncate rounded-sm text-left text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    <span className="sr-only">Send email to {row.original.name}: </span>{row.original.email}
+                </button>
+            ) : <span className="block max-w-56 truncate text-muted-foreground">{row.original.email}</span>,
         },
         {
             accessorKey: "createdAt",

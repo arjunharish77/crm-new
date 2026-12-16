@@ -13,7 +13,8 @@ import { openClickToCallHeaders, openStoredSecretOrNull, telephonyHeaderContext,
 import { keptSecretGuard, keptSecretPreviewWarnings, resolveKeptHeaders } from "@/lib/server/telephony-secret-view";
 import { sealSecret } from "@/lib/server/secret-encryption";
 import { telephonySettingErrorMessage } from "@/lib/server/telephony-setting-errors";
-import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
+import { getLeadDialNumberForTenant, getLeadForTenant } from "@/lib/repositories/leads-postgres";
+import { isLeadPhoneHiddenFor } from "@/lib/server/field-permissions";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { getTelephonySettingsForTenant, prepareTelephonySettings } from "@/lib/server/telephony-settings";
 import { callerIdForUser } from "@/lib/server/telephony-routing";
@@ -39,10 +40,13 @@ function templateFromConfig(config: Record<string, any>, tenantId: string | null
 // builder. The real call and the Test-tab preview share it, so the preview is the request.
 async function prepareCall(user: TenantUser, settingRow: { id?: string; webhookToken?: string | null }, config: Record<string, any>, input: Record<string, unknown>) {
   const phoneCountry = await getTenantPhoneCountry(user.tenantId);
-  const phoneNumber = formatPhone(input.phoneNumber ?? input.toNumber ?? "", "E164", phoneCountry);
-  if (!phoneNumber) throw new Error("PHONE_NUMBER_REQUIRED");
-  const leadId = input.leadId ? String(input.leadId) : null;
-  const opportunityId = input.opportunityId ? String(input.opportunityId) : null;
+  const typedNumber = String(input.phoneNumber ?? input.toNumber ?? "").trim();
+  // Hidden phone numbers (16 Dec 2026): without a typed number the call is placed by record -- a
+  // call to call back (callLogId), else the lead's stored phone. The browser never sees the number.
+  // Loaded lazily: call-log-access imports crm.ts, which imports this module.
+  const callBack = !typedNumber && input.callLogId ? await (await import("@/lib/server/call-log-access")).getCallDialTargetForUser(user as any, String(input.callLogId)) : null;
+  const leadId = input.leadId ? String(input.leadId) : callBack?.leadId ?? null;
+  const opportunityId = input.opportunityId ? String(input.opportunityId) : callBack?.opportunityId ?? null;
   // Reuses the same record-access-scoped lookups every other surface uses (OWN-scoped reps
   // only see their own records) -- a raw tenant-only query would let a rep click-to-call any
   // lead in the tenant regardless of ownership.
@@ -51,6 +55,10 @@ async function prepareCall(user: TenantUser, settingRow: { id?: string; webhookT
   const leadRecord: any = lead ?? opportunity?.lead ?? null;
   // Calling from an opportunity still has a lead: its id belongs in the log and the request.
   const effectiveLeadId: string | null = leadRecord?.id ?? leadId ?? null;
+  const storedNumber = !typedNumber && !callBack?.number && effectiveLeadId ? await getLeadDialNumberForTenant(user, effectiveLeadId) : null;
+  const phoneNumber = formatPhone(typedNumber || callBack?.number || storedNumber || "", "E164", phoneCountry);
+  if (!phoneNumber) throw new Error("PHONE_NUMBER_REQUIRED");
+  const numberHidden = isLeadPhoneHiddenFor(user as any);
   const kind = telephonyProviderKind(config.provider);
   const agent = await resolveAgentForUser(user.tenantId!, config, user.id);
   const customerFormat = isPhoneFormat(config.phoneFormat) ? config.phoneFormat : "DASHED";
@@ -74,14 +82,14 @@ async function prepareCall(user: TenantUser, settingRow: { id?: string; webhookT
     );
     return buildProviderRequest(template, tokens);
   };
-  return { phoneNumber, leadId, opportunityId, effectiveLeadId, kind, agent, callerId, apiKey, callbackToken, template, buildRequest };
+  return { phoneNumber, numberHidden, leadId, opportunityId, effectiveLeadId, kind, agent, callerId, apiKey, callbackToken, template, buildRequest };
 }
 
 export async function buildClickToCallPayloadForTenant(user: TenantUser, input: Record<string, unknown>, options: { test?: boolean } = {}) {
   await assertTenantModule(user, "TELEPHONY");
   const settings = await getTelephonySettingsForTenant(user);
   const config = (settings as any)?.config ?? {};
-  const { phoneNumber, leadId, opportunityId, effectiveLeadId, kind, agent, callerId, apiKey, callbackToken, template, buildRequest } = await prepareCall(user, settings as any, config, input);
+  const { phoneNumber, numberHidden, leadId, opportunityId, effectiveLeadId, kind, agent, callerId, apiKey, callbackToken, template, buildRequest } = await prepareCall(user, settings as any, config, input);
   const dryRun = input.execute === false;
   const testFlag = options.test ? { test: true } : {};
   let request: BuiltProviderRequest | null = null;
@@ -229,7 +237,8 @@ export async function buildClickToCallPayloadForTenant(user: TenantUser, input: 
   // The dialler URL (it can carry a key), the request (header values are usually API keys) and
   // the provider's raw answer are for people who manage telephony -- the settings test tool.
   // Reps' call buttons read only success, executed, blocked, blockReason and callLogId.
-  const showProviderDetails = hasIntegrationsAccess(user as any);
+  // Never for someone who may not see phone numbers: the request and the answer carry the number.
+  const showProviderDetails = hasIntegrationsAccess(user as any) && !numberHidden;
   // TR-M1: header values are never shown back (they are usually API keys), matching the Test tab's
   // preview and the guide; the API key is also masked wherever else it appears.
   const masked = request ? maskSecretTokens(request, [apiKey, callbackToken]) : null;
@@ -253,7 +262,7 @@ export async function buildClickToCallPayloadForTenant(user: TenantUser, input: 
     request: kind === "plivo" ? { method: "POST", headers: {}, body: undefined } : showProviderDetails ? adminRequest : null,
     payload: {
       agentId: input.agentId ?? user.id,
-      phoneNumber,
+      phoneNumber: numberHidden ? null : phoneNumber,
       leadId: effectiveLeadId,
       opportunityId,
       metadata: input.metadata ?? {},

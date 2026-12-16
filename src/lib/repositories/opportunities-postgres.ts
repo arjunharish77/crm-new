@@ -202,7 +202,10 @@ async function getLinkedLeads(user: TenantUser, leadIds: string[]) {
   if (!leadIds.length) return [];
   const where = buildLeadWhere(user, null);
   const values = where.values.concat([leadIds]);
-  return query<any>(`select id, name, email, phone, "phoneReviewReason", company, status, "ownerId" from "Lead" ${where.sql} and id = any($${values.length}::text[])`, values);
+  const rows = await query<any>(`select id, name, email, phone, "phoneReviewReason", company, status, "ownerId" from "Lead" ${where.sql} and id = any($${values.length}::text[])`, values);
+  // The linked lead's fields follow the Leads field permissions (a hidden phone or email stays
+  // hidden on the opportunity too; found 16 Dec 2026 while adding hidden-number calling).
+  return (rows ?? []).map((lead: any) => maskFieldsForUser(user, "leads", lead));
 }
 
 async function getOwnerNames(ownerIds: string[]) {

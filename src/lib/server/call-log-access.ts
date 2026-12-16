@@ -6,15 +6,21 @@ import { createActivityForTenant, ensureSystemActivityType } from "@/lib/reposit
 import { createAuditLog } from "@/lib/server/crm";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { isTerminalCallStatus } from "@/lib/telephony-call-status";
+import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 
 type TenantUser = { id: string; tenantId: string | null; isTenantAdmin?: boolean; isPlatformAdmin?: boolean; role?: any };
-export type CallLogView = { id: string; status: string; direction: string; fromNumber: string | null; toNumber: string | null; duration: number | null; leadId: string | null; opportunityId: string | null; activityId: string | null; startedAt: string; endedAt: string | null; terminal: boolean };
+export type CallLogView = { id: string; status: string; direction: string; fromNumber: string | null; toNumber: string | null; duration: number | null; leadId: string | null; opportunityId: string | null; activityId: string | null; startedAt: string; endedAt: string | null; terminal: boolean; numbersHidden?: boolean };
 
 const COLUMNS = `id::text as id, status, direction, "fromNumber", "toNumber", duration, "leadId"::text as "leadId", "opportunityId"::text as "opportunityId", "activityId"::text as "activityId", "agentId", "callId", "startedAt", "endedAt"`;
 
 function iso(value: unknown): string | null {
   if (!value) return null;
   return value instanceof Date ? value.toISOString() : String(value);
+}
+
+// What the browser gets: the numbers are left out for a user who may not see phone numbers.
+function viewFor(user: TenantUser, row: any): CallLogView {
+  return hidePhoneColumnsFor(user as any, [view(row)])[0];
 }
 
 function view(row: any): CallLogView {
@@ -53,7 +59,15 @@ async function loadAuthorizedCall(user: TenantUser, callLogId: string) {
 // One call, for the person who placed or took it, anyone who can open its record, an admin,
 // or a user who was shown its incoming-call popup. Never the whole workspace's call list.
 export async function getCallLogForUser(user: TenantUser, callLogId: string): Promise<CallLogView> {
-  return view(await loadAuthorizedCall(user, callLogId));
+  return viewFor(user, await loadAuthorizedCall(user, callLogId));
+}
+
+// Call back the customer on a call the user may open, without the browser knowing the number
+// (hidden phone numbers): inbound -> the caller, outbound -> the number dialled.
+export async function getCallDialTargetForUser(user: TenantUser, callLogId: string): Promise<{ number: string | null; leadId: string | null; opportunityId: string | null }> {
+  const row = await loadAuthorizedCall(user, callLogId);
+  const inbound = String(row.direction ?? "").toUpperCase() === "INBOUND";
+  return { number: (inbound ? row.fromNumber : row.toNumber) ?? null, leadId: row.leadId ?? null, opportunityId: row.opportunityId ?? null };
 }
 
 // Link a call that matched no lead (an unknown caller) to the lead created or chosen for it, and
@@ -61,7 +75,7 @@ export async function getCallLogForUser(user: TenantUser, callLogId: string): Pr
 export async function linkCallLogToLead(user: TenantUser, callLogId: string, leadId: string): Promise<CallLogView> {
   const row = await loadAuthorizedCall(user, callLogId);
   const call = view(row);
-  if (call.leadId === leadId) return call;
+  if (call.leadId === leadId) return viewFor(user, row);
   if (call.leadId) throw new Error("CALL_ALREADY_LINKED");
   const lead = await getLeadForTenant(user as any, leadId);
   if (!lead) throw new Error("LEAD_NOT_FOUND");
@@ -88,5 +102,5 @@ export async function linkCallLogToLead(user: TenantUser, callLogId: string, lea
   }
   await createAuditLog(user as any, "UPDATE", "TELEPHONY_CALL_LOG", callLogId, { leadId: null }, { leadId }, null).catch(() => undefined);
   const updated = await queryOne<any>(`select ${COLUMNS} from "TelephonyCallLog" where "tenantId" = $1 and id::text = $2 limit 1`, [user.tenantId, callLogId]);
-  return view(updated ?? { ...row, leadId });
+  return viewFor(user, updated ?? { ...row, leadId });
 }

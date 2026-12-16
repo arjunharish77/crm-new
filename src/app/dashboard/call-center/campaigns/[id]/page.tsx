@@ -22,7 +22,8 @@ type CampaignRecord = {
     name?: string;
     title?: string;
     phone?: string | null;
-    lead?: { phone?: string | null };
+    phoneHidden?: boolean;
+    lead?: { phone?: string | null; phoneHidden?: boolean };
 };
 
 type NextCall = {
@@ -67,7 +68,8 @@ function CallCampaignWorkspacePageContent() {
     const placeCall = () => {
         if (!current) return;
         const phone = current.member.leadId ? current.record?.phone : current.record?.lead?.phone;
-        call(phone, { leadId: current.member.leadId ?? undefined, opportunityId: current.member.opportunityId ?? undefined, track: false });
+        // A hidden number (field permissions) is called by record; the server dials it.
+        call(phone, { leadId: current.member.leadId ?? undefined, opportunityId: current.member.opportunityId ?? undefined, label: current.record?.name || current.record?.title || null, track: false });
     };
 
     const recordLabel = current?.record?.name || current?.record?.title || "Unknown";
@@ -112,7 +114,7 @@ function CallCampaignWorkspacePageContent() {
                         )}
                         <Badge variant="outline">Attempt {current.member.attempts}</Badge>
                     </div>
-                    <p className="text-sm text-muted-foreground">{(current.record?.phone || current.record?.lead?.phone) ? <PhoneText value={current.record?.phone || current.record?.lead?.phone} /> : "No phone on record"}</p>
+                    <p className="text-sm text-muted-foreground">{(current.record?.phone || current.record?.lead?.phone) ? <PhoneText value={current.record?.phone || current.record?.lead?.phone} /> : (current.record?.phoneHidden || current.record?.lead?.phoneHidden) ? "Phone number hidden" : "No phone on record"}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                         <Button disabled={calling} onClick={placeCall}>
                             <PhoneCall className="size-4" />

@@ -4,7 +4,7 @@ import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query } from "@/lib/db/query";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
-import { maskFieldsForUser } from "@/lib/server/field-permissions";
+import { isLeadPhoneHiddenFor, maskFieldsForUser, stripCallNumberLines } from "@/lib/server/field-permissions";
 
 type TenantUser = {
   id: string;
@@ -13,6 +13,8 @@ type TenantUser = {
 
 export type InboundCallerContext = {
   phoneNumber: string;
+  /** The caller's number is left out (empty phoneNumber) for a viewer who may not see phone numbers. */
+  numberHidden?: boolean;
   leadMatches: any[];
   opportunityMatches: any[];
   partnerMatches: any[];
@@ -132,12 +134,16 @@ export async function scopeInboundCallerContext(viewer: PopupViewer, context: In
   const opportunityIds = new Set(opportunityMatches.map((opportunity) => opportunity.id));
   const visibleRecord = (row: { leadId?: string | null; opportunityId?: string | null }) =>
     (!!row.leadId && leadIds.has(row.leadId)) || (!!row.opportunityId && opportunityIds.has(row.opportunityId));
+  // Hidden phone numbers (16 Dec 2026): the popup then names the caller only by their record.
+  const numberHidden = isLeadPhoneHiddenFor(viewer as any);
+  const recentActivities = context.recentActivities.filter(visibleRecord);
   return {
-    phoneNumber: context.phoneNumber,
+    phoneNumber: numberHidden ? "" : context.phoneNumber,
+    ...(numberHidden ? { numberHidden: true } : {}),
     leadMatches,
     opportunityMatches,
-    partnerMatches: viewer.isTenantAdmin || viewer.isPlatformAdmin ? context.partnerMatches : [],
-    recentActivities: context.recentActivities.filter(visibleRecord),
+    partnerMatches: (viewer.isTenantAdmin || viewer.isPlatformAdmin) && !numberHidden ? context.partnerMatches : [],
+    recentActivities: numberHidden ? recentActivities.map((activity) => ({ ...activity, notes: stripCallNumberLines(activity.notes) })) : recentActivities,
     // A call with no record says only "this number called"; one linked to a hidden record is dropped.
     recentCalls: context.recentCalls.filter((call) => (!call.leadId && !call.opportunityId) || visibleRecord(call)),
   };

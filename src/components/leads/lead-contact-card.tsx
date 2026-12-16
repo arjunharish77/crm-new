@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { fadeInUp } from '@/lib/motion';
-import { apiFetch } from '@/lib/api';
+import { useClickToCall } from '@/hooks/use-click-to-call';
+import { useEmailComposer } from '@/components/communications/composer/use-email-composer';
+import { EmailComposerDialog } from '@/components/communications/composer/email-composer-dialog';
 import { cn } from '@/lib/utils';
 import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { PhoneText, usePhoneDisplayFormat } from "@/components/common/phone-text";
@@ -28,6 +30,8 @@ interface LeadContactCardProps {
         name: string;
         email?: string | null;
         phone?: string | null;
+        phoneHidden?: boolean;
+        phoneReviewReason?: string | null;
         company?: string | null;
         status: string;
     };
@@ -48,6 +52,15 @@ function getStatusClassName(status: string): string {
 export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }: LeadContactCardProps) {
     const phoneFormat = usePhoneDisplayFormat();
     const telephonyEnabled = useModuleEnabled('TELEPHONY');
+    // Same as the lead page: the number places a click-to-call (Yes/No first; by record when the
+    // number is hidden), the email address opens Send email.
+    const { call: placeClickToCall } = useClickToCall();
+    const canCall = telephonyEnabled && !lead.phoneReviewReason && (!!lead.phone || !!lead.phoneHidden);
+    const emailComposer = useEmailComposer('LEAD', lead.id, lead.email ?? null);
+    const openEmailComposer = async () => {
+        const reason = await emailComposer.openComposer();
+        if (reason) toast.error(reason);
+    };
     const copyToClipboard = async (text: string, label: string) => {
         try {
             await navigator.clipboard.writeText(text);
@@ -94,12 +107,13 @@ export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }:
                                     <div className="flex rounded-md bg-surface-container-high p-[5px] text-muted-foreground">
                                         <Mail className="size-[15px]" />
                                     </div>
-                                    <a
-                                        href={`mailto:${lead.email}`}
-                                        className="truncate text-sm font-bold text-foreground no-underline hover:text-primary"
+                                    <button
+                                        type="button"
+                                        onClick={openEmailComposer}
+                                        className="truncate rounded-sm border-0 bg-transparent p-0 text-left text-sm font-bold text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                     >
                                         {lead.email}
-                                    </a>
+                                    </button>
                                 </div>
                                 <Tooltip>
                                     <TooltipTrigger asChild>
@@ -117,35 +131,26 @@ export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }:
                             </div>
                         )}
 
-                        {lead.phone && (
+                        {(lead.phone || lead.phoneHidden) && (
                             <div className="group flex items-center justify-between">
                                 <div className="flex min-w-0 flex-1 items-center gap-3">
                                     <div className="flex rounded-md bg-surface-container-high p-[5px] text-muted-foreground">
                                         <Phone className="size-[15px]" />
                                     </div>
-                                    {telephonyEnabled ? (
+                                    {canCall ? (
                                         <button
                                             type="button"
-                                            onClick={async () => {
-                                                try {
-                                                    await apiFetch("/integrations/telephony/click-to-call", {
-                                                        method: "POST",
-                                                        body: JSON.stringify({ phoneNumber: lead.phone, leadId: lead.id, execute: true }),
-                                                    });
-                                                    toast.success("Call request sent");
-                                                } catch (error: any) {
-                                                    toast.error(error.message || "Failed to start click-to-call");
-                                                }
-                                            }}
+                                            onClick={() => { void placeClickToCall(lead.phone || null, { leadId: lead.id, label: lead.name }); }}
+                                            aria-label={`Call ${lead.name}`}
                                             className="truncate rounded-sm border-0 bg-transparent p-0 text-sm font-bold text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                         >
-                                            <PhoneText value={lead.phone} />
+                                            {lead.phone ? <PhoneText value={lead.phone} /> : <span className="font-normal text-muted-foreground">Hidden</span>}
                                         </button>
                                     ) : (
-                                        <span className="truncate text-sm font-bold text-foreground"><PhoneText value={lead.phone} /></span>
+                                        <span className="truncate text-sm font-bold text-foreground">{lead.phone ? <PhoneText value={lead.phone} /> : <span className="font-normal text-muted-foreground">Hidden</span>}</span>
                                     )}
                                 </div>
-                                <Tooltip>
+                                {lead.phone ? <Tooltip>
                                     <TooltipTrigger asChild>
                                         <Button
                                             size="icon-sm"
@@ -157,7 +162,7 @@ export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }:
                                         </Button>
                                     </TooltipTrigger>
                                     <TooltipContent>Copy Phone</TooltipContent>
-                                </Tooltip>
+                                </Tooltip> : null}
                             </div>
                         )}
                     </div>
@@ -179,6 +184,7 @@ export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }:
                     </div>
                 </div>
             </Card>
+            <EmailComposerDialog composer={emailComposer} recordLabel={lead.name} />
         </motion.div>
     );
 }

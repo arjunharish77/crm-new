@@ -4,6 +4,8 @@ export interface Lead {
     email?: string | null;
     phone?: string | null;
     phoneReviewReason?: string | null;
+    /** Set when field permissions hide the phone from this user (phone is then null); still callable by record. */
+    phoneHidden?: boolean;
     company?: string | null;
     source?: string | null;
     status: string;

@@ -8,7 +8,7 @@ import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterValueKind } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
-import { maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
+import { isLeadPhoneHiddenFor, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload, stripCallNumberLines } from "@/lib/server/field-permissions";
 import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { appendWhere } from "@/lib/repositories/leads-postgres";
 import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
@@ -39,6 +39,8 @@ export function maskActivityForUser(user: TenantUser, item: any) {
   const masked = maskCustomFieldsForUser(user, "activities", maskFieldsForUser(user, "activities", item, item.typeId), item.typeId);
   if (masked.lead) masked.lead = maskFieldsForUser(user, "leads", masked.lead);
   if (masked.opportunity) masked.opportunity = maskFieldsForUser(user, "opportunities", masked.opportunity, masked.opportunity.opportunityTypeId);
+  // A call activity's notes carry the From/To numbers; hidden with the lead phone field.
+  if (isLeadPhoneHiddenFor(user) && typeof masked.notes === "string") masked.notes = stripCallNumberLines(masked.notes);
   return masked;
 }
 

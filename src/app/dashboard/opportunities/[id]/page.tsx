@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { AudioLines, ClipboardList, GraduationCap, LifeBuoy, ListPlus, Mail, MessageCircle, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Star, Users } from "lucide-react";
+import { AudioLines, ClipboardList, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Star, Users } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Opportunity, OpportunityStageHistory, StageDefinition } from "@/types/opportunities";
 import { CreateActivityDialog } from "@/app/dashboard/activities/create-activity-dialog";
@@ -58,7 +58,6 @@ import { formatWorkspaceDate, formatWorkspaceDateTime, isPastDate } from "@/lib/
 import { formatMoney } from "@/lib/display/format";
 import { statusDisplay } from "@/lib/display/status";
 import { PhoneText } from "@/components/common/phone-text";
-import { telHref, whatsAppHref } from "@/lib/phone-client";
 
 const TABS = ["activity", "details", "tasks", "stages", "communications", "scoring", "history"] as const;
 type Tab = (typeof TABS)[number];
@@ -207,8 +206,10 @@ export default function OpportunityDetailPage() {
     const stages = opportunity.opportunityType?.stages ?? [];
     const currentStage = stages.find((stage) => stage.id === opportunity.stageId) ?? opportunity.stage;
     const lead = opportunity.lead;
-    const leadPhone = lead?.phone && !lead.phoneReviewReason ? telHref(lead.phone) : null;
-    const leadWhatsApp = lead?.phone && !lead.phoneReviewReason ? whatsAppHref(lead.phone) : null;
+    // Click-to-call only (no tel: links); a hidden number is still callable by record.
+    const canCall = telephonyEnabled && !!lead && !lead.phoneReviewReason && (!!lead.phone || !!lead.phoneHidden);
+    const callLead = () => { if (lead) void placeClickToCall(lead.phone || null, { leadId: opportunity.leadId, opportunityId: opportunity.id, label: lead.name }); };
+    const openEmailComposer = async () => { const reason = await emailComposer.openComposer(); if (reason) toast.error(reason); };
     const score = opportunity.predictiveScore;
     const scoreBand = score ? statusDisplay("scoreBand", score.scoreBand) : null;
     const closeOverdue = !!opportunity.expectedCloseDate && isPastDate(opportunity.expectedCloseDate) && !currentStage?.isClosed;
@@ -288,19 +289,18 @@ export default function OpportunityDetailPage() {
                                     <ul className="space-y-1.5">
                                         <li className="flex min-w-0 items-center gap-2">
                                             <Mail className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                                            {lead.email ? <a href={`mailto:${lead.email}`} className="min-w-0 break-all hover:underline">{lead.email}</a> : <span className="text-muted-foreground">No email</span>}
+                                            {lead.email ? <button type="button" onClick={openEmailComposer} className="min-w-0 break-all rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lead.email}</button> : <span className="text-muted-foreground">No email</span>}
                                         </li>
                                         <li className="flex min-w-0 items-center gap-2">
                                             <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                                            {lead.phoneReviewReason ? <p role="status" className="text-sm text-status-warning-foreground">{lead.phone} — Needs review. Edit the lead to confirm its country and number.</p> : lead.phone ? (
+                                            {lead.phoneReviewReason ? <p role="status" className="text-sm text-status-warning-foreground">{lead.phone} — Needs review. Edit the lead to confirm its country and number.</p> : lead.phone || lead.phoneHidden ? (
                                                 <>
-                                                    <a href={leadPhone ?? undefined} className="tabular-nums hover:underline"><PhoneText value={lead.phone} /></a>
-                                                    {telephonyEnabled ? <Button size="xs" variant="outline" className="ml-auto" onClick={() => placeClickToCall(lead.phone, { leadId: opportunity.leadId, opportunityId: opportunity.id, label: lead.name })}>Call</Button> : null}
-                                                    {leadWhatsApp ? (
-                                                        <a href={leadWhatsApp} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp ${lead.name} (opens WhatsApp)`} className={telephonyEnabled ? "" : "ml-auto"}>
-                                                            <MessageCircle className="size-4 text-muted-foreground hover:text-foreground" aria-hidden />
-                                                        </a>
-                                                    ) : null}
+                                                    {canCall ? (
+                                                        <button type="button" onClick={callLead} aria-label={`Call ${lead.name}`} className="rounded-sm tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                                            {lead.phone ? <PhoneText value={lead.phone} /> : <span className="text-muted-foreground">Hidden</span>}
+                                                        </button>
+                                                    ) : lead.phone ? <span className="tabular-nums"><PhoneText value={lead.phone} /></span> : <span className="text-muted-foreground">Hidden</span>}
+                                                    {canCall ? <Button size="xs" variant="outline" className="ml-auto" onClick={callLead}>Call</Button> : null}
                                                 </>
                                             ) : <span className="text-muted-foreground">No phone</span>}
                                         </li>
@@ -386,8 +386,8 @@ export default function OpportunityDetailPage() {
 
             {/* Phones (decision 10): a bottom action bar -- Call · Log · Note · More. */}
             <nav aria-label="Opportunity actions" className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t bg-card px-2 py-1.5 md:hidden">
-                {leadPhone ? (
-                    <a href={leadPhone} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</a>
+                {canCall ? (
+                    <button type="button" onClick={callLead} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</button>
                 ) : null}
                 <SendEmailButton variant="bar" blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
                 <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Plus className="size-5" aria-hidden />Log</button>

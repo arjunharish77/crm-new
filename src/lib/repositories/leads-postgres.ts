@@ -693,6 +693,15 @@ export async function getLeadForTenant(user: TenantUser, id: string) {
   };
 }
 
+// The number click-to-call dials when the browser sends only the record (hidden phone numbers,
+// 16 Dec 2026): the stored phone of a lead this user can open (same record scope as every read),
+// never returned to the browser. Null when there is none or it still needs review.
+export async function getLeadDialNumberForTenant(user: TenantUser, id: string): Promise<string | null> {
+  const raw = await fetchRawLead(user, id);
+  if (!raw || raw.phoneReviewReason) return null;
+  return raw.phone ? String(raw.phone) : null;
+}
+
 // `options.contactFlags` (P3 WP-3M): flags sent with the update; only ever turned ON here (see
 // contact-flag-intake.ts). The generic payload's flag keys are still ignored.
 export async function updateLeadForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: LeadWriteOptions = {}) {

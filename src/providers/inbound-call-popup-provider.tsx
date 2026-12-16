@@ -21,6 +21,8 @@ import { NextBestActionPanel } from "@/components/next-best-action/nba-panel";
 
 type InboundCallContext = {
     phoneNumber: string;
+    // Field permissions hide phone numbers from this user: phoneNumber is empty.
+    numberHidden?: boolean;
     leadMatches: Array<{ id: string; name: string; email: string | null; phone: string | null; company: string | null; status: string; ownerId: string | null }>;
     opportunityMatches: Array<{ id: string; title: string; leadId: string; stageName: string | null; isClosed: boolean }>;
     partnerMatches: Array<{ id: string; legalBusinessName: string; userName: string }>;
@@ -69,7 +71,8 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
     const { notifications } = useNotifications();
     const { user } = useAuth();
     const { openOutcome } = useActiveCall();
-    const { display } = useLeadStatuses();
+    // Mounted on every page, public ones included: load the workspace's statuses only when signed in.
+    const { display } = useLeadStatuses({ enabled: !!user });
     const seenIds = useRef(new Set<string>());
     const [queue, setQueue] = useState<InboundCallPopup[]>([]);
     const [quickAddActivityLeadId, setQuickAddActivityLeadId] = useState<string | null>(null);
@@ -171,17 +174,17 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                 // on top of another dialog.
                 <aside
                     role="complementary"
-                    aria-label={`Incoming call from ${active.context.phoneNumber}`}
+                    aria-label={`Incoming call from ${active.context.numberHidden ? "a hidden number" : active.context.phoneNumber}`}
                     className="fixed bottom-4 right-4 z-40 flex max-h-[calc(100dvh-6rem)] w-[min(400px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border bg-card shadow-dialog"
                 >
-                    <span className="sr-only" role="status">Incoming call from {active.context.phoneNumber}</span>
+                    <span className="sr-only" role="status">Incoming call from {active.context.numberHidden ? "a hidden number" : active.context.phoneNumber}</span>
                     <div className="flex items-center gap-3 border-b px-4 py-3">
                         <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-status-info text-status-info-foreground">
                             <PhoneIncoming className="size-4" aria-hidden />
                         </div>
                         <div className="min-w-0 flex-1">
                             <p className="text-sm font-semibold">Incoming call</p>
-                            <p className="truncate text-sm tabular-nums text-muted-foreground">{active.context.phoneNumber}</p>
+                            <p className="truncate text-sm tabular-nums text-muted-foreground">{active.context.numberHidden ? "Hidden number" : active.context.phoneNumber}</p>
                         </div>
                         <InboundCallPopupActions
                             popup={active.popup}

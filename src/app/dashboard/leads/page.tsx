@@ -46,7 +46,9 @@ import { CreateLeadDialog } from "./create-lead-dialog";
 import { EditLeadDialog } from "./edit-lead-dialog";
 import { buildLeadColumns, LEAD_DEFAULT_HIDDEN } from "./columns";
 import { PhoneText } from "@/components/common/phone-text";
-import { telHref } from "@/lib/phone-client";
+import { useClickToCall } from "@/hooks/use-click-to-call";
+import { useEmailComposer } from "@/components/communications/composer/use-email-composer";
+import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
 
 const CATEGORY_VIEWS = ["all", "OPEN", "CONVERTED", "LOST"] as const;
 type CategoryView = (typeof CATEGORY_VIEWS)[number];
@@ -62,6 +64,21 @@ export default function LeadsPage() {
     const { statuses, display } = useLeadStatuses();
     // Score band, confidence and likelihood filters are model-based; they exist only while model scoring is on.
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
+    // Phone number -> click-to-call (Yes/No first; by record when the number is hidden); email -> Send email.
+    const telephonyEnabled = useModuleEnabled("TELEPHONY");
+    const { call: placeClickToCall } = useClickToCall();
+    const callLead = useCallback((lead: Lead) => {
+        if (lead.phoneReviewReason || (!lead.phone && !lead.phoneHidden)) return;
+        void placeClickToCall(lead.phone || null, { leadId: lead.id, label: lead.name });
+    }, [placeClickToCall]);
+    const [emailTarget, setEmailTarget] = useState<{ lead: Lead; at: number } | null>(null);
+    const listComposer = useEmailComposer("LEAD", emailTarget?.lead.id ?? null, emailTarget?.lead.email ?? null);
+    useEffect(() => {
+        if (!emailTarget) return;
+        listComposer.openComposer().then((reason) => { if (reason) toast.error(reason); });
+        // Once per click (the composer itself changes as it loads).
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [emailTarget?.at]);
 
     const [search, setSearch] = useUrlState<string>("q", "");
     const [categoryView, setCategoryView] = useUrlState<CategoryView>("view", "all", { allowed: CATEGORY_VIEWS });
@@ -227,9 +244,15 @@ export default function LeadsPage() {
     // latest handler through this ref, so it refreshes the counts for the current filters.
     const statusChangeRef = useRef(handleStatusChange);
     useEffect(() => { statusChangeRef.current = handleStatusChange; });
-    const columns = useMemo(() => buildLeadColumns({ onStatusChange: (lead, status) => statusChangeRef.current(lead, status) }),
+    const callLeadRef = useRef(callLead);
+    useEffect(() => { callLeadRef.current = callLead; });
+    const columns = useMemo(() => buildLeadColumns({
+        onStatusChange: (lead, status) => statusChangeRef.current(lead, status),
+        onCall: telephonyEnabled ? (lead) => callLeadRef.current(lead) : undefined,
+        onEmail: (lead) => setEmailTarget({ lead, at: Date.now() }),
+    }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [display]);
+        [display, telephonyEnabled]);
     // Custom fields as list columns, hidden until turned on in the column picker.
     const customFieldDefinitions = useCustomFieldDefinitions("LEAD");
     const allColumns = useMemo(() => [...columns, ...buildCustomFieldColumns<Lead>(customFieldDefinitions)], [columns, customFieldDefinitions]);
@@ -462,7 +485,7 @@ export default function LeadsPage() {
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
                                 <DropdownMenuItem onSelect={() => setLeadToEdit(lead)}><Pencil className="size-4" />Edit</DropdownMenuItem>
-                                {lead.phone ? <DropdownMenuItem asChild><a href={telHref(lead.phone) ?? undefined}><Phone className="size-4" />Call</a></DropdownMenuItem> : null}
+                                {telephonyEnabled && !lead.phoneReviewReason && (lead.phone || lead.phoneHidden) ? <DropdownMenuItem onSelect={() => callLead(lead)}><Phone className="size-4" />Call</DropdownMenuItem> : null}
                                 <DropdownMenuItem asChild><Link href={`/dashboard/tasks?create=1&leadId=${lead.id}`}><ListPlus className="size-4" />Add task</Link></DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>
@@ -596,6 +619,8 @@ export default function LeadsPage() {
                     </div>
                 </div>
             </StandardDialog>
+
+            <EmailComposerDialog composer={listComposer} recordLabel={emailTarget?.lead.name || "Lead"} />
 
             <RecordPreview entityId={quickViewLeadId} isOpen={!!quickViewLeadId} onClose={() => setQuickViewLeadId(null)} onEdit={(lead) => { setQuickViewLeadId(null); setLeadToEdit(lead); }} />
 

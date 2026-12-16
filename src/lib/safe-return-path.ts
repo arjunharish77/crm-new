@@ -16,6 +16,19 @@ export function safeReturnPath(from: string | null | undefined, origin: string):
     return `${url.pathname}${url.search}${url.hash}`;
 }
 
+// Pages people open without being signed in (invitation and password links, public forms, survey,
+// unsubscribe and reply-to confirmation links). A background request that answers 401 on one of
+// these must not send the visitor to /login: on 16 Dec 2026 the inbound-call popup's lead-status
+// load did exactly that on every one of them, so invited users could never set a password.
+const PUBLIC_PAGE_PREFIXES = [
+    "/login", "/register", "/forgot-password", "/reset-password", "/accept-invitation", "/bootstrap",
+    "/case-survey", "/reply-to", "/unsubscribe", "/preferences", "/t", "/f", "/public-form",
+];
+
+export function isPublicPagePath(pathname: string): boolean {
+    return PUBLIC_PAGE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
 // The /login URL that brings the user back to where they are now.
 export function loginPathFromHere(extra?: Record<string, string>): string {
     if (typeof window === "undefined") return "/login";

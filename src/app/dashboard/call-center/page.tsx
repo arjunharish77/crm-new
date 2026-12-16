@@ -38,6 +38,8 @@ type CallRow = {
     startedAt: string;
     leadName: string | null;
     opportunityTitle: string | null;
+    // Phone numbers hidden from this user by field permissions (numbers come back empty).
+    numbersHidden?: boolean;
 };
 
 type CallbackRow = {
@@ -49,6 +51,7 @@ type CallbackRow = {
     leadName: string | null;
     leadPhone: string | null;
     opportunityTitle: string | null;
+    numbersHidden?: boolean;
 };
 
 type RecordRow = { id: string; name?: string; title?: string; phone?: string; amount?: number; status?: string; stageName?: string };
@@ -87,6 +90,7 @@ type QueuedCallRow = {
     opportunityId: string | null;
     leadName: string | null;
     opportunityTitle: string | null;
+    numbersHidden?: boolean;
 };
 
 const STATUS_META = {
@@ -131,11 +135,11 @@ function CallListCard({ title, icon: Icon, calls, emptyText, onLogOutcome, onCal
                                         <span className="block truncate text-sm font-medium">{label}</span>
                                     )}
                                     <p className="text-xs text-muted-foreground">
-                                        {humanizeEnum(call.direction)} · {humanizeEnum(call.status)} · {call.toNumber || call.fromNumber ? <PhoneText value={call.toNumber || call.fromNumber} /> : "—"}
+                                        {humanizeEnum(call.direction)} · {humanizeEnum(call.status)} · {call.toNumber || call.fromNumber ? <PhoneText value={call.toNumber || call.fromNumber} /> : call.numbersHidden ? "Hidden number" : "—"}
                                     </p>
                                 </div>
                                 <div className="flex shrink-0 gap-1.5">
-                                    {onCallBack && isMissedCallStatus(call.status) && callbackNumber(call) ? (
+                                    {onCallBack && isMissedCallStatus(call.status) && (callbackNumber(call) || call.numbersHidden) ? (
                                         <Button size="xs" variant="outline" onClick={() => onCallBack(call)}><PhoneOutgoing className="size-3.5" />Call back</Button>
                                     ) : null}
                                     {onLogOutcome ? <Button size="xs" variant="outline" onClick={() => onLogOutcome(call)}>Log outcome</Button> : null}
@@ -186,7 +190,7 @@ function CallbacksCard({
                                     ) : (
                                         <span className="block truncate text-sm font-medium">{label}</span>
                                     )}
-                                    <p className="text-xs text-muted-foreground">{row.nextAction || "Callback"} · {row.leadPhone || "—"}</p>
+                                    <p className="text-xs text-muted-foreground">{row.nextAction || "Callback"} · {row.leadPhone || (row.numbersHidden ? "Hidden number" : "—")}</p>
                                 </div>
                                 <div className="flex max-w-full flex-wrap items-center gap-2">
                                     <Badge variant={overdue ? "destructive" : "outline"}>{formatWorkspaceDateTime(row.callbackAt)}</Badge>
@@ -447,7 +451,7 @@ function QueueBacklogCard({ queues, agents, onChanged }: { queues: QueueHealthRo
                                             <div key={call.id} className="flex flex-wrap items-center justify-between gap-2 p-3 pl-6">
                                                 <div className="min-w-0 flex-1 basis-40 break-words">
                                                     <p className="block truncate text-sm font-medium">
-                                                        {call.leadName || call.opportunityTitle || ((call.fromNumber || call.toNumber) ? <PhoneText value={call.fromNumber || call.toNumber} /> : "Unknown")}
+                                                        {call.leadName || call.opportunityTitle || ((call.fromNumber || call.toNumber) ? <PhoneText value={call.fromNumber || call.toNumber} /> : call.numbersHidden ? "Hidden number" : "Unknown")}
                                                     </p>
                                                     <p className="text-xs text-muted-foreground">
                                                         {humanizeEnum(call.queueType)} · {humanizeEnum(call.priority)} · queued {formatWorkspaceDateTime(call.queuedAt)}
@@ -555,7 +559,8 @@ function CallCenterWorkspacePageContent() {
     }, []);
 
     const logCallOutcome = (row: CallRow) => openOutcome({ callLogId: row.id, leadId: row.leadId, opportunityId: row.opportunityId, callStatus: row.status });
-    const callBack = (row: CallRow) => { void placeCall(callbackNumber(row), { leadId: row.leadId, opportunityId: row.opportunityId, label: row.leadName }); };
+    // With the call id, the server can call back even when the number is hidden from this user.
+    const callBack = (row: CallRow) => { void placeCall(callbackNumber(row), { leadId: row.leadId, opportunityId: row.opportunityId, callLogId: row.id, label: row.leadName }); };
 
     useEffect(() => { load(); }, [load]);
     // Paused while the tab is hidden (round-2 plan P9).

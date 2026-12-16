@@ -1,4 +1,4 @@
-import { loginPathFromHere } from './safe-return-path';
+import { isPublicPagePath, loginPathFromHere } from './safe-return-path';
 import { toast } from "sonner";
 
 import { getUserFriendlyError } from './error-utils';
@@ -85,8 +85,9 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
             // harmless left in place; it keeps failing auth until overwritten by a fresh login
             // or it naturally expires.
             if (response.status === 401 && typeof window !== 'undefined') {
-                // Avoid redirect loop if already on login
-                if (!window.location.pathname.includes('/login')) {
+                // Never from a page meant for signed-out visitors (login itself, invitation and
+                // password links, public forms): they would be thrown out of the page they need.
+                if (!isPublicPagePath(window.location.pathname)) {
                     // A workspace limited to approved networks says so on the sign-in page.
                     const networkRefused = response.headers.get('x-auth-reason') === 'network';
                     window.location.href = loginPathFromHere(networkRefused ? { network: 'blocked' } : { expired: 'true' });

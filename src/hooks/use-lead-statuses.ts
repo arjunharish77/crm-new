@@ -16,13 +16,16 @@ export function leadStatusKey(value: unknown) {
 // Server render: never loaded (a stable object, as useSyncExternalStore requires).
 const SERVER_SNAPSHOT = { scope: "server", statuses: LEAD_STATUS_FALLBACK, loaded: false, error: false };
 
-export function useLeadStatuses() {
+// `enabled: false` skips loading (the built-in statuses are used): for code mounted on every page,
+// such as the inbound-call popup, which must not call the API for a signed-out visitor.
+export function useLeadStatuses({ enabled = true }: { enabled?: boolean } = {}) {
     const state = useSyncExternalStore(subscribeLeadStatuses, getLeadStatusesSnapshot, () => SERVER_SNAPSHOT);
     useEffect(() => {
+        if (!enabled) return;
         if (!state.loaded || state.error) void loadLeadStatuses();
         // Retry once per mount after a failure; not on every render.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [state.scope]);
+    }, [state.scope, enabled]);
 
     const display = useCallback((value: unknown): StatusDisplay & { category: LeadStatus["category"] } => {
         const key = leadStatusKey(value);

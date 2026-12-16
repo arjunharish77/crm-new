@@ -235,12 +235,15 @@ async function handleNewInboundCall(actor: TenantUser, tenantId: string, config:
         const visible = await scopeInboundCallerContext(viewer as any, context).catch(() => null);
         if (!visible) continue;
         const shownLead = visible.leadMatches[0];
+        // Hidden phone numbers: no number in the message or the provider panel link for this viewer.
+        const shownNumber = visible.numberHidden ? "Hidden number" : phoneNumber;
+        const viewerPopup = visible.numberHidden ? { ...popup, externalUrl: externalPopupUrl(settings, { callLogId: String(callLog.id), fromNumber: "", leadId }) } : popup;
         await createUserNotification({
           tenantId,
           userId,
           title: "Incoming call",
-          message: shownLead ? `${shownLead.name} · ${phoneNumber}` : phoneNumber,
-          data: { type: "INBOUND_CALL", callLogId: callLog.id, context: visible, popup, routedBy: recipients.reason },
+          message: shownLead ? `${shownLead.name} · ${shownNumber}` : shownNumber,
+          data: { type: "INBOUND_CALL", callLogId: callLog.id, context: visible, popup: viewerPopup, routedBy: recipients.reason },
           category: "CALLS",
         }).catch(() => undefined);
       }
