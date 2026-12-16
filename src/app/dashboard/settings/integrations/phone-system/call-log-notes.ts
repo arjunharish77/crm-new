@@ -1,4 +1,4 @@
-// What the Recent Call Logs table adds under a call's status: whether its outcome reached the dialler,
+// What the Recent call logs table adds under a call's status: whether its outcome reached the dialler,
 // and a status word the call-update table did not know. Both are read from the call's metadata.
 export type OutcomePushNote = { label: string; tone: "success" | "danger" | "info" };
 

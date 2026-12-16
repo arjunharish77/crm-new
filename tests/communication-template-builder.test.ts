@@ -20,6 +20,11 @@ import { contentPayload, draftFromVersion } from "@/components/communications/te
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useParams: () => ({}) }));
 vi.mock("@/lib/api", () => ({ apiFetch: vi.fn(() => new Promise(() => undefined)) }));
+// UI audit Batch C: the builder uses the unsaved-changes guard, the app dialogs and the signed-in user.
+const { guardCalls } = vi.hoisted(() => ({ guardCalls: [] as Array<[boolean, string | undefined]> }));
+vi.mock("@/hooks/use-unsaved-changes-guard", () => ({ useUnsavedChangesGuard: (dirty: boolean, what?: string) => { guardCalls.push([dirty, what]); } }));
+vi.mock("@/components/common/dialogs-provider", () => ({ useConfirm: () => vi.fn(async () => true), useAskText: () => vi.fn(async () => null) }));
+vi.mock("@/providers/auth-provider", () => ({ useAuth: () => ({ user: { id: "user_me", email: "me@example.test", tenantId: "t1" } }) }));
 
 import { BlockCanvas } from "@/components/communications/templates/builder/block-canvas";
 import { BlockProperties, DocumentSettings } from "@/components/communications/templates/builder/block-properties";
@@ -214,7 +219,8 @@ describe("builder components (static render)", () => {
     expect(html).toContain("Mobile");
     expect(html).toContain("Must fix: Every image needs a description.");
     expect(html).toContain("Links (1 of 2 tracked)");
-    expect(html).toContain("not tracked (system link)");
+    expect(html).toContain("never tracked: unsubscribe and preference links");
+    expect(html).not.toContain("system link");
     expect(html).toContain("Hidden from you, shown as •••: salary");
     expect(html).toContain("Required but empty (a send would fail): code");
   });
@@ -231,7 +237,227 @@ describe("builder components (static render)", () => {
     const list = render(createElement(TemplateList, { templates: [version, { ...version, id: "tpl_2", name: "Old", editorType: "plain", sendBlockers: ["TEMPLATE_PURPOSE_REQUIRED"] }] }));
     expect(list).toContain('href="/dashboard/communications/templates/tpl_1"');
     expect(list).toContain("Custom HTML");
-    expect(list).toContain("template purpose required");
+    expect(list).toContain("Choose a purpose"); // TB-04: blockers in words, not lowercased codes
+    expect(list).not.toContain("template purpose required");
+    expect(list).toContain("Plain text · edit in Settings"); // TL-02
+    expect(list).toContain('href="/dashboard/settings/integrations?section=messaging"');
     expect(list).not.toContain("email-templates/tpl_2");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// UI audit Batch C (2026-12-16): the template builder items.
+// ---------------------------------------------------------------------------------------------
+import { apiFetch } from "@/lib/api";
+import { validateTemplateContent } from "@/lib/communication-templates/content";
+import { STANDARD_TEMPLATE_FIELDS } from "@/lib/communication-templates/fields";
+import { extractTemplateTokens, isSystemPlaceholder } from "@/lib/communication-templates/variables";
+import { restoreBlock } from "@/components/communications/templates/builder/block-model";
+import { DEFAULT_CUSTOM_HTML } from "@/components/communications/templates/builder/draft";
+import { ensureVariable, insertAtCaret, variableKeyFor } from "@/components/communications/templates/builder/variable-insert";
+import { blockIdsWithIssues, blockerSummary, describeIssue, linkDecisionText } from "@/components/communications/templates/builder/issue-copy";
+import { approvalOptions, changeTemplateApproval } from "@/components/communications/templates/builder/approval";
+import { deletionOf } from "@/components/communications/templates/builder/template-builder";
+import { previewScale } from "@/components/communications/templates/builder/email-preview";
+import { filterTemplates } from "@/components/communications/templates/builder/template-list";
+import { issueText, type FieldOption } from "@/components/communications/templates/builder/types";
+
+const catalogue = STANDARD_TEMPLATE_FIELDS;
+const access = { leads: {}, opportunities: {} };
+const validate = (payload: unknown) => validateTemplateContent(payload as never, { channel: "EMAIL", catalogue, access });
+const leadName: FieldOption = { source: "lead", fieldId: "lead_name", label: "Lead name", type: "TEXT", custom: false };
+const ownerName: FieldOption = { source: "owner", fieldId: "owner_name", label: "Record owner name", type: "TEXT", custom: false };
+const draftVersion: TemplateVersionView = { id: "tpl_d", channel: "EMAIL", name: "Draft", locale: "en", version: 1, approvalStatus: "DRAFT", isActive: true, editorType: "blocks", purpose: "MARKETING", subject: "Hi", designJson: null, textBody: "", htmlBody: null, variables: [], folderId: null, description: null, contentHash: "b".repeat(64), sanitizerVersion: null, editable: true, sendBlockers: ["TEMPLATE_HTML_NOT_RENDERED"], updatedAt: "2026-12-10T10:00:00.000Z", createdBy: "user_me" };
+
+describe("Batch C: no undeclared variable in a new template (TB-01, TB-02)", () => {
+  it("every new draft validates as the server would, with no variable to declare", () => {
+    for (const kind of ["blocks", "rich_text", "custom_html"] as const) {
+      const draft = { ...draftFromVersion(null, kind), subject: "Hello" };
+      const result = validate(contentPayload(draft));
+      expect(result.ok, `${kind}: ${JSON.stringify(result.ok ? [] : result.issues)}`).toBe(true);
+    }
+    const html = draftFromVersion(null, "custom_html");
+    expect(html.htmlBody).toBe(DEFAULT_CUSTOM_HTML);
+    for (const text of [html.htmlBody, html.textBody]) expect(extractTemplateTokens(text).keys.every(isSystemPlaceholder)).toBe(true);
+    expect(html.htmlBody).not.toContain("first_name");
+  });
+
+  it("the heading hint doesn't invite an undeclared variable", () => {
+    const heading = render(createElement(BlockProperties, { block: newBlock("heading", ids), onChange: vi.fn(), variables: [], purpose: "MARKETING" }));
+    expect(heading).not.toContain("first_name");
+    expect(heading).toContain("add a field");
+  });
+});
+
+describe("Batch C: Insert field declares the variable (TB-20)", () => {
+  it("adds a variable bound to the field, reuses it the second time and keeps keys unique", () => {
+    const first = ensureVariable([], leadName);
+    expect(first).toMatchObject({ key: "lead_name", added: true });
+    expect(first.variables).toEqual([{ key: "lead_name", source: "lead", fieldId: "lead_name", label: "Lead name", required: false }]);
+    const again = ensureVariable(first.variables, leadName);
+    expect(again).toMatchObject({ key: "lead_name", added: false });
+    expect(again.variables).toHaveLength(1);
+    expect(ensureVariable(first.variables, ownerName).key).toBe("record_owner_name");
+    expect(variableKeyFor({ label: "Lead name", fieldId: "x" }, ["lead_name", "lead_name_2"])).toBe("lead_name_3");
+    expect(variableKeyFor({ label: "123 Kurs ✓", fieldId: "cf_9" }, [])).toBe("kurs");
+    expect(variableKeyFor({ label: "", fieldId: "" }, [])).toBe("field");
+  });
+
+  it("a subject that uses the inserted field passes the server's validation", () => {
+    const { variables, key } = ensureVariable([], leadName);
+    const inserted = insertAtCaret("Hello", `{{${key}}}`);
+    expect(inserted.value).toBe("Hello {{lead_name}}");
+    const draft = { ...draftFromVersion(null, "rich_text"), subject: inserted.value, variables };
+    expect(validate(contentPayload(draft)).ok).toBe(true);
+    const undeclared = { ...draft, variables: [] };
+    const failed = validate(contentPayload(undeclared));
+    expect(failed.ok).toBe(false);
+    expect(insertAtCaret('<a href="">', "{{system.unsubscribe_url}}", 9, 9, false).value).toBe('<a href="{{system.unsubscribe_url}}">');
+  });
+});
+
+describe("Batch C: problems in plain words that point at the block (TB-03, TB-21, TB-04, TB-06)", () => {
+  const doc = emptyDocument("MARKETING", ids);
+  const columns = newBlock("columns", ids);
+  const withColumns = insertBlock(doc, columns);
+
+  it("maps codes and data paths to a sentence and a block", () => {
+    const unknown = describeIssue({ code: "TEMPLATE_VARIABLE_UNKNOWN", key: "first_name", location: "designJson.blocks.1.content.0" }, { doc });
+    expect(unknown.where).toBe("Block 2 (Text)");
+    expect(unknown.blockId).toBe(doc.blocks[1].id);
+    expect(unknown.text).toContain("{{first_name}} isn't set up");
+    expect(unknown.text).not.toMatch(/designJson|TEMPLATE_|blocks\.1/);
+    const footer = describeIssue({ code: "TEMPLATE_URL_INVALID", location: "designJson.blocks.2.content.0.link" }, { doc });
+    expect(footer).toMatchObject({ where: "Footer", blockId: doc.blocks[2].id });
+    const leaf = describeIssue({ code: "DESIGN_INVALID", location: "designJson.blocks.2.columns.0.blocks.0.alt", message: "IMAGE_ALT_REQUIRED" }, { doc: withColumns });
+    expect(leaf.where).toMatch(/^Block 3 \(Columns\), column 1(, \w+)?$/);
+    expect(leaf.sentence).toBe("Describe the image (alt text), or mark it as decorative.");
+    expect(describeIssue({ code: "SUBJECT_REQUIRED", location: "subject" })).toMatchObject({ text: "Subject: Add a subject.", area: "subject", blockId: null });
+    expect(describeIssue({ code: "DESIGN_INVALID", location: "designJson.blocks.0.content", message: "Too small: expected array to have >=1 items" }, { doc }).sentence).toBe("Add some text, or delete this block.");
+    expect(describeIssue({ code: "COMPLIANCE_PLACEHOLDER_REQUIRED", location: "htmlBody", key: "system.postal_address" }).text).toBe("HTML: Marketing email must show your postal address: add {{system.postal_address}}.");
+    expect(describeIssue({ code: "TEMPLATE_VARIABLE_UNUSED", location: "variables", key: "lead_name" }, { variables: [{ key: "lead_name", source: "lead", fieldId: "lead_name", label: "Lead name", required: false }] }).text).toBe("Variables: {{lead_name}} (Lead name) is set up but not used. Remove it under Variables if you don't need it.");
+    expect(issueText({ code: "TEMPLATE_VARIABLE_SYNTAX", location: "designJson.blocks.3.content.0.0" })).not.toMatch(/designJson|TEMPLATE_/);
+    expect(blockIdsWithIssues([{ code: "X", location: "designJson.blocks.0.content" }, { code: "SUBJECT_REQUIRED", location: "subject" }], doc)).toEqual(new Set([doc.blocks[0].id]));
+  });
+
+  it("statuses, blockers and link decisions read as words", () => {
+    expect(blockerSummary(["TEMPLATE_NOT_APPROVED", "TEMPLATE_HTML_NOT_RENDERED"], "DRAFT")).toBe("Waiting for approval · Save once to build the email");
+    expect(blockerSummary(["TEMPLATE_NOT_APPROVED"], "PENDING_APPROVAL")).toBe("");
+    expect(linkDecisionText("AUTHOR_NO_TRACK", false)).toBe("not tracked: you turned tracking off for this link");
+  });
+
+  it("the builder lists problems with a 'Problems found' title until a save is tried (TB-12)", () => {
+    const html = render(createElement(TemplateBuilder, { initial: null, newEditorType: "custom_html" }));
+    expect(html).not.toContain("first_name");
+    expect(html).not.toContain("Fix these before saving");
+  });
+});
+
+describe("Batch C: approval from the builder uses the existing API (TB-17)", () => {
+  it("submit, approve and reject POST the status to /communications/templates/:id/approval, then read the version back", async () => {
+    const mocked = vi.mocked(apiFetch);
+    for (const [action, status] of [["submit", "PENDING_APPROVAL"], ["approve", "APPROVED"], ["reject", "REJECTED"]] as const) {
+      mocked.mockClear();
+      mocked.mockResolvedValueOnce({ id: "tpl 1" }).mockResolvedValueOnce({ ...draftVersion, approvalStatus: status });
+      const next = await changeTemplateApproval("tpl 1", action);
+      expect(mocked).toHaveBeenNthCalledWith(1, "/communications/templates/tpl%201/approval", { method: "POST", body: JSON.stringify({ status }) });
+      expect(mocked).toHaveBeenNthCalledWith(2, "/communications/templates/tpl%201");
+      expect(next.approvalStatus).toBe(status);
+    }
+    mocked.mockReset();
+    mocked.mockImplementation(() => new Promise(() => undefined));
+  });
+
+  it("offers the actions the server allows for the version's status", () => {
+    const base = { dirty: false, userId: "user_me", requireApproval: true };
+    expect(approvalOptions({ ...base, version: null })).toMatchObject({ actions: [] });
+    expect(approvalOptions({ ...base, version: { approvalStatus: "DRAFT", createdBy: "user_me" } }).actions).toEqual(["submit"]);
+    expect(approvalOptions({ ...base, dirty: true, version: { approvalStatus: "DRAFT", createdBy: "user_me" } })).toEqual({ actions: [], note: "Save your changes, then submit this version for approval." });
+    expect(approvalOptions({ ...base, version: { approvalStatus: "REJECTED", createdBy: "x" } }).actions).toEqual(["submit"]);
+    expect(approvalOptions({ ...base, version: { approvalStatus: "PENDING_APPROVAL", createdBy: "someone_else" } }).actions).toEqual(["approve", "reject"]);
+    // The author can't approve their own version while approval is required (server: TEMPLATE_SELF_APPROVAL).
+    expect(approvalOptions({ ...base, version: { approvalStatus: "PENDING_APPROVAL", createdBy: "user_me" } }).actions).toEqual(["reject"]);
+    expect(approvalOptions({ ...base, requireApproval: false, version: { approvalStatus: "PENDING_APPROVAL", createdBy: "user_me" } }).actions).toEqual(["approve", "reject"]);
+    expect(approvalOptions({ ...base, version: { approvalStatus: "APPROVED", createdBy: "x" } }).actions).toEqual([]);
+  });
+
+  it("the builder shows the status, the next step and Submit for approval", () => {
+    const html = render(createElement(TemplateBuilder, { initial: draftVersion }));
+    expect(html).toContain('data-testid="template-approval-bar"');
+    expect(html).toContain("Draft");
+    expect(html).toContain("Next: submit this version for approval so campaigns can use it.");
+    expect(html).toContain("Submit for approval");
+    expect(html).toContain("Save once to build the email");
+    expect(html).toContain("Versions");
+    const fresh = render(createElement(TemplateBuilder, { initial: null, newEditorType: "blocks" }));
+    expect(fresh).toContain("Campaigns can use a template only after a version of it is approved.");
+    expect(fresh).not.toContain("Submit for approval");
+  });
+});
+
+describe("Batch C: safety (TB-19, TB-23, TB-26)", () => {
+  it("undo puts the last deleted block back where it was", () => {
+    const doc = insertBlock(emptyDocument("MARKETING", ids), newBlock("spacer", ids));
+    const target = doc.blocks[1];
+    const deleted = deletionOf(doc, target.id)!;
+    expect(deleted.index).toBe(1);
+    const removed = removeBlock(doc, target.id);
+    const restored = restoreBlock(removed, deleted.block, deleted.index);
+    expect(restored.blocks.map((block) => block.id)).toEqual(doc.blocks.map((block) => block.id));
+    expect(restoreBlock(restored, deleted.block, deleted.index)).toBe(restored); // never twice
+    const footer = deletionOf(doc, doc.blocks.at(-1)!.id)!;
+    const back = restoreBlock(insertBlock(removeBlock(doc, footer.block.id), newBlock("divider", ids)), footer.block, footer.index);
+    expect(back.blocks.at(-1)?.type).toBe("footer");
+    expect(valid(back)).toBe(true);
+    expect(deletionOf(doc, "missing")).toBeNull();
+  });
+
+  it("wires the unsaved-changes guard and Ctrl/Cmd+S, and keeps Send test disabled with a reason", () => {
+    guardCalls.length = 0;
+    const html = render(createElement(TemplateBuilder, { initial: null, newEditorType: "rich_text" }));
+    expect(guardCalls).toContainEqual([false, "your template changes"]);
+    expect(html).toContain('aria-keyshortcuts="Control+S Meta+S"');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Send test/);
+    expect(html).toContain("Test emails aren&#x27;t available yet");
+  });
+});
+
+describe("Batch C: layout, preview and list (TB-18, TB-24, TL-01)", () => {
+  it("the preview keeps the true width and says how much it is scaled", () => {
+    expect(previewScale(null, 680)).toBe(1);
+    expect(previewScale(800, 680)).toBe(1);
+    expect(previewScale(500, 680)).toBe(0.73);
+    expect(previewScale(10, 680)).toBe(0.25);
+    const preview: PreviewResponse = { subject: "Hi", text: "Hi", html: "<p>Hi</p>", htmlAvailable: true, links: null, checks: null, masked: ["lead_name"], defaulted: [], missing: [], note: null };
+    const html = render(createElement(EmailPreview, { preview, loading: false, loadImages: false, onLoadImagesChange: vi.fn(), variableLabel: (key: string) => (key === "lead_name" ? "Lead name" : key) }));
+    expect(html).toContain("Desktop: 680 pixels wide.");
+    expect(html).toMatch(/<iframe[^>]*style="width:680px;height:640px/);
+    expect(html).toContain("Hidden from you, shown as •••: Lead name");
+  });
+
+  it("the builder has Edit / Preview switching below xl and the three panes on xl", () => {
+    const html = render(createElement(TemplateBuilder, { initial: null, newEditorType: "blocks" }));
+    expect(html).toContain('data-testid="builder-panes"');
+    expect(html).toContain("xl:grid-cols-[minmax(0,2fr)_minmax(0,1.15fr)]");
+    expect(html).toMatch(/aria-pressed="true"[^>]*>.*Edit/);
+    expect(html).toContain("xl:sticky");
+    expect(html).toContain("New blocks go at the end, above the footer.");
+  });
+
+  it("search, purpose filter and archived rows", () => {
+    const rows: TemplateVersionView[] = [
+      { ...draftVersion, id: "a", name: "Welcome", purpose: "MARKETING" },
+      { ...draftVersion, id: "b", name: "Receipt", purpose: "TRANSACTIONAL", subject: "Your payment" },
+      { ...draftVersion, id: "c", name: "Old offer", purpose: "MARKETING", isActive: false },
+    ];
+    expect(filterTemplates(rows, { search: "", purpose: "all", showArchived: false }).map((row) => row.id)).toEqual(["a", "b"]);
+    expect(filterTemplates(rows, { search: "payment", purpose: "all", showArchived: false }).map((row) => row.id)).toEqual(["b"]);
+    expect(filterTemplates(rows, { search: "", purpose: "MARKETING", showArchived: true }).map((row) => row.id)).toEqual(["a", "c"]);
+    const list = render(createElement(TemplateList, { templates: rows, actions: { onDuplicate: vi.fn(), onArchive: vi.fn() } }));
+    expect(list).toContain('aria-label="Search templates"');
+    expect(list).toContain("Updated");
+    expect(list).toContain('aria-label="Actions for Welcome"');
+    expect(list).toContain("Show archived (1)");
+    expect(list).not.toContain("Old offer");
   });
 });

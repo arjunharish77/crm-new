@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { AtSign } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -19,6 +20,9 @@ import { SENDER_CATEGORIES, SENDER_CATEGORY_LABELS, type SenderCategory } from "
 import { CategoryCheckboxes } from "@/components/communications/senders/category-checkboxes";
 import { SharedSenderForm, type SharedSenderInput } from "@/components/communications/senders/shared-sender-form";
 import { BLOCKED_TEXT, type AvailableSendersView, type SendersAdminView, type SenderView } from "@/components/communications/senders/types";
+import { OptionSelect } from "@/components/communications/shared/option-select";
+import { RowActionsMenu } from "@/components/communications/shared/row-actions-menu";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // Communications › Senders (Communications P2 WP-G; owner decision Q7). Moved from Settings › Messaging & AI ›
 // Email senders by P3 WP-3O (P3-Q17); the old address redirects (src/lib/legacy-routes.ts).
@@ -26,6 +30,8 @@ import { BLOCKED_TEXT, type AvailableSendersView, type SendersAdminView, type Se
 // message), the default per kind, personal senders on or off, and outside Reply-To mailboxes.
 // Everyone: the senders they may use, and their own personal sender (their sign-in email).
 // Nothing on this page sends email.
+// UI audit 2026-12-16: SE-01 Reply-To copy, SE-03 defaults vs routing rules (linked), SE-04 the last kind of
+// personal sender can't be unticked silently, SE-05 skeleton, SE-06 shared Select, SE-07 row action menus.
 const errorText = (caught: any, fallback: string) => (typeof caught?.message === "string" && caught.message) || fallback;
 
 function SenderLine({ sender }: { sender: { name: string; address: string } }) {
@@ -132,7 +138,7 @@ export default function EmailSendersPage() {
         return <div className="min-w-0 space-y-4">{header}<EmptyState icon={<AtSign />} title="Email through Unnatify isn't turned on" description="Ask Unnatify support to turn it on for this workspace." /></div>;
     }
     if (failed) return <div className="min-w-0 space-y-4">{header}<ErrorState title="Email senders couldn't be loaded" onRetry={load} /></div>;
-    if (!mine) return <div className="min-w-0 space-y-4">{header}<p className="text-sm text-muted-foreground">Loading...</p></div>;
+    if (!mine) return <div className="min-w-0 space-y-4">{header}<FormSkeleton rows={3} /></div>;
 
     const sharedActive = admin?.shared.filter((s) => s.status === "ACTIVE") ?? [];
 
@@ -189,8 +195,10 @@ export default function EmailSendersPage() {
                                             <div className="flex flex-wrap items-center gap-2">
                                                 {senderBadge(s)}
                                                 <Button variant="outline" size="sm" onClick={() => { setFormError(null); setEditing(editing === s.id ? null : s.id); }}>Edit</Button>
-                                                <Button variant="outline" size="sm" disabled={saving} onClick={() => setStatus(s, s.status === "ACTIVE" ? "DISABLED" : "ACTIVE")}>{s.status === "ACTIVE" ? "Turn off" : "Turn on"}</Button>
-                                                <Button variant="outline" size="sm" disabled={saving} onClick={() => archive(s)}>Archive</Button>
+                                                <RowActionsMenu label={`More actions for ${s.address}`} disabled={saving} actions={[
+                                                    { key: "status", label: s.status === "ACTIVE" ? "Turn off" : "Turn on", onSelect: () => setStatus(s, s.status === "ACTIVE" ? "DISABLED" : "ACTIVE") },
+                                                    { key: "archive", label: "Archive", destructive: true, onSelect: () => void archive(s) },
+                                                ]} />
                                             </div>
                                         </div>
                                         <p className="text-xs text-muted-foreground">
@@ -212,15 +220,14 @@ export default function EmailSendersPage() {
                         <SharedSenderForm key={admin.shared.length} data={admin} saving={saving} error={editing ? null : formError} onSubmit={addShared} />
                     </Section>
 
-                    <Section title="Defaults" layout="split" description="Used when someone doesn't choose a sender. If there's no default they're allowed to use, they must choose one; nothing is sent from another address.">
+                    <Section title="Defaults" layout="split" description={<>Used when nobody picks a sender and no <Link className="underline underline-offset-2" href="/dashboard/settings/messaging/email-routing">routing rule</Link> matches. If there&apos;s no default they&apos;re allowed to use, they must choose one; nothing is sent from another address.</>}>
                         <div className="space-y-3">
                             {SENDER_CATEGORIES.map((category) => (
                                 <div key={category} className="grid min-w-0 gap-1.5 sm:grid-cols-[12rem_1fr] sm:items-center">
                                     <Label htmlFor={`default-${category}`}>{SENDER_CATEGORY_LABELS[category]}</Label>
-                                    <select id={`default-${category}`} className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm" disabled={saving} value={admin.defaults[category] ?? ""} onChange={(e) => setDefault(category, e.target.value)}>
-                                        <option value="">No default</option>
-                                        {sharedActive.filter((s) => s.categories.includes(category)).map((s) => <option key={s.id} value={s.id}>{s.name} &lt;{s.address}&gt;</option>)}
-                                    </select>
+                                    <OptionSelect id={`default-${category}`} disabled={saving} value={admin.defaults[category] ?? ""} onValueChange={(next) => setDefault(category, next)}
+                                        emptyLabel="No default"
+                                        options={sharedActive.filter((s) => s.categories.includes(category)).map((s) => ({ value: s.id, label: `${s.name} <${s.address}>` }))} />
                                 </div>
                             ))}
                         </div>
@@ -232,13 +239,13 @@ export default function EmailSendersPage() {
                                 <Switch id="personal-enabled" checked={admin.settings.personalSendersEnabled} disabled={saving} onCheckedChange={(checked) => saveSettings(!!checked, admin.settings.personalSenderCategories)} />
                                 <Label htmlFor="personal-enabled">Allow personal senders</Label>
                             </div>
-                            <CategoryCheckboxes idPrefix="personal-cat" value={admin.settings.personalSenderCategories} disabled={saving} onChange={(next) => { if (next.length) saveSettings(admin.settings.personalSendersEnabled, next); }} />
+                            <CategoryCheckboxes idPrefix="personal-cat" value={admin.settings.personalSenderCategories} disabled={saving} keepOne onChange={(next) => { if (next.length) saveSettings(admin.settings.personalSendersEnabled, next); }} />
                             {admin.personal.length ? (
                                 <ul className="divide-y" aria-label="Personal senders">
                                     {admin.personal.map((s) => (
                                         <li key={s.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2 text-sm">
                                             <span className="min-w-0 break-all">{s.owner?.name ?? "Someone"} <span className="text-muted-foreground">&lt;{s.address}&gt;</span></span>
-                                            <div className="flex items-center gap-2">{senderBadge(s)}<Button variant="outline" size="sm" disabled={saving} onClick={() => archive(s)}>Archive</Button></div>
+                                            <div className="flex items-center gap-2">{senderBadge(s)}<RowActionsMenu label={`More actions for ${s.address}`} disabled={saving} actions={[{ key: "archive", label: "Archive", destructive: true, onSelect: () => void archive(s) }]} /></div>
                                         </li>
                                     ))}
                                 </ul>
@@ -246,7 +253,7 @@ export default function EmailSendersPage() {
                         </div>
                     </Section>
 
-                    <Section title="Outside Reply-To addresses" layout="split" description={`A mailbox outside your verified domains must confirm it, by a link that expires in 72 hours. The link is emailed to that mailbox once sending is available; it is never shown here. ${admin.replyTo.length} of ${admin.limits.replyTo} used.`}>
+                    <Section title="Outside Reply-To addresses" layout="split" description={`A mailbox outside your verified domains must confirm it. We email a confirmation link to that mailbox; it expires in 72 hours and is never shown here. ${admin.replyTo.length} of ${admin.limits.replyTo} used.`}>
                         <div className="space-y-3">
                             <form className="flex min-w-0 flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (replyAddress.trim()) requestReplyTo(); }}>
                                 <div className="min-w-0 flex-1 space-y-1.5">

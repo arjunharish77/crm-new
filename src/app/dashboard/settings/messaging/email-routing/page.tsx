@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { ArrowDown, ArrowUp, Signpost } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -17,11 +18,19 @@ import { SENDER_CATEGORIES, SENDER_CATEGORY_LABELS, type SenderCategory } from "
 import { describeRoutingConditions } from "@/lib/communication-senders/routing";
 import { BLOCKED_TEXT } from "@/components/communications/senders/types";
 import { RoutingRuleForm } from "@/components/communications/routing/rule-form";
+import { OptionSelect } from "@/components/communications/shared/option-select";
+import { RowActionsMenu } from "@/components/communications/shared/row-actions-menu";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
+import { formatWorkspaceDateTime } from "@/lib/date-format";
 import type { RoutingAdminView, RoutingPreviewView, RoutingRuleInput, RoutingRuleView, RoutingVersionView } from "@/components/communications/routing/types";
 
 // Settings › Messaging & AI › Email routing (Communications P3 WP-3J; spec §14). Workspace admins order
 // the rules that choose a shared sender when the person sending doesn't pick one, see each rule's
 // history, and test which sender a message would get. Nothing on this page sends email.
+// UI audit 2026-12-16: MR-03 links to Email senders, MR-04 workspace date format and StatusBadge in the
+// history, MR-05 "Version N", MR-06 the shared Select, MR-07 a row menu for Turn off / History / Archive,
+// MR-08 skeleton while loading.
+const VERSION_STATUS: Record<string, { label: string; tone: "success" | "neutral" }> = { ACTIVE: { label: "On", tone: "success" }, DISABLED: { label: "Off", tone: "neutral" }, ARCHIVED: { label: "Archived", tone: "neutral" } };
 const errorText = (caught: any, fallback: string) => (typeof caught?.message === "string" && caught.message) || fallback;
 
 export default function EmailRoutingPage() {
@@ -115,7 +124,7 @@ export default function EmailRoutingPage() {
     const header = <PageHeader title="Email routing" description="Which shared sender an email comes from when the person sending doesn't choose one." />;
     if (disabled) return <div className="min-w-0 space-y-4">{header}<EmptyState icon={<Signpost />} title="Email through Unnatify isn't turned on" description="Ask Unnatify support to turn it on for this workspace." /></div>;
     if (failed) return <div className="min-w-0 space-y-4">{header}<ErrorState title="Routing rules couldn't be loaded" onRetry={load} /></div>;
-    if (!data) return <div className="min-w-0 space-y-4">{header}<p className="text-sm text-muted-foreground">Loading...</p></div>;
+    if (!data) return <div className="min-w-0 space-y-4">{header}<FormSkeleton rows={3} /></div>;
 
     const optionLabel = (field: string, value: string) => {
         const lists: Record<string, Array<{ id: string; name: string }>> = {
@@ -148,7 +157,7 @@ export default function EmailRoutingPage() {
                         {data.rules.map((rule, index) => (
                             <li key={rule.id} className="min-w-0 space-y-2 py-3">
                                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm">
-                                    <span className="min-w-0 break-words"><span className="text-muted-foreground">{index + 1}.</span> <span className="font-medium">{rule.name}</span> <span className="text-xs text-muted-foreground">v{rule.version}</span></span>
+                                    <span className="min-w-0 break-words"><span className="text-muted-foreground">{index + 1}.</span> <span className="font-medium">{rule.name}</span> <span className="text-xs text-muted-foreground">Version {rule.version}</span></span>
                                     <div className="flex flex-wrap items-center gap-2">
                                         {rule.status !== "ACTIVE" ? <StatusBadge tone="neutral" label="Off" />
                                             : rule.sender.blockedReason ? <StatusBadge tone="warning" label={`Blocks sends: ${BLOCKED_TEXT[rule.sender.blockedReason] ?? "sender can't send"}`} />
@@ -156,9 +165,11 @@ export default function EmailRoutingPage() {
                                         <Button variant="outline" size="icon-sm" aria-label={`Move ${rule.name} up`} disabled={saving || index === 0} onClick={() => move(index, -1)}><ArrowUp className="size-4" /></Button>
                                         <Button variant="outline" size="icon-sm" aria-label={`Move ${rule.name} down`} disabled={saving || index === data.rules.length - 1} onClick={() => move(index, 1)}><ArrowDown className="size-4" /></Button>
                                         <Button variant="outline" size="sm" onClick={() => { setFormError(null); setEditing(editing === rule.id ? null : rule.id); }}>Edit</Button>
-                                        <Button variant="outline" size="sm" disabled={saving} onClick={() => toggle(rule)}>{rule.status === "ACTIVE" ? "Turn off" : "Turn on"}</Button>
-                                        <Button variant="outline" size="sm" onClick={() => void showHistory(rule)} aria-expanded={history?.ruleId === rule.id}>History</Button>
-                                        <Button variant="outline" size="sm" disabled={saving} onClick={() => archive(rule)}>Archive</Button>
+                                        <RowActionsMenu label={`More actions for ${rule.name}`} actions={[
+                                            { key: "toggle", label: rule.status === "ACTIVE" ? "Turn off" : "Turn on", disabled: saving, onSelect: () => toggle(rule) },
+                                            { key: "history", label: history?.ruleId === rule.id ? "Hide history" : "History", onSelect: () => void showHistory(rule) },
+                                            { key: "archive", label: "Archive", destructive: true, disabled: saving, onSelect: () => void archive(rule) },
+                                        ]} />
                                     </div>
                                 </div>
                                 <p className="text-xs text-muted-foreground break-words">
@@ -167,8 +178,11 @@ export default function EmailRoutingPage() {
                                 {history?.ruleId === rule.id ? (
                                     <ul className="space-y-1 rounded-md border bg-surface-container-low p-2 text-xs" aria-label={`History of ${rule.name}`}>
                                         {history.versions.map((v) => (
-                                            <li key={v.version} className="break-words">
-                                                <span className="font-medium">v{v.version}</span> · {v.createdAt ? new Date(v.createdAt).toLocaleString() : ""} · {v.status.toLowerCase()} · {v.name} · {describeRoutingConditions(v.conditions, optionLabel)} · {senderLabel(v.senderId)}
+                                            <li key={v.version} className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 break-words">
+                                                <span className="font-medium">Version {v.version}</span>
+                                                {v.createdAt ? <span>· {formatWorkspaceDateTime(v.createdAt)} ·</span> : <span>·</span>}
+                                                <StatusBadge tone={VERSION_STATUS[v.status]?.tone ?? "neutral"} label={VERSION_STATUS[v.status]?.label ?? v.status} />
+                                                <span className="min-w-0">· {v.name} · {describeRoutingConditions(v.conditions, optionLabel)} · {senderLabel(v.senderId)}</span>
                                             </li>
                                         ))}
                                     </ul>
@@ -185,7 +199,7 @@ export default function EmailRoutingPage() {
             <Section title="Add a rule" layout="split" description="New rules go to the bottom; move them up to check them earlier.">
                 {data.senders.length
                     ? <RoutingRuleForm key={data.rules.length} data={data} saving={saving} error={editing ? null : formError} onSubmit={add} onTest={(input) => void runTest(input)} />
-                    : <p className="text-sm text-muted-foreground">Add a shared sender first (Email senders).</p>}
+                    : <p className="text-sm text-muted-foreground">Add a shared sender first, under <Link className="underline underline-offset-2" href="/dashboard/communications/senders">Email senders</Link>.</p>}
             </Section>
 
             <Section title="Test a message" layout="split" description="See which sender an email would get right now. Nothing is sent.">
@@ -193,22 +207,18 @@ export default function EmailRoutingPage() {
                     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                         <div className="min-w-0 space-y-1.5">
                             <Label htmlFor="test-category">Kind of message</Label>
-                            <select id="test-category" className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm" value={test.category} onChange={(e) => setTest({ ...test, category: e.target.value as SenderCategory })}>
-                                {SENDER_CATEGORIES.map((c) => <option key={c} value={c}>{SENDER_CATEGORY_LABELS[c]}</option>)}
-                            </select>
+                            <OptionSelect id="test-category" value={test.category} onValueChange={(next) => setTest({ ...test, category: next as SenderCategory })}
+                                options={SENDER_CATEGORIES.map((c) => ({ value: c, label: SENDER_CATEGORY_LABELS[c] }))} />
                         </div>
                         <div className="min-w-0 space-y-1.5">
                             <Label htmlFor="test-entry">Sent from</Label>
-                            <select id="test-entry" className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm" value={test.entryPoint} onChange={(e) => setTest({ ...test, entryPoint: e.target.value })}>
-                                {data.options.entryPoints.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                            </select>
+                            <OptionSelect id="test-entry" value={test.entryPoint} onValueChange={(next) => setTest({ ...test, entryPoint: next })}
+                                options={data.options.entryPoints.map((o) => ({ value: o.value, label: o.label }))} />
                         </div>
                         <div className="min-w-0 space-y-1.5">
                             <Label htmlFor="test-record-type">Sample record</Label>
-                            <select id="test-record-type" className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm" value={test.recordType} onChange={(e) => setTest({ ...test, recordType: e.target.value })}>
-                                <option value="LEAD">Lead</option>
-                                <option value="OPPORTUNITY">Opportunity</option>
-                            </select>
+                            <OptionSelect id="test-record-type" value={test.recordType} onValueChange={(next) => setTest({ ...test, recordType: next })}
+                                options={[{ value: "LEAD", label: "Lead" }, { value: "OPPORTUNITY", label: "Opportunity" }]} />
                         </div>
                         <div className="min-w-0 space-y-1.5">
                             <Label htmlFor="test-record-id">Record ID (optional)</Label>
@@ -216,28 +226,20 @@ export default function EmailRoutingPage() {
                         </div>
                         <div className="min-w-0 space-y-1.5">
                             <Label htmlFor="test-actor">Sent by</Label>
-                            <select id="test-actor" className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm" value={test.actor} onChange={(e) => setTest({ ...test, actor: e.target.value })}>
-                                <option value="ME">Me</option>
-                                <option value="USER">Someone else</option>
-                                <option value="WORKFLOW">A workflow</option>
-                                <option value="API">The API</option>
-                            </select>
+                            <OptionSelect id="test-actor" value={test.actor} onValueChange={(next) => setTest({ ...test, actor: next })}
+                                options={[{ value: "ME", label: "Me" }, { value: "USER", label: "Someone else" }, { value: "WORKFLOW", label: "A workflow" }, { value: "API", label: "The API" }]} />
                         </div>
                         {test.actor === "USER" ? (
                             <div className="min-w-0 space-y-1.5">
                                 <Label htmlFor="test-user">Person</Label>
-                                <select id="test-user" className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm" value={test.userId} onChange={(e) => setTest({ ...test, userId: e.target.value })}>
-                                    <option value="">Choose a person</option>
-                                    {data.options.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-                                </select>
+                                <OptionSelect id="test-user" value={test.userId} onValueChange={(next) => setTest({ ...test, userId: next })} placeholder="Choose a person"
+                                    options={data.options.users.map((u) => ({ value: u.id, label: u.name }))} />
                             </div>
                         ) : null}
                         <div className="min-w-0 space-y-1.5">
                             <Label htmlFor="test-sender">Sender picked (optional)</Label>
-                            <select id="test-sender" className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm" value={test.senderId} onChange={(e) => setTest({ ...test, senderId: e.target.value })}>
-                                <option value="">None (use the rules)</option>
-                                {data.senders.map((s) => <option key={s.id} value={s.id}>{s.name} &lt;{s.address}&gt;</option>)}
-                            </select>
+                            <OptionSelect id="test-sender" value={test.senderId} onValueChange={(next) => setTest({ ...test, senderId: next })} emptyLabel="None (use the rules)"
+                                options={data.senders.map((s) => ({ value: s.id, label: `${s.name} <${s.address}>` }))} />
                         </div>
                     </div>
                     <Button type="submit" variant="outline" disabled={test.actor === "USER" && !test.userId}>Test</Button>

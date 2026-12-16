@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -14,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { StatusTone } from "@/lib/display/status";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // Communications P3 WP-3K: Super Admin view of email reputation and sending safety. Every workspace's
 // state (NORMAL / WARNED / RESTRICTED / PAUSED), what observe-only mode would have done, 7-day and
@@ -307,7 +307,7 @@ export function PlatformReputationConsole() {
     useEffect(() => { void load(); }, [load]);
     useEffect(() => { if (selected) void loadDetail(selected); else setDetail(null); }, [selected, loadDetail]);
     if (failed) return <ErrorState title="Email reputation couldn't be loaded" onRetry={load} />;
-    if (!overview) return <div className="flex justify-center py-12"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading" /></div>;
+    if (!overview) return <FormSkeleton rows={3} />;
     return (
         <div className="min-w-0 space-y-4">
             <SharedAccountNotice mode={overview.mode} />
@@ -333,7 +333,7 @@ export function PlatformReputationConsole() {
                     </div>
                 ) : <p className="text-sm text-muted-foreground">No workspace has sent through the Communications service yet.</p>}
             </Section>
-            {selected && !detail ? <div className="flex justify-center py-8"><Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Loading" /></div> : null}
+            {selected && !detail ? <FormSkeleton rows={3} /> : null}
             {detail ? <DetailPanel detail={detail} onChanged={async () => { await Promise.all([loadDetail(detail.tenant.id), load()]); }} /> : null}
             <SettingsPanel key={overview.settings.version} settings={overview.settings} onSaved={load} />
             <Section title="Recent changes" description="Automatic, observe-only and platform admin changes across workspaces.">

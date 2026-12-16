@@ -149,6 +149,9 @@ describe("actions and timeline", () => {
       [{ id: "r1", kind: "ONE_TIME", parentRunId: null, status: "COMPLETED", statusReason: null, versionId: "v1", createdAt: "2026-12-14T05:00:00Z", startedAt: "2026-12-14T05:00:00Z", finishedAt: "2026-12-14T05:30:00Z", releaseAt: null, counts: {}, waitingReason: null, ab: null }]);
     expect(events.map((event) => event.title)).toEqual(["Draft created", "Version 1 frozen", "Submitted", "Approved", "Send started", "Send: completed", "Now: Completed"]);
     expect(events.find((event) => event.title === "Approved")?.detail).toBe("no approval rule applied");
+    // UI audit CA-08: no content fingerprint in the timeline.
+    expect(events.find((event) => event.title === "Version 1 frozen")?.detail).toBeUndefined();
+    expect(JSON.stringify(events)).not.toContain("abcdef");
   });
 });
 
@@ -167,6 +170,9 @@ describe("screens (static render)", () => {
       scheduleLocalDateTime: "2027-03-14T03:00", workspaceLocalDateTime: "2027-03-14T12:30", kind: "RECURRING", dstAdjustment: "GAP_NEXT_VALID_MINUTE", quietHoursReleaseAt: null, runId: null, runStatus: null, runReason: null,
     }] }));
     expect(html).toContain('id="calendar-day-2027-03-14"');
+    // UI audit CA-09: days and local times read as dates, not ISO.
+    expect(html).toContain("Sun, 14 Mar</time>");
+    expect(html).toContain("Sun, 14 Mar, 03:00 in America/New_York");
     expect(html).toContain("in America/New_York");
     expect(html).toContain("next valid minute");
     expect(html).toContain('role="status"');
@@ -241,6 +247,9 @@ describe("screens (static render)", () => {
     expect(html).toContain("a***@e***.com");
     expect(html).toContain("No email address");
     expect(html).toContain("Checked all of them");
+    // UI audit CA-03: field names in words.
+    expect(html).toContain("Fields used: Lead email");
+    expect(html).not.toContain("leads.email");
   });
 
   it("analytics: N/A for unmeasured values, percent rates, and the server's caveats incl. attributed-not-caused and opens-are-estimates", () => {
@@ -268,6 +277,13 @@ describe("screens (static render)", () => {
     expect(html).toContain("Ask for a review before it can be sent");
     expect(html).toContain("Save the draft first.");
     expect(html).toContain('href="/dashboard/settings/messaging/email-routing"');
+    // UI audit CA-11/X-01: the shared Select and RadioGroup, no native controls; CA-07 friendly UTM labels.
+    expect(html).not.toMatch(/<select(?![^>]*aria-hidden="true")/); // Radix keeps a hidden, aria-hidden select for forms
+    for (const input of html.match(/<input[^>]*type="radio"[^>]*>/g) ?? []) expect(input).toContain('aria-hidden="true"');
+    expect(html).toContain('role="radio"');
+    expect(html).toContain('aria-label="Audience at send time"');
+    expect(html).toContain("Source <span");
+    expect(html).toContain("The most credits one send may use.");
   });
 });
 

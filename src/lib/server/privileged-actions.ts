@@ -155,6 +155,13 @@ async function executeApprovedAction(row: PrivilegedActionRequestRow, approver: 
       return;
     }
     case "AI_EXTERNAL_SEND": {
+      // Piece 2: the record email composer's formatted email (kind RICH_EMAIL) is composed, sanitized
+      // and checked again by its own module (same dynamic-import reasoning: it imports this module).
+      if ((row.payload as { kind?: unknown })?.kind === "RICH_EMAIL") {
+        const { executeApprovedManualEmail } = await import("@/lib/server/manual-email");
+        await executeApprovedManualEmail({ id: row.requestedBy, tenantId: row.tenantId }, row.payload);
+        return;
+      }
       // Same dynamic-import-to-avoid-circularity reasoning as DISTRIBUTION_REASSIGNMENT above --
       // ai-assistant.ts imports createPrivilegedActionRequest from this module.
       const { executeAiDraftSend } = await import("@/lib/server/ai-assistant");

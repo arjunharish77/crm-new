@@ -165,7 +165,7 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
                                 </div>
                             ) : preview ? (
                                 <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-xs">
-                                    <div className="font-mono">
+                                    <div className="break-all font-mono">
                                         <span className="font-bold">{preview.method}</span> {preview.url}
                                     </div>
                                     <div className="font-mono text-muted-foreground">

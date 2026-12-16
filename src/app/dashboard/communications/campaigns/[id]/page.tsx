@@ -19,6 +19,10 @@ import { ACTIVE_RUN_STATUSES, RunMonitor } from "@/components/communications/cam
 import { AbResults } from "@/components/communications/campaigns/ab-results";
 import { ResendDialog } from "@/components/communications/campaigns/resend-dialog";
 import { AnalyticsDataset } from "@/components/communications/campaigns/analytics-dataset";
+import { audienceFieldLabel } from "@/components/communications/campaigns/audience-picker";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
+import { TableSkeleton } from "@/components/common/skeletons";
+import { humanizeEnum } from "@/lib/display/status";
 import { EXCLUSION_REASON_TEXT, CAMPAIGNS_PATH, apiProblem, formatNumber, type AbTestResultView, type CalendarView, type CampaignVersionView, type CampaignView, type RunView } from "@/components/communications/campaigns/types";
 
 // Communications › Campaigns › one campaign (P3 WP-3O): status and actions (WP-3A/3H: approve, reject
@@ -26,6 +30,17 @@ import { EXCLUSION_REASON_TEXT, CAMPAIGNS_PATH, apiProblem, formatNumber, type A
 // (WP-3F: progress, counts incl. Do not Email skips, held reasons; resend dialog WP-3I), A/B results and
 // the winner choice (WP-3I), analytics (WP-3L, "attributed, not caused", opens are estimates) and the
 // campaign's calendar (WP-3E). Every action re-reads the campaign; a version conflict reloads quietly.
+// UI audit 2026-12-16: CA-02 the sender's name and address, CA-03 source, snapshot and fields in words,
+// CA-04 destructive actions styled destructive, CA-05 plain labels, CA-10 skeletons while loading.
+
+const SOURCE_TEXT: Record<string, string> = {
+  LEAD_LIST: "A lead list",
+  SAVED_VIEW: "A saved view",
+  FILTER: "Leads matching a filter",
+  OPPORTUNITY: "Opportunities matching a filter",
+};
+const SNAPSHOT_TEXT: Record<string, string> = { READY: "Ready", PENDING: "Being built", BUILDING: "Being built", FAILED: "Couldn't be built" };
+const AUTOMATIC_SENDER = "Automatic (routing rules, then the default sender)";
 
 type AudienceView = {
   definition: { sourceType: string | null; module: string | null; policy: string; policyForced: boolean; maxRecipients: number | null; fields: string[]; recordCountAtFreeze: number | null } | null;
@@ -56,6 +71,7 @@ export default function EmailCampaignPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [resendRun, setResendRun] = useState<RunView | null>(null);
   const [tab, setTab] = usePageTab(TABS, "overview");
+  const [senderLabel, setSenderLabel] = useState<string | null>(null);
   const base = `/communications/campaigns/${encodeURIComponent(id)}`;
 
   const loadRuns = useCallback(async () => {
@@ -80,6 +96,20 @@ export default function EmailCampaignPage() {
     }
   }, [base, loadRuns]);
   useEffect(() => { void load(); }, [load]);
+
+  // CA-02: show the chosen sender as "name <address>" (the same list the composer offers).
+  const senderId = campaign?.senderIdentityId ?? null;
+  useEffect(() => {
+    if (!senderId) { setSenderLabel(null); return; }
+    let active = true;
+    apiFetch<{ senders: Array<{ id: string; name: string; address: string }> }>("/communications/email-senders/available?category=MARKETING")
+      .then((data) => {
+        const sender = (data?.senders ?? []).find((item) => item.id === senderId);
+        if (active) setSenderLabel(sender ? `${sender.name} <${sender.address}>` : "A chosen sender (not one you can use)");
+      })
+      .catch(() => { if (active) setSenderLabel("A chosen sender"); });
+    return () => { active = false; };
+  }, [senderId]);
 
   const loadAb = useCallback(async () => {
     try {
@@ -185,7 +215,7 @@ export default function EmailCampaignPage() {
       secondaryActions={actions.length ? (
         <div className="flex flex-wrap gap-2">
           {actions.map((option) => (
-            <Button key={option.action} type="button" size="sm" variant={option.destructive ? "outline" : option.action === "approve" || option.action === "launch" ? "default" : "outline"} isLoading={busy === option.action} disabled={busy !== null} onClick={() => runAction(option)}>
+            <Button key={option.action} type="button" size="sm" variant={option.destructive ? "destructive" : option.action === "approve" || option.action === "launch" ? "default" : "outline"} isLoading={busy === option.action} disabled={busy !== null} onClick={() => runAction(option)}>
               {option.label}
             </Button>
           ))}
@@ -194,7 +224,7 @@ export default function EmailCampaignPage() {
     />
   );
   if (failed) return <div className="min-w-0 space-y-4">{header}<ErrorState kind={failed.kind} description={failed.message} onRetry={failed.kind === "error" ? load : undefined} /></div>;
-  if (!campaign) return <div className="min-w-0 space-y-4">{header}<p role="status" className="text-sm text-muted-foreground">Loading…</p></div>;
+  if (!campaign) return <div className="min-w-0 space-y-4">{header}<FormSkeleton rows={4} /></div>;
 
   const visibleTabs = TABS.filter((item) => item.value !== "ab" || !!campaign.abTest || runs.some((run) => run.ab));
   const current: TabKey = visibleTabs.some((item) => item.value === tab) ? tab : "overview";
@@ -211,8 +241,8 @@ export default function EmailCampaignPage() {
             <Section title="Summary" layout="split">
               <DescriptionList columns={2} items={[
                 { label: "Subject", value: campaign.subject ?? "—" },
-                { label: "Template", value: campaign.templateId ? <Link className="underline underline-offset-2" href={`/dashboard/communications/templates/${encodeURIComponent(campaign.templateId)}`}>Open the template</Link> : "Plain email" },
-                { label: "Sender", value: campaign.senderIdentityId ? "Chosen sender" : "Routing rules / default sender" },
+                { label: "Template", value: campaign.templateId ? <Link className="underline underline-offset-2" href={`/dashboard/communications/templates/${encodeURIComponent(campaign.templateId)}`}>View template</Link> : "Plain email" },
+                { label: "Sender", value: campaign.senderIdentityId ? <span className="break-all">{senderLabel ?? "Loading…"}</span> : AUTOMATIC_SENDER },
                 { label: "Schedule", value: campaign.recurrence ? `Repeats (${campaign.recurrence.freq.toLowerCase()}) at ${campaign.recurrence.time}, ${campaign.scheduleTimezone ?? "workspace time"}` : campaign.scheduledAt ? `${formatWorkspaceDateTime(campaign.scheduledAt)}${campaign.scheduleTimezone ? ` (${campaign.scheduleTimezone})` : ""}` : "Not scheduled" },
                 { label: "Next send", value: campaign.nextOccurrenceAt ? formatWorkspaceDateTime(campaign.nextOccurrenceAt) : "—" },
                 { label: "Late sending", value: campaign.missedRunPolicy?.lateSend ? `On, up to ${campaign.missedRunPolicy.lateSendMaxMinutes ?? 1440} minutes` : "Off: more than 30 minutes late is skipped" },
@@ -225,11 +255,11 @@ export default function EmailCampaignPage() {
             <Section title="Audience" layout="split" description="As frozen when the campaign was submitted. No addresses are shown here.">
               {audience?.definition ? (
                 <DescriptionList columns={2} items={[
-                  { label: "Source", value: audience.definition.sourceType ?? "—" },
+                  { label: "Source", value: audience.definition.sourceType ? SOURCE_TEXT[audience.definition.sourceType] ?? humanizeEnum(audience.definition.sourceType) : "—" },
                   { label: "At send time", value: audience.definition.policy === "DYNAMIC" ? `Live${audience.definition.policyForced ? " (repeating campaigns always are)" : ""}` : "Fixed snapshot" },
                   { label: "Records when submitted", value: formatNumber(audience.definition.recordCountAtFreeze) },
-                  { label: "Snapshot", value: audience.snapshot ? `${audience.snapshot.status.toLowerCase()}, ${formatNumber(audience.snapshot.memberCount)} members` : "—" },
-                  { label: "Fields used", value: audience.definition.fields.join(", ") || "—" },
+                  { label: "Snapshot", value: audience.snapshot ? `${SNAPSHOT_TEXT[audience.snapshot.status] ?? humanizeEnum(audience.snapshot.status)}, ${formatNumber(audience.snapshot.memberCount)} members` : "—" },
+                  { label: "Fields used", value: audience.definition.fields.map(audienceFieldLabel).join(", ") || "—" },
                 ]} />
               ) : <p className="text-sm text-muted-foreground">Not frozen yet: it is fixed when the campaign is submitted.</p>}
               {reasons.length ? <p className="text-xs text-muted-foreground">Latest send left out: {reasons.map(([key, count]) => `${EXCLUSION_REASON_TEXT[key]} ${formatNumber(count)}`).join("; ")}</p> : null}
@@ -254,7 +284,7 @@ export default function EmailCampaignPage() {
           </>
         ) : null}
         {current === "ab" ? (
-          abTests === null ? <p role="status" className="text-sm text-muted-foreground">Loading…</p>
+          abTests === null ? <FormSkeleton rows={2} />
             : <AbResults tests={abTests} canManage={rights.manage} onChoose={chooseWinner} busyRunId={busy?.startsWith("ab:") ? busy.slice(3) : null} />
         ) : null}
         {current === "analytics" ? (
@@ -271,7 +301,7 @@ export default function EmailCampaignPage() {
           </div>
         ) : null}
         {current === "calendar" ? (
-          !calendar ? <p role="status" className="text-sm text-muted-foreground">Loading…</p>
+          !calendar ? <TableSkeleton rows={3} columns={3} hasToolbar={false} />
             : (() => {
               const mine = calendar.occurrences.filter((entry) => entry.campaignId === campaign.id);
               return mine.length ? <CampaignCalendar entries={mine} timeZone={calendar.timeZone} truncated={calendar.truncated} /> : <p className="text-sm text-muted-foreground">Nothing planned for this campaign in the next 31 days.</p>;

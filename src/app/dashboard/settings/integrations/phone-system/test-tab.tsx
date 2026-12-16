@@ -134,7 +134,7 @@ function TestCallCard({ hasUnsavedChanges }: Pick<PhoneSystemTabProps, "hasUnsav
           <Alert variant={outcome.tone === "error" ? "destructive" : "default"}>
             {outcome.tone === "success" ? <CheckCircle2 /> : <TriangleAlert />}
             <AlertTitle>{outcome.title}</AlertTitle>
-            <AlertDescription>{outcome.detail}{result?.callLogId ? <> Call log id: <span className="break-all font-mono">{result.callLogId}</span> (see Recent Call Logs below).</> : null}</AlertDescription>
+            <AlertDescription>{outcome.detail}{result?.callLogId ? <> Call log id: <span className="break-all font-mono">{result.callLogId}</span> (see Recent call logs below).</> : null}</AlertDescription>
           </Alert>
         ) : null}
         {answer ? <CodeBlock label="Provider answer" text={answer} onCopy={() => copyText(answer)} /> : null}

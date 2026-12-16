@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -86,10 +87,11 @@ export default function FrequencyLimitsPage() {
     useEffect(() => { if (marketingEnabled) load(); }, [marketingEnabled, load]);
 
     if (!marketingEnabled) {
-        return <><PageHeader title="Frequency limits" /><ErrorState kind="module" description="Frequency limits apply to campaigns. Turn on the Marketing module in Settings › Modules to use them." /></>;
+        // UI audit 2026-12-16 (MF-03): Settings › Modules is a link; X-03 the standard page wrapper.
+        return <div className="min-w-0 space-y-4"><PageHeader title="Frequency limits" /><ErrorState kind="module" description="Frequency limits apply to campaigns. Turn on the Marketing module in Settings › Modules to use them." action={<Button asChild variant="outline"><Link href="/dashboard/settings/workspace/modules">Open Settings › Modules</Link></Button>} /></div>;
     }
     if (failed) {
-        return <><PageHeader title="Frequency limits" /><ErrorState description="The frequency limits couldn't be loaded." onRetry={load} /></>;
+        return <div className="min-w-0 space-y-4"><PageHeader title="Frequency limits" /><ErrorState description="The frequency limits couldn't be loaded." onRetry={load} /></div>;
     }
 
     const dirty = !!saved && !!draft && JSON.stringify(saved) !== JSON.stringify(draft);
@@ -146,10 +148,10 @@ export default function FrequencyLimitsPage() {
     };
 
     return (
-        <div className="min-w-0 max-w-4xl">
+        <div className="min-w-0 space-y-4">
             <PageHeader title="Frequency limits" description="Stop people getting too many marketing messages. Campaign and journey messages over a limit are held back and logged; transactional messages are never limited." />
             {!draft || !errors ? (
-                <div className="space-y-3" aria-busy="true"><Skeleton className="h-32" /><Skeleton className="h-32" /></div>
+                <div className="space-y-3" role="status" aria-busy="true"><span className="sr-only">Loading</span><Skeleton className="h-32" /><Skeleton className="h-32" /></div>
             ) : (
                 <>
                     <Section layout="split" id="per-person" title="Messages per person" description="Across all channels. Leave a field empty for no limit.">

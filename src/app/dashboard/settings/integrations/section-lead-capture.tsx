@@ -6,23 +6,27 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/common/status-badge";
+import { ErrorState } from "@/components/common/error-state";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-import { ApiBox, INBOUND_EVENT_STATUS_CLASSNAMES, Webhook } from "./integrations-shared";
+import { ApiBox, inboundEventStatus } from "./integrations-shared";
 import { RevealedSecretValue, SECRET_MASK, useHideSecretOnLeave, type ShownSecret } from "./revealed-secret";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 
-// The "lead-capture" section of Settings › Integrations, moved here from page.tsx unchanged.
+// The "lead-capture" section of Settings › Integrations, moved here from page.tsx.
+// UI audit 2026-12-16: IN-10 event statuses in words (StatusBadge), sentence case, and the shared
+// skeleton and inline error (same as the messaging tab, IN-13).
 export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
     const { loading, sectionState, inboundEvents, testPayload, setTestPayload, testingInbound, testResult, fetchInboundWebhookData, handleSendTestPayload, handleRetryInboundEvent, copyToClipboard } = s;
     return (
-        <div className="min-w-0 space-y-4">{sectionState.inbound === 'loading' ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading inbound capture…</p> : sectionState.inbound === 'error' ? <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load inbound capture. <Button variant="outline" size="sm" onClick={fetchInboundWebhookData}>Retry</Button></div> : <>
+        <div className="min-w-0 space-y-4">{sectionState.inbound === 'loading' ? <FormSkeleton rows={3} label="Loading lead capture" /> : sectionState.inbound === 'error' ? <ErrorState variant="inline" title="Lead capture couldn't be loaded" description="Check your connection and try again." onRetry={fetchInboundWebhookData} /> : <>
                     <Card>
                         <CardHeader>
-                            <CardTitle>Lead Capture Webhook</CardTitle>
+                            <CardTitle>Lead capture webhook</CardTitle>
                             <CardDescription>
                                 Use this endpoint to push leads into your CRM from external web forms (e.g., Elementor, Typeform).
                             </CardDescription>
@@ -46,25 +50,26 @@ export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
 
                     <Card>
                         <CardHeader>
-                            <CardTitle>Test Payload Console</CardTitle>
+                            <CardTitle>Test payload console</CardTitle>
                             <CardDescription>Send a real signed test request through the exact same path an external caller hits.</CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-3">
                             <Textarea
                                 rows={5}
+                                aria-label="Test payload (JSON)"
                                 className="font-mono text-xs"
                                 value={testPayload}
                                 onChange={(event) => setTestPayload(event.target.value)}
                             />
                             <Button variant="outline" disabled={testingInbound} onClick={handleSendTestPayload}>
                                 <Send className="size-4" />
-                                {testingInbound ? 'Sending...' : 'Send Test Payload'}
+                                {testingInbound ? 'Sending…' : 'Send test payload'}
                             </Button>
                             {testResult && (
                                 <Alert variant={testResult.error ? "destructive" : "info"}>
                                     {testResult.error ? <AlertTriangle /> : <CheckCircle2 />}
                                     <AlertDescription>
-                                        {testResult.error ? `Failed: ${testResult.error}` : `Succeeded${testResult.result?.duplicate ? ' (duplicate, no new lead created)' : ` -- leadId ${testResult.result?.leadId}`}`}
+                                        {testResult.error ? `Failed: ${testResult.error}` : `Succeeded${testResult.result?.duplicate ? ' (duplicate, no new lead created)' : ` — lead ID ${testResult.result?.leadId}`}`}
                                         <pre className="mt-2 overflow-auto rounded bg-muted/40 p-2 text-xs">{JSON.stringify(testResult.request, null, 2)}</pre>
                                     </AlertDescription>
                                 </Alert>
@@ -74,7 +79,7 @@ export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
 
                     <Card>
                         <CardHeader>
-                            <CardTitle>Recent Events</CardTitle>
+                            <CardTitle>Recent events</CardTitle>
                             <CardDescription>Every inbound request, including rejected and failed ones (dead-letter view).</CardDescription>
                         </CardHeader>
                         <CardContent>
@@ -95,7 +100,7 @@ export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
                                             <TableRow key={event.id}>
                                                 <TableCell className="whitespace-nowrap text-xs">{formatWorkspaceDateTime(event.createdAt)}</TableCell>
                                                 <TableCell>
-                                                    <Badge variant="outline" className={INBOUND_EVENT_STATUS_CLASSNAMES[event.status]}>{event.status}</Badge>
+                                                    <StatusBadge {...inboundEventStatus(event.status)} />
                                                 </TableCell>
                                                 <TableCell className="whitespace-normal text-xs">
                                                     {event.errorMessage || (event.leadId ? `Lead ${event.leadId}` : '-')}

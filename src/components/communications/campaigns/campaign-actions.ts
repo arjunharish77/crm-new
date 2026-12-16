@@ -4,6 +4,7 @@ import { CAMPAIGN_STATUS_TEXT, RUN_KIND_TEXT, RUN_STATUS_TEXT, type CampaignVers
 // Communications P3 WP-3O: which campaign actions to offer (the same pure table the server guards with,
 // WP-3A state-machine.ts, plus the person's rights), and the status timeline built from the campaign,
 // its frozen versions and its runs. Pure, for the detail page and tests.
+// UI audit 2026-12-16 (CA-08): no content fingerprint in the timeline.
 
 export type CampaignActionOption = {
   action: CampaignUserAction;
@@ -46,7 +47,7 @@ export function campaignTimeline(campaign: CampaignView, versions: CampaignVersi
   const events: TimelineEvent[] = [];
   if (campaign.createdAt) events.push({ at: campaign.createdAt, title: "Draft created" });
   for (const version of versions) {
-    if (version.createdAt) events.push({ at: version.createdAt, title: `Version ${version.versionNumber} frozen`, detail: `Content fingerprint ${version.contentHash.slice(0, 12)}`, tone: "info" });
+    if (version.createdAt) events.push({ at: version.createdAt, title: `Version ${version.versionNumber} frozen`, tone: "info" });
   }
   if (campaign.submittedAt) events.push({ at: campaign.submittedAt, title: "Submitted" });
   if (campaign.approvedAt) {

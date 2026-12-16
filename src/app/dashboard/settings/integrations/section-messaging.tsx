@@ -8,6 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/common/status-badge";
+import { ErrorState } from "@/components/common/error-state";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
+import { outboxStatusLabel } from "@/lib/communication-copy/codes";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -21,15 +25,22 @@ import { TemplateApprovalCard } from "./template-approval-card";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 
 // The "messaging" section of Settings › Integrations, moved here from page.tsx unchanged.
+// UI audit 2026-12-16 (copy and consistency only; the structured SMTP form is IN-01, not done here):
+// IN-03 sentence case and channel names, IN-04 channel/provider labels and outbox statuses in words
+// (StatusBadge), IN-05 the "Connector enabled" label toggles its switch, IN-13 inline error and skeleton.
+const PROVIDER_TYPE_LABEL: Record<string, string> = { SMTP: "SMTP", GENERIC_HTTP: "Generic HTTP API" };
+const channelLabel = (channel: string) => CHANNELS.find((item) => item.value === channel)?.label ?? channel;
+const OUTBOX_TONE: Record<string, "success" | "danger" | "info" | "neutral"> = { SENT: "success", DELIVERED: "success", FAILED: "danger", QUEUED: "info", SENDING: "info", PROCESSING: "info" };
+
 export function MessagingSection({ s }: { s: IntegrationsSettings }) {
     const { communicationProviders, communicationTemplates, setCommunicationTemplates, communicationOutbox, communicationChannel, setCommunicationChannel, communicationProvider, setCommunicationProvider, communicationTemplate, setCommunicationTemplate, savingCommunication, loading, sectionState, fetchMessaging, selectCommunicationChannel, updateCommunicationJson, handleSaveCommunicationProvider, handleSaveCommunicationTemplate } = s;
     return (
-        <div className="min-w-0 space-y-4">{sectionState.messaging === 'loading' ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading messaging…</p> : sectionState.messaging === 'error' ? <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load messaging. <Button variant="outline" size="sm" onClick={fetchMessaging}>Retry</Button></div> : <>
+        <div className="min-w-0 space-y-4">{sectionState.messaging === 'loading' ? <FormSkeleton rows={3} label="Loading messaging" /> : sectionState.messaging === 'error' ? <ErrorState variant="inline" title="Messaging couldn't be loaded" description="Check your connection and try again." onRetry={fetchMessaging} /> : <>
                     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                         <div>
-                            <h2 className="text-lg font-semibold">Messaging Connectors</h2>
+                            <h2 className="text-lg font-semibold">Messaging connectors</h2>
                             <p className="text-sm text-muted-foreground">
-                                Configure Email, WhatsApp, and SMS providers for nurturing, report schedules, and workflow sends.
+                                Set up email, WhatsApp and SMS providers for nurturing, report schedules and workflow sends.
                             </p>
                         </div>
                         <div className="flex flex-wrap gap-2">
@@ -50,7 +61,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                     <div className="grid gap-4 2xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
                         <Card>
                             <CardHeader>
-                                <CardTitle>{communicationChannel} Provider</CardTitle>
+                                <CardTitle>{channelLabel(communicationChannel)} provider</CardTitle>
                                 <CardDescription>
                                     Secrets are write-only. Leave secret JSON empty when updating non-secret settings.
                                 </CardDescription>
@@ -60,12 +71,12 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                 {communicationChannel !== 'EMAIL' && <PhoneTokenHelp context="messaging" />}
                                 <div className="grid gap-3 md:grid-cols-2">
                                     <FieldInput
-                                        label="Connector Name"
+                                        label="Connector name"
                                         value={communicationProvider.name}
                                         onChange={(value) => setCommunicationProvider({ ...communicationProvider, name: value })}
                                     />
                                     <div className="space-y-1.5">
-                                        <Label htmlFor="integrations-provider-type-1">Provider Type</Label>
+                                        <Label htmlFor="integrations-provider-type-1">Provider type</Label>
                                         <Select
                                             value={communicationProvider.providerType}
                                             onValueChange={(value) => setCommunicationProvider({ ...communicationProvider, providerType: value })}
@@ -80,40 +91,41 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                         </Select>
                                     </div>
                                     <FieldInput
-                                        label="Default From Name"
+                                        label="Default from name"
                                         value={communicationProvider.defaultFromName ?? ''}
                                         onChange={(value) => setCommunicationProvider({ ...communicationProvider, defaultFromName: value })}
                                     />
                                     <FieldInput
-                                        label={communicationChannel === 'EMAIL' ? 'From Email' : 'Sender / Number'}
+                                        label={communicationChannel === 'EMAIL' ? 'From email' : 'Sender or number'}
                                         value={communicationProvider.defaultFromAddress ?? ''}
                                         onChange={(value) => setCommunicationProvider({ ...communicationProvider, defaultFromAddress: value })}
                                     />
                                     <FieldInput
-                                        label="Rate Limit / Minute"
+                                        label="Rate limit per minute"
                                         type="number"
                                         value={String(communicationProvider.rateLimitPerMinute ?? '')}
                                         onChange={(value) => setCommunicationProvider({ ...communicationProvider, rateLimitPerMinute: Number(value || 0) })}
                                     />
                                     <div className="flex min-w-0 flex-wrap items-center gap-2 pt-7">
                                         <Switch
+                                            id="integrations-connector-enabled"
                                             checked={communicationProvider.isActive}
                                             onCheckedChange={(checked) => setCommunicationProvider({ ...communicationProvider, isActive: checked })}
                                         />
-                                        <Label>Connector enabled</Label>
+                                        <Label htmlFor="integrations-connector-enabled">Connector enabled</Label>
                                     </div>
                                 </div>
 
                                 <div className="grid gap-3 lg:grid-cols-2">
                                     <FieldTextarea
-                                        label="Public Config JSON"
+                                        label="Public config (JSON)"
                                         rows={8}
                                         value={JSON.stringify(communicationProvider.publicConfig ?? {}, null, 2)}
                                         onChange={(value) => updateCommunicationJson('publicConfig', value, communicationProvider.publicConfig)}
                                     />
                                     <div className="min-w-0 space-y-1">
                                         <FieldTextarea
-                                            label="Secret Config JSON"
+                                            label="Secret config (JSON)"
                                             rows={8}
                                             value={JSON.stringify(communicationProvider.secretConfig ?? {}, null, 2)}
                                             onChange={(value) => updateCommunicationJson('secretConfig', value, communicationProvider.secretConfig)}
@@ -124,7 +136,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
 
                                 <div className="flex justify-end">
                                     <Button disabled={savingCommunication} onClick={handleSaveCommunicationProvider}>
-                                        {savingCommunication ? 'Saving...' : 'Save Connector'}
+                                        {savingCommunication ? 'Saving…' : 'Save connector'}
                                     </Button>
                                 </div>
                             </CardContent>
@@ -132,7 +144,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
 
                         <Card>
                             <CardHeader>
-                                <CardTitle>Saved Connectors</CardTitle>
+                                <CardTitle>Saved connectors</CardTitle>
                                 <CardDescription>Active connectors are used by queues, workflows, and report schedules. Paste a connector&apos;s delivery webhook into your provider so delivery, read and reply updates reach the right messages.</CardDescription>
                             </CardHeader>
                             <CardContent className="space-y-3">
@@ -160,14 +172,12 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                                 >
                                                     <div className="flex min-w-0 flex-wrap items-center gap-3">
                                                         <Icon className="size-4 text-primary" />
-                                                        <div>
-                                                            <div className="font-medium">{provider.name}</div>
-                                                            <div className="text-xs text-muted-foreground">{provider.channel} / {provider.providerType}</div>
+                                                        <div className="min-w-0">
+                                                            <div className="break-words font-medium">{provider.name}</div>
+                                                            <div className="text-xs text-muted-foreground">{channelLabel(provider.channel)} · {PROVIDER_TYPE_LABEL[provider.providerType] ?? provider.providerType}</div>
                                                         </div>
                                                     </div>
-                                                    <Badge variant={provider.isActive ? 'default' : 'outline'}>
-                                                        {provider.isActive ? 'Active' : 'Off'}
-                                                    </Badge>
+                                                    <StatusBadge tone={provider.isActive ? 'success' : 'neutral'} label={provider.isActive ? 'Active' : 'Off'} />
                                                 </button>
                                                 {provider.id && (provider.webhookConfigured || provider.webhookUrlMasked) ? <ProviderDeliveryWebhook s={s} provider={provider} /> : null}
                                             </div>
@@ -187,13 +197,13 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                     <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
                         <Card>
                             <CardHeader>
-                                <CardTitle>{communicationChannel} Template</CardTitle>
+                                <CardTitle>{channelLabel(communicationChannel)} template</CardTitle>
                                 <CardDescription>Use double-brace tokens such as {'{{leadName}}'}, {'{{course}}'}, and {'{{ownerName}}'}.</CardDescription>
                             </CardHeader>
                             <CardContent className="space-y-4">
                                 <div className="grid gap-3 md:grid-cols-2">
                                     <FieldInput
-                                        label="Template Name"
+                                        label="Template name"
                                         value={communicationTemplate.name}
                                         onChange={(value) => setCommunicationTemplate({ ...communicationTemplate, name: value })}
                                     />
@@ -223,7 +233,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                     />
                                 )}
                                 <FieldTextarea
-                                    label="Message Body"
+                                    label="Message body"
                                     rows={8}
                                     value={communicationTemplate.body}
                                     onChange={(value) => setCommunicationTemplate({ ...communicationTemplate, body: value })}
@@ -236,7 +246,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                         ))}
                                     </div>
                                     <Button disabled={savingCommunication} onClick={handleSaveCommunicationTemplate}>
-                                        {savingCommunication ? 'Saving...' : 'Save Template'}
+                                        {savingCommunication ? 'Saving…' : 'Save template'}
                                     </Button>
                                 </div>
                             </CardContent>
@@ -244,7 +254,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
 
                         <Card>
                             <CardHeader>
-                                <CardTitle>Recent Deliveries</CardTitle>
+                                <CardTitle>Recent deliveries</CardTitle>
                                 <CardDescription>Queued report emails and workflow messages land here before provider delivery.</CardDescription>
                             </CardHeader>
                             <CardContent>
@@ -265,12 +275,10 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                         <TableBody>
                                             {communicationOutbox.slice(0, 8).map((item) => (
                                                 <TableRow key={item.id}>
-                                                    <TableCell>{item.channel}</TableCell>
-                                                    <TableCell className="max-w-[180px] truncate">{item.recipientAddress}</TableCell>
+                                                    <TableCell>{channelLabel(item.channel)}</TableCell>
+                                                    <TableCell className="max-w-[180px] truncate" title={item.recipientAddress}>{item.recipientAddress}</TableCell>
                                                     <TableCell>
-                                                        <Badge variant={item.status === 'FAILED' ? 'destructive' : item.status === 'SENT' ? 'default' : 'secondary'}>
-                                                            {item.status}
-                                                        </Badge>
+                                                        <StatusBadge tone={OUTBOX_TONE[item.status] ?? 'neutral'} label={outboxStatusLabel(item.status)} />
                                                     </TableCell>
                                                 </TableRow>
                                             ))}

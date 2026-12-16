@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { TableSkeleton } from "@/components/common/skeletons";
 
 type Snippet = { id: string; key: string; body: string; createdAt: string; updatedAt: string };
 
@@ -123,7 +124,8 @@ export default function MessageSnippetsPage() {
     const isNew = editing === "new";
 
     return (
-        <div className="min-w-0 max-w-4xl">
+        // UI audit 2026-12-16 (X-02/X-03): the standard page wrapper and list skeleton.
+        <div className="min-w-0 space-y-4">
             <PageHeader
                 title="Message snippets"
                 description="Reusable text, such as a signature or a legal footer. Put {{snippet:key}} in an email, SMS or WhatsApp template and the snippet's current text is sent in its place."
@@ -133,7 +135,7 @@ export default function MessageSnippetsPage() {
             {failed ? (
                 <ErrorState description="The snippets couldn't be loaded." onRetry={load} />
             ) : snippets === null ? (
-                <p role="status" className="text-sm text-muted-foreground">Loading…</p>
+                <TableSkeleton rows={3} columns={2} hasToolbar={false} />
             ) : snippets.length === 0 ? (
                 <EmptyState icon={<TextQuote />} title="No snippets yet" description="Add a snippet once and reuse it in any template." action={<Button variant="outline" onClick={openNew}><Plus className="size-4" />New snippet</Button>} />
             ) : (

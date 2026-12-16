@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { formatWorkspaceDateTime, formatWorkspaceDateTimeInput, workspaceDateTimeInputToIso } from "@/lib/date-format";
-import { SELECT_CLASS } from "@/components/communications/campaigns/audience-picker";
+import { OptionSelect } from "@/components/communications/shared/option-select";
 import { RESEND_PROBLEM_TEXT, apiProblem, formatNumber, type ResendPreviewView, type RunView } from "@/components/communications/campaigns/types";
 
 // Communications P3 WP-3I (P3-Q11): resend a finished send to apparent non-openers or non-clickers.
@@ -87,10 +87,8 @@ export function ResendDialog({ campaignId, run, onClose, onDone }: { campaignId:
       <div className="space-y-3">
         <div className="space-y-1.5">
           <label htmlFor="resend-basis" className="text-xs font-medium">Send to people who</label>
-          <select id="resend-basis" className={SELECT_CLASS} value={basis} onChange={(event) => setBasis(event.target.value === "NOT_CLICKED" ? "NOT_CLICKED" : "NOT_OPENED")}>
-            <option value="NOT_OPENED">didn&apos;t open it (opens are estimates)</option>
-            <option value="NOT_CLICKED">didn&apos;t click a link</option>
-          </select>
+          <OptionSelect id="resend-basis" value={basis} onValueChange={(next) => setBasis(next === "NOT_CLICKED" ? "NOT_CLICKED" : "NOT_OPENED")}
+            options={[{ value: "NOT_OPENED", label: "didn't open it (opens are estimates)" }, { value: "NOT_CLICKED", label: "didn't click a link" }]} />
         </div>
         <div aria-live="polite">
           {loadError ? <p role="alert" className="text-sm text-destructive">{loadError}</p> : null}

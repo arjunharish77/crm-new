@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Upload, Info, Download } from "lucide-react";
+import Link from "next/link";
+import { Upload, Info, Download, FileUp } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -10,26 +11,9 @@ import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { IMPORT_STATUS_CLASSNAMES } from "./integrations-shared";
 import type { IntegrationsSettings } from "./use-integrations-settings";
+import { downloadImportReport } from "@/components/imports/download-report";
 
 const FINISHED_IMPORT_STATUSES = new Set(['COMPLETED', 'COMPLETED_WITH_ERRORS', 'CANCELLED', 'FAILED']);
-
-// P3 WP-3M: every row's outcome and reason as a CSV (cells are formula-safe on the server). Fetched rather
-// than linked, so a failure shows as a message here.
-async function downloadImportReport(jobId: string) {
-    const response = await fetch(`/api/integrations/csv/jobs/${encodeURIComponent(jobId)}/report`);
-    if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body?.message || "The report couldn't be downloaded.");
-    }
-    const disposition = response.headers.get('Content-Disposition') ?? '';
-    const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `import-report-${jobId.slice(0, 8)}.csv`;
-    const url = URL.createObjectURL(await response.blob());
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = name;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
 
 // The "imports" section of Settings › Integrations.
 export function ImportsSection({ s }: { s: IntegrationsSettings }) {
@@ -49,10 +33,23 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
         <div className="min-w-0 space-y-4">
                     <div className="flex min-w-0 flex-wrap items-center justify-between">
                         <h2 className="text-lg font-semibold">Recent Imports</h2>
-                        <Button variant="outline" onClick={() => setIsImportOpen(true)}>
-                            <Upload className="size-4" />
-                            Import CSV
-                        </Button>
+                        {/* Piece 4: leads and opportunities are imported with the step-by-step wizard (also on
+                            the Leads and Opportunities lists); the dialog stays for activities and saved-mapping upkeep. */}
+                        <div className="flex min-w-0 flex-wrap gap-2">
+                            <Button asChild>
+                                <Link href="/dashboard/imports/new?module=LEAD">
+                                    <FileUp className="size-4" />
+                                    Import leads
+                                </Link>
+                            </Button>
+                            <Button variant="outline" asChild>
+                                <Link href="/dashboard/imports/new?module=OPPORTUNITY">Import opportunities</Link>
+                            </Button>
+                            <Button variant="ghost" onClick={() => setIsImportOpen(true)}>
+                                <Upload className="size-4" />
+                                Quick import (all modules)
+                            </Button>
+                        </div>
                     </div>
 
                     {imports.length === 0 ? (

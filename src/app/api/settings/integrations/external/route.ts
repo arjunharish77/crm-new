@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { hasIntegrationsAccess } from "@/lib/server/integrations-access";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
-import { createExternalIntegrationForTenant, listExternalIntegrationsForTenant } from "@/lib/repositories/external-integrations-postgres";
+import { createExternalIntegrationForTenant, ENDPOINT_URL_ERRORS, listExternalIntegrationsForTenant } from "@/lib/repositories/external-integrations-postgres";
 
 
 export async function GET(request: Request) {
@@ -30,6 +30,7 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "DUPLICATE_INTEGRATION_NAME") {
       return badRequest("An integration with this name already exists");
     }
+    if (error instanceof Error && Object.hasOwn(ENDPOINT_URL_ERRORS, error.message)) return badRequest(ENDPOINT_URL_ERRORS[error.message]);
     return serverError("Failed to create integration", error);
   }
 }

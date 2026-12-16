@@ -13,9 +13,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ExternalIntegration, FieldInput, FieldTextarea } from "./integrations-shared";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 
-// The "external-push" section of Settings › Integrations, moved here from page.tsx unchanged.
+// The "external-push" section of Settings › Integrations. The endpoint URL is stored sealed and
+// the server only ever returns it masked; editing starts with a blank URL field (blank = keep).
 export function ExternalPushSection({ s }: { s: IntegrationsSettings }) {
-    const { loading, sectionState, externalIntegrations, externalIntegrationDraft, setExternalIntegrationDraft, editingExternalIntegrationId, savingExternalIntegration, fetchExternal, startEditingExternalIntegration, startNewExternalIntegration, handleSaveExternalIntegration, handleDeleteExternalIntegration } = s;
+    const { sectionState, externalIntegrations, externalIntegrationDraft, setExternalIntegrationDraft, editingExternalIntegrationId, savingExternalIntegration, fetchExternal, startEditingExternalIntegration, startNewExternalIntegration, handleSaveExternalIntegration, handleDeleteExternalIntegration } = s;
+    const savedIntegration = editingExternalIntegrationId ? externalIntegrations.find((item) => item.id === editingExternalIntegrationId) : undefined;
     return (
         <div className="min-w-0 space-y-4">{sectionState.external === 'loading' ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading external integrations…</p> : sectionState.external === 'error' ? <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load external integrations. <Button variant="outline" size="sm" onClick={fetchExternal}>Retry</Button></div> : <>
                     <div>
@@ -28,8 +30,8 @@ export function ExternalPushSection({ s }: { s: IntegrationsSettings }) {
                     <Alert variant="info">
                         <Info />
                         <AlertDescription>
-                            Secret keys/tokens below are stored in plaintext -- there is no secret encryption anywhere
-                            in this app today. Treat this tab like any other place credentials are typed in.
+                            Keys and tokens are stored encrypted and never shown in full after saving. Sensitive parts
+                            of the endpoint URL (such as an API key in its query string) are masked.
                         </AlertDescription>
                     </Alert>
 
@@ -57,10 +59,19 @@ export function ExternalPushSection({ s }: { s: IntegrationsSettings }) {
                                         onChange={(value) => setExternalIntegrationDraft({ ...externalIntegrationDraft, targetSystem: value })}
                                     />
                                     <FieldInput
-                                        label="Endpoint URL"
+                                        label={editingExternalIntegrationId ? 'New Endpoint URL' : 'Endpoint URL'}
                                         className="md:col-span-2"
+                                        type="url"
+                                        placeholder={editingExternalIntegrationId ? 'Leave blank to keep the saved URL' : 'https://'}
                                         value={externalIntegrationDraft.endpointUrl}
                                         onChange={(value) => setExternalIntegrationDraft({ ...externalIntegrationDraft, endpointUrl: value })}
+                                        hint={editingExternalIntegrationId ? (
+                                            savedIntegration?.endpointUrlUnreadable ? (
+                                                <span className="text-destructive">The saved URL can&apos;t be read. Type the full URL again.</span>
+                                            ) : (
+                                                <>Saved: <span className="break-all font-mono">{savedIntegration?.endpointUrl || '—'}</span></>
+                                            )
+                                        ) : undefined}
                                     />
                                     <div className="space-y-1.5">
                                         <Label htmlFor="integrations-http-method-2">HTTP Method</Label>
@@ -199,13 +210,13 @@ export function ExternalPushSection({ s }: { s: IntegrationsSettings }) {
                                 ) : (
                                     externalIntegrations.map((integration) => (
                                         <div key={integration.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border p-3">
-                                            <div>
-                                                <div className="font-medium">{integration.name}</div>
-                                                <div className="text-xs text-muted-foreground">
-                                                    {integration.httpMethod} {integration.endpointUrl}
+                                            <div className="min-w-0 flex-1 basis-48">
+                                                <div className="break-words font-medium">{integration.name}</div>
+                                                <div className="break-all font-mono text-xs text-muted-foreground">
+                                                    {integration.httpMethod} {integration.endpointUrlUnreadable ? 'URL can’t be read. Edit to type it again.' : integration.endpointUrl}
                                                 </div>
                                             </div>
-                                            <div className="flex min-w-0 flex-wrap items-center gap-1">
+                                            <div className="flex shrink-0 flex-wrap items-center gap-1">
                                                 <Badge variant={integration.isActive ? 'default' : 'outline'}>
                                                     {integration.isActive ? 'Active' : 'Off'}
                                                 </Badge>

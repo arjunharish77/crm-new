@@ -7,14 +7,68 @@ import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { DatabaseError } from "@/lib/db/errors";
 import { OutboundTimeoutError, safeOutboundFetch } from "@/lib/server/safe-fetch";
-import { openSecretJson, sealSecretJson, type SecretContext } from "@/lib/server/secret-encryption";
+import { openSecretJson, readStoredSecret, sealSecret, sealSecretJson, type SecretContext } from "@/lib/server/secret-encryption";
 import { credentialRef } from "@/lib/server/secret-locations";
 import { recordCredentialChange } from "@/lib/server/secret-access";
+import { mergeSecretBag, SECRET_BAG_KEPT } from "@/lib/server/secret-bag-merge";
+import { containsUrlMask, maskSensitiveUrl } from "@/lib/url-masking";
 
 // G5: the auth secrets are sealed for their workspace (AAD).
 function integrationSecretContext(tenantId: string | null, integrationId: string): SecretContext {
   return { purpose: "external_integration.secret_config", tenantId, ref: credentialRef("external_integration.secret_config", integrationId) };
 }
+
+// The endpoint URL is sealed too (its query string often carries the target's API key, e.g.
+// LeadSquared's xapikey): the "endpointUrl" column holds the sealed string. Legacy rows still hold
+// the plain URL; readStoredSecret accepts it (until SECRET_REJECT_PLAINTEXT) and the next save or
+// the rewrap job seals it. Screens and API responses only ever get the masked URL.
+function endpointUrlContext(tenantId: string | null, integrationId: string): SecretContext {
+  return { purpose: "external_integration.endpoint_url", tenantId, ref: credentialRef("external_integration.endpoint_url", integrationId) };
+}
+
+/** The real URL, for sending. Throws SecretDecryptError when the stored value can't be opened. */
+function openEndpointUrl(stored: unknown, tenantId: string | null, integrationId: string): string {
+  return readStoredSecret(typeof stored === "string" ? stored : null, endpointUrlContext(tenantId, integrationId)) ?? "";
+}
+
+/** A row as screens and API responses may see it: the endpoint URL opened and masked, never sealed or raw. */
+function toPublicIntegration<T extends Record<string, any> | null | undefined>(row: T, tenantId: string | null): T {
+  if (!row) return row;
+  let endpointUrl = "";
+  let endpointUrlUnreadable = false;
+  try {
+    endpointUrl = maskSensitiveUrl(openEndpointUrl(row.endpointUrl, tenantId, row.id));
+  } catch {
+    endpointUrlUnreadable = true; // the crypto module records the failure; the admin re-enters the URL
+  }
+  return { ...row, endpointUrl, endpointUrlUnreadable };
+}
+
+/** A URL typed by an admin: required, http(s), and never a masked URL pasted back. Errors name a code only. */
+function normalizeEndpointUrl(input: unknown): string {
+  const url = typeof input === "string" ? input.trim() : "";
+  if (!url) throw new Error("ENDPOINT_URL_REQUIRED");
+  if (containsUrlMask(url)) throw new Error("ENDPOINT_URL_MASKED");
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("ENDPOINT_URL_INVALID");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("ENDPOINT_URL_INVALID");
+  return url;
+}
+
+/** Kept-value protocol for the URL: absent, blank or the "********" marker keeps the stored URL. */
+function isKeptEndpointUrl(input: unknown): boolean {
+  return input === undefined || input === null || (typeof input === "string" && (input.trim() === "" || input === SECRET_BAG_KEPT));
+}
+
+export const ENDPOINT_URL_ERRORS: Record<string, string> = {
+  ENDPOINT_URL_REQUIRED: "Enter the endpoint URL",
+  ENDPOINT_URL_INVALID: "Enter a valid http(s) endpoint URL",
+  ENDPOINT_URL_MASKED: "The URL shown is masked. Type the full new URL, or leave the field blank to keep the saved one",
+};
 
 type TenantUser = {
   id: string;
@@ -49,21 +103,23 @@ function tenantWhere(user: TenantUser, startIndex = 1) {
 export async function listExternalIntegrationsForTenant(user: TenantUser) {
   await assertTenantModule(user, "DATA_PLATFORM");
   const tenant = tenantWhere(user);
-  return query<any>(
+  const rows = await query<any>(
     `select id, "tenantId", name, "targetSystem", "endpointUrl", "httpMethod", "authType", config, "isActive", "createdAt", "updatedAt"
      from "ExternalIntegration" where ${tenant.sql} order by "createdAt" desc`,
     tenant.values,
   );
+  return rows.map((row) => toPublicIntegration(row, user.tenantId));
 }
 
 export async function getExternalIntegrationForTenant(user: TenantUser, id: string) {
   await assertTenantModule(user, "DATA_PLATFORM");
   const tenant = tenantWhere(user, 2);
-  return queryOne<any>(
+  const row = await queryOne<any>(
     `select id, "tenantId", name, "targetSystem", "endpointUrl", "httpMethod", "authType", config, "isActive", "createdAt", "updatedAt"
      from "ExternalIntegration" where id = $1 and ${tenant.sql} limit 1`,
     [id, ...tenant.values],
   );
+  return toPublicIntegration(row, user.tenantId);
 }
 
 export async function createExternalIntegrationForTenant(user: TenantUser, payload: Record<string, unknown>) {
@@ -71,6 +127,7 @@ export async function createExternalIntegrationForTenant(user: TenantUser, paylo
   await assertTenantModule(user, "DATA_PLATFORM");
   const now = new Date().toISOString();
   const integrationId = randomUUID();
+  const endpointUrl = normalizeEndpointUrl(payload.endpointUrl);
   try {
     const created = await queryOne<any>(
       `insert into "ExternalIntegration"
@@ -82,7 +139,7 @@ export async function createExternalIntegrationForTenant(user: TenantUser, paylo
         user.tenantId,
         String(payload.name ?? "").trim(),
         payload.targetSystem ? String(payload.targetSystem) : null,
-        String(payload.endpointUrl ?? "").trim(),
+        sealSecret(endpointUrl, endpointUrlContext(user.tenantId, integrationId)),
         String(payload.httpMethod ?? "POST").toUpperCase(),
         String(payload.authType ?? "NONE"),
         normalizeConfig(payload.config),
@@ -92,7 +149,7 @@ export async function createExternalIntegrationForTenant(user: TenantUser, paylo
         now,
       ],
     );
-    return created;
+    return toPublicIntegration(created, user.tenantId);
   } catch (error) {
     if (error instanceof DatabaseError && error.code === "23505") {
       throw new Error("DUPLICATE_INTEGRATION_NAME");
@@ -114,13 +171,58 @@ export async function updateExternalIntegrationForTenant(user: TenantUser, id: s
     index += 1;
   };
 
+  // The stored secrets, read only when the save needs them (kept-value checks, secret bag merge).
+  let storedRow: { endpointUrl: unknown; secretConfig: unknown } | null | undefined;
+  const loadStored = async () => {
+    if (storedRow === undefined) {
+      storedRow = await queryOne<{ endpointUrl: unknown; secretConfig: unknown }>(
+        `select "endpointUrl", "secretConfig" from "ExternalIntegration" where id = $1 and ${tenant.sql} limit 1`,
+        [id, ...tenant.values],
+      );
+    }
+    return storedRow;
+  };
+
+  let endpointUrlChanged = false;
+  if (!isKeptEndpointUrl(payload.endpointUrl)) {
+    const typed = typeof payload.endpointUrl === "string" ? payload.endpointUrl.trim() : "";
+    // A masked URL sent back unchanged (an API client round-tripping the GET) keeps the stored one.
+    const stored = containsUrlMask(typed) ? await loadStored() : null;
+    const keptRoundTrip = stored ? (() => {
+      try {
+        return maskSensitiveUrl(openEndpointUrl(stored.endpointUrl, user.tenantId, id)) === typed;
+      } catch {
+        return false;
+      }
+    })() : false;
+    if (!keptRoundTrip) {
+      setColumn("endpointUrl", sealSecret(normalizeEndpointUrl(typed), endpointUrlContext(user.tenantId, id)));
+      endpointUrlChanged = true;
+    }
+  }
+
+  // G5 §3.6 kept-value protocol: the screen shows secret fields blank; blank or "********" keeps
+  // the stored value key by key, a typed value replaces it. Nothing typed: the bag is not touched.
+  let changedSecretKeys: string[] = [];
+  if (payload.secretConfig !== undefined) {
+    const secretInput = normalizeSecretConfig(payload.secretConfig);
+    const stored = Object.values(secretInput).some((value) => value !== undefined && value !== "") ? await loadStored() : null;
+    const merge = mergeSecretBag(
+      secretInput,
+      () => openSecretJson(stored?.secretConfig ?? {}, integrationSecretContext(user.tenantId, id)),
+      { emptyMeans: "keep" },
+    );
+    if (merge.changed) {
+      setColumn("secretConfig", sealSecretJson(normalizeSecretConfig(merge.bag), integrationSecretContext(user.tenantId, id)));
+      changedSecretKeys = merge.changedKeys;
+    }
+  }
+
   if (payload.name !== undefined) setColumn("name", String(payload.name).trim());
   if (payload.targetSystem !== undefined) setColumn("targetSystem", payload.targetSystem ? String(payload.targetSystem) : null);
-  if (payload.endpointUrl !== undefined) setColumn("endpointUrl", String(payload.endpointUrl).trim());
   if (payload.httpMethod !== undefined) setColumn("httpMethod", String(payload.httpMethod).toUpperCase());
   if (payload.authType !== undefined) setColumn("authType", String(payload.authType));
   if (payload.config !== undefined) setColumn("config", normalizeConfig(payload.config));
-  if (payload.secretConfig !== undefined) setColumn("secretConfig", sealSecretJson(normalizeSecretConfig(payload.secretConfig), integrationSecretContext(user.tenantId, id)));
   if (payload.isActive !== undefined) setColumn("isActive", Boolean(payload.isActive));
   setColumn("updatedBy", user.id);
   columns.push(`"updatedAt" = $${index}`);
@@ -133,11 +235,14 @@ export async function updateExternalIntegrationForTenant(user: TenantUser, id: s
        returning id, "tenantId", name, "targetSystem", "endpointUrl", "httpMethod", "authType", config, "isActive", "createdAt", "updatedAt"`,
       [id, ...tenant.values, ...values],
     );
-    // G5 §3.5: a replaced secret bag gets its own CREDENTIAL_CHANGED row (key names only).
-    if (updated && user.tenantId && payload.secretConfig !== undefined) {
-      await recordCredentialChange({ actor: user, purpose: "external_integration.secret_config", tenantId: user.tenantId, rowId: id, fields: Object.keys(normalizeSecretConfig(payload.secretConfig)) });
+    // G5 §3.5: a replaced secret gets its own CREDENTIAL_CHANGED row (key names only).
+    if (updated && user.tenantId && changedSecretKeys.length) {
+      await recordCredentialChange({ actor: user, purpose: "external_integration.secret_config", tenantId: user.tenantId, rowId: id, fields: changedSecretKeys });
     }
-    return updated;
+    if (updated && user.tenantId && endpointUrlChanged) {
+      await recordCredentialChange({ actor: user, purpose: "external_integration.endpoint_url", tenantId: user.tenantId, rowId: id, fields: ["endpointUrl"] });
+    }
+    return toPublicIntegration(updated, user.tenantId);
   } catch (error) {
     if (error instanceof DatabaseError && error.code === "23505") {
       throw new Error("DUPLICATE_INTEGRATION_NAME");
@@ -301,7 +406,9 @@ async function resolveExternalPushRequest(
   const url = buildRequestUrl(integration);
   const headers = buildRequestHeaders(integration);
   const redactedIntegration = { ...integration, secretConfig: redactedSecretConfig() };
-  const redactedUrl = buildRequestUrl(redactedIntegration);
+  // What previews and the push history keep: auth secrets as [REDACTED] and any credential in the
+  // endpoint URL itself (userinfo, xapikey=..., token=...) masked.
+  const redactedUrl = maskSensitiveUrl(buildRequestUrl(redactedIntegration).toString());
   const redactedHeaders = buildRequestHeaders(redactedIntegration);
   return { method, url, headers, redactedUrl, redactedHeaders, body, unresolvedTokens };
 }
@@ -316,7 +423,11 @@ async function loadActiveIntegration(user: TenantUser, integrationId: string) {
     [user.tenantId, integrationId],
   );
   if (!integration) throw new Error("INTEGRATION_NOT_FOUND");
-  return { ...integration, secretConfig: openSecretJson<IntegrationSecretConfig>(integration.secretConfig, integrationSecretContext(user.tenantId, integration.id)) };
+  return {
+    ...integration,
+    endpointUrl: openEndpointUrl(integration.endpointUrl, user.tenantId, integration.id),
+    secretConfig: openSecretJson<IntegrationSecretConfig>(integration.secretConfig, integrationSecretContext(user.tenantId, integration.id)),
+  };
 }
 
 export async function previewExternalIntegrationPush(
@@ -329,7 +440,7 @@ export async function previewExternalIntegrationPush(
   const resolved = await resolveExternalPushRequest(user.tenantId as string, integration, input.leadId ?? null, input.opportunityId ?? null);
   return {
     method: resolved.method,
-    url: resolved.redactedUrl.toString(),
+    url: resolved.redactedUrl,
     headers: resolved.redactedHeaders,
     body: resolved.body,
     unresolvedTokens: resolved.unresolvedTokens,
@@ -378,7 +489,7 @@ export async function pushExternalIntegration(
 
   const requestPayloadSnapshot = {
     method: resolved.method,
-    url: resolved.redactedUrl.toString(),
+    url: resolved.redactedUrl,
     headers: resolved.redactedHeaders,
     body: resolved.body,
     unresolvedTokens: resolved.unresolvedTokens,
@@ -429,7 +540,7 @@ export async function listExternalPushAttemptsForRecord(
     values.push(opportunityId);
     orClauses.push(`ep."opportunityId" = $${values.length}`);
   }
-  return query<any>(
+  const attempts = await query<any>(
     `select ep.*, ei.name as "integrationName"
      from "ExternalPushAttempt" ep
      left join "ExternalIntegration" ei on ei.id = ep."integrationId"
@@ -438,4 +549,10 @@ export async function listExternalPushAttemptsForRecord(
      limit 50`,
     values,
   );
+  // Attempts saved before the URL was masked kept it raw (e.g. LeadSquared's xapikey): mask on read.
+  return attempts.map((attempt) => {
+    const payload = attempt?.requestPayload;
+    if (!payload || typeof payload !== "object" || typeof payload.url !== "string") return attempt;
+    return { ...attempt, requestPayload: { ...payload, url: maskSensitiveUrl(payload.url) } };
+  });
 }

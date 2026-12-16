@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -18,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import type { StatusTone } from "@/lib/display/status";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // Communications P2 WP-A: Super Admin controls for tenant communications. The platform emergency
 // stop (holds every workspace's communications; sign-in and security email are not affected) and
@@ -252,7 +252,7 @@ export function PlatformGatesConsole() {
     }, []);
     useEffect(() => { void load(); }, [load]);
     if (failed) return <ErrorState title="Communications controls couldn't be loaded" onRetry={load} />;
-    if (!data) return <div className="flex justify-center py-12"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading" /></div>;
+    if (!data) return <FormSkeleton rows={3} />;
     return (
         <div className="min-w-0">
             <EmergencyStopPanel stop={data.emergencyStop} onChanged={load} />

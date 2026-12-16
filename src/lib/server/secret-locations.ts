@@ -9,6 +9,7 @@ export const SECRET_PURPOSES = [
   "comm_provider.secret_config",
   "comm_provider.webhook_token",
   "external_integration.secret_config",
+  "external_integration.endpoint_url",
   "telephony.plivo_auth_token",
   "telephony.webhook_secret",
   "telephony.connector_api_key",
@@ -96,6 +97,11 @@ export const SECRET_LOCATIONS: readonly SecretLocation[] = [
   { location: "comm_provider", purpose: "comm_provider.secret_config", table: "CommunicationProviderConfig", columns: ["secretConfig"], shape: { kind: "json-envelope" }, idColumn: "id", tenantColumn: "tenantId", reveal: "never" },
   { location: "comm_provider", purpose: "comm_provider.webhook_token", table: "CommunicationProviderConfig", columns: ["webhookToken"], shape: { kind: "scalar" }, idColumn: "id", tenantColumn: "tenantId", reveal: "audited" },
   { location: "external_integration", purpose: "external_integration.secret_config", table: "ExternalIntegration", columns: ["secretConfig"], shape: { kind: "json-envelope" }, idColumn: "id", tenantColumn: "tenantId", reveal: "never" },
+  // The push endpoint URL (its query string often carries the target system's API key, e.g.
+  // LeadSquared's xapikey). The same text column holds the sealed string; legacy plain URLs are
+  // still read and sealed by the next save or the rewrap. Screens only ever see it masked
+  // (src/lib/url-masking.ts).
+  { location: "external_integration", purpose: "external_integration.endpoint_url", table: "ExternalIntegration", columns: ["endpointUrl"], shape: { kind: "scalar" }, idColumn: "id", tenantColumn: "tenantId", reveal: "never" },
   telephony("telephony.plivo_auth_token", { kind: "json-field", fields: ["plivoAuthTokenEncrypted"] }),
   telephony("telephony.webhook_secret", { kind: "json-field", fields: ["webhookSecret", "previousWebhookSecret"] }, "audited"),
   telephony("telephony.connector_api_key", { kind: "json-field", fields: ["connectorApiKeyEncrypted"] }),

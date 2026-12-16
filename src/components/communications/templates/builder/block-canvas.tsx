@@ -3,7 +3,7 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type Announcements, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowUp, Copy, GripVertical, Lock, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, Copy, GripVertical, LayoutTemplate, Lock, Plus, Trash2 } from "lucide-react";
 import type { Block, BlockDocument } from "@/lib/communication-templates/block-document";
 import { Button } from "@/components/ui/button";
 import { MAX_BLOCKS, PALETTE, blockSummary, blockTypeLabel, splitFooter } from "@/components/communications/templates/builder/block-model";
@@ -23,13 +23,15 @@ export type CanvasActions = {
   onDelete: (id: string) => void;
   onAdd: (type: Block["type"]) => void;
   onToggleFooter: (on: boolean) => void;
+  /** UI audit TB-09: one click for Heading, Text and Button on an empty canvas. Optional. */
+  onStarter?: () => void;
 };
 
 function label(block: Block) {
   return `${blockTypeLabel(block.type)}: ${blockSummary(block)}`.slice(0, 120);
 }
 
-function SortableBlock({ block, index, count, selected, actions }: { block: Block; index: number; count: number; selected: boolean; actions: CanvasActions }) {
+function SortableBlock({ block, index, count, selected, actions, hasIssue }: { block: Block; index: number; count: number; selected: boolean; actions: CanvasActions; hasIssue: boolean }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: block.id });
   const name = blockTypeLabel(block.type);
   return (
@@ -37,7 +39,8 @@ function SortableBlock({ block, index, count, selected, actions }: { block: Bloc
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       data-block-id={block.id}
-      className={cn("group flex items-center gap-2 rounded-xl border bg-card px-2 py-2", selected && "border-primary ring-2 ring-primary/20", isDragging && "opacity-60 shadow-md")}
+      data-has-issue={hasIssue || undefined}
+      className={cn("group flex items-center gap-2 rounded-xl border bg-card px-2 py-2", hasIssue && "border-destructive/60", selected && "border-primary ring-2 ring-primary/20", isDragging && "opacity-60 shadow-md")}
     >
       <button
         type="button"
@@ -49,7 +52,10 @@ function SortableBlock({ block, index, count, selected, actions }: { block: Bloc
         <GripVertical className="size-4" />
       </button>
       <button type="button" onClick={() => actions.onSelect(block.id)} aria-pressed={selected} className="min-w-0 flex-1 rounded-md px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <span className="block text-sm font-medium">{name}</span>
+        <span className="flex items-center gap-1 text-sm font-medium">
+          {name}
+          {hasIssue ? <><AlertCircle className="size-3.5 text-destructive" aria-hidden /><span className="sr-only">(has a problem to fix)</span></> : null}
+        </span>
         <span className="block truncate text-xs text-muted-foreground">{blockSummary(block)}</span>
       </button>
       <div className="flex shrink-0 items-center gap-0.5">
@@ -62,7 +68,7 @@ function SortableBlock({ block, index, count, selected, actions }: { block: Bloc
   );
 }
 
-export function BlockCanvas({ doc, selectedId, purpose, actions }: { doc: BlockDocument; selectedId: string | null; purpose: string; actions: CanvasActions }) {
+export function BlockCanvas({ doc, selectedId, purpose, actions, issueIds }: { doc: BlockDocument; selectedId: string | null; purpose: string; actions: CanvasActions; issueIds?: ReadonlySet<string> }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   const { body, footer } = splitFooter(doc);
   const byId = new Map(body.map((block) => [block.id, block]));
@@ -78,30 +84,49 @@ export function BlockCanvas({ doc, selectedId, purpose, actions }: { doc: BlockD
   };
   const full = doc.blocks.length >= MAX_BLOCKS;
   const marketing = purpose === "MARKETING";
+  const selectedBody = selectedId ? body.find((block) => block.id === selectedId) : undefined;
   return (
     <div className="space-y-3" data-testid="block-canvas">
-      <div role="group" aria-label="Add a block" className="flex flex-wrap gap-1">
+      <div role="group" aria-label="Add a block" aria-describedby="block-palette-where" className="grid grid-cols-2 gap-1">
         {PALETTE.map((entry) => (
-          <Button key={entry.type} type="button" variant="outline" size="xs" disabled={full} title={entry.description} onClick={() => actions.onAdd(entry.type)}>
-            <Plus /> {entry.label}
-          </Button>
+          <button
+            key={entry.type}
+            type="button"
+            disabled={full}
+            onClick={() => actions.onAdd(entry.type)}
+            className="flex min-w-0 items-start gap-1.5 rounded-lg border bg-card px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          >
+            <Plus className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0">
+              <span className="block text-xs font-medium">{entry.label}</span>
+              <span className="block truncate text-[11px] text-muted-foreground">{entry.description}</span>
+            </span>
+          </button>
         ))}
       </div>
+      <p id="block-palette-where" className="text-xs text-muted-foreground">
+        {full ? `The email has the most blocks allowed (${MAX_BLOCKS}).` : selectedBody ? `New blocks go below the selected ${blockTypeLabel(selectedBody.type).toLowerCase()} block.` : "New blocks go at the end, above the footer."}
+      </p>
       {body.length ? (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={{ announcements, screenReaderInstructions: { draggable: "To reorder a block, press space to lift it, use the arrow keys to move it, press space again to drop it, or escape to cancel." } }}>
           <SortableContext items={body.map((block) => block.id)} strategy={verticalListSortingStrategy}>
             <ol className="space-y-2" aria-label="Email blocks">
               {body.map((block, index) => (
-                <SortableBlock key={block.id} block={block} index={index} count={body.length} selected={selectedId === block.id} actions={actions} />
+                <SortableBlock key={block.id} block={block} index={index} count={body.length} selected={selectedId === block.id} actions={actions} hasIssue={!!issueIds?.has(block.id)} />
               ))}
             </ol>
           </SortableContext>
         </DndContext>
       ) : (
-        <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">Add a block to start.</p>
+        <div className="space-y-2 rounded-xl border border-dashed p-4 text-center">
+          <LayoutTemplate className="mx-auto size-6 text-muted-foreground" aria-hidden />
+          <p className="text-sm font-medium">No blocks yet</p>
+          <p className="text-xs text-muted-foreground">A simple email is a Heading, then Text, then a Button. Pick blocks above, or start with that layout.</p>
+          {actions.onStarter ? <Button type="button" size="xs" variant="outline" disabled={full} onClick={actions.onStarter}>Start with a basic layout</Button> : null}
+        </div>
       )}
       {footer ? (
-        <div className={cn("flex items-center gap-2 rounded-xl border border-dashed bg-muted/40 px-3 py-2", selectedId === footer.id && "border-primary")}>
+        <div data-block-id={footer.id} className={cn("flex items-center gap-2 rounded-xl border border-dashed bg-muted/40 px-3 py-2", issueIds?.has(footer.id) && "border-destructive/60", selectedId === footer.id && "border-primary ring-2 ring-primary/20")}>
           <Lock className="size-4 text-muted-foreground" aria-hidden />
           <button type="button" onClick={() => actions.onSelect(footer.id)} aria-pressed={selectedId === footer.id} className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <span className="block text-sm font-medium">Footer (always last)</span>

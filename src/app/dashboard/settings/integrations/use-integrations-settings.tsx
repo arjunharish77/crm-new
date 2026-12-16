@@ -707,6 +707,8 @@ export function useIntegrationsSettings() {
             ...integration,
             targetSystem: integration.targetSystem ?? '',
             config: integration.config ?? { payloadTemplate: '{}' },
+            // The saved URL is sealed and only ever shown masked: the field starts blank (blank = keep it).
+            endpointUrl: '',
             secretConfig: {},
         });
     };
@@ -717,16 +719,19 @@ export function useIntegrationsSettings() {
     };
 
     const handleSaveExternalIntegration = async () => {
-        if (!externalIntegrationDraft.name.trim() || !externalIntegrationDraft.endpointUrl.trim()) {
+        const typedUrl = externalIntegrationDraft.endpointUrl.trim();
+        if (!externalIntegrationDraft.name.trim() || (!editingExternalIntegrationId && !typedUrl)) {
             toast.error('Name and endpoint URL are required');
             return;
         }
         setSavingExternalIntegration(true);
         try {
+            // Editing: a blank URL is left out so the server keeps the saved (sealed) one.
+            const { endpointUrl: _endpointUrl, endpointUrlUnreadable: _unreadable, ...rest } = externalIntegrationDraft;
             const saved = editingExternalIntegrationId
                 ? await apiFetch(`/settings/integrations/external/${editingExternalIntegrationId}`, {
                     method: 'PATCH',
-                    body: JSON.stringify(externalIntegrationDraft),
+                    body: JSON.stringify(typedUrl ? { ...rest, endpointUrl: typedUrl } : rest),
                 })
                 : await apiFetch('/settings/integrations/external', {
                     method: 'POST',

@@ -69,7 +69,7 @@ export function buildDnsRecords(input: DomainRecordInput): DnsRecord[] {
     name: input.mailFromDomain,
     relativeName: relative(input.mailFromDomain, input.domain),
     value: MAIL_FROM_SPF,
-    purpose: "Lets Amazon SES send for the bounce subdomain (SPF). Your main domain's SPF is not changed.",
+    purpose: "Lets our email service send for the bounce subdomain (SPF). Your main domain's SPF is not changed.",
     group: "MAIL_FROM",
   });
   return records;
@@ -98,12 +98,12 @@ export const HINT_TEXT: Record<AdvisoryHint, string> = {
   MAIL_FROM_SECOND_SPF: "The bounce subdomain has more than one SPF record. Keep only the one shown here; two SPF records make SPF fail.",
   MAIL_FROM_MX_CONFLICT: "The bounce subdomain already has a different MX record. Don't replace it: remove this domain and add it again with another bounce prefix, or ask your Super Admin.",
   MAIL_FROM_SPF_CONFLICT: "The bounce subdomain has an SPF record that doesn't include amazonses.com. Change only that subdomain's record to the value shown here.",
-  DNS_LOOKUP_FAILED: "We couldn't reach DNS just now. This check is only a hint; Amazon SES keeps checking on its own.",
+  DNS_LOOKUP_FAILED: "We couldn't reach DNS just now. This check is only a hint; our email service keeps checking on its own.",
 };
 
 export type RecordStatus = "CONFIRMED" | "FOUND" | "DIFFERENT" | "NOT_FOUND" | "UNKNOWN";
 export const RECORD_STATUS_TEXT: Record<RecordStatus, { label: string; tone: "success" | "info" | "warning" | "neutral" | "danger" }> = {
-  CONFIRMED: { label: "Confirmed by SES", tone: "success" },
+  CONFIRMED: { label: "Confirmed", tone: "success" },
   FOUND: { label: "Found in DNS", tone: "info" },
   DIFFERENT: { label: "Different value found", tone: "warning" },
   NOT_FOUND: { label: "Not found in DNS", tone: "neutral" },
@@ -126,15 +126,15 @@ export type DomainState =
   | "REVIEW_REQUIRED" | "DRIFTED" | "REMOVAL_REQUESTED" | "REMOVED";
 
 export const DOMAIN_STATE_TEXT: Record<DomainState, { label: string; tone: "success" | "info" | "warning" | "neutral" | "danger"; help: string }> = {
-  REQUESTED: { label: "Setting up", tone: "info", help: "We're preparing your domain with Amazon SES. The DNS records appear here in a few minutes." },
-  PROVISIONING: { label: "Setting up", tone: "info", help: "We're preparing your domain with Amazon SES. The DNS records appear here in a few minutes." },
+  REQUESTED: { label: "Setting up", tone: "info", help: "We're preparing your domain with our email service. The DNS records appear here in a few minutes." },
+  PROVISIONING: { label: "Setting up", tone: "info", help: "We're preparing your domain with our email service. The DNS records appear here in a few minutes." },
   AWAITING_DNS: { label: "Waiting for DNS", tone: "warning", help: "Add the records below at your DNS provider. We check automatically; DNS changes can take a few hours to show." },
-  VERIFIED: { label: "Verified", tone: "success", help: "Verified. Sending from this domain is not available yet." },
-  VERIFICATION_TIMED_OUT: { label: "Verification timed out", tone: "danger", help: "Amazon SES stopped checking before it found the records. Add the records below at your DNS provider, then choose Check again to restart verification." },
+  VERIFIED: { label: "Verified", tone: "success", help: "Verified: your DNS records are confirmed." },
+  VERIFICATION_TIMED_OUT: { label: "Verification timed out", tone: "danger", help: "Our email service stopped checking before it found the records. Add the records below at your DNS provider, then choose Check again to restart verification." },
   FAILED: { label: "Setup failed", tone: "danger", help: "Setup couldn't finish. Your Super Admin has been shown the reason. Once it's fixed, choose Retry setup." },
   REVIEW_REQUIRED: { label: "Needs review", tone: "danger", help: "This domain needs a check by Unnatify before it can continue. Nothing has been changed." },
   DRIFTED: { label: "Records changed", tone: "danger", help: "This domain was verified, but a record no longer matches. Compare the records below with your DNS." },
-  REMOVAL_REQUESTED: { label: "Removal requested", tone: "neutral", help: "An administrator will remove this domain from Amazon SES. Nothing more is checked." },
+  REMOVAL_REQUESTED: { label: "Removal requested", tone: "neutral", help: "An administrator will remove this domain from our email service. Nothing more is checked." },
   REMOVED: { label: "Removed", tone: "neutral", help: "This domain has been removed." },
 };
 

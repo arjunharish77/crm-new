@@ -26,6 +26,9 @@ import { ApplyPlaybookDialog } from "@/components/tasks/apply-playbook-dialog";
 import { CommunicationEventsPanel } from "@/components/communications/communication-events-panel";
 import { ContactFlagsCard } from "@/components/leads/contact-flags-card";
 import { CreateCaseButton } from "@/components/cases/create-case-button";
+import { SendEmailButton } from "@/components/communications/composer/send-email-button";
+import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
+import { useEmailComposer } from "@/components/communications/composer/use-email-composer";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { canUseApplications } from "@/lib/application-access";
 import { CreateApplicationDialog } from "@/components/applications/create-application-dialog";
@@ -114,6 +117,8 @@ export default function LeadDetailPage() {
     const [showPlaybookDialog, setShowPlaybookDialog] = useState(false);
     const [showShareDialog, setShowShareDialog] = useState(false);
     const [showVoiceBotDialog, setShowVoiceBotDialog] = useState(false);
+    // "Send email" (piece 2): one context for the header button, the phone bar and the composer.
+    const emailComposer = useEmailComposer("LEAD", leadId, lead?.email ?? null);
 
     const loadData = useCallback(async () => {
         setLoadError(null);
@@ -255,6 +260,7 @@ export default function LeadDetailPage() {
                 </>}
                 quickActions={<>
                     {logActivityButton}
+                    <SendEmailButton blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
                     <Button size="sm" variant="outline" onClick={() => focusComposer("note")}><NotebookPen className="size-4" />Add note</Button>
                     <Button size="sm" variant="outline" onClick={() => focusComposer("task")}><ListPlus className="size-4" />Add task</Button>
                     <AiAssistantPanel entityType="LEAD" entityId={lead.id} entityLabel={lead.name} recipientEmail={lead.email} recipientPhone={lead.phoneReviewReason ? undefined : lead.phone} />
@@ -407,6 +413,7 @@ export default function LeadDetailPage() {
                 {phoneTel ? (
                     <a href={phoneTel} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</a>
                 ) : null}
+                <SendEmailButton variant="bar" blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
                 <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Plus className="size-5" aria-hidden />Log</button>
                 <button type="button" onClick={() => focusComposer("note")} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button>
                 <DropdownMenu>
@@ -422,6 +429,7 @@ export default function LeadDetailPage() {
             </nav>
 
             <EditLeadDialog lead={lead} open={showEditDialog} onOpenChange={setShowEditDialog} onSuccess={loadData} />
+            <EmailComposerDialog composer={emailComposer} recordLabel={lead.name} onSent={() => setFeedKey((key) => key + 1)} />
             <RecordAddDialog entityType="lead" entityId={lead.id} mode={addMode} onClose={() => setAddMode(null)} onCreated={(kind) => { setFeedKey((key) => key + 1); if (kind === "task") { setTasksRefreshKey((key) => key + 1); loadData(); } }} />
             <CreateActivityDialog open={showActivityDialog} onOpenChange={setShowActivityDialog} defaultLeadId={lead.id} trigger={<span hidden />} onSuccess={() => { setFeedKey((key) => key + 1); loadData(); }} />
             <CreateOpportunityDialog open={showOpportunityDialog} onOpenChange={setShowOpportunityDialog} defaultLeadId={lead.id} trigger={<span hidden />} onSuccess={afterOpportunityCreated} />

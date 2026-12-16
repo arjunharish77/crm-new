@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { Mail, MessageSquareText, RefreshCw, Send } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/common/status-badge";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
+import { humanizeEnum } from "@/lib/display/status";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/common/error-state";
 import { apiFetch } from "@/lib/api";
@@ -19,11 +21,9 @@ function iconForChannel(channel: string) {
     return Mail;
 }
 
-function statusClass(eventType: string) {
-    if (["SENT", "DELIVERED", "OPENED", "CLICKED", "REPLIED"].includes(eventType)) return "border-status-success bg-status-success text-status-success-foreground";
-    if (["BOUNCED", "FAILED", "UNSUBSCRIBED"].includes(eventType)) return "border-destructive/20 bg-destructive/10 text-destructive";
-    return "";
-}
+// UI audit 2026-12-16 (X-02, status badges): event types as sentence-case StatusBadges with the delivery
+// tones, channel names in words, and the shared loading skeleton.
+const CHANNEL_LABEL: Record<string, string> = { EMAIL: "Email", SMS: "SMS", WHATSAPP: "WhatsApp" };
 
 export function CommunicationEventsPanel({ entityType, entityId }: Props) {
     const [events, setEvents] = useState<any[]>([]);
@@ -56,7 +56,7 @@ export function CommunicationEventsPanel({ entityType, entityId }: Props) {
         <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                    <h3 className="text-sm font-semibold">Communication Timeline</h3>
+                    <h3 className="text-sm font-semibold">Communication timeline</h3>
                     <p className="text-xs text-muted-foreground">Marketing and automation messages linked to this record.</p>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)} disabled={loading}>
@@ -64,7 +64,7 @@ export function CommunicationEventsPanel({ entityType, entityId }: Props) {
                     Refresh
                 </Button>
             </div>
-            {loading ? <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">Loading communication events...</div> : null}
+            {loading ? <FormSkeleton rows={2} label="Loading communication events" /> : null}
             {!loading && loadError ? <ErrorState description="Communication events could not be loaded." onRetry={() => setAttempt(value => value + 1)} /> : null}
             {!loading && !loadError && events.length === 0 ? <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No communication events yet.</div> : null}
             {events.map((event) => {
@@ -77,12 +77,12 @@ export function CommunicationEventsPanel({ entityType, entityId }: Props) {
                                     <Icon className="size-4" />
                                 </span>
                                 <div className="min-w-0 break-words">
-                                    <div className="font-semibold">{event.subject || event.eventType.replaceAll("_", " ")}</div>
-                                    <div className="text-xs text-muted-foreground">{event.channel} · {event.recipient ?? "Provider event"}</div>
+                                    <div className="font-semibold">{event.subject || humanizeEnum(event.eventType)}</div>
+                                    <div className="break-all text-xs text-muted-foreground">{CHANNEL_LABEL[event.channel] ?? event.channel} · {event.recipient ?? "Provider event"}</div>
                                 </div>
                             </div>
                             <div className="text-right">
-                                <Badge variant="outline" className={statusClass(event.eventType)}>{event.eventType}</Badge>
+                                <StatusBadge kind="delivery" value={event.eventType} />
                                 <div className="mt-1 text-xs text-muted-foreground">{formatWorkspaceDateTime(event.occurredAt)}</div>
                             </div>
                         </div>

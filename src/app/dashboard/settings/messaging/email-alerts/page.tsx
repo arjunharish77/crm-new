@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
@@ -11,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // Settings › Messaging › Email alerts (Communications P2 WP-L, spec §10 notification defaults).
 // Tenant Admins choose which email problems notify the person who sent the email, and when admins
@@ -31,6 +31,8 @@ const SENDER_RULES: Array<{ key: keyof Settings; label: string; hint: string }> 
     { key: "notifySenderOnFailure", label: "An email fails", hint: "It couldn't be sent or was rejected before delivery." },
 ];
 
+// UI audit 2026-12-16 (MA-01): split sections like the sibling pages; the alert level is locked while the
+// low-credit warning is off.
 export default function EmailAlertsPage() {
     const [settings, setSettings] = useState<Settings | null>(null);
     const [threshold, setThreshold] = useState("");
@@ -70,10 +72,10 @@ export default function EmailAlertsPage() {
         <div className="min-w-0 space-y-4">
             <PageHeader title="Email alerts" description="Routine events (sent, delivered) never notify anyone. These alerts cover problems only." />
             {failed ? <ErrorState title="Email alerts couldn't be loaded" onRetry={load} /> : !settings ? (
-                <div className="flex justify-center py-12"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading" /></div>
+                <FormSkeleton rows={3} />
             ) : (
                 <div className="min-w-0">
-                    <Section title="Tell the sender when" description="Only the person who sent the email is notified, once per email. Emails sent by workflows, the API or campaigns notify nobody here.">
+                    <Section title="Tell the sender when" layout="split" description="Only the person who sent the email is notified, once per email. Emails sent by workflows, the API or campaigns notify nobody here.">
                         <div className="space-y-3">
                             {SENDER_RULES.map((rule) => (
                                 <div key={rule.key} className="flex items-start justify-between gap-4">
@@ -86,7 +88,7 @@ export default function EmailAlertsPage() {
                             ))}
                         </div>
                     </Section>
-                    <Section title="Low email credits" description="Workspace admins are notified once when the credits available drop to this level, and again only after the balance has gone back above it.">
+                    <Section title="Low email credits" layout="split" description="Workspace admins are notified once when the credits available drop to this level, and again only after the balance has gone back above it.">
                         <div className="space-y-3">
                             <div className="flex items-start justify-between gap-4">
                                 <Label htmlFor="low-credit-enabled">Warn admins about low credits</Label>
@@ -95,9 +97,9 @@ export default function EmailAlertsPage() {
                             <div className="flex flex-wrap items-end gap-2">
                                 <div className="space-y-1">
                                     <Label htmlFor="low-credit-threshold">Alert level (credits)</Label>
-                                    <Input id="low-credit-threshold" inputMode="numeric" className="w-40" value={threshold} onChange={(event) => setThreshold(event.target.value)} aria-invalid={!thresholdValid} />
+                                    <Input id="low-credit-threshold" inputMode="numeric" className="w-40" value={threshold} disabled={!settings.lowCreditAlertsEnabled} onChange={(event) => setThreshold(event.target.value)} aria-invalid={!thresholdValid} />
                                 </div>
-                                <Button variant="outline" disabled={saving || !thresholdValid || thresholdValue === settings.lowCreditThreshold} onClick={() => save({ lowCreditThreshold: thresholdValue })}>Save level</Button>
+                                <Button variant="outline" disabled={saving || !settings.lowCreditAlertsEnabled || !thresholdValid || thresholdValue === settings.lowCreditThreshold} onClick={() => save({ lowCreditThreshold: thresholdValue })}>Save level</Button>
                             </div>
                             {!thresholdValid ? <p className="text-sm text-destructive">Enter a whole number of credits (0 or more).</p> : null}
                         </div>

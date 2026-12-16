@@ -9,7 +9,8 @@ import { Section } from "@/components/common/section";
 import { EmptyState } from "@/components/common/empty-state";
 import { Input } from "@/components/ui/input";
 import { AnalyticsDataset } from "@/components/communications/campaigns/analytics-dataset";
-import { SELECT_CLASS } from "@/components/communications/campaigns/audience-picker";
+import { OptionSelect } from "@/components/communications/shared/option-select";
+import { getDisplaySettings } from "@/lib/date-format";
 import { useCommunicationsAccess } from "@/hooks/use-communications-access";
 import { actionUsable } from "@/lib/communications-navigation";
 import { EMAIL_REPORT_DATASETS, EMAIL_REPORT_KEYS } from "@/lib/communication-reports/datasets";
@@ -28,8 +29,10 @@ const CAMPAIGN_DATASETS: Array<{ key: string; title: string; admin?: boolean }> 
   { key: "comm_campaign_financial", title: "Campaigns: credits and cost", admin: true },
 ];
 
-function isoDate(date: Date) {
-  return date.toISOString().slice(0, 10);
+// UI audit 2026-12-16: RE-01 the default range is in the workspace time zone (toISOString() is UTC, so
+// around midnight in IST "To" could be yesterday); RE-03 the shared Select.
+function isoDate(date: Date, timeZone: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
 export default function CommunicationsReportsPage() {
@@ -39,8 +42,8 @@ export default function CommunicationsReportsPage() {
   const canEmailReports = actionUsable(entitlements, "communication.report.export");
   const datasets = CAMPAIGN_DATASETS.filter((item) => !item.admin || isAdmin);
   const [datasetKey, setDatasetKey] = useState(datasets[0].key);
-  const [from, setFrom] = useState(() => isoDate(new Date(Date.now() - 29 * 86_400_000)));
-  const [to, setTo] = useState(() => isoDate(new Date()));
+  const [from, setFrom] = useState(() => isoDate(new Date(Date.now() - 29 * 86_400_000), getDisplaySettings().timezone));
+  const [to, setTo] = useState(() => isoDate(new Date(), getDisplaySettings().timezone));
   const params = useMemo(() => ({ from, to }), [from, to]);
   const chosen = datasets.find((item) => item.key === datasetKey) ?? datasets[0];
 
@@ -65,9 +68,7 @@ export default function CommunicationsReportsPage() {
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
               <label htmlFor="report-dataset" className="text-xs font-medium">Report</label>
-              <select id="report-dataset" className={SELECT_CLASS} value={chosen.key} onChange={(event) => setDatasetKey(event.target.value)}>
-                {datasets.map((item) => <option key={item.key} value={item.key}>{item.title}</option>)}
-              </select>
+              <OptionSelect id="report-dataset" value={chosen.key} onValueChange={setDatasetKey} options={datasets.map((item) => ({ value: item.key, label: item.title }))} />
             </div>
             <div className="space-y-1.5">
               <label htmlFor="report-from" className="text-xs font-medium">From</label>

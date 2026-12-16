@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -12,9 +11,12 @@ import { Section } from "@/components/common/section";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { humanizeEnum } from "@/lib/display/status";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { StatusTone } from "@/lib/display/status";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // Communications P2 WP-N: Super Admin control of each workspace's email route (Q14): legacy connector ->
 // canary -> Unnatify email (SES), with a 14-day rollback window, after which the legacy email connector is
@@ -128,7 +130,7 @@ export function PlatformEmailRoutingConsole() {
     };
 
     if (failed) return <ErrorState title="Couldn't load email routes" onRetry={load} />;
-    if (!rows) return <div className="flex justify-center p-8"><Loader2 className="h-5 w-5 animate-spin" aria-label="Loading" /></div>;
+    if (!rows) return <FormSkeleton rows={3} />;
     const state = detail?.routing.state;
     return (
         <div className="min-w-0 space-y-4">
@@ -149,7 +151,7 @@ export function PlatformEmailRoutingConsole() {
                     </Table>
                 </div>
             </Section>
-            {selected && !detail ? <div className="flex justify-center p-4"><Loader2 className="h-5 w-5 animate-spin" aria-label="Loading" /></div> : null}
+            {selected && !detail ? <FormSkeleton rows={3} /> : null}
             {detail ? (
                 <Section title="Route" description="Forward moves need the workspace to be ready; moving everything needs a healthy canary.">
                     <div className="min-w-0 space-y-3 text-sm">
@@ -167,7 +169,10 @@ export function PlatformEmailRoutingConsole() {
                                 <div className="space-y-1"><Label htmlFor="canary-percent">Canary share of recipients (%)</Label><Input id="canary-percent" inputMode="numeric" value={percent} onChange={(event) => setPercent(event.target.value)} /></div>
                                 <fieldset className="space-y-1"><legend className="text-sm font-medium">Canary sources (all their email)</legend>
                                     <div className="flex flex-wrap gap-2">{CANARY_SOURCES.map((source) => (
-                                        <label key={source} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={sources.includes(source)} onChange={(event) => setSources((current) => event.target.checked ? [...current, source] : current.filter((item) => item !== source))} />{source}</label>
+                                        <div key={source} className="flex items-center gap-1.5 text-xs">
+                                            <Checkbox id={`canary-source-${source}`} checked={sources.includes(source)} onCheckedChange={(checked) => setSources((current) => checked === true ? [...current.filter((item) => item !== source), source] : current.filter((item) => item !== source))} />
+                                            <Label htmlFor={`canary-source-${source}`} className="text-xs font-normal" title={source}>{humanizeEnum(source)}</Label>
+                                        </div>
                                     ))}</div>
                                 </fieldset>
                             </div>

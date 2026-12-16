@@ -16,7 +16,7 @@ export function RecentCallsCard({ callLogs }: { callLogs: CallLogRow[] }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Recent Call Logs</CardTitle>
+        <CardTitle>Recent call logs</CardTitle>
       </CardHeader>
       <CardContent>
         {callLogs.length === 0 ? (

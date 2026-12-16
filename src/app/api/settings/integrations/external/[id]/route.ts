@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { hasIntegrationsAccess } from "@/lib/server/integrations-access";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { SecretBagKeptError } from "@/lib/server/secret-bag-merge";
 import {
   deleteExternalIntegrationForTenant,
+  ENDPOINT_URL_ERRORS,
   getExternalIntegrationForTenant,
   updateExternalIntegrationForTenant,
 } from "@/lib/repositories/external-integrations-postgres";
@@ -46,6 +48,8 @@ export async function PATCH(request: Request, { params }: Params) {
     if (error instanceof Error && error.message === "DUPLICATE_INTEGRATION_NAME") {
       return badRequest("An integration with this name already exists");
     }
+    if (error instanceof Error && Object.hasOwn(ENDPOINT_URL_ERRORS, error.message)) return badRequest(ENDPOINT_URL_ERRORS[error.message]);
+    if (error instanceof SecretBagKeptError) return badRequest(`No saved value to keep for ${error.key}; type it again`);
     return serverError("Failed to update integration", error);
   }
 }

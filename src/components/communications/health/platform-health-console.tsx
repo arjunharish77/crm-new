@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { ErrorState } from "@/components/common/error-state";
@@ -12,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { countTone, queueAgeTone, quotaTone, type HealthTone, type HeartbeatStatus } from "@/lib/communication-reports/health";
 import type { StatusTone } from "@/lib/display/status";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // Communications P2 WP-M: the Super Admin "Email health" screen. Read only; every action stays on the
 // existing console it links to (controls, domains, routing, credits, reputation, platform email, jobs).
@@ -61,7 +61,7 @@ export function HealthSummary({ view }: { view: PlatformHealthView }) {
     <div className="min-w-0">
       <Section title="Communications service" description="Each worker writes a heartbeat with its queue ages. Ready means a fresh heartbeat; the service's own readiness endpoint isn't reachable from the CRM.">
         {!view.service.readable || beats === null ? (
-          <p className="text-sm text-muted-foreground">Not readable: the CRM login can&apos;t read the service tables (grant with comm_admin_grant_crm_reader).</p>
+          <p className="text-sm text-muted-foreground">Not readable: the CRM login can&apos;t read the service tables. Ask engineering to run <code className="break-all">comm_admin_grant_crm_reader</code> for the CRM login.</p>
         ) : beats.length === 0 ? (
           <p className="text-sm text-muted-foreground">No worker has reported yet.</p>
         ) : (
@@ -180,7 +180,7 @@ export function PlatformHealthConsole() {
   }, []);
   useEffect(() => { void load(); }, [load]);
   if (failed) return <ErrorState title="Email health couldn't be loaded" onRetry={load} />;
-  if (!view) return <div className="flex justify-center py-12"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading" /></div>;
+  if (!view) return <FormSkeleton rows={3} />;
   return (
     <div className="min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2">

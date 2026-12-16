@@ -130,7 +130,7 @@ jobs:
       # accept their own disposable port ranges. CI_PG_PORT lets exactly the postgres-iso port through, and
       # only on GitHub Actions (scripts/lib/ci-disposable-port.ts). They run one after another; each
       # drops its databases and roles at the end.
-      - name: Native smokes on their own cluster (credit ledger, routing rules, template catalogue, sent snapshots)
+      - name: Native smokes on their own cluster (credit ledger, routing rules, template catalogue, sent snapshots, record email composer)
         env:
           LOCAL_POSTGRES_ADMIN_URL: postgresql://postgres:postgres@localhost:5433/postgres
           CI_PG_PORT: "5433"
@@ -138,7 +138,7 @@ jobs:
           psql --version
           mkdir -p "$RUNNER_TEMP/p3b-trees" "$RUNNER_TEMP/p3j-scratch" "$RUNNER_TEMP/wpk-files"
           failed=""
-          for b in comm-credit-ledger-smoke comm-routing-rules-smoke comm-template-catalogue-smoke comm-sent-snapshot-smoke; do
+          for b in comm-credit-ledger-smoke comm-routing-rules-smoke comm-template-catalogue-smoke comm-sent-snapshot-smoke comm-composer-email-e2e; do
             echo "::group::scripts/$b.ts"
             if ! P3B_TREE_ROOT="$RUNNER_TEMP/p3b-trees" P3J_SCRATCH="$RUNNER_TEMP/p3j-scratch" WPK_STORAGE_ROOT="$RUNNER_TEMP/wpk-files" npx tsx "scripts/$b.ts"; then failed="$failed $b"; fi
             echo "::endgroup::"

@@ -70,7 +70,6 @@ export function EmailReportMeta({ report }: { report: EmailReportMetaInput | nul
         {" · "}Read live at {at(report.generatedAt)}
         {report.freshness ? ` · latest change ${at(report.freshness.latestMessageChangeAt)}` : null}
         {report.freshness && report.reportKey === "email_delivery" ? ` · latest provider event ${at(report.freshness.latestProviderEventAt)}` : null}
-        {report.metricVersion ? ` · ${report.metricVersion}` : null}
       </p>
       <p>Empty means no data. N/A means the number isn&apos;t available for those emails.</p>
       {report.notes?.length ? <ul className="list-disc space-y-0.5 pl-4">{report.notes.map((note) => <li key={note}>{note}</li>)}</ul> : null}

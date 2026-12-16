@@ -1,0 +1,174 @@
+"use client";
+
+import { useState } from "react";
+import { Eye, Send } from "lucide-react";
+import { toast } from "sonner";
+import { apiFetch } from "@/lib/api";
+import type { RichTextDoc } from "@/lib/communication-templates/block-document";
+import { EMPTY_COMPOSER_DOC, isComposerDocEmpty } from "@/lib/communication-templates/composer-doc";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useConfirm } from "@/components/common/dialogs-provider";
+import { EmailComposerForm } from "@/components/communications/composer/email-composer-form";
+import type { EmailComposerState } from "@/components/communications/composer/use-email-composer";
+import {
+  NO_TEMPLATE,
+  initialSenderId,
+  sendOutcomeMessage,
+  type ComposerPreview,
+  type SendOutcome,
+  type TemplateRender,
+} from "@/components/communications/composer/types";
+
+// Record email composer (piece 2, owner-approved 2026-12-16): the dialog. Everything that decides what
+// is sent happens on the server: template values are filled in there, the body is sent as the editor's
+// structured document (never HTML) and turned into sanitized HTML + plain text there, and the server
+// picks the route, checks Do not Email, the sender, credits and approval again.
+
+type Designed = Extract<TemplateRender, { kind: "DESIGNED" }>;
+
+export function EmailComposerDialog({ composer, recordLabel, onSent }: { composer: EmailComposerState; recordLabel: string; onSent?: () => void }) {
+  const [sending, setSending] = useState(false);
+  return (
+    <Dialog open={composer.open} onOpenChange={(next) => { if (!sending) composer.setOpen(next); }}>
+      <DialogContent className="sm:max-w-2xl" aria-busy={sending || undefined}>
+        <DialogHeader>
+          <DialogTitle>Send email</DialogTitle>
+          <DialogDescription className="break-words">One email to {recordLabel}. It&apos;s added to this record&apos;s activity.</DialogDescription>
+        </DialogHeader>
+        {/* The content unmounts when the dialog closes, so each opening starts a fresh composer. */}
+        {composer.context ? <ComposerSession composer={composer} context={composer.context} sending={sending} setSending={setSending} onSent={onSent} /> : <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ComposerSession({ composer, context, sending, setSending, onSent }: {
+  composer: EmailComposerState;
+  context: NonNullable<EmailComposerState["context"]>;
+  sending: boolean;
+  setSending: (value: boolean) => void;
+  onSent?: () => void;
+}) {
+  const confirm = useConfirm();
+  const { setOpen, entityType, entityId } = composer;
+  const [senderId, setSenderId] = useState(() => initialSenderId(context.from));
+  const [templateId, setTemplateId] = useState(NO_TEMPLATE);
+  const [templateLoading, setTemplateLoading] = useState(false);
+  const [subject, setSubject] = useState("");
+  const [doc, setDoc] = useState<RichTextDoc>(EMPTY_COMPOSER_DOC);
+  const [editorKey, setEditorKey] = useState(0);
+  const [designed, setDesigned] = useState<Designed | null>(null);
+  const [unfilled, setUnfilled] = useState<string[]>([]);
+  const [preview, setPreview] = useState<ComposerPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const record = { entityType, entityId };
+  const hasContent = !!subject.trim() || !isComposerDocEmpty(doc);
+  const canSend = !context.blocked && !sending && !templateLoading && (designed ? true : !!subject.trim() && !isComposerDocEmpty(doc));
+
+  const changeTemplate = async (value: string) => {
+    setError(null);
+    setPreview(null);
+    if (value === NO_TEMPLATE) {
+      setTemplateId(NO_TEMPLATE);
+      setDesigned(null);
+      setUnfilled([]);
+      return;
+    }
+    if (!designed && hasContent) {
+      const ok = await confirm({ title: "Replace your message?", description: "The template's subject and text replace what you've written.", confirmLabel: "Use template" });
+      if (!ok) return;
+    }
+    setTemplateId(value);
+    setTemplateLoading(true);
+    try {
+      const params = new URLSearchParams({ entityType, entityId: String(entityId), templateId: value });
+      const rendered = await apiFetch<TemplateRender>(`/communications/compose/email/template?${params.toString()}`);
+      if (rendered.kind === "DESIGNED") {
+        setDesigned(rendered);
+        setUnfilled([]);
+      } else {
+        setDesigned(null);
+        setSubject(rendered.subject);
+        setDoc(rendered.body);
+        setEditorKey((key) => key + 1);
+        setUnfilled(rendered.unfilled);
+      }
+    } catch (caught: unknown) {
+      setTemplateId(NO_TEMPLATE);
+      setDesigned(null);
+      setError(caught instanceof Error ? caught.message : "The template couldn't be loaded.");
+    } finally {
+      setTemplateLoading(false);
+    }
+  };
+
+  const showPreview = async () => {
+    setError(null);
+    setPreviewLoading(true);
+    try {
+      setPreview(await apiFetch<ComposerPreview>("/communications/compose/email/preview", { method: "POST", body: JSON.stringify({ ...record, subject, body: doc }) }));
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "The preview couldn't be shown.");
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const send = async () => {
+    if (!canSend) return;
+    setSending(true);
+    setError(null);
+    try {
+      const body = designed
+        ? { ...record, templateId: designed.templateId, ...(senderId ? { senderId } : {}) }
+        : { ...record, subject, body: doc, ...(senderId ? { senderId } : {}) };
+      const outcome = await apiFetch<SendOutcome>("/communications/compose/email", { method: "POST", body: JSON.stringify(body) });
+      const message = sendOutcomeMessage(outcome);
+      if (message.tone === "warning") toast.warning(message.text);
+      else toast.success(message.text);
+      setOpen(false);
+      onSent?.();
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "The email couldn't be sent.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <>
+      <EmailComposerForm
+        context={context}
+        senderId={senderId}
+        onSenderChange={setSenderId}
+        templateId={templateId}
+        onTemplateChange={changeTemplate}
+        templateLoading={templateLoading}
+        subject={subject}
+        onSubjectChange={(value) => { setSubject(value); setPreview(null); }}
+        doc={doc}
+        editorKey={editorKey}
+        onDocChange={(next) => { setDoc(next); setPreview(null); }}
+        designed={designed}
+        unfilled={unfilled}
+        preview={preview}
+        previewLoading={previewLoading}
+        error={error}
+      />
+      <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
+        <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={sending}>Cancel</Button>
+        {!designed ? (
+          <Button type="button" variant="outline" onClick={showPreview} disabled={previewLoading || sending || !subject.trim() || isComposerDocEmpty(doc)}>
+            <Eye className="size-4" aria-hidden />Preview
+          </Button>
+        ) : null}
+        <Button type="button" onClick={send} disabled={!canSend}>
+          <Send className="size-4" aria-hidden />{sending ? "Sending…" : context.approvalRequired ? "Send for approval" : "Send"}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}

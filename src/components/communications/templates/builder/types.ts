@@ -1,6 +1,7 @@
 import type { EmailChecks } from "@/lib/communication-html/checks";
 import type { LinkPlan } from "@/lib/communication-html/link-policy";
 import type { TemplateVariable } from "@/lib/communication-templates/variables";
+import { issueSentence } from "@/components/communications/templates/builder/issue-copy";
 
 // Shapes returned by /api/communications/templates/** (src/lib/server/communication-template-catalogue.ts).
 
@@ -32,6 +33,11 @@ export type TemplateVersionView = {
   editable: boolean;
   sendBlockers: string[];
   updatedAt: string | null;
+  /** Returned by the catalogue API (toVersion); optional here so older fixtures still type-check. */
+  approvedAt?: string | null;
+  createdBy?: string | null;
+  createdAt?: string | null;
+  usedAt?: string | null;
 };
 
 /**
@@ -91,9 +97,10 @@ export const EDITOR_LABELS: Record<TemplateEditorKind, string> = {
   plain: "Plain text",
 };
 
-/** A readable line for one validation issue (codes and locations come from the server). */
+/**
+ * A readable line for one validation issue. UI audit TB-03: plain words, no codes or data paths. The
+ * builder uses describeIssue (issue-copy.ts) with the document, which also names the block.
+ */
 export function issueText(issue: ContentIssue): string {
-  const words = issue.code.toLowerCase().replace(/_/g, " ");
-  const what = issue.message && !/^[A-Z_]+$/.test(issue.message) ? issue.message : words.charAt(0).toUpperCase() + words.slice(1);
-  return `${what}${issue.key ? ` (${issue.key})` : ""}${issue.location ? ` — ${issue.location}` : ""}`;
+  return issueSentence(issue);
 }

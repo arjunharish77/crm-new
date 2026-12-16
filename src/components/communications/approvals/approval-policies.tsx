@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { Stamp } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -14,7 +13,9 @@ import { ErrorState } from "@/components/common/error-state";
 import { FormField } from "@/components/common/form-field";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
-import { SELECT_CLASS } from "@/components/communications/campaigns/audience-picker";
+import { StatusBadge } from "@/components/common/status-badge";
+import { OptionSelect } from "@/components/communications/shared/option-select";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // Communications P3 WP-3H/3O: approval rules for email campaigns (P3_PLAN §6.9). Off by default (P3-Q4):
 // with no enabled rule, a submitted campaign is approved without review. A rule sends matching campaigns
@@ -22,6 +23,7 @@ import { SELECT_CLASS } from "@/components/communications/campaigns/audience-pic
 // by any approver, named roles or named people (always with "Email campaigns: Approve"). Nobody approves
 // their own campaign, and one person can't approve both levels. Workspace admins only; every change is
 // audited; removing a rule archives it.
+// UI audit 2026-12-16: the shared Select (CA-11), StatusBadge and one loading style (X-02).
 
 export type ApproverRuleView = { kind: "ANY_APPROVER" } | { kind: "ROLES"; roleIds: string[] } | { kind: "USERS"; userIds: string[] };
 export type PolicyView = {
@@ -160,11 +162,8 @@ function PolicyDialog({ open, policy, roles, users, onClose, onSaved }: { open: 
           {draft.levels.map((rule, index) => (
             <div key={index} className="space-y-2 rounded-lg border p-3">
               <label htmlFor={`policy-level-${index}`} className="text-xs font-medium">{draft.levels.length > 1 ? `Level ${index + 1}` : "Approver"}</label>
-              <select id={`policy-level-${index}`} className={SELECT_CLASS} value={rule.kind} onChange={(event) => setLevel(index, event.target.value === "ROLES" ? { kind: "ROLES", roleIds: [] } : event.target.value === "USERS" ? { kind: "USERS", userIds: [] } : { kind: "ANY_APPROVER" })}>
-                <option value="ANY_APPROVER">Anyone with &quot;Email campaigns: Approve&quot;</option>
-                <option value="ROLES">People in these roles</option>
-                <option value="USERS">These people</option>
-              </select>
+              <OptionSelect id={`policy-level-${index}`} value={rule.kind} onValueChange={(next) => setLevel(index, next === "ROLES" ? { kind: "ROLES", roleIds: [] } : next === "USERS" ? { kind: "USERS", userIds: [] } : { kind: "ANY_APPROVER" })}
+                options={[{ value: "ANY_APPROVER", label: "Anyone with \"Email campaigns: Approve\"" }, { value: "ROLES", label: "People in these roles" }, { value: "USERS", label: "These people" }]} />
               {rule.kind !== "ANY_APPROVER" ? (
                 <fieldset className="max-h-40 space-y-1 overflow-y-auto">
                   <legend className="sr-only">{rule.kind === "ROLES" ? "Roles" : "People"}</legend>
@@ -213,7 +212,7 @@ export function PolicyList({ policies, roles, users, onEdit, onToggle, onArchive
           <div className="min-w-0 flex-1 basis-64">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium">{policy.name}</span>
-              {policy.archivedAt ? <Badge tone="neutral">Removed</Badge> : policy.enabled ? <Badge tone="success">On</Badge> : <Badge tone="neutral">Off</Badge>}
+              {policy.archivedAt ? <StatusBadge tone="neutral" label="Removed" /> : policy.enabled ? <StatusBadge tone="success" label="On" /> : <StatusBadge tone="neutral" label="Off" />}
             </div>
             <p className="text-sm text-muted-foreground">{conditionsText(policy)}. {levelsText(policy, roles, users)}.</p>
           </div>
@@ -274,7 +273,7 @@ export function ApprovalPoliciesManager() {
   };
 
   if (failed) return <ErrorState title="Approval rules couldn't be loaded" onRetry={load} />;
-  if (!policies) return <p role="status" className="text-sm text-muted-foreground">Loading…</p>;
+  if (!policies) return <FormSkeleton rows={2} />;
   const live = policies.filter((policy) => !policy.archivedAt);
   const removed = policies.filter((policy) => policy.archivedAt);
   return (

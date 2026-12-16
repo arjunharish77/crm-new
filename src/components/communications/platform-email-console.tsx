@@ -1,7 +1,6 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -15,6 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
+import { emailRouteLabel, outboxStatusLabel } from "@/lib/communication-copy/codes";
 
 // Communications P1-4.7: Super Admin console for platform (sign-in and security) email. The API
 // answers with error codes only; the texts live here. Addresses are shown masked (first character +
@@ -22,7 +23,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 type Route = "SMTP" | "SES_CANARY" | "SES";
 const ROUTES: Route[] = ["SMTP", "SES_CANARY", "SES"];
-const ROUTE_LABEL: Record<Route, string> = { SMTP: "SMTP (current mail server)", SES_CANARY: "SES canary (staff only)", SES: "SES (everyone)" };
+// UI audit 2026-12-16 (PA-02): route buttons and filter options in words, from the shared code helper.
+const ROUTE_LABEL: Record<Route, string> = { SMTP: emailRouteLabel("SMTP", "platform"), SES_CANARY: emailRouteLabel("SES_CANARY", "platform"), SES: emailRouteLabel("SES", "platform") };
+const PERIOD_LABEL: Record<string, string> = { "24h": "Last 24 hours", "7d": "Last 7 days" };
+const SUPPRESSION_STATE_LABEL: Record<string, string> = { ACTIVE: "Active", REVOKED: "Lifted", ALL: "All" };
+/** Filter options shown in words; the stored values stay the API's codes. */
+function filterOptionLabel(option: string) {
+    return PERIOD_LABEL[option] ?? SUPPRESSION_STATE_LABEL[option] ?? (option === "SMTP" || option === "SES" ? emailRouteLabel(option, "platform") : outboxStatusLabel(option));
+}
 const API = "/platform-admin/communications";
 const ANY = "__any";
 
@@ -59,7 +67,7 @@ function errorText(caught: unknown) {
 const reasonRule = (value: string) => (value.length < 3 ? "At least 3 characters." : value.length > 500 ? "At most 500 characters." : null);
 
 function Loading() {
-    return <div className="flex justify-center py-10"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading" /></div>;
+    return <FormSkeleton rows={3} />;
 }
 
 function Counts({ title, values }: { title: string; values: Record<string, number> }) {
@@ -186,7 +194,7 @@ function RouteAndCanary() {
                 <div className="flex flex-wrap gap-2">
                     {ROUTES.filter((route) => route !== status.route).map((route) => (
                         <Button key={route} variant={route === "SMTP" ? "outline" : "default"} disabled={busy} onClick={() => void switchTo(route)}>
-                            Switch to {route}{status.cancelPreview[route] ? ` (cancels ${status.cancelPreview[route]})` : ""}
+                            Switch to {ROUTE_LABEL[route]}{status.cancelPreview[route] ? ` (cancels ${status.cancelPreview[route]})` : ""}
                         </Button>
                     ))}
                 </div>
@@ -300,7 +308,7 @@ function FilterSelect({ id, label, value, options, onChange, allowAny = true }: 
                 <SelectTrigger id={id} className="w-44"><SelectValue /></SelectTrigger>
                 <SelectContent>
                     {allowAny ? <SelectItem value={ANY}>Any</SelectItem> : null}
-                    {options.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}
+                    {options.map((option) => <SelectItem key={option} value={option}>{filterOptionLabel(option)}</SelectItem>)}
                 </SelectContent>
             </Select>
         </div>
@@ -427,10 +435,10 @@ function Messages() {
                                                 <TableCell className="whitespace-nowrap text-xs">{formatWorkspaceDateTime(row.createdAt)}</TableCell>
                                                 <TableCell className="text-xs">{row.purpose}</TableCell>
                                                 <TableCell className="font-mono text-xs">{row.recipientMasked}</TableCell>
-                                                <TableCell className="text-xs">{row.route}</TableCell>
+                                                <TableCell className="text-xs" title={row.route}>{emailRouteLabel(row.route, "platform")}</TableCell>
                                                 <TableCell>
                                                     <div className="flex flex-wrap items-center gap-1">
-                                                        <Badge variant="outline">{row.status}</Badge>
+                                                        <Badge variant="outline" title={row.status}>{outboxStatusLabel(row.status)}</Badge>
                                                         {row.needsManualDecision ? <Badge tone="warning">Manual decision</Badge> : null}
                                                     </div>
                                                 </TableCell>

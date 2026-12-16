@@ -89,7 +89,7 @@ function domainItem(f: EmailSetupFacts): ChecklistItem {
   const domainsOn = ON.has(f.features.find(item => item.key === "COMMUNICATIONS_EMAIL_DOMAINS")?.state ?? "OFF");
   if (verified.length) {
     if (!f.sesTenant || f.sesTenant.state !== "ACTIVE" || f.sesTenant.sendingStatus !== "ENABLED") {
-      return { ...base, status: "ACTION", summary: `${verified.map(d => d.displayDomain).join(", ")} is verified, but sending is not enabled for the workspace at Amazon SES.`, missing: ["SES_TENANT_NOT_ENABLED"], fixedBy: "PLATFORM", href: null };
+      return { ...base, status: "ACTION", summary: `${verified.map(d => d.displayDomain).join(", ")} is verified, but sending isn't switched on for this workspace at our email service yet.`, missing: ["SES_TENANT_NOT_ENABLED"], fixedBy: "PLATFORM", href: null };
     }
     return { ...base, status: "DONE", summary: `Verified: ${verified.map(d => d.displayDomain).join(", ")}.`, missing: [], fixedBy: "NONE" };
   }
@@ -103,10 +103,10 @@ function domainItem(f: EmailSetupFacts): ChecklistItem {
     return { ...base, status: "ACTION", summary: `Add the DNS records for ${awaiting.map(d => d.displayDomain).join(", ")} at your DNS provider, then check again. DNS changes can take up to 72 hours.`, missing: awaiting.map(d => `DNS_PENDING:${d.state}`), fixedBy: "CLIENT_ADMIN" };
   }
   if (live.some(d => DOMAIN_PLATFORM_FIX.has(d.state))) {
-    return { ...base, status: "ACTION", summary: "Setting up your domain at Amazon SES needs attention from Unnatify.", missing: live.filter(d => DOMAIN_PLATFORM_FIX.has(d.state)).map(d => `DOMAIN_${d.state}${d.lastErrorCode ? `:${d.lastErrorCode}` : ""}`), fixedBy: "PLATFORM", href: null };
+    return { ...base, status: "ACTION", summary: "Setting up your domain at our email service needs attention from Unnatify.", missing: live.filter(d => DOMAIN_PLATFORM_FIX.has(d.state)).map(d => `DOMAIN_${d.state}${d.lastErrorCode ? `:${d.lastErrorCode}` : ""}`), fixedBy: "PLATFORM", href: null };
   }
   if (live.some(d => DOMAIN_WAITING_PLATFORM.has(d.state))) {
-    return { ...base, status: "WAITING", summary: "Unnatify is setting up your domain at Amazon SES. The DNS records appear in the wizard when this is done.", missing: ["DOMAIN_PROVISIONING"], fixedBy: "PLATFORM" };
+    return { ...base, status: "WAITING", summary: "Unnatify is setting up your domain at our email service. The DNS records appear in the wizard when this is done.", missing: ["DOMAIN_PROVISIONING"], fixedBy: "PLATFORM" };
   }
   return { ...base, status: "ACTION", summary: "No domain is verified yet.", missing: ["DOMAIN_UNVERIFIED"], fixedBy: "BOTH" };
 }
@@ -117,7 +117,7 @@ function configurationSetItem(f: EmailSetupFacts): ChecklistItem {
   if (TX === "READY" && MKT === "READY") return { ...base, status: "DONE", summary: "Delivery and bounce tracking is set up for transactional and marketing email.", missing: [], fixedBy: "NONE" };
   const missing = ([["TX", TX], ["MKT", MKT]] as const).filter(([, state]) => state !== "READY").map(([profile, state]) => `CONFIGURATION_SET_${profile}_${state ?? "MISSING"}`);
   const broken = [TX, MKT].some(state => state === "DRIFTED" || state === "REVIEW_REQUIRED" || state === "FAILED");
-  if (broken) return { ...base, status: "ACTION", summary: "Delivery tracking at Amazon SES needs attention from Unnatify.", missing, fixedBy: "PLATFORM" };
+  if (broken) return { ...base, status: "ACTION", summary: "Delivery tracking at our email service needs attention from Unnatify.", missing, fixedBy: "PLATFORM" };
   return { ...base, status: "WAITING", summary: f.sesTenant ? "Unnatify is setting up delivery tracking for this workspace." : "Unnatify sets up delivery tracking after your domain is added.", missing, fixedBy: "PLATFORM" };
 }
 

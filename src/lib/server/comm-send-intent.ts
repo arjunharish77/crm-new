@@ -77,6 +77,7 @@ import { STANDARD_TEMPLATE_FIELDS, findTemplateField } from "@/lib/communication
 import { templateVersionSendBlockers } from "@/lib/communication-templates/content";
 import { markTemplateVersionUsed } from "@/lib/server/communication-template-catalogue";
 import { prepareEmailForDelivery, templateHtmlForDelivery } from "@/lib/communication-html/template-pipeline";
+import { sanitizeEmailHtml } from "@/lib/communication-html/sanitizer";
 import type { ClickTrackingHook } from "@/lib/communication-html/click-tracking";
 import { buildClickTrackingHook } from "@/lib/server/comm-tracking-token";
 import { normalizeRecipientForHash } from "@/lib/server/comm-suppression";
@@ -186,7 +187,9 @@ export const sendIntentRequestSchema = z.strictObject({
   templateId: z.string().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/).optional(),
   subject: z.string().min(1).max(300).optional(),
   text: z.string().min(1).max(256 * 1024).optional(),
-  // Ad-hoc HTML is not accepted (it would bypass the template sanitizer); HTML comes from a template.
+  // Ad-hoc HTML is not accepted from any request (it would bypass the template sanitizer); HTML comes
+  // from a template. The one exception is the server's own record email composer (manual-email.ts),
+  // which passes `SendIntentOptions.composerHtml`: that fragment is sanitized HERE (loadContent).
   html: z.string().max(512 * 1024).optional(),
   variables: templateVariableListSchema.optional(),
   recipients: z.array(z.strictObject({ to: z.string().min(3).max(320), record: recordRef.optional() })).min(1).max(SEND_INTENT_BULK_MAX),
@@ -252,6 +255,15 @@ export type SendIntentDeps = {
   postalAddress: (tx: Queryable, tenantId: string) => Promise<string | null>;
 };
 
+/**
+ * Server-side options a route never takes from a request body.
+ * composerHtml: the record email composer (manual-email.ts, piece 2) built `html` on the server from
+ * its structured editor document. Only for one person's INDIVIDUAL send; the fragment is sanitized
+ * again here with the shared sanitizer and placed in the custom-HTML shell (WP-3C pipeline), with the
+ * caller's `text` as the plain-text part. Without this option `html` is refused (HTML_NOT_SUPPORTED).
+ */
+export type SendIntentOptions = { composerHtml?: boolean };
+
 const defaultDeps: SendIntentDeps = {
   writeSnapshot: writeSentSnapshot,
   expireSnapshots: expireUnlinkedSnapshots,
@@ -289,6 +301,8 @@ function requestHash(entryPoint: string, input: SendIntentRequest, index: number
     input.text ?? null, input.variables ?? null, recipient.to.trim().toLowerCase(), recipient.record ?? null, input.expiresInSeconds ?? null,
     // P3 WP-3F: only when present, so hashes of requests without a campaign are unchanged.
     ...(input.campaign ? [input.campaign] : []),
+    // Piece 2 composer HTML: likewise only when present.
+    ...(input.html !== undefined ? [{ html: input.html }] : []),
   ]);
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -421,10 +435,18 @@ async function assertConfigurationSetReady(tx: Queryable, tenantId: string, doma
  */
 type TemplateSource = { templateId: string | null; subject: string; text: string; html: string | null; variables: TemplateVariable[]; pipeline: boolean };
 
-async function loadContent(tx: Queryable, tenantId: string, input: SendIntentRequest): Promise<TemplateSource> {
+async function loadContent(tx: Queryable, tenantId: string, input: SendIntentRequest, composerHtml = false): Promise<TemplateSource> {
   if (!input.templateId) {
-    if (input.html !== undefined) throw new SendIntentError("HTML_NOT_SUPPORTED");
+    if (input.html !== undefined && !composerHtml) throw new SendIntentError("HTML_NOT_SUPPORTED");
     if (!input.subject || !input.text) throw new SendIntentError("INVALID_REQUEST");
+    if (input.html !== undefined) {
+      // Piece 2 composer: sanitized here again (shared sanitizer, custom-HTML shell), then the WP-3C
+      // delivery pipeline like any HTML template. No variables: composer content holds no placeholders.
+      if (input.variables !== undefined || !sanitizeEmailHtml(input.html).html) throw new SendIntentError("INVALID_REQUEST");
+      const html = templateHtmlForDelivery({ editorType: "custom_html", htmlBody: input.html, textBody: input.text });
+      if (!html) throw new SendIntentError("INVALID_REQUEST");
+      return { templateId: null, subject: input.subject, text: input.text, html, variables: [], pipeline: true };
+    }
     return { templateId: null, subject: input.subject, text: input.text, html: null, variables: input.variables ?? [], pipeline: false };
   }
   if (input.subject !== undefined || input.text !== undefined || input.html !== undefined || input.variables !== undefined) throw new SendIntentError("INVALID_REQUEST");
@@ -507,6 +529,23 @@ function variableValues(variables: readonly TemplateVariable[], facts: RecordFac
     values[variable.key] = value === null ? { state: "empty" } : { state: "value", value };
   }
   return values;
+}
+
+/**
+ * Piece 2 (record email composer): a simple template's variable values for one record, exactly as a
+ * send would resolve them (the actor's record scope and field permissions; hidden fields stay hidden).
+ * Throws SendIntentError("RECORD_NOT_FOUND") for a record outside the actor's scope.
+ */
+export async function templateVariableValuesForRecord(
+  tx: Queryable,
+  tenantId: string,
+  record: { entityType: "LEAD" | "OPPORTUNITY"; entityId: string },
+  actor: Extract<SendIntentActor, { kind: "USER" }>,
+  variables: readonly TemplateVariable[],
+): Promise<Record<string, VariableValue>> {
+  const facts = await loadRecord(tx, tenantId, record, actor);
+  const tenantName = (await tx.query<{ name: string | null }>(`select name from "Tenant" where id = $1`, [tenantId])).rows[0]?.name ?? null;
+  return variableValues(variables, facts, tenantName, actor);
 }
 
 type Rendered = { subject: string; text: string; html: string | null; footerText: string | null; footerHtml: string | null };
@@ -631,6 +670,7 @@ export async function createSendIntent(
   actor: SendIntentActor,
   raw: unknown,
   overrides: Partial<SendIntentDeps> = {},
+  options: SendIntentOptions = {},
 ): Promise<SendIntentAccepted> {
   const deps = { ...defaultDeps, ...overrides };
   if (!(SEND_INTENT_ENTRY_POINTS as readonly string[]).includes(entryPointInput)) throw new SendIntentError("ENTRY_POINT_UNKNOWN");
@@ -647,6 +687,9 @@ export async function createSendIntent(
   }
   if (entryPoint !== "BULK" && entryPoint !== "CAMPAIGN" && input.recipients.length !== 1) throw new SendIntentError("RECIPIENT_COUNT_INVALID");
   if (input.campaign && entryPoint !== "CAMPAIGN") throw new SendIntentError("INVALID_REQUEST");
+  // Piece 2: composer HTML only for one person's own individual send.
+  const composerHtml = options.composerHtml === true && entryPoint === "INDIVIDUAL" && actor.kind === "USER";
+  if (options.composerHtml === true && !composerHtml) throw new SendIntentError("INVALID_REQUEST");
   // Review I-3: only system producers schedule (the routed legacy path); users and API keys send now.
   let notBeforeMs: number | null = null;
   if (input.notBefore !== undefined) {
@@ -683,7 +726,7 @@ export async function createSendIntent(
     // P3 WP-3K: the exact domain's reputation state now that the sender (and its domain) is known.
     await checkGate(tx, tenantId, entryPoint, actor, recordModule, { category: input.category, domainId: sender.domainId });
     await assertConfigurationSetReady(tx, tenantId, sender.domainId, input.category);
-    const content = await loadContent(tx, tenantId, input);
+    const content = await loadContent(tx, tenantId, input, composerHtml);
     const settings = await getPreferenceSettings(tx, tenantId);
     const postalAddress = content.pipeline ? await deps.postalAddress(tx, tenantId) : null;
     const tenantName = (await tx.query<{ name: string | null }>(`select name from "Tenant" where id = $1`, [tenantId])).rows[0]?.name ?? null;

@@ -1,15 +1,19 @@
 "use client";
 
 import { useId } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from "lucide-react";
 import type { Block, BlockDocument, LeafBlock } from "@/lib/communication-templates/block-document";
 import { FONT_FAMILIES, SOCIAL_NETWORKS } from "@/lib/communication-templates/block-document";
 import { checkImageUrl, checkTemplateUrl, type TemplateVariable } from "@/lib/communication-templates/variables";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { RichTextEditor } from "@/components/communications/templates/builder/rich-text-editor";
-import { LEAF_PALETTE, blockSummary, blockTypeLabel, defaultIdSource, inlineToPlain, moveItem, newBlock, plainToInline } from "@/components/communications/templates/builder/block-model";
+import { InsertFieldMenu, useCaretInsert, useFieldInsert } from "@/components/communications/templates/builder/insert-field-menu";
+import { LEAF_PALETTE, blockSummary, blockTypeLabel, defaultIdSource, duplicateBlock, inlineToPlain, moveItem, newBlock, plainToInline } from "@/components/communications/templates/builder/block-model";
 
 // Communications P3 WP-3C: the properties panel for the selected block. Every field is labelled;
 // URL fields show the server's rules as you type (https/http/mailto/tel links, https-only images
@@ -29,10 +33,16 @@ function Field({ label, hint, error, children }: { label: string; hint?: string;
   );
 }
 
-function TextInput({ label, value, onChange, hint, error, maxLength, placeholder }: { label: string; value: string; onChange: (value: string) => void; hint?: string; error?: string | null; maxLength?: number; placeholder?: string }) {
+function TextInput({ label, value, onChange, hint, error, maxLength, placeholder, insert = false }: { label: string; value: string; onChange: (value: string) => void; hint?: string; error?: string | null; maxLength?: number; placeholder?: string; insert?: boolean }) {
+  const caret = useCaretInsert<HTMLInputElement>(value, (next) => onChange(maxLength ? next.slice(0, maxLength) : next));
   return (
     <Field label={label} hint={hint} error={error}>
-      {(id, describedBy) => <Input id={id} value={value} maxLength={maxLength} placeholder={placeholder} aria-describedby={describedBy} aria-invalid={!!error} onChange={(event) => onChange(event.target.value)} />}
+      {(id, describedBy) => (
+        <div className="flex items-center gap-1">
+          <Input ref={caret.ref} id={id} value={value} maxLength={maxLength} placeholder={placeholder} aria-describedby={describedBy} aria-invalid={!!error} onChange={(event) => onChange(event.target.value)} />
+          {insert ? <InsertFieldMenu compact label={`Insert a field into ${label.toLowerCase()}`} onInsert={caret.insert} /> : null}
+        </div>
+      )}
     </Field>
   );
 }
@@ -78,9 +88,12 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   return (
     <Field label={label}>
       {(id) => (
-        <select id={id} value={value} onChange={(event) => onChange(event.target.value as T)} className="h-10 w-full rounded-md border border-input bg-card px-2 text-sm">
-          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
+        <Select value={value} onValueChange={(next) => onChange(next as T)}>
+          <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
       )}
     </Field>
   );
@@ -90,7 +103,7 @@ function Toggle({ label, checked, onChange, hint }: { label: string; checked: bo
   const id = useId();
   return (
     <div className="flex items-start gap-2">
-      <input id={id} type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-1" />
+      <Checkbox id={id} checked={checked} onCheckedChange={(next) => onChange(next === true)} className="mt-0.5" />
       <div>
         <label htmlFor={id} className="text-sm">{label}</label>
         {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
@@ -109,11 +122,12 @@ const linkHint = (value: string) => (checkTemplateUrl(value.trim()).ok && /^http
 
 export function BlockProperties({ block, onChange, variables, purpose }: { block: AnyBlock; onChange: (block: AnyBlock) => void; variables: readonly TemplateVariable[]; purpose: string }) {
   const set = (patch: Partial<AnyBlock>) => onChange({ ...block, ...patch } as AnyBlock);
+  const fieldInsert = useFieldInsert();
   switch (block.type) {
     case "heading":
       return (
         <div className="space-y-3">
-          <TextInput label="Heading text" value={inlineToPlain(block.content)} maxLength={500} hint="You can type a variable such as {{first_name}}." error={inlineToPlain(block.content).trim() ? null : "A heading needs some text."} onChange={(value) => set({ content: plainToInline(value).length ? plainToInline(value) : [{ type: "text", text: " " }] })} />
+          <TextInput label="Heading text" value={inlineToPlain(block.content)} maxLength={500} insert hint="Use the { } button to add a field, such as the lead's name." error={inlineToPlain(block.content).trim() ? null : "A heading needs some text."} onChange={(value) => set({ content: plainToInline(value).length ? plainToInline(value) : [{ type: "text", text: " " }] })} />
           <Choice label="Level" value={String(block.level) as "1" | "2" | "3"} options={[{ value: "1", label: "Heading 1" }, { value: "2", label: "Heading 2" }, { value: "3", label: "Heading 3" }]} onChange={(value) => set({ level: Number(value) as 1 | 2 | 3 })} />
           <Choice label="Alignment" value={block.align} options={ALIGN_OPTIONS} onChange={(align) => set({ align })} />
         </div>
@@ -123,7 +137,7 @@ export function BlockProperties({ block, onChange, variables, purpose }: { block
         <div className="space-y-3">
           <div className="space-y-1">
             <p className="text-sm font-medium">Text</p>
-            <RichTextEditor key={block.id} label="Text block" value={block.content} variables={variables} onChange={(content) => set({ content })} />
+            <RichTextEditor key={block.id} label="Text block" value={block.content} variables={variables} onChange={(content) => set({ content })} insertMenu={fieldInsert ? (insert) => <InsertFieldMenu onInsert={(token) => insert(token.slice(2, -2))} /> : undefined} />
           </div>
           <Choice label="Alignment" value={block.align} options={ALIGN_OPTIONS} onChange={(align) => set({ align })} />
         </div>
@@ -132,9 +146,9 @@ export function BlockProperties({ block, onChange, variables, purpose }: { block
       const srcOk = checkImageUrl(block.src.trim());
       return (
         <div className="space-y-3">
-          <TextInput label="Image address" value={block.src} maxLength={2048} placeholder="https://" error={srcOk ? null : "Use an https address you host. Uploads arrive once malware scanning exists."} onChange={(src) => set({ src })} />
+          <TextInput label="Image address" value={block.src} maxLength={2048} placeholder="https://" error={srcOk ? null : "Use an https address you host. Paste the address of an image on your website (it must start with https://)."} onChange={(src) => set({ src })} />
           <Toggle label="Decorative image (no description)" checked={block.decorative} onChange={(decorative) => set({ decorative, ...(decorative ? { alt: "" } : {}) })} hint="Screen readers skip decorative images." />
-          {!block.decorative ? <TextInput label="Description (alt text)" value={block.alt} maxLength={300} error={block.alt.trim() ? null : "Describe the image for people who can't see it."} onChange={(alt) => set({ alt })} /> : null}
+          {!block.decorative ? <TextInput label="Description (alt text)" value={block.alt} maxLength={300} insert error={block.alt.trim() ? null : "Describe the image for people who can't see it."} onChange={(alt) => set({ alt })} /> : null}
           <NumberInput label="Width in pixels (optional)" value={block.width} min={16} max={600} onChange={(width) => set({ width })} />
           <TextInput label="Link (optional)" value={block.href ?? ""} maxLength={2048} placeholder="https://" error={block.href ? linkError(block.href) : null} hint={block.href ? linkHint(block.href) : undefined} onChange={(href) => set({ href: href.trim() ? href : undefined })} />
           {block.href ? <Toggle label="Don't track clicks on this image" checked={block.noTrack === true} onChange={(noTrack) => set({ noTrack: noTrack || undefined })} /> : null}
@@ -145,7 +159,7 @@ export function BlockProperties({ block, onChange, variables, purpose }: { block
     case "button":
       return (
         <div className="space-y-3">
-          <TextInput label="Button text" value={block.label} maxLength={80} error={block.label.trim() ? null : "A button needs text."} onChange={(label) => set({ label })} />
+          <TextInput label="Button text" value={block.label} maxLength={80} insert error={block.label.trim() ? null : "A button needs text."} onChange={(label) => set({ label })} />
           <TextInput label="Link" value={block.href} maxLength={2048} error={linkError(block.href)} hint={linkHint(block.href)} onChange={(href) => set({ href })} />
           <Toggle label="Don't track clicks on this button" checked={block.noTrack === true} onChange={(noTrack) => set({ noTrack: noTrack || undefined })} hint={purpose === "MARKETING" ? "Marketing links are tracked by default." : "Only marketing email is ever tracked."} />
           <ColourInput label="Button colour" value={block.backgroundColor} onChange={(backgroundColor) => set({ backgroundColor })} />
@@ -181,16 +195,14 @@ export function BlockProperties({ block, onChange, variables, purpose }: { block
     case "custom_html":
       return (
         <div className="space-y-2">
-          <Field label="HTML" hint="Sanitized on the server: scripts, forms, frames, event handlers and unsafe links or styles are removed. Check the preview.">
-            {(id, describedBy) => <Textarea id={id} value={block.html} aria-describedby={describedBy} rows={10} className="font-mono text-xs" onChange={(event) => set({ html: event.target.value })} />}
-          </Field>
+          <CustomHtmlField value={block.html} onChange={(html) => set({ html })} />
         </div>
       );
     case "footer":
       return (
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">The unsubscribe link and your postal address are always included and are never tracked.</p>
-          <TextInput label="Extra line (optional)" value={inlineToPlain(block.content)} maxLength={500} hint="For example: You get this because you signed up on our website." onChange={(value) => set({ content: plainToInline(value).length ? plainToInline(value) : undefined })} />
+          <TextInput label="Extra line (optional)" value={inlineToPlain(block.content)} maxLength={500} insert hint="For example: You get this because you signed up on our website." onChange={(value) => set({ content: plainToInline(value).length ? plainToInline(value) : undefined })} />
           <TextInput label="Unsubscribe link text" value={block.unsubscribeLabel} maxLength={60} error={block.unsubscribeLabel.trim() ? null : "Required."} onChange={(unsubscribeLabel) => set({ unsubscribeLabel })} />
           <Toggle label="Show the email preferences link" checked={block.showPreferences} onChange={(showPreferences) => set({ showPreferences })} />
           {block.showPreferences ? <TextInput label="Preferences link text" value={block.preferencesLabel} maxLength={60} onChange={(preferencesLabel) => set({ preferencesLabel })} /> : null}
@@ -202,6 +214,20 @@ export function BlockProperties({ block, onChange, variables, purpose }: { block
     default:
       return null;
   }
+}
+
+function CustomHtmlField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const caret = useCaretInsert<HTMLTextAreaElement>(value, onChange, false);
+  return (
+    <Field label="HTML" hint="Sanitized on the server: scripts, forms, frames, event handlers and unsafe links or styles are removed. Check the preview.">
+      {(id, describedBy) => (
+        <div className="space-y-1">
+          <InsertFieldMenu allowSystem onInsert={caret.insert} />
+          <Textarea ref={caret.ref} id={id} value={value} aria-describedby={describedBy} rows={10} className="font-mono text-xs" onChange={(event) => onChange(event.target.value)} />
+        </div>
+      )}
+    </Field>
+  );
 }
 
 type ColumnsBlock = Extract<Block, { type: "columns" }>;
@@ -234,32 +260,52 @@ function ColumnsProperties({ block, onChange, variables, purpose }: { block: Col
                 <div className="flex flex-wrap gap-1">
                   <Button type="button" variant="ghost" size="xs" aria-label={`Move ${blockTypeLabel(leaf.type)} up`} disabled={l === 0} onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: moveItem(item.blocks, l, l - 1) } : item)))}><ArrowUp /></Button>
                   <Button type="button" variant="ghost" size="xs" aria-label={`Move ${blockTypeLabel(leaf.type)} down`} disabled={l === col.blocks.length - 1} onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: moveItem(item.blocks, l, l + 1) } : item)))}><ArrowDown /></Button>
+                  <Button type="button" variant="ghost" size="xs" disabled={col.blocks.length >= 20} onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: [...item.blocks.slice(0, l + 1), duplicateBlock(leaf, defaultIdSource), ...item.blocks.slice(l + 1)] } : item)))}><Copy /> Duplicate</Button>
                   <Button type="button" variant="ghost" size="xs" onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: item.blocks.filter((_, j) => j !== l) } : item)))}><Trash2 /> Remove</Button>
                 </div>
               </div>
             </details>
           ))}
-          <label className="flex items-center gap-2 text-xs">
-            <span>Add to column {c + 1}</span>
-            <select
-              aria-label={`Add a block to column ${c + 1}`}
-              value=""
-              disabled={col.blocks.length >= 20}
-              className="h-8 rounded-md border bg-card px-1 text-xs"
-              onChange={(event) => {
-                const type = event.target.value as LeafBlock["type"];
-                if (!type) return;
-                setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: [...item.blocks, newBlock(type, defaultIdSource) as LeafBlock] } : item)));
-              }}
-            >
-              <option value="">Choose…</option>
-              {LEAF_PALETTE.map((entry) => <option key={entry.type} value={entry.type}>{entry.label}</option>)}
-            </select>
-          </label>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline" size="xs" disabled={col.blocks.length >= 20} aria-label={`Add a block to column ${c + 1}`}><Plus /> Add block</Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {LEAF_PALETTE.map((entry) => (
+                <DropdownMenuItem key={entry.type} onSelect={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: [...item.blocks, newBlock(entry.type, defaultIdSource) as LeafBlock] } : item)))}>
+                  {entry.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </fieldset>
       ))}
     </div>
   );
+}
+
+/** UI audit TB-11: a language picker instead of a free-text language code. */
+const EMAIL_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "en", label: "English" },
+  { value: "en-IN", label: "English (India)" },
+  { value: "hi", label: "Hindi" },
+  { value: "bn", label: "Bengali" },
+  { value: "gu", label: "Gujarati" },
+  { value: "kn", label: "Kannada" },
+  { value: "ml", label: "Malayalam" },
+  { value: "mr", label: "Marathi" },
+  { value: "pa", label: "Punjabi" },
+  { value: "ta", label: "Tamil" },
+  { value: "te", label: "Telugu" },
+  { value: "ur", label: "Urdu" },
+  { value: "ar", label: "Arabic" },
+  { value: "de", label: "German" },
+  { value: "es", label: "Spanish" },
+  { value: "fr", label: "French" },
+];
+
+export function languageOptions(current: string) {
+  return EMAIL_LANGUAGES.some((option) => option.value === current) || !current ? EMAIL_LANGUAGES : [...EMAIL_LANGUAGES, { value: current, label: current }];
 }
 
 export function DocumentSettings({ settings, onChange }: { settings: BlockDocument["settings"]; onChange: (settings: BlockDocument["settings"]) => void }) {
@@ -272,7 +318,8 @@ export function DocumentSettings({ settings, onChange }: { settings: BlockDocume
       <ColourInput label="Text colour" value={settings.textColor} onChange={(textColor) => set({ textColor })} />
       <ColourInput label="Link colour" value={settings.linkColor} onChange={(linkColor) => set({ linkColor })} />
       <TextInput label="Preview text (optional)" value={settings.preheader ?? ""} maxLength={200} hint="Shown by mail apps after the subject." onChange={(preheader) => set({ preheader: preheader.trim() ? preheader.replace(/[\r\n]+/g, " ") : undefined })} />
-      <TextInput label="Language code" value={settings.lang} maxLength={12} error={/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(settings.lang) ? null : "Use a code like en or en-IN."} onChange={(lang) => set({ lang })} />
+      <Choice label="Email language" value={settings.lang} options={languageOptions(settings.lang)} onChange={(lang) => set({ lang })} />
+      <p className="text-xs text-muted-foreground">Helps screen readers and mail apps read the email in the right language.</p>
     </div>
   );
 }

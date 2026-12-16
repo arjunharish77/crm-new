@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Section, DescriptionList } from "@/components/common/section";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { BUCKET_LABEL, ENTRY_LABEL, formatCredits, formatMinor, newRequestKey, parseMajorToMinor, priceText } from "./format";
+import { OptionSelect } from "@/components/communications/shared/option-select";
 
 // Super Admin › Email credits › one workspace (Communications P2 WP-I; audit A01 manual settlement).
 // Settings, prepaid packs, adjustments and payments recorded by hand. Every form needs a reason; the
@@ -141,11 +142,8 @@ function AdjustForm({ buckets, onSubmit, busy }: { buckets: CreditBucketRow[]; o
         <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
             <div className="space-y-1">
                 <Label htmlFor="adjust-bucket">Prepaid grant</Label>
-                <select id="adjust-bucket" className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={bucketId} onChange={(event) => setBucketId(event.target.value)}>
-                    {prepaid.map((bucket) => (
-                        <option key={bucket.id} value={bucket.id}>{formatWorkspaceDateTime(bucket.createdAt)}: {formatCredits(bucket.available)} of {formatCredits(bucket.granted)} available</option>
-                    ))}
-                </select>
+                <OptionSelect id="adjust-bucket" value={bucketId} onValueChange={setBucketId}
+                    options={prepaid.map((bucket) => ({ value: bucket.id, label: `${formatWorkspaceDateTime(bucket.createdAt)}: ${formatCredits(bucket.available)} of ${formatCredits(bucket.granted)} available` }))} />
             </div>
             <div className="space-y-1">
                 <Label htmlFor="adjust-delta">Credits to add (+) or deduct (-)</Label>
@@ -178,11 +176,8 @@ function SettleForm({ currency, onSubmit, busy }: { currency: string; onSubmit: 
             </div>
             <div className="space-y-1">
                 <Label htmlFor="settle-kind">For</Label>
-                <select id="settle-kind" className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={kind} onChange={(event) => setKind(event.target.value)}>
-                    <option value="PREPAID">Prepaid packs</option>
-                    <option value="POSTPAID">Postpaid use</option>
-                    <option value="OTHER">Other</option>
-                </select>
+                <OptionSelect id="settle-kind" value={kind} onValueChange={setKind}
+                    options={[{ value: "PREPAID", label: "Prepaid packs" }, { value: "POSTPAID", label: "Postpaid use" }, { value: "OTHER", label: "Other" }]} />
             </div>
             <div className="space-y-1 sm:col-span-2">
                 <Label htmlFor="settle-reference">Payment reference (optional)</Label>

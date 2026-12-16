@@ -41,12 +41,13 @@ describe("DNS records list", () => {
     expect(html).toContain("break-all");
   });
 
-  it("shows each record status: confirmed by SES, found, different, not found, not checked", () => {
+  it("shows each record status: confirmed, found, different, not found, not checked", () => {
     const advisory: DnsAdvisory = { checkedAt: "", dmarc: null, hints: [], records: [{ key: "dkim-1", status: "FOUND" }, { key: "dkim-2", status: "DIFFERENT" }, { key: "dkim-3", status: "NOT_FOUND" }] };
     const html = render(createElement(DnsRecordsList, { domain: "acme.com", records: detail({}, advisory).records, advisory }));
     for (const label of ["Found in DNS", "Different value found", "Not found in DNS", "Not checked yet"]) expect(html).toContain(label);
     const confirmed = render(createElement(DnsRecordsList, { domain: "acme.com", records: detail({}, null, { dkimStatus: "SUCCESS", mailFromStatus: "SUCCESS" }).records, advisory: null }));
-    expect(confirmed.match(/Confirmed by SES/g)).toHaveLength(5);
+    expect(confirmed.match(/>Confirmed</g)).toHaveLength(5);
+    expect(confirmed).not.toContain("SES");
   });
 
   it("renders each remediation hint and the DMARC explanation", () => {
@@ -70,10 +71,12 @@ describe("domain detail", () => {
     expect(html).toContain(`data-domain-state="${state}"`);
   });
 
-  it("verified says sending is not available yet", () => {
+  it("verified points at the next step (add a sender), with no stale 'not available' copy or vendor name", () => {
     const html = render(createElement(DomainDetail, { domain: detail({ state: "VERIFIED", verifiedAt: "2026-12-13T10:00:00Z" }) }));
-    expect(html).toContain("Verified. Sending from this domain is not available yet.");
+    expect(html).toContain("Verified. Next: add a sender on this domain.");
+    expect(html).toContain('href="/dashboard/communications/senders"');
     expect(html).toContain("data-sending-note");
+    expect(html).not.toMatch(/not available yet|Amazon|\bSES\b/);
   });
 
   it("Check now is disabled until the records exist, and removal is hidden once requested", () => {
@@ -103,7 +106,9 @@ describe("domain detail", () => {
 
   it("the drift note lists what changed", () => {
     const html = render(createElement(DomainDetail, { domain: detail({ state: "DRIFTED", driftCodes: ["ASSOCIATION_MISSING", "DKIM_NOT_SUCCESS"] }) }));
-    expect(html).toContain("association missing, dkim not success");
+    expect(html).toContain("The domain setup isn&#x27;t complete");
+    expect(html).toContain("A DKIM record was removed or changed at your DNS provider");
+    expect(html).not.toMatch(/ASSOCIATION_MISSING|association missing/);
   });
 });
 

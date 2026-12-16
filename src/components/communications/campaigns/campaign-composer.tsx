@@ -10,9 +10,13 @@ import { Section } from "@/components/common/section";
 import { ErrorSummary, FormField } from "@/components/common/form-field";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { AudiencePicker, SELECT_CLASS } from "@/components/communications/campaigns/audience-picker";
+import { AudiencePicker } from "@/components/communications/campaigns/audience-picker";
+import { OptionSelect } from "@/components/communications/shared/option-select";
+import { codesText } from "@/lib/communication-copy/codes";
 import { ScheduleEditor, scheduleDraftFrom, schedulePayload, type ScheduleDraft } from "@/components/communications/campaigns/schedule-editor";
 import { AbTestEditor, type Option } from "@/components/communications/campaigns/ab-test-editor";
 import { EstimatePanel } from "@/components/communications/campaigns/estimate-panel";
@@ -31,6 +35,10 @@ import type { ApprovedTemplateVersionView } from "@/components/communications/te
 // Errors are shown at their field from the APIs' stable codes, with a summary that takes focus.
 // WP-3O follow-up: the template picker lists APPROVED versions of active email templates from the
 // read-only /templates/approved API (open to the Manage right, not only admins), with a preview.
+// UI audit 2026-12-16: CA-01 send blockers in words, CA-05 plain labels, CA-06 short budget help, CA-07
+// friendly UTM labels, CA-11 the shared Select and RadioGroup (no native controls).
+
+const UTM_LABELS: Record<(typeof UTM_KEYS)[number], string> = { utm_source: "Source", utm_medium: "Medium", utm_campaign: "Campaign", utm_term: "Term", utm_content: "Content" };
 
 /** The picker's options; a version the campaign already uses but that isn't listed stays selectable. */
 export function templatePickerOptions(templates: readonly ApprovedTemplateVersionView[] | null, inUse: ReadonlyArray<string | null | undefined>): Option[] {
@@ -308,12 +316,11 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
             : selectedUnlisted
               ? "This campaign uses a version that isn't approved, or whose template was archived. Pick an approved version, or write the email below."
               : selectedTemplate?.sendBlockers?.length
-                ? `Not ready to send: ${selectedTemplate.sendBlockers.join(", ")}. Ask a workspace admin to fix it in Templates.`
+                ? `Not ready to send: ${codesText(selectedTemplate.sendBlockers).join("; ")}. Ask a workspace admin to fix it in Templates.`
                 : "Approved versions of active email templates. A new version appears here once an admin approves it."}>
-          <select className={SELECT_CLASS} value={draft.templateId ?? ""} disabled={disabled || templates === null} onChange={(event) => update({ templateId: event.target.value || null })}>
-            <option value="">{templates === null ? "Loading…" : "No template: write the email below"}</option>
-            {templateOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-          </select>
+          <OptionSelect id="campaign-template" value={draft.templateId ?? ""} disabled={disabled || templates === null} onValueChange={(next) => update({ templateId: next || null })}
+            emptyLabel={templates === null ? "Loading…" : "No template: write the email below"}
+            options={templateOptions.map((option) => ({ value: option.id, label: option.label }))} />
         </FormField>
         {!draft.templateId ? (
           <FormField id="campaign-body" label="Email text" help="Plain text. Variables must be declared in a template; use a template for personalised email.">
@@ -327,17 +334,16 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
                   {showPreview ? "Hide the preview" : "Preview this version"}
                 </button>
               ) : null}
-              <Link className="underline underline-offset-2" href={`/dashboard/communications/templates/${encodeURIComponent(draft.templateId)}`}>Open in Templates (admins)</Link>
+              <Link className="underline underline-offset-2" href={`/dashboard/communications/templates/${encodeURIComponent(draft.templateId)}`}>View template</Link>
             </p>
             {showPreview && selectedTemplate ? <ApprovedTemplatePreview templateId={selectedTemplate.id} /> : null}
           </div>
         )}
         <FormField id="campaign-sender" label="Sender" error={errors["campaign-sender"]}
           help={<>No pick: the workspace&apos;s routing rules, then the default marketing sender, choose it when the campaign sends. <Link className="underline underline-offset-2" href="/dashboard/settings/messaging/email-routing">Email routing rules</Link></>}>
-          <select className={SELECT_CLASS} value={draft.senderIdentityId ?? ""} disabled={disabled || senders === null} onChange={(event) => update({ senderIdentityId: event.target.value || null })}>
-            <option value="">{senders === null ? "Loading…" : "Routing rules / default sender"}</option>
-            {(senders ?? []).map((sender) => <option key={sender.id} value={sender.id}>{sender.label}</option>)}
-          </select>
+          <OptionSelect id="campaign-sender" value={draft.senderIdentityId ?? ""} disabled={disabled || senders === null} onValueChange={(next) => update({ senderIdentityId: next || null })}
+            emptyLabel={senders === null ? "Loading…" : "Automatic (routing rules, then the default sender)"}
+            options={(senders ?? []).map((sender) => ({ value: sender.id, label: sender.label }))} />
         </FormField>
       </Section>
 
@@ -349,17 +355,17 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
           {draft.schedule.mode === "RECURRING" ? (
             <p className="text-xs text-muted-foreground">A repeating campaign always uses the live audience at each send, within the recipient cap.</p>
           ) : (
-            <div role="radiogroup" aria-label="Audience at send time" className="space-y-1 text-sm">
-              <label className="flex items-start gap-2"><input type="radio" name="campaign-audience-policy" className="mt-1 size-4" checked={draft.audiencePolicy === "SNAPSHOT"} disabled={disabled} onChange={() => update({ audiencePolicy: "SNAPSHOT" })} /><span>Fixed: the people in the audience when it&apos;s approved</span></label>
-              <label className="flex items-start gap-2"><input type="radio" name="campaign-audience-policy" className="mt-1 size-4" checked={draft.audiencePolicy === "DYNAMIC"} disabled={disabled} onChange={() => update({ audiencePolicy: "DYNAMIC" })} /><span>Live: whoever matches when it sends (needs a recipient cap)</span></label>
-            </div>
+            <RadioGroup aria-label="Audience at send time" className="gap-1 text-sm" value={draft.audiencePolicy} disabled={disabled} onValueChange={(next) => update({ audiencePolicy: next === "DYNAMIC" ? "DYNAMIC" : "SNAPSHOT" })}>
+              <div className="flex items-start gap-2"><RadioGroupItem id="campaign-audience-policy-snapshot" value="SNAPSHOT" className="mt-0.5" /><Label htmlFor="campaign-audience-policy-snapshot" className="font-normal">Fixed: the people in the audience when it&apos;s approved</Label></div>
+              <div className="flex items-start gap-2"><RadioGroupItem id="campaign-audience-policy-dynamic" value="DYNAMIC" className="mt-0.5" /><Label htmlFor="campaign-audience-policy-dynamic" className="font-normal">Live: whoever matches when it sends (needs a recipient cap)</Label></div>
+            </RadioGroup>
           )}
         </fieldset>
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField id="campaign-max-recipients" label="Recipient cap" error={errors["campaign-max-recipients"]} help="Above it, the send is held for a new approval; it's never cut short.">
             <Input inputMode="numeric" value={draft.maxRecipients} disabled={disabled} onChange={(event) => update({ maxRecipients: event.target.value })} />
           </FormField>
-          <FormField id="campaign-budget" label="Budget (credits per send)" error={errors["campaign-budget"]} help="Sending stops at the budget; each repeat, resend family and A/B remainder shares its send's budget.">
+          <FormField id="campaign-budget" label="Budget (credits per send)" error={errors["campaign-budget"]} help="The most credits one send may use. Sending stops when it's reached. Each repeat gets its own budget; resends and the A/B follow-up share the original send's.">
             <Input inputMode="numeric" value={draft.budgetCredits} disabled={disabled} onChange={(event) => update({ budgetCredits: event.target.value })} />
           </FormField>
         </div>
@@ -385,7 +391,7 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
           <div className="grid gap-2 sm:grid-cols-2">
             {UTM_KEYS.map((key) => (
               <div key={key} className="space-y-1">
-                <label htmlFor={`campaign-${key}`} className="text-xs font-mono">{key}</label>
+                <label htmlFor={`campaign-${key}`} className="text-xs">{UTM_LABELS[key]} <span className="font-mono text-muted-foreground">({key})</span></label>
                 <Input id={`campaign-${key}`} value={draft.utm[key] ?? ""} maxLength={200} disabled={disabled} onChange={(event) => update({ utm: { ...draft.utm, [key]: event.target.value } })} />
               </div>
             ))}

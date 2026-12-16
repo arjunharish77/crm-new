@@ -3,6 +3,7 @@ import { requireCurrentUser } from "@/lib/server/auth";
 import { hasIntegrationsAccess } from "@/lib/server/integrations-access";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
 import { previewExternalIntegrationPush, pushExternalIntegration } from "@/lib/repositories/external-integrations-postgres";
+import { isSecretDecryptError } from "@/lib/server/secret-encryption";
 
 type Params = {
   params: Promise<{ id: string }>;
@@ -29,6 +30,7 @@ export async function POST(request: Request, { params }: Params) {
     if (error instanceof Error && error.message === "LEAD_NOT_FOUND") return badRequest("Lead not found for this tenant");
     if (error instanceof Error && error.message === "OPPORTUNITY_NOT_FOUND") return badRequest("Opportunity not found for this tenant");
     if (error instanceof Error && error.message === "INVALID_PAYLOAD_TEMPLATE") return badRequest("This integration's payload template is not valid JSON");
+    if (isSecretDecryptError(error)) return badRequest("This integration's saved URL or credentials can't be read. Ask an admin to enter them again in Settings › Integrations");
     return serverError("Failed to push to external integration", error);
   }
 }

@@ -142,7 +142,14 @@ describe("rendering", () => {
     expect(html).toContain("Unnatify");
     expect(html).toContain('href="/dashboard/communications/domains"');
     expect(html).not.toContain('href="/dashboard/settings/messaging/email-credits"'); // credits are Unnatify's
-    expect(html).toContain("DOMAIN_UNVERIFIED");
+    // UI audit SU-01/SU-02/SU-04: no raw codes for tenants, route blockers named by item, fix buttons say what they do.
+    expect(html).not.toMatch(/DOMAIN_UNVERIFIED|NO_DOMAIN|CREDIT_ACCOUNT_MISSING|Missing:/);
+    expect(html).toContain("Unnatify will switch your email on once these are done: Sending domain verified.");
+    expect(html).toContain(">Add a domain</a>");
+    expect(html).not.toContain(">Open</a>");
+    expect(html).not.toContain("Amazon");
+    const staff = renderToStaticMarkup(createElement(EmailSetupChecklist, { view: { generatedAt: "x", ...result, routingReadiness: { ready: false, blockers: [], warnings: [] } }, showCodes: true }));
+    expect(staff).toContain("Codes (Super Admin): NO_DOMAIN");
     const done = renderToStaticMarkup(createElement(ChecklistRow, { item: item(ready(), "sender") }));
     expect(done).toContain("Done");
     expect(done).not.toContain("Who fixes it");

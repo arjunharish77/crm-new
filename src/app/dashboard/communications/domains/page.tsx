@@ -13,12 +13,14 @@ import { AddDomainForm } from "@/components/communications/domains/add-domain-fo
 import { DomainDetail } from "@/components/communications/domains/domain-detail";
 import { DomainStatusBadge } from "@/components/communications/domains/domain-status-badge";
 import type { DomainDetailView, DomainListView } from "@/components/communications/domains/types";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { cn } from "@/lib/utils";
 
 // Communications › Domains (Communications P2 domain setup; owner decisions Q4-Q6). Moved from Settings ›
 // Messaging & AI › Email domains by P3 WP-3O (P3-Q17); the old address redirects. Workspace admins only (the API checks).
 // A guided manual wizard: add the From domain, copy the exact DNS records, and let the app keep
-// checking. No DNS-provider credentials are asked for, and verification does not turn on sending.
+// checking. No DNS-provider credentials are asked for. Once verified, the next step is a sender on the domain.
+// UI audit 2026-12-16: DO-01 header copy, DO-02 no vendor name, DO-05 a skeleton while another domain loads.
 // Shown only when a Super Admin has turned Email domains on for this workspace.
 export default function EmailDomainsPage() {
     const confirm = useConfirm();
@@ -47,16 +49,21 @@ export default function EmailDomainsPage() {
         }
     }, []);
 
+    const [detailFailedId, setDetailFailedId] = useState<string | null>(null);
     const loadDetail = useCallback(async (id: string) => {
+        setDetailFailedId(null);
         try {
             setDetail(await apiFetch<DomainDetailView>(`/communications/domains/${encodeURIComponent(id)}`));
         } catch (caught: any) {
+            setDetailFailedId(id);
             toast.error(caught?.message || "The domain couldn't be loaded");
         }
     }, []);
 
     useEffect(() => { void loadList(); }, [loadList]);
     useEffect(() => { if (selectedId) void loadDetail(selectedId); else setDetail(null); }, [selectedId, loadDetail]);
+    // DO-05: never show the previous domain's records under the newly picked one.
+    const detailLoading = !!selectedId && detailFailedId !== selectedId && (!detail || detail.id !== selectedId);
 
     const add = async (input: { domain: string; mailFromPrefix: string }) => {
         setSaving(true);
@@ -80,7 +87,7 @@ export default function EmailDomainsPage() {
         try {
             const updated = await apiFetch<DomainDetailView>(`/communications/domains/${encodeURIComponent(detail.id)}/check`, { method: "POST" });
             setDetail(updated);
-            toast.success("Checked. Amazon SES will look again in a moment.");
+            toast.success("Checked. We'll look again in a moment.");
         } catch (caught: any) {
             toast.error(caught?.message || "The check couldn't run");
         } finally {
@@ -107,7 +114,7 @@ export default function EmailDomainsPage() {
         if (!detail) return;
         const ok = await confirm({
             title: `Request removal of ${detail.displayDomain}?`,
-            description: "Checks stop now. An administrator then removes the domain from Amazon SES. Your DNS records can be deleted after that.",
+            description: "Checks stop now. An administrator then removes the domain from our email service. Your DNS records can be deleted after that.",
             confirmLabel: "Request removal",
             destructive: true,
         });
@@ -121,7 +128,7 @@ export default function EmailDomainsPage() {
         }
     };
 
-    const header = <PageHeader title="Email domains" description="Verify the domain your emails come from, so they can later be sent as your company." />;
+    const header = <PageHeader title="Email domains" description="Verify the domain your emails come from." />;
     if (disabled) {
         return (
             <div className="min-w-0 space-y-4">
@@ -161,7 +168,11 @@ export default function EmailDomainsPage() {
                     <EmptyState variant="inline" icon={<Globe />} title="No domains yet" description="Add the domain your emails come from to get its DNS records." />
                 )}
             </Section>
-            {detail ? (
+            {selectedId && detailFailedId === selectedId ? (
+                <ErrorState variant="inline" title="The domain couldn't be loaded" onRetry={() => void loadDetail(selectedId)} />
+            ) : detailLoading ? (
+                <Section title="Set up DNS" layout="stacked"><FormSkeleton rows={3} label="Loading the domain" /></Section>
+            ) : detail ? (
                 <Section title="Set up DNS" layout="stacked">
                     <DomainDetail domain={detail} checking={checking} onCheck={check} onRequestRemoval={requestRemoval} retrying={retrying} onRetrySetup={retrySetup} />
                 </Section>

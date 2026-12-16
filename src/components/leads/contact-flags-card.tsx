@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/common/error-state";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { emitContactFlagsChanged } from "@/components/communications/composer/use-email-composer";
 import {
     CONTACT_FLAGS, CONTACT_FLAG_DESCRIPTIONS, CONTACT_FLAG_LABELS, flagChangeLabel,
     type ContactFlag, type ContactFlags, type FlagChangeSource,
@@ -58,6 +59,8 @@ export function ContactFlagsCard({ entityType, entityId }: { entityType: "LEAD" 
         try {
             const result = await apiFetch<{ card: Card }>(base, { method: "PUT", body: JSON.stringify({ [flag]: value }) });
             setCard(result.card);
+            // The record page's "Send email" re-checks Do not Email (piece 2).
+            emitContactFlagsChanged();
             toast.success(`${CONTACT_FLAG_LABELS[flag]} ${value ? "turned on" : "turned off"}`);
         } catch (caught: any) {
             toast.error(caught?.message || "The change couldn't be saved");

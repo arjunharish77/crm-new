@@ -7,11 +7,17 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { codeWithDetail } from "@/lib/communication-copy/codes";
+import { humanizeEnum } from "@/lib/display/status";
 import { DomainStatusBadge } from "./domain-status-badge";
 
 // Super Admin view (p2-1 task 1.8, reduced for the slice): every workspace's switch and limit (Q4,
 // the only thing a Super Admin changes here) and a READ-ONLY list of domains. No repair, restart,
 // removal or AWS action is offered.
+// UI audit 2026-12-16 (PA-03): DKIM / MAIL FROM statuses and problem codes in words, the code kept as a tooltip.
+
+const VERIFICATION_STATUS: Record<string, string> = { SUCCESS: "Confirmed", PENDING: "Pending", FAILED: "Failed", TEMPORARY_FAILURE: "Temporary failure", NOT_STARTED: "Not started" };
+const verificationLabel = (status: string | null) => (status ? VERIFICATION_STATUS[status] ?? humanizeEnum(status) : "—");
 
 export type PlatformTenantRow = { tenantId: string; tenantName: string; enabled: boolean; domainLimit: number; domainCount: number; sesTenantName: string | null };
 export type PlatformDomainRow = {
@@ -87,11 +93,17 @@ export function PlatformDomainList({ tenants, domains, onSaveSettings, savingTen
                                         <TableCell className="break-all font-medium">{domain.displayDomain}</TableCell>
                                         <TableCell className="break-words">{domain.tenantName}</TableCell>
                                         <TableCell><DomainStatusBadge state={domain.state} /></TableCell>
-                                        <TableCell>{domain.dkimStatus ?? "—"}</TableCell>
-                                        <TableCell>{domain.mailFromStatus ?? "—"}</TableCell>
+                                        <TableCell title={domain.dkimStatus ?? undefined}>{verificationLabel(domain.dkimStatus)}</TableCell>
+                                        <TableCell title={domain.mailFromStatus ?? undefined}>{verificationLabel(domain.mailFromStatus)}</TableCell>
                                         <TableCell className="break-all font-mono text-xs">{domain.sesTenantName}</TableCell>
                                         <TableCell>{domain.lastCheckedAt ? formatWorkspaceDateTime(domain.lastCheckedAt) : "—"}</TableCell>
-                                        <TableCell className="text-xs">{[domain.lastErrorCode, ...(domain.driftCodes ?? [])].filter(Boolean).join(", ") || "—"}</TableCell>
+                                        <TableCell className="min-w-0 text-xs">
+                                            {[domain.lastErrorCode, ...(domain.driftCodes ?? [])].filter((code): code is string => !!code).map((code) => {
+                                                const problem = codeWithDetail(code);
+                                                return <span key={code} title={problem.code} className="block break-words">{problem.text}</span>;
+                                            })}
+                                            {!domain.lastErrorCode && !domain.driftCodes?.length ? "—" : null}
+                                        </TableCell>
                                     </TableRow>
                                 ))}
                             </TableBody>

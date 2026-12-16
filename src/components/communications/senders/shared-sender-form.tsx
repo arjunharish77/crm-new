@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import type { SenderCategory } from "@/lib/communication-senders/constants";
 import { CategoryCheckboxes } from "./category-checkboxes";
 import { PrincipalPicker } from "./principal-picker";
+import { OptionSelect } from "@/components/communications/shared/option-select";
 import type { SenderPrincipal, SendersAdminView, SenderView } from "./types";
 
 export type SharedSenderInput = {
@@ -41,7 +43,7 @@ export function SharedSenderForm({ data, sender, saving, error, onSubmit, onCanc
     const canSubmit = !!name.trim() && categories.length > 0 && (sender ? true : !!localPart.trim() && !!domainId);
 
     if (!sender && !verified.length) {
-        return <p className="text-sm text-muted-foreground">Verify a domain under Email domains first. Shared senders can only use domains that are verified for sending.</p>;
+        return <p className="text-sm text-muted-foreground">Verify a domain under <Link className="underline underline-offset-2" href="/dashboard/communications/domains">Email domains</Link> first. Shared senders can only use domains that are verified for sending.</p>;
     }
     return (
         <form
@@ -74,9 +76,8 @@ export function SharedSenderForm({ data, sender, saving, error, onSubmit, onCanc
                         <div className="flex min-w-0 items-center gap-2">
                             <Input id={`${idPrefix}-local`} className="min-w-0" value={localPart} onChange={(e) => setLocalPart(e.target.value)} placeholder="support" autoComplete="off" spellCheck={false} aria-describedby={`${idPrefix}-local-help`} />
                             <span aria-hidden className="text-sm text-muted-foreground">@</span>
-                            <select aria-label="Domain" className="h-10 min-w-0 rounded-md border bg-background px-2 text-sm" value={domainId} onChange={(e) => setDomainId(e.target.value)}>
-                                {verified.map((d) => <option key={d.id} value={d.id}>{d.displayDomain}</option>)}
-                            </select>
+                            <OptionSelect aria-label="Domain" className="w-auto min-w-0 max-w-[60%]" value={domainId} onValueChange={setDomainId}
+                                options={verified.map((d) => ({ value: d.id, label: d.displayDomain }))} />
                         </div>
                         <p id={`${idPrefix}-local-help`} className="break-all text-xs text-muted-foreground">{localPart.trim() ? `${localPart.trim()}@${domainLabel}` : "Not a team member's own sign-in email: they can turn that on as a personal sender."}</p>
                     </div>

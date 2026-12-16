@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -76,19 +78,19 @@ export function AbWinnerChooser({ test, onChoose, busy }: {
       <legend className="px-1 text-sm font-medium">Version for the {formatNumber(remainder.held)} held recipients</legend>
       {!finished ? <p className="text-sm text-muted-foreground">The test versions are still being sent. You can choose once they finish.</p> : null}
       {finished && early && test.window.endsAt ? <p className="text-sm text-status-warning-foreground">The results window you chose ends {formatWorkspaceDateTime(test.window.endsAt)}. Results may still change.</p> : null}
-      <div role="radiogroup" aria-labelledby={`${groupId}-label`} className="space-y-1 text-sm">
-        <span id={`${groupId}-label`} className="sr-only">Choose a version</span>
+      <span id={`${groupId}-label`} className="sr-only">Choose a version</span>
+      <RadioGroup aria-labelledby={`${groupId}-label`} className="gap-1 text-sm" value={choice} onValueChange={setChoice} disabled={busy || !finished}>
         {test.variants.map((variant) => (
-          <label key={variant.key} className="flex items-center gap-2">
-            <input type="radio" name={groupId} value={variant.key} checked={choice === variant.key} onChange={() => setChoice(variant.key)} className="size-4" />
-            Version {variant.key}{variant.subject ? `: ${variant.subject}` : ""}
-          </label>
+          <div key={variant.key} className="flex items-center gap-2">
+            <RadioGroupItem id={`${groupId}-${variant.key}`} value={variant.key} />
+            <Label htmlFor={`${groupId}-${variant.key}`} className="min-w-0 break-words font-normal">Version {variant.key}{variant.subject ? `: ${variant.subject}` : ""}</Label>
+          </div>
         ))}
-        <label className="flex items-center gap-2">
-          <input type="radio" name={groupId} value="SKIP" checked={choice === "SKIP"} onChange={() => setChoice("SKIP")} className="size-4" />
-          Send nothing more to them
-        </label>
-      </div>
+        <div className="flex items-center gap-2">
+          <RadioGroupItem id={`${groupId}-skip`} value="SKIP" />
+          <Label htmlFor={`${groupId}-skip`} className="font-normal">Send nothing more to them</Label>
+        </div>
+      </RadioGroup>
       {early && choice && choice !== "SKIP" ? (
         <label className="inline-flex items-start gap-2 text-sm">
           <Checkbox checked={earlyOk} onCheckedChange={(checked) => setEarlyOk(checked === true)} />

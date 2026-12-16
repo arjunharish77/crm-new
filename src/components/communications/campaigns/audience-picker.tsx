@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { OptionSelect } from "@/components/communications/shared/option-select";
 import { FilterBuilder } from "@/components/filters/filter-builder";
 import { getSmartViewFields } from "@/components/views/smart-view-fields";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
@@ -16,8 +17,25 @@ import { EXCLUSION_REASON_TEXT, apiProblem, formatNumber, type AudiencePreviewVi
 // is the linked lead's email). "Preview" asks POST /api/communications/audiences/preview: the exact record
 // count under your record access, the eligibility breakdown over the first records, and masked samples.
 // Nothing is saved or sent by a preview.
+// UI audit 2026-12-16: CA-11 the shared Select (SELECT_CLASS is gone), CA-03 field names in words.
 
-export const SELECT_CLASS = "h-10 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
+const FIELD_MODULE: Record<string, string> = { leads: "Lead", opportunities: "Opportunity" };
+
+/** "leads.firstName" -> "Lead first name", "opportunities.stageId" -> "Opportunity stage" (CA-03). */
+export function audienceFieldLabel(path: string): string {
+  const [module, ...rest] = path.split(".");
+  const key = rest.length ? rest.join(".") : module;
+  const words = key
+    .replace(/^cf_/, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_.-]+/g, " ")
+    .trim()
+    .toLowerCase()
+    .replace(/ id$/, "");
+  const owner = rest.length ? FIELD_MODULE[module] : undefined;
+  const text = owner ? `${owner} ${words}` : words;
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : path;
+}
 
 type Option = { id: string; name: string };
 type SourceType = CampaignAudience["type"];
@@ -85,7 +103,7 @@ export function AudiencePreviewSummary({ preview }: { preview: AudiencePreviewVi
           </ul>
         </div>
       ) : null}
-      {preview.fields.length ? <p className="text-xs text-muted-foreground">Fields used: {preview.fields.join(", ")}</p> : null}
+      {preview.fields.length ? <p className="text-xs text-muted-foreground">Fields used: {preview.fields.map(audienceFieldLabel).join(", ")}</p> : null}
     </div>
   );
 }
@@ -159,35 +177,29 @@ export function AudiencePicker({ id, value, onChange, previewContext, error, dis
       <p id={`${id}-help`} className="text-xs text-muted-foreground">Only records in this CRM. People marked Do not Email, suppressed addresses and duplicates are left out when the campaign sends.</p>
       <div className="space-y-1.5">
         <label htmlFor={id} className="text-xs font-medium">Who receives it</label>
-        <select id={id} className={SELECT_CLASS} value={type} disabled={disabled} aria-invalid={error ? true : undefined} aria-required onChange={(event) => setType(event.target.value)}>
-          <option value="">Choose…</option>
-          {(Object.keys(SOURCE_LABELS) as SourceType[]).map((key) => <option key={key} value={key}>{SOURCE_LABELS[key]}</option>)}
-        </select>
+        <OptionSelect id={id} value={type} disabled={disabled} aria-invalid={error ? true : undefined} aria-required onValueChange={setType} placeholder="Choose…"
+          options={(Object.keys(SOURCE_LABELS) as SourceType[]).map((key) => ({ value: key, label: SOURCE_LABELS[key] }))} />
       </div>
       {value?.type === "LEAD_LIST" ? (
         <div className="space-y-1.5">
           <label htmlFor={`${id}-list`} className="text-xs font-medium">Lead list</label>
-          <select id={`${id}-list`} className={SELECT_CLASS} value={value.leadListId} disabled={disabled || lists === null} onChange={(event) => onChange({ type: "LEAD_LIST", leadListId: event.target.value })}>
-            <option value="">{lists === null ? "Loading…" : lists.length ? "Choose a list…" : "No lists yet"}</option>
-            {(lists ?? []).map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}
-          </select>
+          <OptionSelect id={`${id}-list`} value={value.leadListId} disabled={disabled || lists === null || !lists.length} onValueChange={(next) => onChange({ type: "LEAD_LIST", leadListId: next })}
+            placeholder={lists === null ? "Loading…" : lists.length ? "Choose a list…" : "No lists yet"}
+            options={(lists ?? []).map((list) => ({ value: list.id, label: list.name }))} />
         </div>
       ) : null}
       {value?.type === "SAVED_VIEW" ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label htmlFor={`${id}-view-module`} className="text-xs font-medium">Records</label>
-            <select id={`${id}-view-module`} className={SELECT_CLASS} value={viewModule} disabled={disabled} onChange={(event) => onChange({ type: "SAVED_VIEW", savedViewId: "", module: event.target.value === "OPPORTUNITIES" ? "OPPORTUNITIES" : "LEADS" })}>
-              <option value="LEADS">Leads</option>
-              <option value="OPPORTUNITIES">Opportunities (emails go to the linked lead)</option>
-            </select>
+            <OptionSelect id={`${id}-view-module`} value={viewModule} disabled={disabled} onValueChange={(next) => onChange({ type: "SAVED_VIEW", savedViewId: "", module: next === "OPPORTUNITIES" ? "OPPORTUNITIES" : "LEADS" })}
+              options={[{ value: "LEADS", label: "Leads" }, { value: "OPPORTUNITIES", label: "Opportunities (emails go to the linked lead)" }]} />
           </div>
           <div className="space-y-1.5">
             <label htmlFor={`${id}-view`} className="text-xs font-medium">Saved view</label>
-            <select id={`${id}-view`} className={SELECT_CLASS} value={value.savedViewId} disabled={disabled || views === null} onChange={(event) => onChange({ type: "SAVED_VIEW", savedViewId: event.target.value, module: viewModule })}>
-              <option value="">{views === null ? "Loading…" : views.length ? "Choose a view…" : "No saved views"}</option>
-              {(views ?? []).map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}
-            </select>
+            <OptionSelect id={`${id}-view`} value={value.savedViewId} disabled={disabled || views === null || !views.length} onValueChange={(next) => onChange({ type: "SAVED_VIEW", savedViewId: next, module: viewModule })}
+              placeholder={views === null ? "Loading…" : views.length ? "Choose a view…" : "No saved views"}
+              options={(views ?? []).map((view) => ({ value: view.id, label: view.name }))} />
           </div>
         </div>
       ) : null}

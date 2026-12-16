@@ -8,6 +8,7 @@ import { Bold, Braces, Heading1, Heading2, Heading3, Italic, Link2, List, ListOr
 import type { RichTextDoc } from "@/lib/communication-templates/block-document";
 import { checkTemplateUrl, type TemplateVariable } from "@/lib/communication-templates/variables";
 import { NO_TRACK_CLASS, editorJsonToRichTextDoc, richTextDocToEditorJson } from "@/components/communications/templates/builder/rich-text-map";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 // Communications P3 WP-3C (P3-E8): the pinned rich-text editor for text blocks and rich-text
@@ -78,7 +79,7 @@ function ToolButton({ label, active, onClick, children, disabled }: { label: str
   );
 }
 
-function LinkForm({ editor, onDone }: { editor: Editor; onDone: () => void }) {
+function LinkForm({ editor, onDone, tracking = true }: { editor: Editor; onDone: () => void; tracking?: boolean }) {
   const current = editor.getAttributes("link") as { href?: string; class?: string | null };
   const [href, setHref] = useState(current.href ?? "https://");
   const [noTrack, setNoTrack] = useState(String(current.class ?? "").includes(NO_TRACK_CLASS));
@@ -107,18 +108,26 @@ function LinkForm({ editor, onDone }: { editor: Editor; onDone: () => void }) {
         aria-invalid={!check.ok}
         autoFocus
       />
-      <label className="flex items-center gap-1 text-xs">
-        <input type="checkbox" checked={noTrack} onChange={(event) => setNoTrack(event.target.checked)} />
-        Don&apos;t track this link
-      </label>
-      <button type="button" onClick={apply} disabled={!check.ok} className="h-8 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-50">Apply</button>
-      <button type="button" onClick={onDone} className="h-8 rounded-lg px-2 text-xs">Cancel</button>
+      {tracking ? (
+        <label className="flex items-center gap-1 text-xs">
+          <input type="checkbox" checked={noTrack} onChange={(event) => setNoTrack(event.target.checked)} />
+          Don&apos;t track this link
+        </label>
+      ) : null}
+      <Button type="button" size="xs" onClick={apply} disabled={!check.ok}>Apply</Button>
+      <Button type="button" size="xs" variant="ghost" onClick={onDone}>Cancel</Button>
       {!check.ok ? <p className="w-full text-xs text-destructive">Use an https, http, mailto or tel link. Variables can only go after the &quot;?&quot;.</p> : check.warning ? <p className="w-full text-xs text-muted-foreground">Prefer https: http links are not encrypted.</p> : null}
     </div>
   );
 }
 
-export function RichTextEditor({ value, onChange, variables, label, allowHeadings = true }: { value: RichTextDoc; onChange: (doc: RichTextDoc) => void; variables: readonly TemplateVariable[]; label: string; allowHeadings?: boolean }) {
+// `linkTracking` false hides the per-link "Don't track" choice (the record email composer: business
+// email is never tracked).
+//
+// `insertMenu` (optional, additive, UI audit TB-20) renders the toolbar's variable control instead of
+// the "Insert variable" select. It gets `insert(key)`, which puts a variable chip for `key` at the caret.
+// Without it the editor behaves as before.
+export function RichTextEditor({ value, onChange, variables, label, allowHeadings = true, linkTracking = true, insertMenu }: { value: RichTextDoc; onChange: (doc: RichTextDoc) => void; variables: readonly TemplateVariable[]; label: string; allowHeadings?: boolean; linkTracking?: boolean; insertMenu?: (insert: (key: string) => void) => React.ReactNode }) {
   const [linkOpen, setLinkOpen] = useState(false);
   const editor = useEditor({
     immediatelyRender: false,
@@ -153,6 +162,9 @@ export function RichTextEditor({ value, onChange, variables, label, allowHeading
         : null,
   });
   const run = (fn: (editor: Editor) => void) => () => editor && fn(editor);
+  const insertVariable = (key: string) => {
+    if (key && editor) editor.chain().focus().insertContent({ type: "variable", attrs: { key } }).run();
+  };
   return (
     <div className="rounded-xl border bg-background">
       <div className="flex flex-wrap items-center gap-0.5 border-b px-1 py-1" role="toolbar" aria-label={`${label} formatting`}>
@@ -171,7 +183,7 @@ export function RichTextEditor({ value, onChange, variables, label, allowHeading
         <ToolButton label="Numbered list" active={state?.ordered} onClick={run((e) => e.chain().focus().toggleOrderedList().run())}><ListOrdered /></ToolButton>
         <ToolButton label="Add or edit link" active={state?.link} onClick={() => setLinkOpen(true)}><Link2 /></ToolButton>
         <ToolButton label="Remove link" disabled={!state?.link} onClick={run((e) => e.chain().focus().extendMarkRange("link").unsetLink().run())}><Unlink /></ToolButton>
-        {variables.length ? (
+        {insertMenu ? <span className="ml-1 inline-flex">{insertMenu(insertVariable)}</span> : variables.length ? (
           <label className="ml-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
             <Braces className="size-3.5" aria-hidden />
             <span className="sr-only">Insert variable</span>
@@ -179,10 +191,7 @@ export function RichTextEditor({ value, onChange, variables, label, allowHeading
               className="h-8 rounded-lg border bg-background px-1 text-xs"
               value=""
               aria-label="Insert variable"
-              onChange={(event) => {
-                const key = event.target.value;
-                if (key && editor) editor.chain().focus().insertContent({ type: "variable", attrs: { key } }).run();
-              }}
+              onChange={(event) => insertVariable(event.target.value)}
             >
               <option value="">Insert variable…</option>
               {variables.map((variable) => <option key={variable.key} value={variable.key}>{variable.label ?? variable.key}</option>)}
@@ -190,7 +199,7 @@ export function RichTextEditor({ value, onChange, variables, label, allowHeading
           </label>
         ) : null}
       </div>
-      {linkOpen && editor ? <LinkForm editor={editor} onDone={() => setLinkOpen(false)} /> : null}
+      {linkOpen && editor ? <LinkForm editor={editor} onDone={() => setLinkOpen(false)} tracking={linkTracking} /> : null}
       <EditorContent editor={editor} />
     </div>
   );

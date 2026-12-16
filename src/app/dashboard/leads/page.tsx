@@ -28,6 +28,7 @@ import { AdvancedFilterDrawer, FilterGroup } from "@/components/filters/advanced
 import { FilterConfig } from "@/types/filters";
 import { chipsFromGroups, EMPTY_FILTERS, groupsToFilterConfig, groupsToQuery, parseGroups } from "@/lib/filter-groups";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
+import { ImportButton } from "@/components/imports/import-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useUrlState } from "@/hooks/use-url-state";
@@ -364,6 +365,7 @@ export default function LeadsPage() {
                 meta={<span className="tabular-nums">{formatCount(categoryCounts.all)} leads</span>}
                 primaryAction={<CreateLeadDialog onSuccess={() => { fetchData(); fetchCounts(); }} />}
                 secondaryActions={<>
+                    <ImportButton module="LEAD" />
                     <QueueExportButton
                         moduleName="LEADS"
                         filters={{ ...filters, urlFilters: effectiveFilters }}

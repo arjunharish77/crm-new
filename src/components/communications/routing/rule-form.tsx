@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,10 +11,12 @@ import { CategoryCheckboxes } from "@/components/communications/senders/category
 import { ROUTING_FIELDS } from "@/lib/communication-senders/routing";
 import type { SenderCategory } from "@/lib/communication-senders/constants";
 import type { RoutingAdminView, RoutingRuleInput, RoutingRuleView } from "./types";
+import { OptionSelect } from "@/components/communications/shared/option-select";
 
 // Communications P3 WP-3J: add or change one routing rule. Conditions use the CRM's own ConditionBuilder
 // with the routing field list (routing.ts ROUTING_FIELDS); lists of people, teams, roles, campaigns and
 // workflows come from the workspace.
+// UI audit 2026-12-16: MR-03 "Email senders" is a link; MR-06 the shared Select.
 export function routingConditionFields(data: RoutingAdminView): ConditionFieldOption[] {
     const lists = {
         users: data.options.users, teams: data.options.teams, roles: data.options.roles, campaigns: data.options.campaigns, automations: data.options.automations,
@@ -76,14 +79,14 @@ export function RoutingRuleForm({ data, rule, saving, error, onSubmit, onCancel,
             />
             <div className="grid min-w-0 gap-1.5 sm:grid-cols-[12rem_1fr] sm:items-center">
                 <Label htmlFor={`${idPrefix}-sender`}>Send from</Label>
-                <select id={`${idPrefix}-sender`} className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm" value={senderId} onChange={(e) => setSenderId(e.target.value)}>
-                    <option value="">Choose a shared sender</option>
-                    {senders.map((s) => <option key={s.id} value={s.id}>{s.name} &lt;{s.address}&gt;{s.blockedReason ? " (can't send now)" : ""}</option>)}
-                    {rule && !senders.some((s) => s.id === rule.sender.id) ? <option value={rule.sender.id} disabled>{rule.sender.address ?? "Unavailable sender"}</option> : null}
-                </select>
+                <OptionSelect id={`${idPrefix}-sender`} value={senderId} onValueChange={setSenderId} placeholder="Choose a shared sender"
+                    options={[
+                        ...senders.map((s) => ({ value: s.id, label: `${s.name} <${s.address}>${s.blockedReason ? " (can't send now)" : ""}` })),
+                        ...(rule && !senders.some((s) => s.id === rule.sender.id) ? [{ value: rule.sender.id, label: rule.sender.address ?? "Unavailable sender", disabled: true }] : []),
+                    ]} />
             </div>
             <p className="text-xs text-muted-foreground">
-                Whoever sends must be allowed to use this sender (Email senders). If they aren&apos;t, or its domain can&apos;t send right now, the email is blocked and they choose a sender; it never falls back to another rule or the default.
+                Whoever sends must be allowed to use this sender (<Link className="underline underline-offset-2" href="/dashboard/communications/senders">Email senders</Link>). If they aren&apos;t, or its domain can&apos;t send right now, the email is blocked and they choose a sender; it never falls back to another rule or the default.
             </p>
             <div className="flex items-center gap-3">
                 <Switch id={`${idPrefix}-active`} checked={active} onCheckedChange={(checked) => setActive(!!checked)} />

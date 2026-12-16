@@ -37,6 +37,7 @@ import { FeatureGate, useModuleEnabled } from "@/components/auth/feature-gate";
 import { AdvancedFilterDrawer, FilterGroup } from "@/components/filters/advanced-filter-drawer";
 import { FilterConfig, FilterField } from "@/types/filters";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
+import { ImportButton } from "@/components/imports/import-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useUrlState } from "@/hooks/use-url-state";
@@ -471,6 +472,7 @@ export default function OpportunitiesPage() {
                                 { value: "ANALYTICS", label: "Analytics", icon: <AnalyticsIcon /> },
                             ]}
                         />
+                        <ImportButton module="OPPORTUNITY" />
                         <QueueExportButton
                             moduleName="OPPORTUNITIES"
                             filters={{ ...filters, opportunityTypeId: selectedTypeId !== "ALL" ? selectedTypeId : null, viewMode: mode, urlFilters: filtersWithView(view) }}

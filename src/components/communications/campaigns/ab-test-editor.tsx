@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { SELECT_CLASS } from "@/components/communications/campaigns/audience-picker";
+import { OptionSelect } from "@/components/communications/shared/option-select";
 import {
   AB_SPLIT_ALL_PERCENT, AB_TEST_PERCENT_MAX, AB_TEST_PERCENT_MIN, AB_VARIANT_KEYS, AB_WINDOW_HOURS_MAX, AB_WINDOW_HOURS_MIN,
   type AbTestView, type AbVariantView,
@@ -14,6 +14,7 @@ import {
 // (clicks; opens, an estimate; or attributed conversions), the results window (4 hours to 7 days) and who
 // picks the winner are fixed before sending. The automatic rule is labelled "not proof"; no significance
 // is ever claimed.
+// UI audit 2026-12-16 (CA-11): the shared Select instead of native selects.
 
 export type Option = { id: string; label: string };
 
@@ -61,17 +62,13 @@ export function AbTestEditor({ id, value, onChange, templates, senders, tracking
               </div>
               <div className="space-y-1">
                 <label htmlFor={`${id}-${variant.key}-template`} className="text-xs">Template</label>
-                <select id={`${id}-${variant.key}-template`} className={SELECT_CLASS} value={variant.templateId ?? ""} disabled={disabled} onChange={(event) => setVariant(index, { templateId: event.target.value || null })}>
-                  <option value="">Same as version A</option>
-                  {templates.map((template) => <option key={template.id} value={template.id}>{template.label}</option>)}
-                </select>
+                <OptionSelect id={`${id}-${variant.key}-template`} value={variant.templateId ?? ""} disabled={disabled} onValueChange={(next) => setVariant(index, { templateId: next || null })}
+                  emptyLabel="Same as version A" options={templates.map((template) => ({ value: template.id, label: template.label }))} />
               </div>
               <div className="space-y-1">
                 <label htmlFor={`${id}-${variant.key}-sender`} className="text-xs">Sender</label>
-                <select id={`${id}-${variant.key}-sender`} className={SELECT_CLASS} value={variant.senderIdentityId ?? ""} disabled={disabled} onChange={(event) => setVariant(index, { senderIdentityId: event.target.value || null })}>
-                  <option value="">Same as version A</option>
-                  {senders.map((sender) => <option key={sender.id} value={sender.id}>{sender.label}</option>)}
-                </select>
+                <OptionSelect id={`${id}-${variant.key}-sender`} value={variant.senderIdentityId ?? ""} disabled={disabled} onValueChange={(next) => setVariant(index, { senderIdentityId: next || null })}
+                  emptyLabel="Same as version A" options={senders.map((sender) => ({ value: sender.id, label: sender.label }))} />
               </div>
             </fieldset>
           ))}
@@ -82,10 +79,8 @@ export function AbTestEditor({ id, value, onChange, templates, senders, tracking
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label htmlFor={`${id}-share`} className="text-xs font-medium">Who gets the test</label>
-              <select id={`${id}-share`} className={SELECT_CLASS} value={splitAll ? "ALL" : "SHARE"} disabled={disabled} onChange={(event) => set({ testPercent: event.target.value === "ALL" ? AB_SPLIT_ALL_PERCENT : 20 })}>
-                <option value="SHARE">A share; the rest get the chosen version later</option>
-                <option value="ALL">Everyone, split evenly (no later send)</option>
-              </select>
+              <OptionSelect id={`${id}-share`} value={splitAll ? "ALL" : "SHARE"} disabled={disabled} onValueChange={(next) => set({ testPercent: next === "ALL" ? AB_SPLIT_ALL_PERCENT : 20 })}
+                options={[{ value: "SHARE", label: "A share; the rest get the chosen version later" }, { value: "ALL", label: "Everyone, split evenly (no later send)" }]} />
               {recurring && !splitAll ? <p className="text-xs text-status-warning-foreground">A repeating campaign can only split everyone: there is no later send for a winner.</p> : null}
             </div>
             {!splitAll ? (
@@ -96,11 +91,8 @@ export function AbTestEditor({ id, value, onChange, templates, senders, tracking
             ) : null}
             <div className="space-y-1.5">
               <label htmlFor={`${id}-metric`} className="text-xs font-medium">Compare by</label>
-              <select id={`${id}-metric`} className={SELECT_CLASS} value={value.metric} disabled={disabled} onChange={(event) => set({ metric: event.target.value as AbTestView["metric"] })}>
-                <option value="CLICKS">Unique clicks</option>
-                <option value="OPENS">Unique opens (an estimate)</option>
-                <option value="CONVERSIONS">Attributed conversions (attributed, not caused)</option>
-              </select>
+              <OptionSelect id={`${id}-metric`} value={value.metric} disabled={disabled} onValueChange={(next) => set({ metric: next as AbTestView["metric"] })}
+                options={[{ value: "CLICKS", label: "Unique clicks" }, { value: "OPENS", label: "Unique opens (an estimate)" }, { value: "CONVERSIONS", label: "Attributed conversions (attributed, not caused)" }]} />
               {!trackingOn && value.metric !== "CONVERSIONS" ? <p className="text-xs text-status-warning-foreground">Turn tracking on to compare opens or clicks.</p> : null}
             </div>
             <div className="space-y-1.5">
@@ -109,10 +101,8 @@ export function AbTestEditor({ id, value, onChange, templates, senders, tracking
             </div>
             <div className="space-y-1.5 sm:col-span-2">
               <label htmlFor={`${id}-rule`} className="text-xs font-medium">Who picks the version for the rest</label>
-              <select id={`${id}-rule`} className={SELECT_CLASS} value={value.winnerRule} disabled={disabled} onChange={(event) => set({ winnerRule: event.target.value as AbTestView["winnerRule"] })}>
-                <option value="MANUAL">You do, after looking at the results</option>
-                <option value="HIGHEST_RATE">The highest rate at the end of the window (a rule, not proof)</option>
-              </select>
+              <OptionSelect id={`${id}-rule`} value={value.winnerRule} disabled={disabled} onValueChange={(next) => set({ winnerRule: next as AbTestView["winnerRule"] })}
+                options={[{ value: "MANUAL", label: "You do, after looking at the results" }, { value: "HIGHEST_RATE", label: "The highest rate at the end of the window (a rule, not proof)" }]} />
               <p className="text-xs text-muted-foreground">Results show what happened in this send. They don&apos;t prove one version is better: differences this size can happen by chance.</p>
             </div>
           </div>

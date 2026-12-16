@@ -1,15 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { codesText } from "@/lib/communication-copy/codes";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { domainStateText } from "@/lib/communication-domains/records";
 import { DnsRecordsList } from "./dns-records-list";
 import { DomainStatusBadge } from "./domain-status-badge";
 import type { DomainDetailView } from "./types";
 
-// Step 3 of the wizard: progress, the next automatic check, "Check now", and the plain statement
-// that verification does not turn on sending (P2_PLAN §6).
+// Step 3 of the wizard: progress, the next automatic check, "Check now", and, once verified, the next
+// step (add a sender on this domain). UI audit 2026-12-16 (DO-01/02/03): no stale "sending isn't
+// available" note, no vendor name, and drift codes in words.
 // DKIM restart (14 Dec 2026, G-W6): a timed-out domain says "Verification timed out — add the
 // records, then Check again"; the button reads "Check again", and "Check again" restarts verification
 // at most once every 6 hours (the reply's dkimRestart says whether it did and when it can next).
@@ -17,7 +20,7 @@ import type { DomainDetailView } from "./types";
 const STEPS = [
     { key: "setup", label: "Domain added" },
     { key: "records", label: "DNS records ready" },
-    { key: "dns", label: "Records found by Amazon SES" },
+    { key: "dns", label: "Records found by our email service" },
     { key: "verified", label: "Verified" },
 ] as const;
 
@@ -57,13 +60,16 @@ export function DomainDetail({ domain, checking, onCheck, onRequestRemoval, retr
 
             <p className="text-sm" role="status">{text.help}</p>
             {domain.state === "VERIFIED" ? (
-                <p className="rounded-xl border p-3 text-sm" data-sending-note>Verified. Sending from this domain is not available yet.</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm" data-sending-note>
+                    <p className="min-w-0">Verified. Next: add a sender on this domain.</p>
+                    <Button asChild size="sm" variant="outline"><Link href="/dashboard/communications/senders">Add a sender</Link></Button>
+                </div>
             ) : null}
             {timedOut ? (
                 <div className="space-y-1 rounded-xl border p-3 text-sm" data-dkim-restart>
                     <p className="font-medium">Verification timed out — add the records, then Check again.</p>
                     {restart?.requested ? (
-                        <p>Verification restarted. Amazon SES is checking your DNS records again for the next 72 hours.</p>
+                        <p>Verification restarted. Our email service is checking your DNS records again for the next 72 hours.</p>
                     ) : restart?.code === "CHECK_IN_PROGRESS" ? (
                         <p className="text-muted-foreground">A check is running right now. Try Check again in a minute.</p>
                     ) : restart?.nextAllowedAt ? (
@@ -74,7 +80,10 @@ export function DomainDetail({ domain, checking, onCheck, onRequestRemoval, retr
                 </div>
             ) : null}
             {domain.driftCodes.length && domain.state === "DRIFTED" ? (
-                <p className="text-sm text-muted-foreground">What changed: {domain.driftCodes.map((code) => code.toLowerCase().replace(/_/g, " ")).join(", ")}.</p>
+                <div className="text-sm text-muted-foreground" data-drift>
+                    <p>What changed:</p>
+                    <ul className="list-disc pl-5">{codesText(domain.driftCodes).map((text) => <li key={text}>{text}</li>)}</ul>
+                </div>
             ) : null}
 
             <ol className="grid gap-2 sm:grid-cols-4" aria-label="Progress">
@@ -112,7 +121,7 @@ export function DomainDetail({ domain, checking, onCheck, onRequestRemoval, retr
             {domain.recordsReady ? (
                 <DnsRecordsList domain={domain.domain} records={domain.records} advisory={domain.advisory} />
             ) : domain.state === "REQUESTED" || domain.state === "PROVISIONING" ? (
-                <p className="text-sm text-muted-foreground">The DNS records will appear here once Amazon SES has created them, usually within a few minutes.</p>
+                <p className="text-sm text-muted-foreground">The DNS records will appear here once our email service has created them, usually within a few minutes.</p>
             ) : null}
         </div>
     );

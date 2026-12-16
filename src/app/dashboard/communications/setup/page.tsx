@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
@@ -9,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/providers/auth-provider";
 import { EmailSetupChecklist, type EmailSetupView } from "@/components/communications/setup/email-setup-checklist";
 import { Section } from "@/components/common/section";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import Link from "next/link";
 
 // P3 WP-3O: the workspace email settings that stay in Settings › Messaging & AI, linked from here so the
@@ -47,8 +47,8 @@ export default function EmailSetupPage() {
                 actions={isAdmin ? <Button variant="outline" size="sm" onClick={() => void load()}>Check again</Button> : undefined}
             />
             {!isAdmin ? <ErrorState kind="permission" title="Only workspace admins can see the email setup" /> : failed ? <ErrorState title="The email setup couldn't be loaded" onRetry={load} /> : !view ? (
-                <div className="flex justify-center py-12"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading" /></div>
-            ) : <EmailSetupChecklist view={view} />}
+                <FormSkeleton rows={4} />
+            ) : <EmailSetupChecklist view={view} showCodes={Boolean(user?.isPlatformAdmin)} />}
             {isAdmin ? (
                 <Section title="Email settings" layout="split" description="Workspace email settings in Settings › Messaging & AI.">
                     <ul className="divide-y rounded-xl border bg-card">

@@ -461,6 +461,16 @@ export function renderRichTextDocument(doc: RichTextDocument, options: { purpose
 }
 
 /**
+ * The body fragment of a rich-text document (escaped text, inline-styled p / h1-3 / lists / links),
+ * through the shared sanitizer, without the document shell. Used by the record email composer
+ * (manual-email.ts): the server builds the HTML from the editor's structured document; browser HTML is
+ * never accepted.
+ */
+export function renderRichTextFragment(doc: RichTextDoc): string {
+  return richTextHtml(doc, themeOf(DEFAULT_SETTINGS));
+}
+
+/**
  * Custom HTML (a whole message written by an admin): sanitized again here (at render, as at save)
  * and placed in the document shell without the 600 px container (the author owns the layout).
  * The plain-text part is the author's own (required by WP-3B validation); `text` falls back to the

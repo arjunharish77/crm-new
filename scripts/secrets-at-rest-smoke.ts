@@ -60,7 +60,7 @@ async function main() {
     const counts = (report: RewrapReport) => Object.fromEntries(report.entries.filter((entry) => entry.rewrapped).map((entry) => [entry.purpose, entry.rewrapped]));
     const dry = await rewrapSecrets({ tenantId, dryRun: true, pauseMs: 0 });
     check(JSON.stringify(counts(dry)) === JSON.stringify({
-      "api_key.secret": 2, "comm_provider.secret_config": 1, "comm_provider.webhook_token": 2, "external_integration.secret_config": 1, "telephony.webhook_secret": 2,
+      "api_key.secret": 2, "comm_provider.secret_config": 1, "comm_provider.webhook_token": 2, "external_integration.secret_config": 1, "external_integration.endpoint_url": 1, "telephony.webhook_secret": 2,
       "telephony.click_to_call_header": 1, "inbound_webhook.secret": 2, "webhook_subscription.secret": 1, "user.mfa_secret": 1,
     }), "dry run counts every plain value (the empty provider secretConfig and empty header are skipped)");
     check(dry.totals.failed === 0 && dry.totals.rowsUpdated === 0, "dry run reports no unreadable rows and updates nothing");
@@ -77,8 +77,10 @@ async function main() {
       const provider = (await q(`select "secretConfig" from "CommunicationProviderConfig" where id = $1`, [providerId])).rows[0].secretConfig;
       check(isSealedSecretJson(provider) && sealed(provider.__enc) && openSecretJson(provider, ctx("comm_provider.secret_config")).password === "p", `${label}: provider secretConfig is sealed and opens`);
       check(JSON.stringify((await q(`select "secretConfig" from "CommunicationProviderConfig" where id = $1`, [emptyProviderId])).rows[0].secretConfig) === "{}", `${label}: an empty provider secretConfig stays {}`);
-      const integration = (await q(`select "secretConfig" from "ExternalIntegration" where id = $1`, [integrationId])).rows[0].secretConfig;
+      const integrationRow = (await q(`select "secretConfig", "endpointUrl" from "ExternalIntegration" where id = $1`, [integrationId])).rows[0];
+      const integration = integrationRow.secretConfig;
       check(isSealedSecretJson(integration) && openSecretJson(integration, ctx("external_integration.secret_config")).bearerToken === "t0ken", `${label}: integration secretConfig is sealed and opens`);
+      check(sealed(integrationRow.endpointUrl) && readStoredSecret(integrationRow.endpointUrl, ctx("external_integration.endpoint_url")) === "https://erp.smoke.invalid", `${label}: integration endpoint URL is sealed and reads back`);
       const inbound = (await q(`select config from "IntegrationSetting" where id = $1`, [settingId])).rows[0].config;
       check(readStoredSecret(inbound.currentSecret, ctx("inbound_webhook.secret")) === "inbound-current" && sealed(inbound.currentSecret), `${label}: inbound current secret is sealed`);
       check(readStoredSecret(inbound.previousSecret, ctx("inbound_webhook.secret")) === "inbound-previous" && sealed(inbound.previousSecret), `${label}: inbound previous secret is sealed`);

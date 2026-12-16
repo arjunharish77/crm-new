@@ -65,9 +65,20 @@ const DST_TEXT: Record<string, string> = {
   AMBIGUOUS_FIRST: "Clocks go back: sends once, at the first of the repeated times.",
 };
 
+// UI audit 2026-12-16 (CA-09): calendar days and local times read as dates ("Sun, 14 Mar"), not ISO.
+// The values are already local wall-clock times, so they are formatted as UTC to avoid shifting them.
+const DAY_FORMAT = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
+
+export function calendarDayLabel(day: string) {
+  const date = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return day;
+  const part = (type: Intl.DateTimeFormatPartTypes) => DAY_FORMAT.formatToParts(date).find((item) => item.type === type)?.value ?? "";
+  return `${part("weekday")}, ${part("day")} ${part("month")}`;
+}
+
 function localLabel(local: string) {
-  // "YYYY-MM-DDTHH:MM" → "YYYY-MM-DD HH:MM"
-  return local.replace("T", " ");
+  // "YYYY-MM-DDTHH:MM" → "Sun, 14 Mar, 03:00"
+  return `${calendarDayLabel(local.slice(0, 10))}, ${local.slice(11, 16)}`;
 }
 
 /** Agenda-style calendar: one list per day (a real list, readable by keyboard and screen readers). */
@@ -83,7 +94,7 @@ export function CampaignCalendar({ entries, timeZone, truncated }: { entries: Ca
       {truncated ? <p role="status" className="text-sm text-status-warning-foreground">Only the first entries are shown. Choose a shorter period to see the rest.</p> : null}
       {[...days.entries()].map(([day, items]) => (
         <section key={day} aria-labelledby={`calendar-day-${day}`} className="rounded-xl border bg-card">
-          <h3 id={`calendar-day-${day}`} className="border-b px-3 py-2 text-sm font-semibold">{day}</h3>
+          <h3 id={`calendar-day-${day}`} className="border-b px-3 py-2 text-sm font-semibold"><time dateTime={day}>{calendarDayLabel(day)}</time></h3>
           <ul className="divide-y">
             {items.map((entry) => {
               const run = entry.runStatus ? RUN_STATUS_TEXT[entry.runStatus] ?? { label: entry.runStatus, tone: "neutral" as const } : null;

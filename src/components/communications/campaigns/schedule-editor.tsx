@@ -2,11 +2,13 @@
 
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { TimeZoneSelect } from "@/components/common/time-zone-select";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { localDateTimeToInstant, validateSchedule, WEEKDAYS } from "@/lib/communication-campaigns/schedule";
 import { formatLocalDateTime } from "@/lib/communication-campaigns/zoned-time";
-import { SELECT_CLASS } from "@/components/communications/campaigns/audience-picker";
+import { OptionSelect } from "@/components/communications/shared/option-select";
 import { LATE_SEND_MAX_MINUTES, MISSED_RUN_GRACE_MINUTES, type CampaignView, type RecurrenceView } from "@/components/communications/campaigns/types";
 
 // Communications P3 WP-3O: the WP-3E schedule. One-time (a local date and time in a chosen zone, turned
@@ -14,6 +16,7 @@ import { LATE_SEND_MAX_MINUTES, MISSED_RUN_GRACE_MINUTES, type CampaignView, typ
 // the documented RRULE subset), the Q8 late-send option (off: a send more than 30 minutes late is skipped
 // and the author told; on: up to 24 hours late), and quiet hours (a send due inside them waits for the
 // end). The preview uses the same pure code the server validates with.
+// UI audit 2026-12-16 (CA-11): the shared RadioGroup and Select instead of native controls.
 
 export type ScheduleMode = "NONE" | "ONE_TIME" | "RECURRING";
 export type ScheduleDraft = {
@@ -112,14 +115,14 @@ export function ScheduleEditor({ id, draft, onChange, workspaceTimeZone, error, 
   return (
     <fieldset className="space-y-3" aria-describedby={error ? `${id}-error` : undefined}>
       <legend className="text-sm font-medium">Schedule</legend>
-      <div role="radiogroup" aria-label="When to send" className="flex flex-wrap gap-3 text-sm" id={id}>
+      <RadioGroup aria-label="When to send" className="flex flex-wrap gap-3 text-sm" id={id} value={draft.mode} disabled={disabled} onValueChange={(mode) => set({ mode: mode as ScheduleMode })}>
         {([["NONE", "Not scheduled (send by hand after approval)"], ["ONE_TIME", "Once"], ["RECURRING", "Repeating"]] as const).map(([mode, label]) => (
-          <label key={mode} className="inline-flex items-center gap-2">
-            <input type="radio" name={`${id}-mode`} value={mode} checked={draft.mode === mode} disabled={disabled} onChange={() => set({ mode })} className="size-4 accent-[var(--primary)]" />
-            {label}
-          </label>
+          <div key={mode} className="inline-flex items-center gap-2">
+            <RadioGroupItem id={`${id}-mode-${mode}`} value={mode} />
+            <Label htmlFor={`${id}-mode-${mode}`} className="font-normal">{label}</Label>
+          </div>
         ))}
-      </div>
+      </RadioGroup>
       {draft.mode !== "NONE" ? (
         <div className="space-y-1.5">
           <label htmlFor="campaign-timezone" className="text-xs font-medium">Time zone</label>
@@ -144,11 +147,8 @@ export function ScheduleEditor({ id, draft, onChange, workspaceTimeZone, error, 
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
               <label htmlFor={`${id}-freq`} className="text-xs font-medium">Repeats</label>
-              <select id={`${id}-freq`} className={SELECT_CLASS} value={draft.recurrence.freq} disabled={disabled} onChange={(event) => setRule({ freq: event.target.value as RecurrenceView["freq"] })}>
-                <option value="DAILY">Daily</option>
-                <option value="WEEKLY">Weekly</option>
-                <option value="MONTHLY">Monthly</option>
-              </select>
+              <OptionSelect id={`${id}-freq`} value={draft.recurrence.freq} disabled={disabled} onValueChange={(next) => setRule({ freq: next as RecurrenceView["freq"] })}
+                options={[{ value: "DAILY", label: "Daily" }, { value: "WEEKLY", label: "Weekly" }, { value: "MONTHLY", label: "Monthly" }]} />
             </div>
             <div className="space-y-1.5">
               <label htmlFor={`${id}-interval`} className="text-xs font-medium">Every</label>
@@ -175,10 +175,8 @@ export function ScheduleEditor({ id, draft, onChange, workspaceTimeZone, error, 
           {draft.recurrence.freq === "MONTHLY" ? (
             <div className="space-y-1.5">
               <label htmlFor={`${id}-monthday`} className="text-xs font-medium">Day of the month</label>
-              <select id={`${id}-monthday`} className={SELECT_CLASS} value={String(draft.recurrence.byMonthDay ?? 1)} disabled={disabled} onChange={(event) => setRule({ byMonthDay: Number(event.target.value) })}>
-                {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => <option key={day} value={day}>{day}</option>)}
-                <option value="-1">Last day</option>
-              </select>
+              <OptionSelect id={`${id}-monthday`} value={String(draft.recurrence.byMonthDay ?? 1)} disabled={disabled} onValueChange={(next) => setRule({ byMonthDay: Number(next) })}
+                options={[...Array.from({ length: 31 }, (_, index) => ({ value: String(index + 1), label: String(index + 1) })), { value: "-1", label: "Last day" }]} />
               <p className="text-xs text-muted-foreground">A day a month doesn&apos;t have (such as the 31st in April) sends on that month&apos;s last day.</p>
             </div>
           ) : null}
@@ -189,11 +187,8 @@ export function ScheduleEditor({ id, draft, onChange, workspaceTimeZone, error, 
             </div>
             <div className="space-y-1.5">
               <label htmlFor={`${id}-end`} className="text-xs font-medium">Ends</label>
-              <select id={`${id}-end`} className={SELECT_CLASS} value={draft.endKind} disabled={disabled} onChange={(event) => set({ endKind: event.target.value as ScheduleDraft["endKind"] })}>
-                <option value="NEVER">Never</option>
-                <option value="UNTIL">On a date</option>
-                <option value="COUNT">After a number of sends</option>
-              </select>
+              <OptionSelect id={`${id}-end`} value={draft.endKind} disabled={disabled} onValueChange={(next) => set({ endKind: next as ScheduleDraft["endKind"] })}
+                options={[{ value: "NEVER", label: "Never" }, { value: "UNTIL", label: "On a date" }, { value: "COUNT", label: "After a number of sends" }]} />
             </div>
             {draft.endKind === "UNTIL" ? (
               <div className="space-y-1.5">

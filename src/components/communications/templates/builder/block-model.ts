@@ -116,6 +116,21 @@ export function removeBlock(doc: BlockDocument, id: string): BlockDocument {
   return { ...doc, blocks: doc.blocks.filter((block) => block.id !== id) };
 }
 
+/**
+ * UI audit TB-23: put a deleted block back where it was. `index` is its position in the whole block
+ * list when it was deleted; a footer always goes back last, and nothing is restored twice or past the
+ * block limit.
+ */
+export function restoreBlock(doc: BlockDocument, block: Block, index: number): BlockDocument {
+  if (doc.blocks.some((item) => item.id === block.id)) return doc;
+  const { body, footer } = splitFooter(doc);
+  if (block.type === "footer") return footer ? doc : joinFooter(doc, body, block);
+  if (body.length >= MAX_BLOCKS - (footer ? 1 : 0)) return doc;
+  const next = [...body];
+  next.splice(Math.max(0, Math.min(index, body.length)), 0, block);
+  return joinFooter(doc, next, footer);
+}
+
 export function duplicateInDocument(doc: BlockDocument, id: string, nextId: IdSource = defaultIdSource): BlockDocument {
   const block = doc.blocks.find((item) => item.id === id);
   if (!block || block.type === "footer") return doc;

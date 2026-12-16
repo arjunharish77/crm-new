@@ -7,7 +7,8 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/common/section";
 import { ErrorState } from "@/components/common/error-state";
 import { useAskText } from "@/components/common/dialogs-provider";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/common/status-badge";
+import { formatWorkspaceDate } from "@/lib/date-format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,18 +21,20 @@ import { Textarea } from "@/components/ui/textarea";
 // page's links (input I6) and the suppression list (addresses masked). Every change is audited.
 // The consent purposes admin is no longer shown: purposes no longer decide who can be emailed (the lead's
 // Do not Email flag and the suppression list do). Its API and tables stay (P2 WP-H report; DNC report).
+// UI audit 2026-12-16: MP-02 the consent policy version field is no longer shown (its stored value is kept
+// and saved back unchanged), MP-03 long addresses wrap, MP-04 workspace date format, MP-05 the standard
+// page wrapper and StatusBadge.
 
 type Settings = { displayName: string | null; privacyPolicyUrl: string | null; acceptableUseUrl: string | null; supportEmail: string | null; supportUrl: string | null; policyVersion: string | null; postalAddress: string | null };
 type Suppression = { id: string; address: string; reason: string; source: string; note: string | null; expiresAt: string | null; createdAt: string; revokedAt: string | null; revokeReason: string | null };
 
 const REASON_LABEL: Record<string, string> = { HARD_BOUNCE: "Hard bounce", COMPLAINT: "Complaint", MANUAL: "Manual", UNSUBSCRIBE: "Unsubscribed" };
-const SETTINGS_FIELDS: Array<{ key: Exclude<keyof Settings, "postalAddress">; label: string; placeholder: string; help: string }> = [
+const SETTINGS_FIELDS: Array<{ key: Exclude<keyof Settings, "postalAddress" | "policyVersion">; label: string; placeholder: string; help: string }> = [
     { key: "displayName", label: "Sender name on the page", placeholder: "Your workspace name", help: "Leave empty to use the workspace name." },
     { key: "privacyPolicyUrl", label: "Privacy policy link", placeholder: "https://…", help: "Shown at the bottom of the page. Not shown when empty." },
     { key: "acceptableUseUrl", label: "Acceptable use link", placeholder: "https://…", help: "Not shown when empty." },
     { key: "supportEmail", label: "Support email", placeholder: "help@example.com", help: "For questions about emails." },
     { key: "supportUrl", label: "Help page link", placeholder: "https://…", help: "Not shown when empty." },
-    { key: "policyVersion", label: "Consent policy version", placeholder: "2026-12", help: "Stored with every consent record from now on." },
 ];
 
 export default function EmailPreferencesPage() {
@@ -77,9 +80,10 @@ export default function EmailPreferencesPage() {
         }
     };
 
-    if (failed) return <><PageHeader title="Email preferences" /><ErrorState description="Email preferences couldn't be loaded." onRetry={load} /></>;
+    const header = <PageHeader title="Email preferences" description="Your postal address for marketing emails, the page people use to unsubscribe, and the addresses nobody can email." />;
+    if (failed) return <div className="min-w-0 space-y-4">{header}<ErrorState description="Email preferences couldn't be loaded." onRetry={load} /></div>;
     if (!settings || !suppressions) {
-        return <><PageHeader title="Email preferences" /><div className="space-y-3" aria-busy="true"><Skeleton className="h-40" /><Skeleton className="h-40" /></div></>;
+        return <div className="min-w-0 space-y-4">{header}<div className="space-y-3" role="status" aria-busy="true"><span className="sr-only">Loading</span><Skeleton className="h-40" /><Skeleton className="h-40" /></div></div>;
     }
 
     const revoke = async (row: Suppression) => {
@@ -89,8 +93,8 @@ export default function EmailPreferencesPage() {
     };
 
     return (
-        <div className="min-w-0 max-w-5xl">
-            <PageHeader title="Email preferences" description="Your postal address for marketing emails, the page people use to unsubscribe, and the addresses nobody can email." />
+        <div className="min-w-0 space-y-4">
+            {header}
 
             <Section layout="split" id="postal-address" title="Postal address" description="Printed at the bottom of marketing emails. Emails built with the template builder can't be sent until it is set.">
                 <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void run(() => apiFetch("/communications/preferences/settings", { method: "PUT", body: JSON.stringify(settings) }), "Postal address saved"); }}>
@@ -131,11 +135,11 @@ export default function EmailPreferencesPage() {
                         {suppressions.map((row) => (
                             <li key={row.id} className="flex flex-col gap-1 p-3 sm:flex-row sm:items-center sm:justify-between">
                                 <div className="min-w-0">
-                                    <span className="font-mono">{row.address}</span>{" "}
-                                    <Badge variant={row.revokedAt ? "outline" : "secondary"}>{REASON_LABEL[row.reason] ?? row.reason}</Badge>
-                                    <p className="text-xs text-muted-foreground">
-                                        {row.createdAt.slice(0, 10)}{row.note ? ` · ${row.note}` : ""}{row.expiresAt ? ` · ends ${row.expiresAt.slice(0, 10)}` : ""}
-                                        {row.revokedAt ? ` · lifted ${row.revokedAt.slice(0, 10)}: ${row.revokeReason ?? ""}` : ""}
+                                    <span className="break-all font-mono">{row.address}</span>{" "}
+                                    <StatusBadge tone={row.revokedAt ? "neutral" : row.reason === "HARD_BOUNCE" || row.reason === "COMPLAINT" ? "danger" : "warning"} label={`${REASON_LABEL[row.reason] ?? row.reason}${row.revokedAt ? " (lifted)" : ""}`} />
+                                    <p className="break-words text-xs text-muted-foreground">
+                                        {formatWorkspaceDate(row.createdAt)}{row.note ? ` · ${row.note}` : ""}{row.expiresAt ? ` · ends ${formatWorkspaceDate(row.expiresAt)}` : ""}
+                                        {row.revokedAt ? ` · lifted ${formatWorkspaceDate(row.revokedAt)}: ${row.revokeReason ?? ""}` : ""}
                                     </p>
                                 </div>
                                 {!row.revokedAt ? <Button size="sm" variant="outline" disabled={busy} onClick={() => revoke(row)}>Lift…</Button> : null}

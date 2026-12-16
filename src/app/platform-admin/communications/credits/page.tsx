@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
@@ -16,6 +15,8 @@ import { useAuth } from "@/providers/auth-provider";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { PlatformCreditWorkspace, type CreditAction, type PlatformCreditDetail } from "@/components/communications/credits/platform-credit-workspace";
 import { formatCredits, parseMajorToMinor, priceText } from "@/components/communications/credits/format";
+import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
+import { OptionSelect } from "@/components/communications/shared/option-select";
 
 // Platform admin › Email credits (Communications P2 WP-I; audit A01: a communications credit ledger
 // with manual settlement, separate from partner invoices, no payment gateway). Price versions,
@@ -31,6 +32,9 @@ type Overview = {
         mismatches: Array<{ id: string; tenantName: string | null; kind: string; intentRef: string | null; detectedAt: string | null }> };
     platformUsage30d: Array<{ category: string; recipients: number }>;
 };
+
+// UI audit 2026-12-16 (PA-06): the shared Select for the workspace and the currency (was free text).
+const PRICE_CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "AUD"] as const;
 
 function PriceVersionForm({ tenants, onCreated }: { tenants: TenantRow[]; onCreated: () => Promise<void> }) {
     const [tenantId, setTenantId] = useState("");
@@ -62,14 +66,12 @@ function PriceVersionForm({ tenants, onCreated }: { tenants: TenantRow[]; onCrea
         <form className="grid gap-3 sm:grid-cols-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
             <div className="space-y-1">
                 <Label htmlFor="price-tenant">Applies to</Label>
-                <select id="price-tenant" className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={tenantId} onChange={(event) => setTenantId(event.target.value)}>
-                    <option value="">Every workspace (platform default)</option>
-                    {tenants.map((tenant) => <option key={tenant.tenantId} value={tenant.tenantId}>{tenant.tenantName}</option>)}
-                </select>
+                <OptionSelect id="price-tenant" value={tenantId} onValueChange={setTenantId} emptyLabel="Every workspace (platform default)"
+                    options={tenants.map((tenant) => ({ value: tenant.tenantId, label: tenant.tenantName }))} />
             </div>
             <div className="space-y-1">
                 <Label htmlFor="price-currency">Currency</Label>
-                <Input id="price-currency" value={currency} maxLength={3} onChange={(event) => setCurrency(event.target.value.toUpperCase())} />
+                <OptionSelect id="price-currency" value={currency} onValueChange={setCurrency} options={PRICE_CURRENCIES.map((code) => ({ value: code, label: code }))} />
             </div>
             <div className="space-y-1">
                 <Label htmlFor="price-effective">Effective from (empty = now)</Label>
@@ -141,12 +143,12 @@ export default function PlatformEmailCreditsPage() {
         }
     };
 
-    if (!user?.isPlatformAdmin) return <div className="p-8 text-center">You do not have permission to view this page.</div>;
+    if (!user?.isPlatformAdmin) return <ErrorState kind="permission" title="Only Super Admins can see this page" />;
     return (
         <div className="min-w-0 space-y-4">
             <PageHeader title="Email credits" description="Credits for client email: prices, included quotas, prepaid packs, postpaid caps and payments recorded by hand. 1 credit = 1 recipient accepted for delivery." />
             {failed ? <ErrorState title="Email credits couldn't be loaded" onRetry={load} /> : !overview ? (
-                <div className="flex justify-center py-12"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading" /></div>
+                <FormSkeleton rows={3} />
             ) : (
                 <div className="min-w-0">
                     <Section title="Price versions" description={overview.prices.length ? "The newest version in force applies: a workspace's own price first, otherwise the platform default." : "No price is set, so every billable client send is refused. Create a price version when prices are decided."}>
@@ -203,7 +205,7 @@ export default function PlatformEmailCreditsPage() {
                         ) : <p className="text-sm text-muted-foreground">Not run yet.</p>}
                         <p className="text-sm text-muted-foreground">Platform sign-in and system email (last 30 days, counted, never billed): {overview.platformUsage30d.length ? overview.platformUsage30d.map((row) => `${row.category.toLowerCase()} ${formatCredits(row.recipients)}`).join(", ") : "none recorded"}.</p>
                     </Section>
-                    {selected && !detail ? <div className="flex justify-center py-8"><Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Loading" /></div> : null}
+                    {selected && !detail ? <FormSkeleton rows={3} /> : null}
                     {detail ? <PlatformCreditWorkspace detail={detail} onAction={act} busy={busy} /> : null}
                 </div>
             )}

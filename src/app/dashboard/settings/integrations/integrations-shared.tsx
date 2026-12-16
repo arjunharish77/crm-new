@@ -1,12 +1,13 @@
 "use client";
 
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Copy, Phone, Mail, MessageSquareText, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { humanizeEnum, type StatusTone } from "@/lib/display/status";
 
 // G5 §3.6: never the secret itself; it is shown once at create/rotate, then only through Reveal.
 export interface InboundWebhookSettings {
@@ -29,12 +30,16 @@ export interface InboundWebhookEvent {
 }
 
 
-export const INBOUND_EVENT_STATUS_CLASSNAMES: Record<string, string> = {
-    ACCEPTED: 'border-status-success bg-status-success text-status-success-foreground',
-    DUPLICATE: 'border-muted bg-muted text-muted-foreground',
-    REJECTED: 'border-status-warning bg-status-warning text-status-warning-foreground',
-    FAILED: 'border-destructive/30 bg-destructive/10 text-destructive',
+// UI audit 2026-12-16 (IN-10): inbound lead-capture statuses in words, as a StatusBadge.
+export const INBOUND_EVENT_STATUS: Record<string, { label: string; tone: StatusTone }> = {
+    ACCEPTED: { label: 'Accepted', tone: 'success' },
+    DUPLICATE: { label: 'Duplicate', tone: 'neutral' },
+    REJECTED: { label: 'Rejected', tone: 'warning' },
+    FAILED: { label: 'Failed', tone: 'danger' },
 };
+export function inboundEventStatus(status: string) {
+    return INBOUND_EVENT_STATUS[status] ?? { label: humanizeEnum(status) || '—', tone: 'neutral' as const };
+}
 
 
 export interface ConnectorHealthCheck {
@@ -43,6 +48,26 @@ export interface ConnectorHealthCheck {
     status: 'ok' | 'degraded' | 'error' | 'not_configured';
     detail?: string;
     latencyMs?: number;
+}
+
+// UI audit 2026-12-16 (IN-11): connector health in words, and the Integrations tab that sets each
+// connector up (only the ones a workspace admin configures here; database, Redis, queues, ML and
+// storage are run by Unnatify).
+export const CONNECTOR_HEALTH_STATUS: Record<ConnectorHealthCheck['status'], { label: string; tone: StatusTone }> = {
+    ok: { label: 'Working', tone: 'success' },
+    degraded: { label: 'Needs attention', tone: 'warning' },
+    error: { label: 'Not working', tone: 'danger' },
+    not_configured: { label: 'Not set up', tone: 'neutral' },
+};
+export function connectorHealthStatus(status: string) {
+    return CONNECTOR_HEALTH_STATUS[status as ConnectorHealthCheck['status']] ?? { label: humanizeEnum(status) || '—', tone: 'neutral' as const };
+}
+export type IntegrationSectionId = 'webhooks' | 'lead-capture' | 'imports' | 'phone-system' | 'messaging' | 'external-push' | 'health';
+export function connectorFixSection(key: string): IntegrationSectionId | null {
+    if (key.startsWith('channel_')) return 'messaging';
+    if (key === 'telephony') return 'phone-system';
+    if (key === 'webhooks') return 'webhooks';
+    return null;
 }
 
 
@@ -79,13 +104,11 @@ export const WEBHOOK_EVENT_OPTIONS = [
 ];
 
 
-export const WEBHOOK_DELIVERY_STATUS_CLASSNAMES: Record<string, string> = {
-    DELIVERED: 'border-status-success bg-status-success text-status-success-foreground',
-    PENDING: 'border-status-info bg-status-info text-status-info-foreground',
-    SENDING: 'border-status-info bg-status-info text-status-info-foreground',
-    FAILED: 'border-destructive/30 bg-destructive/10 text-destructive',
-    CANCELLED: 'border-muted bg-muted text-muted-foreground',
-};
+// UI audit 2026-12-16 (IN-10): "LEAD_CREATED" -> "Lead created", "CASE_SLA_WARNING" -> "Case SLA warning".
+// The code itself is what a receiver sees as eventType, so screens keep it as a tooltip.
+export function webhookEventLabel(event: string): string {
+    return humanizeEnum(event) || event;
+}
 
 
 export interface ImportJob {
@@ -248,7 +271,10 @@ export interface ExternalIntegration {
     id?: string;
     name: string;
     targetSystem: string;
+    /** From the server: always masked (src/lib/url-masking.ts). In the draft: the URL being typed. */
     endpointUrl: string;
+    /** From the server: the saved URL could not be opened (wrong or retired key); it must be typed again. */
+    endpointUrlUnreadable?: boolean;
     httpMethod: string;
     authType: 'NONE' | 'API_KEY_HEADER' | 'API_KEY_QUERY' | 'BEARER' | 'BASIC';
     config: {
@@ -347,6 +373,8 @@ export function FieldInput({
     type = 'text',
     disabled = false,
     className,
+    placeholder,
+    hint,
 }: {
     label: string;
     value: string;
@@ -354,12 +382,17 @@ export function FieldInput({
     type?: string;
     disabled?: boolean;
     className?: string;
+    placeholder?: string;
+    /** Short help shown under the field (linked with aria-describedby). */
+    hint?: ReactNode;
 }) {
     const id = useId();
+    const hintId = `${id}-hint`;
     return (
-        <div className={cn('space-y-1.5', className)}>
+        <div className={cn('min-w-0 space-y-1.5', className)}>
             <Label htmlFor={id}>{label}</Label>
-            <Input id={id} type={type} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} />
+            <Input id={id} type={type} value={value} disabled={disabled} placeholder={placeholder} aria-describedby={hint ? hintId : undefined} onChange={(event) => onChange(event.target.value)} />
+            {hint && <div id={hintId} className="text-xs text-muted-foreground">{hint}</div>}
         </div>
     );
 }

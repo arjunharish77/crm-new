@@ -56,7 +56,7 @@ export const BLOCKED_TEXT: Record<string, string> = {
     MAIL_FROM_NOT_READY: "Bounce domain not confirmed",
     ASSOCIATION_MISSING: "Domain setup incomplete",
     SES_TENANT_NOT_READY: "Sending account not ready",
-    SES_TENANT_PAUSED: "Sending paused by Amazon SES",
+    SES_TENANT_PAUSED: "Sending paused by our email service",
     SENDER_ADDRESS_BELONGS_TO_USER: "Now a team member's sign-in email",
     PERSONAL_SENDERS_DISABLED: "Personal senders turned off",
     REPLY_TO_UNVERIFIED: "Reply-To not confirmed",

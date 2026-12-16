@@ -2,19 +2,20 @@
 
 import { PageHeader } from "@/components/layout/page-header";
 import { SettingsSections } from "@/components/layout/settings-sections";
-import { Upload, Download, Trash2, Info, AlertTriangle, Phone, Loader2 } from "lucide-react";
+import { Upload, Download, Trash2, Info, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ArchivedItemsSection } from "@/components/common/archived-items-section";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/common/status-badge";
+import { TableSkeleton } from "@/components/common/skeletons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-import { IMPORT_FIELDS, NONE_VALUE, WEBHOOK_DELIVERY_STATUS_CLASSNAMES, WEBHOOK_EVENT_OPTIONS, Webhook } from "./integrations-shared";
+import { NONE_VALUE, WEBHOOK_EVENT_OPTIONS, webhookEventLabel } from "./integrations-shared";
 import { useIntegrationsSettings } from "./use-integrations-settings";
 import { WebhooksSection } from "./section-webhooks";
 import { LeadCaptureSection } from "./section-lead-capture";
@@ -56,22 +57,22 @@ export default function IntegrationsSettingsPage() {
             })} />
             </div>
 
-            {/* Add Webhook Dialog */}
+            {/* Add webhook dialog. UI audit 2026-12-16: IN-12 sentence case and "—", IN-10 event names in words. */}
             <StandardDialog
                 open={isAddingWebhook}
                 onClose={() => setIsAddingWebhook(false)}
-                title="Add Webhook Subscription"
+                title="Add webhook subscription"
                 maxWidth="sm"
                 actions={
                     <>
                         <Button variant="outline" onClick={() => setIsAddingWebhook(false)}>Cancel</Button>
-                        <Button onClick={handleAddWebhook}>Create Webhook</Button>
+                        <Button onClick={handleAddWebhook}>Create webhook</Button>
                     </>
                 }
             >
                 <div className="space-y-4 py-2">
                     <div className="space-y-1.5">
-                        <Label htmlFor="integrations-webhook-name-1">Webhook Name</Label>
+                        <Label htmlFor="integrations-webhook-name-1">Webhook name</Label>
                         <Input id="integrations-webhook-name-1"
                             value={newWebhook.name}
                             onChange={(e) => setNewWebhook({ ...newWebhook, name: e.target.value })}
@@ -87,22 +88,22 @@ export default function IntegrationsSettingsPage() {
                         />
                     </div>
                     <div className="space-y-1.5">
-                        <Label htmlFor="integrations-secret-optional-1">Secret (Optional)</Label>
+                        <Label htmlFor="integrations-secret-optional-1">Secret (optional)</Label>
                         <Input id="integrations-secret-optional-1"
                             type="password"
                             value={newWebhook.secret}
                             onChange={(e) => setNewWebhook({ ...newWebhook, secret: e.target.value })}
-                            placeholder="HMAC Signing Secret"
+                            placeholder="HMAC signing secret"
                         />
                         <p className="text-xs text-muted-foreground">
                             If set, deliveries are signed with X-Webhook-Signature (HMAC-SHA256 of timestamp.body) and X-Webhook-Timestamp.
                         </p>
                     </div>
                     <div className="space-y-1.5">
-                        <Label>Events</Label>
-                        <div className="flex flex-wrap gap-3">
+                        <Label id="integrations-webhook-events-1">Events</Label>
+                        <div role="group" aria-labelledby="integrations-webhook-events-1" className="flex flex-wrap gap-3">
                             {WEBHOOK_EVENT_OPTIONS.map((event) => (
-                                <label key={event} className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
+                                <label key={event} title={event} className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
                                     <Checkbox
                                         checked={newWebhook.events.includes(event)}
                                         onCheckedChange={(checked) => setNewWebhook({
@@ -110,13 +111,13 @@ export default function IntegrationsSettingsPage() {
                                             events: checked ? [...newWebhook.events, event] : newWebhook.events.filter((ev) => ev !== event),
                                         })}
                                     />
-                                    {event}
+                                    {webhookEventLabel(event)}
                                 </label>
                             ))}
                         </div>
                     </div>
                     <div className="space-y-1.5">
-                        <Label htmlFor="integrations-rate-limit-deliveries-per-minute-1">Rate Limit (deliveries per minute)</Label>
+                        <Label htmlFor="integrations-rate-limit-deliveries-per-minute-1">Rate limit (deliveries per minute)</Label>
                         <Input id="integrations-rate-limit-deliveries-per-minute-1"
                             type="number"
                             min={1}
@@ -130,18 +131,16 @@ export default function IntegrationsSettingsPage() {
                 </div>
             </StandardDialog>
 
-            {/* Webhook Deliveries Dialog */}
+            {/* Webhook deliveries dialog */}
             <StandardDialog
                 open={!!viewingDeliveriesForWebhook}
                 onClose={() => setViewingDeliveriesForWebhook(null)}
-                title={`Deliveries -- ${viewingDeliveriesForWebhook?.name ?? ''}`}
+                title={`Deliveries — ${viewingDeliveriesForWebhook?.name ?? ''}`}
                 maxWidth="lg"
                 actions={<Button variant="outline" onClick={() => setViewingDeliveriesForWebhook(null)}>Close</Button>}
             >
                 {loadingDeliveries ? (
-                    <div className="flex justify-center py-8">
-                        <Loader2 className="size-6 animate-spin text-primary" />
-                    </div>
+                    <TableSkeleton rows={4} columns={6} hasToolbar={false} />
                 ) : webhookDeliveries.length === 0 ? (
                     <p className="py-4 text-sm text-muted-foreground">No deliveries yet.</p>
                 ) : (
@@ -160,9 +159,9 @@ export default function IntegrationsSettingsPage() {
                             {webhookDeliveries.map((delivery) => (
                                 <TableRow key={delivery.id}>
                                     <TableCell className="whitespace-nowrap text-xs">{formatWorkspaceDateTime(delivery.createdAt)}</TableCell>
-                                    <TableCell className="text-xs">{delivery.eventType}</TableCell>
+                                    <TableCell className="text-xs" title={delivery.eventType}>{webhookEventLabel(delivery.eventType)}</TableCell>
                                     <TableCell>
-                                        <Badge variant="outline" className={WEBHOOK_DELIVERY_STATUS_CLASSNAMES[delivery.status]}>{delivery.status}</Badge>
+                                        <StatusBadge kind="delivery" value={delivery.status} />
                                     </TableCell>
                                     <TableCell>{delivery.retryCount}</TableCell>
                                     <TableCell>{delivery.httpStatus ?? '-'}</TableCell>
@@ -184,10 +183,10 @@ export default function IntegrationsSettingsPage() {
                     <>
                         <Button variant="outline" onClick={() => setIsImportOpen(false)}>Cancel</Button>
                         <Button variant="outline" disabled={previewing || csvRows.length === 0} onClick={handlePreviewImport}>
-                            {previewing ? 'Checking...' : 'Preview'}
+                            {previewing ? 'Checking…' : 'Preview'}
                         </Button>
                         <Button disabled={importing || csvRows.length === 0} onClick={handleRunImport}>
-                            {importing ? 'Queuing...' : 'Run Import'}
+                            {importing ? 'Queuing…' : 'Run import'}
                         </Button>
                     </>
                 }
@@ -276,9 +275,9 @@ export default function IntegrationsSettingsPage() {
                             <Table>
                                 <TableHeader>
                                     <TableRow>
-                                        <TableHead>CSV Column</TableHead>
-                                        <TableHead>CRM Field</TableHead>
-                                        <TableHead>Sample Value</TableHead>
+                                        <TableHead>CSV column</TableHead>
+                                        <TableHead>CRM field</TableHead>
+                                        <TableHead>Sample value</TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>

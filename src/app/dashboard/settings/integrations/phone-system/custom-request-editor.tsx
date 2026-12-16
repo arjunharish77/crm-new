@@ -65,7 +65,7 @@ export function CustomRequestEditor({ draft, onChange }: { draft: TelephonyDraft
         </div>
         {draft.callDispositionEnabled ? (
           <>
-            <Alert variant="info"><Info /><AlertDescription>Sent in the background and retried if your dialler is down. The API key above works here too. Each call&apos;s row in Recent Call Logs shows whether its outcome was sent.</AlertDescription></Alert>
+            <Alert variant="info"><Info /><AlertDescription>Sent in the background and retried if your dialler is down. The API key above works here too. Each call&apos;s row in Recent call logs shows whether its outcome was sent.</AlertDescription></Alert>
             <RequestFields
               idPrefix="outcome-push"
               templateLabel="Body or fields"
