@@ -3,6 +3,7 @@ import { deleteOpportunitiesForTenant } from "@/lib/server/crm";
 import { BULK_DELETE_OPPORTUNITIES_MAX } from "@/lib/repositories/opportunities-postgres";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { assertOpportunityRecordsAction, assertTypedAction } from "@/lib/server/template-access";
 
 // DELETE /api/opportunities/bulk with { ids } in the body, like /api/leads/bulk: delete many
 // opportunities at once (Section 8 #5; the list used to send one DELETE per record).
@@ -15,6 +16,7 @@ export async function DELETE(request: Request) {
     const ids: string[] = Array.isArray(body?.ids) ? [...new Set<string>(body.ids.filter((id: unknown) => typeof id === "string" && id))] : [];
     if (!ids.length) return badRequest("Choose at least one opportunity");
     if (ids.length > BULK_DELETE_OPPORTUNITIES_MAX) return badRequest(`At most ${BULK_DELETE_OPPORTUNITIES_MAX.toLocaleString()} opportunities can be deleted at once.`);
+    await assertOpportunityRecordsAction(user, "delete", ids);
     return NextResponse.json(await deleteOpportunitiesForTenant(user, ids));
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

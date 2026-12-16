@@ -1,4 +1,6 @@
 import { redactForLog } from "@/lib/log-redaction";
+import { assertCanWriteNotes, assertLeadAction, assertTypedAction, canReadRecordModule } from "@/lib/server/template-access";
+import { AccessDeniedError } from "@/lib/server/module-access-error";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { csvQuotedCell } from "@/lib/csv-safe";
 import { sealSecret, type SecretContext } from "@/lib/server/secret-encryption";
@@ -36,7 +38,8 @@ import { createUserNotification } from "@/lib/server/notifications";
 import { DatabaseError } from "@/lib/db/errors";
 import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
-import { fieldPermissionMap } from "@/lib/server/field-permissions";
+import { fieldPermissionMap, maskFieldsForUser } from "@/lib/server/field-permissions";
+import { canUseModule } from "@/lib/module-access";
 import { NO_REPORT_FILTERS, scopedRecordsSql, type ReportRecordKind } from "@/lib/server/report-scope";
 import { cleanSource, userIdForWrite, type ChangeSource } from "@/lib/change-source";
 import { withTransaction } from "@/lib/db/transaction";
@@ -384,8 +387,8 @@ export async function getOpportunityForTenant(user: TenantUser, id: string) {
   return pgOpportunities.getOpportunityForTenant(user, id);
 }
 
-export async function createOpportunityForTenant(user: TenantUser, payload: Record<string, unknown>) {
-  return pgOpportunities.createOpportunityForTenant(user, payload);
+export async function createOpportunityForTenant(user: TenantUser, payload: Record<string, unknown>, options?: { creatorOwns?: boolean }) {
+  return pgOpportunities.createOpportunityForTenant(user, payload, undefined, options);
 }
 
 export async function getOpportunityHistoryForTenant(user: TenantUser, opportunityId: string) {
@@ -637,6 +640,8 @@ export async function listAuditLogsForTenant(
 // record.
 export async function assertRecordVisibleForUser(user: TenantUser, entityType: string, entityId: string) {
   const type = entityType.toUpperCase();
+  // A record in a module the user's role (or template) closes can't be opened either (audit, 16 Dec 2026).
+  if (!canReadRecordModule(user as any, type)) throw new Error("RECORD_NOT_FOUND");
   let visible = false;
   if (type === "LEAD") visible = !!(await getLeadForTenant(user, entityId));
   else if (type === "OPPORTUNITY") visible = !!(await getOpportunityForTenant(user, entityId));
@@ -688,6 +693,8 @@ export async function createNoteForTenant(
 ) {
   const normalizedType = normalizeEntityType(entityType);
   await assertRecordVisibleForUser(user, normalizedType, entityId);
+  // A "View only" role reads notes but can't add them (audit, 16 Dec 2026).
+  assertCanWriteNotes(user as any, normalizedType);
   const now = new Date().toISOString();
   const data = await queryOne<any>(
     `insert into "Note" (
@@ -706,7 +713,17 @@ export async function createNoteForTenant(
   };
 }
 
+// The record type a note belongs to, for the "View only roles can't change notes" rule.
+async function assertNoteWritable(user: TenantUser, noteId: string) {
+  const note = await queryOne<{ entityType: string }>(
+    `select "entityType" from "Note" where id = $1 and ${user.tenantId ? '"tenantId" = $2' : '"tenantId" is null'} limit 1`,
+    user.tenantId ? [noteId, user.tenantId] : [noteId],
+  );
+  if (note) assertCanWriteNotes(user as any, note.entityType);
+}
+
 export async function updateNoteForTenant(user: TenantUser, noteId: string, content: string) {
+  await assertNoteWritable(user, noteId);
   const data = await pgNotes.updateNoteContent(user, noteId, content);
   return {
     ...data,
@@ -715,6 +732,7 @@ export async function updateNoteForTenant(user: TenantUser, noteId: string, cont
 }
 
 export async function deleteNoteForTenant(user: TenantUser, noteId: string) {
+  await assertNoteWritable(user, noteId);
   await pgNotes.deleteNote(user, noteId);
 }
 
@@ -733,6 +751,7 @@ export async function toggleNotePinForTenant(user: TenantUser, noteId: string) {
   } catch {
     throw new Error("NOTE_NOT_FOUND");
   }
+  assertCanWriteNotes(user as any, existing.entityType);
   const data = await pgNotes.setNotePinned(user, noteId, !existing.isPinned);
 
   return {
@@ -1625,6 +1644,22 @@ export async function ingestWebsiteVisitForTenant(input: Record<string, unknown>
   return { tracked: true, activityId: activity.id, leadId: lead.id };
 }
 
+// Permission template actions (16 Dec 2026): Import for leads, or for the row's opportunity / activity
+// type (an update is checked against the matched record's type).
+async function assertImportRowAllowed(user: TenantUser, module: ImportModule, payload: Record<string, unknown>, existingId?: string | null) {
+  if (module === "LEAD") return assertLeadAction(user as any, "import");
+  const table = module === "OPPORTUNITY" ? '"Opportunity"' : '"Activity"';
+  const column = module === "OPPORTUNITY" ? '"opportunityTypeId"' : '"typeId"';
+  const existing = existingId ? await queryOne<{ typeId: string | null }>(`select ${column}::text as "typeId" from ${table} where id = $1 and "tenantId" = $2 limit 1`, [existingId, user.tenantId]) : null;
+  const typeId = existing?.typeId ?? (module === "OPPORTUNITY" ? payload.opportunityTypeId : payload.typeId);
+  await assertTypedAction(user as any, module === "OPPORTUNITY" ? "opportunities" : "activities", "import", [typeId ? String(typeId) : null]);
+}
+
+function importErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof AccessDeniedError) return error.userMessage;
+  return error instanceof Error ? error.message : fallback;
+}
+
 function normalizeImportModule(module: string | undefined): ImportModule {
   const normalized = String(module ?? "").toUpperCase();
   if (normalized === "LEAD" || normalized === "OPPORTUNITY" || normalized === "ACTIVITY") return normalized;
@@ -1876,6 +1911,7 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
   const rowErrors: Array<{ row: number; message: string }> = [];
   const rowWarnings: Array<{ row: number; message: string }> = [];
   let flagCellsSkipped = 0;
+  if (importModule === "LEAD") assertLeadAction(user as any, "import");
   const defaultPhoneCountry = importModule === "LEAD" ? await getTenantPhoneCountry(user.tenantId) : "IN";
   const flagAccess = flagAccessForUser(user as never);
 
@@ -1889,11 +1925,12 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
       for (const message of [...skippedNotes, ...(ignoredNote ? [ignoredNote] : [])]) rowWarnings.push({ row: index + 1, message });
       if (importModule === "LEAD" && payload.phone !== undefined) payload.phone = phoneForStorage(payload.phone, defaultPhoneCountry);
       const duplicateId = await findDuplicateForImport(user, importModule, payload);
+      if (!(duplicateId && duplicateMode === "SKIP")) await assertImportRowAllowed(user, importModule, payload, duplicateId && duplicateMode === "UPDATE" ? duplicateId : null);
       if (duplicateId && duplicateMode === "SKIP") wouldSkip += 1;
       else if (duplicateId && duplicateMode === "UPDATE") wouldUpdate += 1;
       else wouldCreate += 1;
     } catch (error) {
-      rowErrors.push({ row: index + 1, message: error instanceof Error ? importRowFailureReason(error.message) : "Row could not be evaluated" });
+      rowErrors.push({ row: index + 1, message: error instanceof AccessDeniedError ? error.userMessage : error instanceof Error ? importRowFailureReason(error.message) : "Row could not be evaluated" });
     }
   }
 
@@ -1922,6 +1959,7 @@ export function importFileLabel(name: unknown) {
 // starts life gated behind an explicit approval step instead of going straight to the queue.
 export async function queueImportForTenant(user: TenantUser, input: ImportInput) {
   const importModule = normalizeImportModule(input.module);
+  if (importModule === "LEAD") assertLeadAction(user as any, "import");
   const rows = Array.isArray(input.rows) ? input.rows : [];
   const duplicateMode = input.duplicateMode === "UPDATE" || input.duplicateMode === "CREATE" ? input.duplicateMode : "SKIP";
   const now = new Date().toISOString();
@@ -2120,6 +2158,7 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
         continue;
       }
       if (duplicateId && duplicateMode === "UPDATE") {
+        await assertImportRowAllowed(writer, importModule, payload, duplicateId);
         const result = await updateImportedRecord(writer, importModule, duplicateId, payload, importModule === "LEAD" ? intake : undefined);
         const linked = importModule === "OPPORTUNITY" && hasFlagCells(cells) ? await applyImportFlagsToLinkedLead(writer, duplicateId, intake) : null;
         updated += 1;
@@ -2128,13 +2167,14 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
         continue;
       }
       let flagResult: FlagIntakeResult | null = null;
+      await assertImportRowAllowed(writer, importModule, payload, null);
       const record = await createImportedRecord(writer, importModule, payload, importModule === "LEAD" ? { ...intake, onResult: (result) => { flagResult = result; } } : undefined);
       const recordId = record && typeof (record as { id?: unknown }).id === "string" ? String((record as { id: string }).id) : null;
       const linked = importModule === "OPPORTUNITY" && recordId && hasFlagCells(cells) ? await applyImportFlagsToLinkedLead(writer, recordId, intake) : null;
       created += 1;
       report.push(reportEntry(index + 1, "C", recordId, null, [...importFlagNotes(flagResult), ...linkedLeadNotes(linked), ...extraNotes]));
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Import failed";
+      const message = importErrorMessage(error, "Import failed");
       rowErrors.push({ row: index + 1, message });
       report.push(reportEntry(index + 1, "F", null, importRowFailureReason(message)));
     }
@@ -2371,10 +2411,16 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   // Phone too (UI/UX plan §11.6 M): reps search by the number on their screen. Digits-only
   // comparison, so "+91 90000 00601" finds "+919000000601".
   // The digits come from the bound search term ($1) inside SQL; only "has 4+ digits" is decided here.
-  const phoneMatch = normalized.replace(/\D/g, "").length >= 4
+  // Audit (16 Dec 2026): only fields the user may see are matched (a hidden phone or email can't be
+  // probed by searching for it), and only modules the role and templates let them view are searched.
+  const leadHidden = new Set(Object.entries(fieldPermissionMap(user, "leads", null)).filter(([, access]) => access === "hidden").map(([field]) => field));
+  const phoneMatch = !leadHidden.has("phone") && normalized.replace(/\D/g, "").length >= 4
     ? ` or regexp_replace(coalesce(phone, ''), '\\D', '', 'g') like '%' || regexp_replace($1, '\\D', '', 'g') || '%'`
     : "";
-  const leadQuery = scoped("Lead", `(name ilike $1 or email ilike $1 or company ilike $1${phoneMatch})`);
+  const leadMatchColumns = ["name", "email", "company"].filter((column) => !leadHidden.has(column)).map((column) => `${column} ilike $1`);
+  const leadMatch = [...leadMatchColumns, ...(phoneMatch ? [phoneMatch.replace(/^ or /, "")] : [])];
+  const leadQuery = scoped("Lead", leadMatch.length ? `(${leadMatch.join(" or ")})` : "false");
+  const canSearch = (module: string) => !!(user.isTenantAdmin || user.isPlatformAdmin) || canUseModule(user as any, module, "read");
   const opportunityQuery = scoped("Opportunity", "title ilike $1");
   const activityQuery = scoped("Activity", "notes ilike $1");
   const taskQuery = scoped("Task", "title ilike $1");
@@ -2382,10 +2428,10 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   const partnerTenantWhere = user.tenantId ? '"PartnerProfile"."tenantId" = $2' : '"PartnerProfile"."tenantId" is null';
   const partnerValues = user.tenantId ? [pattern, user.tenantId] : [pattern];
   const [leads, opportunities, activities, tasks, partners] = await Promise.all([
-    query<any>(`select id, name, company, email, phone from "Lead" where ${leadQuery.where} order by "updatedAt" desc limit 8`, leadQuery.values),
-    query<any>(`select id, title, amount from "Opportunity" where ${opportunityQuery.where} order by "updatedAt" desc limit 8`, opportunityQuery.values),
-    query<any>(`select id, notes, "leadId", "opportunityId" from "Activity" where ${activityQuery.where} order by "updatedAt" desc limit 8`, activityQuery.values),
-    query<any>(`select id, title from "Task" where ${taskQuery.where} order by "updatedAt" desc limit 8`, taskQuery.values),
+    canSearch("leads") ? query<any>(`select id, name, company, email, phone from "Lead" where ${leadQuery.where} order by "updatedAt" desc limit 8`, leadQuery.values) : Promise.resolve([]),
+    canSearch("opportunities") ? query<any>(`select id, title, amount, "opportunityTypeId" from "Opportunity" where ${opportunityQuery.where} order by "updatedAt" desc limit 8`, opportunityQuery.values) : Promise.resolve([]),
+    canSearch("activities") ? query<any>(`select id, notes, "leadId", "opportunityId", "typeId" from "Activity" where ${activityQuery.where} order by "updatedAt" desc limit 8`, activityQuery.values) : Promise.resolve([]),
+    canSearch("tasks") ? query<any>(`select id, title from "Task" where ${taskQuery.where} order by "updatedAt" desc limit 8`, taskQuery.values) : Promise.resolve([]),
     canSearchPartners
       ? query<any>(
           `select "PartnerProfile".id, "PartnerProfile"."legalBusinessName", "User".name, "User".email
@@ -2403,8 +2449,12 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
       : Promise.resolve([]),
   ]);
 
+  // Results follow the field rules too: hidden lead fields, opportunity fields and activity notes are left out.
+  const visibleLeads = leads.map((item: any) => maskFieldsForUser(user, "leads", item));
+  const visibleOpportunities = opportunities.map((item: any) => maskFieldsForUser(user, "opportunities", item, item.opportunityTypeId));
+  const visibleActivities = activities.map((item: any) => pgActivities.maskActivityForUser(user as any, item));
   return {
-    leads: leads.map((item: any) => ({
+    leads: visibleLeads.map((item: any) => ({
       id: item.id,
       type: "lead" as const,
       name: item.name,
@@ -2412,13 +2462,13 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
       email: item.email ?? null,
       phone: item.phone ?? null,
     })),
-    opportunities: opportunities.map((item: any) => ({
+    opportunities: visibleOpportunities.map((item: any) => ({
       id: item.id,
       type: "opportunity" as const,
       title: item.title,
       amount: item.amount == null ? null : Number(item.amount),
     })),
-    activities: activities.map((item: any) => ({
+    activities: visibleActivities.map((item: any) => ({
       id: item.id,
       type: "activity" as const,
       notes: item.notes ?? null,

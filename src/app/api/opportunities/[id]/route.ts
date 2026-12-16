@@ -7,6 +7,7 @@ import {
 } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { assertOpportunityRecordsAction, assertTypedAction } from "@/lib/server/template-access";
 
 export async function GET(
   request: Request,
@@ -40,6 +41,9 @@ export async function PATCH(
     const user = await requireCurrentUser(request);
     const payload = await request.json().catch(() => null);
     const { id } = await params;
+    // Permission template actions: Edit for its type (and Create for a new type it moves to).
+    await assertOpportunityRecordsAction(user, "edit", [id]);
+    if (payload?.opportunityTypeId) await assertTypedAction(user, "opportunities", "create", [payload.opportunityTypeId]);
 
     const opportunity = await updateOpportunityForTenant(user, id, payload ?? {});
     if (!opportunity) return NextResponse.json(null, { status: 404 });
@@ -63,6 +67,7 @@ export async function DELETE(
   try {
     const user = await requireCurrentUser(_request);
     const { id } = await params;
+    await assertOpportunityRecordsAction(user, "delete", [id]);
     await deleteOpportunityForTenant(user, id);
     return NextResponse.json({ success: true });
   } catch (error) {

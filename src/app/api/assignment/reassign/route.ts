@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
 import { reassignRecordOwner } from "@/lib/server/distribution-engine";
+import { assertCanChangeOwner } from "@/lib/server/template-access";
 
 // Governed single-record reassignment -- takes an optional reason, writes a real decision log
 // (AssignmentLog + AuditLog), and notifies the previous owner. Any authenticated internal
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
     }
     // UI/UX plan decision 17: the reason is optional when changing one record (it stays
     // required for bulk). The log still always gets one.
+    // Audit (16 Dec 2026): edit rights on the record and an Owner field that isn't read-only or hidden.
+    await assertCanChangeOwner(user, body.entityType, [String(body.entityId)]);
     const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : "No reason given";
     const outcome = await reassignRecordOwner(user, body.entityType, body.entityId, {
       newOwnerId: String(body.newOwnerId),

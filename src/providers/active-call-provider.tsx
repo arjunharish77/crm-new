@@ -62,7 +62,7 @@ export function ActiveCallProvider({ children }: { children: React.ReactNode }) 
                 <div role="status" className="fixed bottom-4 left-4 z-40 flex max-w-[calc(100vw-32px)] items-center gap-2 rounded-full border bg-card py-1.5 pl-3 pr-1.5 text-sm shadow-dialog">
                     <PhoneCall className="size-4 shrink-0 text-primary" aria-hidden />
                     <span className="min-w-0 truncate">On a call{call.label ? ` with ${call.label}` : ""}</span>
-                    <Button size="sm" variant="outline" onClick={() => { prompted.current = true; setOutcome({ callLogId: call.callLogId, leadId: call.leadId, opportunityId: call.opportunityId }); setCall(null); }}>Log outcome</Button>
+                    <Button size="sm" variant="outline" onClick={() => { prompted.current = true; setOutcome({ callLogId: call.callLogId, leadId: call.leadId, opportunityId: call.opportunityId }); setCall(null); }}>Disposition</Button>
                     <Button size="icon-sm" variant="ghost" aria-label="Stop watching this call" onClick={() => setCall(null)}><X className="size-4" /></Button>
                 </div>
             ) : null}

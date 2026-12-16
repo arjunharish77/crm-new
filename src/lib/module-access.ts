@@ -11,6 +11,8 @@
 // Permission templates override the role module by module, in the same order as field
 // permissions: sales-group templates, then the role's template, then the user's own.
 
+import { templateAllows } from "./template-actions";
+
 export type ModuleLevel = "none" | "read" | "write" | "full";
 export type ModuleNeed = "read" | "write" | "full";
 
@@ -72,6 +74,9 @@ export function effectiveModuleLevels(user: UserLike | null | undefined): Record
             else if (value === false) levels[key] = "none";
         }
     }
+    // A permission template that doesn't allow viewing leads (template actions, 16 Dec 2026) closes the
+    // Leads module like "No access": its screens, its API and every other module check.
+    if (user && !templateAllows(user, "leads", "view")) levels.leads = "none";
     return levels;
 }
 

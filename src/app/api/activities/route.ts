@@ -3,9 +3,10 @@ import { NextResponse } from "next/server";
 import { createActivityForTenant, listActivitiesForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { assertActivityRecordAction, assertTypedAction } from "@/lib/server/template-access";
 
 const ACTIVITY_REFUSALS: Record<string, string> = {
-  ACTIVITY_TYPE_SYSTEM: "This activity type is logged by the CRM itself and can't be picked by hand. For a call, email or message made outside the CRM, use the \"(logged manually)\" type.",
+  ACTIVITY_TYPE_SYSTEM: "This activity type is logged by the CRM itself and can't be picked by hand. To record what happened on a call, use Disposition on the lead or opportunity.",
   ACTIVITY_TYPE_NOT_FOUND: "That activity type doesn't exist any more. Pick another.",
   ACTIVITY_SYSTEM_READ_ONLY: "This activity was logged by the CRM. Only its notes and custom fields can be changed.",
   CUSTOM_FIELD_VALUE_INVALID: "A custom field has a value of the wrong kind (for example text in a number field).",
@@ -51,6 +52,8 @@ export async function POST(request: Request) {
     if (!payload?.typeId) {
       return badRequest("Activity type is required");
     }
+    // Permission template actions: Create for this activity type.
+    await assertTypedAction(user, "activities", "create", [payload.typeId]);
 
     const activity = await createActivityForTenant(user, payload);
     return NextResponse.json(activity);

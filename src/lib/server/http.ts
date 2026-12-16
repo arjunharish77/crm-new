@@ -6,7 +6,7 @@ import { getTenantContext } from "@/lib/db/tenant-context";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 import { reportError } from "@/lib/server/error-reporting";
 import { RateLimitExceededError } from "@/lib/server/rate-limit";
-import { ModuleAccessError } from "@/lib/server/module-access-error";
+import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access-error";
 import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { PASSWORD_CHANGE_REQUIRED, PASSWORD_CHANGE_REQUIRED_MESSAGE, PasswordChangeRequiredError } from "@/lib/server/password-change-required";
 import { UnsupportedFilterError } from "@/lib/query-filters";
@@ -199,6 +199,16 @@ const MODULE_DISPLAY_NAMES: Record<string, string> = {
   MARKETPLACE: "Marketplace", DEVOPS_OPS: "DevOps & Ops",
 };
 
+const DISPOSITION_SETTING_MESSAGES: Record<string, string> = {
+  DISPOSITION_LEAD_STATUS_UNKNOWN: "That lead status doesn't exist any more. Pick another.",
+  DISPOSITION_STAGE_UNKNOWN: "That stage doesn't belong to the opportunity type. Pick another.",
+  DISPOSITION_RULES_INVALID: "The outcome's field or mapping settings couldn't be read. Try again.",
+  DISPOSITION_FIELD_TYPE_INVALID: "Choose a field type.",
+  DISPOSITION_FIELD_OPTIONS_REQUIRED: "Add at least one option for a dropdown or multi-select field.",
+  DISPOSITION_FIELD_TARGET_INVALID: "That lead or opportunity field can't be written to. Pick another.",
+  DISPOSITION_FIELD_NOT_FOUND: "That field doesn't exist any more.",
+};
+
 export function serverError(message = "Internal server error", error?: unknown) {
   if (error instanceof PhoneValidationError) return userMessage(error.message, 400);
   // Answers that break the published form's rules; the renderer shows each message beside its question.
@@ -211,6 +221,10 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof RateLimitExceededError) return tooManyRequests("Too many requests -- please slow down.", error.retryAfterSeconds);
   // Role module permissions (thrown from requireCurrentUser): a 403 naming the module.
   if (error instanceof ModuleAccessError) return forbidden(error.userMessage);
+  // Call outcome settings (dispositions.ts, 16 Dec 2026).
+  if (error instanceof Error && error.message in DISPOSITION_SETTING_MESSAGES) return NextResponse.json({ code: "USER_MESSAGE", message: DISPOSITION_SETTING_MESSAGES[error.message] }, { status: error.message === "DISPOSITION_FIELD_NOT_FOUND" ? 404 : 400 });
+  // Permission template actions, owner changes, notes on a view-only record (template-access.ts).
+  if (error instanceof AccessDeniedError) return forbidden(error.userMessage);
   // WP-10: an administrator-set temporary password must be replaced first (thrown from
   // requireCurrentUser; password-change-required.ts). lib/api.ts sends the browser to /change-password.
   if (error instanceof PasswordChangeRequiredError) return NextResponse.json({ code: PASSWORD_CHANGE_REQUIRED, message: PASSWORD_CHANGE_REQUIRED_MESSAGE }, { status: 403 });

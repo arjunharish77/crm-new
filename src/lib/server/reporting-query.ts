@@ -1,3 +1,5 @@
+import { canUseModule } from "@/lib/module-access";
+import { deniedTypeIds } from "@/lib/template-actions";
 import { query } from "@/lib/db/query";
 import { normalizePhoneConditionValues } from "@/lib/phone-filters";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
@@ -665,7 +667,7 @@ async function fetchDataSets(user: TenantUser, root: ReportQueryDefinition["root
   const needCustomFieldValues = neededObjects.has("customField");
 
   const [
-    leads, opportunities, activities, stages, activityTypes, users, assignmentLogs,
+    leadRows, opportunityRows, activityRows, stages, activityTypes, users, assignmentLogs,
     tasks, telephonyCalls, cases, caseTypes, caseStatuses, casePriorities,
     commissionLedgers, payouts, communications, journeyEnrollments, recordScores, customFieldValues,
   ] = await Promise.all([
@@ -690,6 +692,13 @@ async function fetchDataSets(user: TenantUser, root: ReportQueryDefinition["root
     needCustomFieldValues ? fetchTenantRowsPostgres(user, "customFieldValues", null) : [],
   ]);
 
+  // Permission template actions (16 Dec 2026): no leads when the Leads module is closed to this user;
+  // no opportunities or activities of a type whose View isn't allowed.
+  const leads = canUseModule(user as any, "leads", "read") ? leadRows : [];
+  const hiddenOpportunityTypes = new Set(deniedTypeIds(user as any, "opportunities", "view"));
+  const hiddenActivityTypes = new Set(deniedTypeIds(user as any, "activities", "view"));
+  const opportunities = hiddenOpportunityTypes.size ? opportunityRows.filter((row: any) => !hiddenOpportunityTypes.has(String(row.opportunityTypeId))) : opportunityRows;
+  const activities = hiddenActivityTypes.size ? activityRows.filter((row: any) => !hiddenActivityTypes.has(String(row.typeId))) : activityRows;
   const leadIds = new Set(leads.map((lead: any) => lead.id));
   const opportunityIds = new Set(opportunities.map((opportunity: any) => opportunity.id));
   // F03 fix: these all used to check "=== user.id" (OWN-only); now checked against the full

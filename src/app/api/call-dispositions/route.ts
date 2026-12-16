@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
-import { listCallDispositionsForTenant, logCallDispositionForTenant } from "@/lib/server/dispositions";
+import { listCallDispositionsForTenant, logCallDispositionForTenant, DispositionInputError } from "@/lib/server/dispositions";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
 
 export async function GET(request: Request) {
@@ -36,6 +36,8 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden("You can't log an outcome for this call");
     if (error instanceof Error && error.message === "LEAD_NOT_FOUND") return badRequest("Lead not found or not accessible");
     if (error instanceof Error && error.message === "OPPORTUNITY_NOT_FOUND") return badRequest("Opportunity not found or not accessible");
+    if (error instanceof DispositionInputError) return badRequest(error.userMessage);
+    if (error instanceof Error && error.message === "DISPOSITION_SUB_OUTCOME_REQUIRED") return badRequest("Choose a sub-outcome for this outcome.");
     if (error instanceof Error && error.message.startsWith("DISPOSITION_FIELD_REQUIRED:")) {
       return badRequest(`This disposition requires: ${error.message.split(":")[1]}`);
     }

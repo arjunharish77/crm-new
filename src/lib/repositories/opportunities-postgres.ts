@@ -557,7 +557,9 @@ function fieldDiff(before: Record<string, any>, after: Record<string, any>) {
   return diff;
 }
 
-export async function createOpportunityForTenant(user: TenantUser, payload: Record<string, unknown>, unit?: CreateUnitOfWork) {
+// `options.creatorOwns` (owner decision, 16 Dec 2026): created by a signed-in user in the CRM, so that
+// user owns it and assignment rules don't run. Without it (API keys) the rules assign as before.
+export async function createOpportunityForTenant(user: TenantUser, payload: Record<string, unknown>, unit?: CreateUnitOfWork, options: { creatorOwns?: boolean } = {}) {
   await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   const objectId = await getObjectId(user);
   const types = await listOpportunityTypesForTenant(user);
@@ -574,7 +576,7 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
     if (!lead.rows.length) throw new Error("INVALID_OPPORTUNITY_REFERENCE");
     const result = await tx.query(
       `insert into "Opportunity" (id, "tenantId", "objectId", "leadId", "opportunityTypeId", "stageId", title, amount, "expectedCloseDate", priority, tags, "ownerId", "createdBy", "createdAt", "updatedAt")
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, null, $12, $13, $13)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $14, $12, $13, $13)
        returning ${OPPORTUNITY_COLUMNS}`,
       [
         id,
@@ -590,6 +592,7 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
         [],
         user.id,
         now,
+        options.creatorOwns ? user.id : null,
       ],
     );
     created = result.rows[0];
@@ -607,7 +610,7 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
   if (unit) await write(unit.tx); else await withTransaction(transactionContext(user), write);
 
   const complete = async () => {
-  const distribution = await distributeRecord(user, "OPPORTUNITY", created.id, created).catch(() => null);
+  const distribution = options.creatorOwns ? null : await distributeRecord(user, "OPPORTUNITY", created.id, created).catch(() => null);
   const createdWithOwner = distribution?.assignedUserId ? { ...created, ownerId: distribution.assignedUserId } : created;
   await runAutomationsForEvent(user, "OPPORTUNITY_CREATED", "OPPORTUNITY", createdWithOwner.id, createdWithOwner).catch(() => undefined);
   await enqueueAppEvent(user.tenantId, "OPPORTUNITY_CREATED", createdWithOwner).catch(() => undefined);

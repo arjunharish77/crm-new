@@ -172,7 +172,7 @@ export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormP
                         {errors.typeId && (
                             <p className="text-xs text-destructive">{errors.typeId.message}</p>
                         )}
-                        <p className="text-xs text-muted-foreground">Calls and messages sent from the CRM are logged automatically. For ones made outside the CRM, use a &quot;(logged manually)&quot; type.</p>
+                        <p className="text-xs text-muted-foreground">Calls and messages sent from the CRM are logged automatically. To record what happened on a call, use Disposition on the lead or opportunity.</p>
                         {selectedType?.defaultSLA && (
                             <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-1.5 text-sm text-foreground">
                                 <Info className="size-3.5 shrink-0 text-primary" />

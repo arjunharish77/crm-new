@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbMocks = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), execute: vi.fn() }));
 const crmMocks = vi.hoisted(() => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
-const leadsRepoMocks = vi.hoisted(() => ({ getLeadForTenant: vi.fn() }));
-const opportunitiesRepoMocks = vi.hoisted(() => ({ getOpportunityForTenant: vi.fn() }));
+const leadsRepoMocks = vi.hoisted(() => ({ getLeadForTenant: vi.fn(), updateLeadForTenant: vi.fn() }));
+const opportunitiesRepoMocks = vi.hoisted(() => ({ getOpportunityForTenant: vi.fn(), updateOpportunityForTenant: vi.fn() }));
 const tasksRepoMocks = vi.hoisted(() => ({ createTaskForTenant: vi.fn() }));
 const automationsMocks = vi.hoisted(() => ({ runAutomationsForEvent: vi.fn().mockResolvedValue([]) }));
 const callQueuesMocks = vi.hoisted(() => ({ removeCallFromQueue: vi.fn().mockResolvedValue(undefined) }));
 const callCampaignsMocks = vi.hoisted(() => ({ recordCallCampaignAttemptOutcome: vi.fn().mockResolvedValue(undefined) }));
 const callLogAccessMocks = vi.hoisted(() => ({ getCallLogForUser: vi.fn() }));
+const activitiesRepoMocks = vi.hoisted(() => ({ createActivityForTenant: vi.fn(), ensureSystemActivityType: vi.fn() }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/crm", () => crmMocks);
@@ -19,6 +20,7 @@ vi.mock("@/lib/repositories/automations-postgres", () => automationsMocks);
 vi.mock("@/lib/server/call-queues", () => callQueuesMocks);
 vi.mock("@/lib/server/call-campaigns", () => callCampaignsMocks);
 vi.mock("@/lib/server/call-log-access", () => callLogAccessMocks);
+vi.mock("@/lib/repositories/activities-postgres", () => activitiesRepoMocks);
 
 import {
   listDispositionGroupsForTenant,
@@ -41,8 +43,12 @@ const user = { id: "user-1", tenantId: "tenant-a" };
 
 describe("call disposition framework", () => {
   beforeEach(() => {
-    dbMocks.query.mockReset();
+    dbMocks.query.mockReset().mockResolvedValue([]);
     dbMocks.queryOne.mockReset();
+    activitiesRepoMocks.createActivityForTenant.mockReset().mockResolvedValue({ id: "activity-1" });
+    activitiesRepoMocks.ensureSystemActivityType.mockReset().mockResolvedValue("type-call-disposition");
+    leadsRepoMocks.updateLeadForTenant.mockReset().mockResolvedValue({ id: "lead-1" });
+    opportunitiesRepoMocks.updateOpportunityForTenant.mockReset().mockResolvedValue({ id: "opp-1" });
     dbMocks.execute.mockReset().mockResolvedValue(1);
     crmMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
     leadsRepoMocks.getLeadForTenant.mockReset();
@@ -135,7 +141,7 @@ describe("call disposition framework", () => {
       dbMocks.queryOne
         .mockResolvedValueOnce({ id: "group-1" }) // group lookup
         .mockResolvedValueOnce({ order: 0 }) // last order
-        .mockResolvedValueOnce({ id: "outcome-1", requiredFields: ["reasonLost"] }); // insert returning
+        .mockResolvedValueOnce({ id: "outcome-1", requiredFields: ["reasonLost"], subOutcomeRequired: false }); // insert returning
 
       await createDispositionOutcomeForTenant(user, "group-1", {
         name: "Lost",
@@ -162,14 +168,13 @@ describe("call disposition framework", () => {
     });
 
     it("throws a field-specific error when a required field is missing", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Lost", requiredFields: ["reasonLost"] });
-      await expect(logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1" })).rejects.toThrow(
-        "DISPOSITION_FIELD_REQUIRED:reasonLost",
-      );
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Lost", requiredFields: ["reasonLost"], subOutcomeRequired: false });
+      // A missing mandatory field is refused with a plain message (16 Dec 2026: per-outcome field rules).
+      await expect(logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1" })).rejects.toMatchObject({ userMessage: "Reason lost is required for this outcome." });
     });
 
     it("throws LEAD_NOT_FOUND when the lead isn't accessible to this user", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] });
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce(null);
       await expect(
         logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", leadId: "lead-1" }),
@@ -178,7 +183,7 @@ describe("call disposition framework", () => {
 
     it("creates a callback Task when callbackAt is supplied and links its id", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Callback", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Callback", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1", taskId: "task-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
       tasksRepoMocks.createTaskForTenant.mockResolvedValueOnce({ id: "task-1" });
@@ -200,7 +205,7 @@ describe("call disposition framework", () => {
 
     it("does not create a Task when callbackAt is absent", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
 
@@ -211,7 +216,7 @@ describe("call disposition framework", () => {
 
     it("fires DISPOSITION_SELECTED targeting LEAD when leadId is present", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
 
@@ -228,7 +233,7 @@ describe("call disposition framework", () => {
 
     it("fires DISPOSITION_SELECTED targeting OPPORTUNITY when only opportunityId is present", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       opportunitiesRepoMocks.getOpportunityForTenant.mockResolvedValueOnce({ id: "opp-1" });
 
@@ -245,7 +250,7 @@ describe("call disposition framework", () => {
 
     it("does not fire any automation when neither leadId nor opportunityId is present", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
 
       await logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1" });
@@ -255,7 +260,7 @@ describe("call disposition framework", () => {
 
     it("still logs the disposition even when the callback Task creation fails", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Callback", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Callback", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
       tasksRepoMocks.createTaskForTenant.mockRejectedValueOnce(new Error("db down"));
@@ -271,7 +276,7 @@ describe("call disposition framework", () => {
 
     it("removes the call from its queue when the disposition is linked to a callLogId", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
 
@@ -283,7 +288,7 @@ describe("call disposition framework", () => {
     it("takes the lead, opportunity and activity from the call when the input has none", async () => {
       callLogAccessMocks.getCallLogForUser.mockResolvedValueOnce({ id: "call-1", leadId: "lead-9", opportunityId: null, activityId: "act-9" });
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-9", name: "Jane" });
 
@@ -297,13 +302,13 @@ describe("call disposition framework", () => {
 
     it("refuses a call the user may not see", async () => {
       callLogAccessMocks.getCallLogForUser.mockRejectedValueOnce(new Error("FORBIDDEN"));
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] });
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false });
       await expect(logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", callLogId: "call-1" })).rejects.toThrow("FORBIDDEN");
     });
 
     it("links an unmatched call to the lead the outcome is logged against", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
       dbMocks.execute.mockResolvedValue(1);
@@ -315,7 +320,7 @@ describe("call disposition framework", () => {
 
     it("does not touch the call queue when no callLogId is given", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
 
@@ -326,7 +331,7 @@ describe("call disposition framework", () => {
 
     it("records the campaign attempt outcome when a campaignMemberId is given", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
       tasksRepoMocks.createTaskForTenant.mockResolvedValueOnce({ id: "task-1" });
@@ -346,7 +351,7 @@ describe("call disposition framework", () => {
 
     it("does not touch any campaign when no campaignMemberId is given", async () => {
       dbMocks.queryOne
-        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [] })
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
 

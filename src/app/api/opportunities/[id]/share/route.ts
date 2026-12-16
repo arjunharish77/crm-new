@@ -3,6 +3,7 @@ import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { getOpportunityForTenant, getRecordShareForTenant, upsertRecordShareForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { assertOpportunityRecordsAction, assertTypedAction } from "@/lib/server/template-access";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -33,6 +34,7 @@ export async function PUT(request: Request, { params }: Params) {
     const user = await requireCurrentUser(request);
     await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
     const { id } = await params;
+    await assertOpportunityRecordsAction(user, "edit", [id]);
     const opportunity = await getOpportunityForTenant(user, id);
     if (!opportunity) return NextResponse.json({ message: "Opportunity not found" }, { status: 404 });
     if (!canManageSharing(user, opportunity)) return forbidden("Only this opportunity's owner or a team/org-scoped user can manage sharing");

@@ -55,7 +55,7 @@ type CallbackRow = {
 };
 
 type RecordRow = { id: string; name?: string; title?: string; phone?: string; amount?: number; status?: string; stageName?: string };
-type DispositionRow = { id: string; leadId: string | null; opportunityId: string | null; outcomeName: string | null; groupName: string | null; createdAt: string; interestLevel: string | null };
+type DispositionRow = { id: string; leadId: string | null; opportunityId: string | null; leadName?: string | null; opportunityTitle?: string | null; outcomeName: string | null; parentOutcomeName?: string | null; groupName: string | null; createdAt: string; interestLevel: string | null };
 type AgentAvailabilityRow = { userId: string; name: string; status: "ONLINE" | "OFFLINE" | "BREAK"; callsToday: number; openTaskWorkload: number };
 
 type Workspace = {
@@ -100,7 +100,8 @@ const STATUS_META = {
 } as const;
 
 function recordLabel(row: { leadId?: string | null; opportunityId?: string | null; leadName?: string | null; opportunityTitle?: string | null }) {
-    return row.leadName || row.opportunityTitle || "Unlinked";
+    // An outcome logged without a lead or opportunity (an unknown caller) says so plainly.
+    return row.leadName || row.opportunityTitle || (row.leadId || row.opportunityId ? "Record you can't open" : "No lead or opportunity");
 }
 
 function recordHref(row: { leadId?: string | null; opportunityId?: string | null }) {
@@ -142,7 +143,7 @@ function CallListCard({ title, icon: Icon, calls, emptyText, onLogOutcome, onCal
                                     {onCallBack && isMissedCallStatus(call.status) && (callbackNumber(call) || call.numbersHidden) ? (
                                         <Button size="xs" variant="outline" onClick={() => onCallBack(call)}><PhoneOutgoing className="size-3.5" />Call back</Button>
                                     ) : null}
-                                    {onLogOutcome ? <Button size="xs" variant="outline" onClick={() => onLogOutcome(call)}>Log outcome</Button> : null}
+                                    {onLogOutcome ? <Button size="xs" variant="outline" onClick={() => onLogOutcome(call)}>Disposition</Button> : null}
                                 </div>
                                 <span className="shrink-0 text-xs text-muted-foreground">{formatWorkspaceDateTime(call.startedAt)}</span>
                             </div>
@@ -195,7 +196,7 @@ function CallbacksCard({
                                 <div className="flex max-w-full flex-wrap items-center gap-2">
                                     <Badge variant={overdue ? "destructive" : "outline"}>{formatWorkspaceDateTime(row.callbackAt)}</Badge>
                                     <Button size="sm" variant="outline" onClick={() => onLog(row)}>
-                                        Log Outcome
+                                        Disposition
                                     </Button>
                                 </div>
                             </div>
@@ -216,7 +217,7 @@ function DispositionsCard({ title, dispositions }: { title: string; dispositions
             </div>
             <div className="divide-y">
                 {dispositions.length === 0 ? (
-                    <p className="p-3 text-sm text-muted-foreground">No dispositions logged yet.</p>
+                    <p className="p-3 text-sm text-muted-foreground">No outcomes logged yet.</p>
                 ) : (
                     dispositions.slice(0, 8).map((row) => {
                         const href = recordHref(row);
@@ -233,7 +234,8 @@ function DispositionsCard({ title, dispositions }: { title: string; dispositions
                                     )}
                                     <p className="text-xs text-muted-foreground">
                                         {row.groupName ? `${row.groupName} · ` : ""}
-                                        {row.outcomeName || "Outcome"}
+                                        {row.parentOutcomeName ? `${row.parentOutcomeName} › ` : ""}
+                                        {row.outcomeName || "Removed outcome"}
                                     </p>
                                 </div>
                                 <span className="shrink-0 text-xs text-muted-foreground">{formatWorkspaceDateTime(row.createdAt)}</span>

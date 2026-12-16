@@ -4,6 +4,7 @@ import { createLeadForTenant, listLeadsForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, conflict, serverError, unauthorized } from "@/lib/server/http";
 import { flagAccessForUser, prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
+import { assertLeadAction } from "@/lib/server/template-access";
 
 export async function GET(request: Request) {
   try {
@@ -40,6 +41,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser(request);
+    assertLeadAction(user, "create");
     const payload = await request.json().catch(() => null);
 
     if (!payload?.name) {
@@ -51,7 +53,8 @@ export async function POST(request: Request) {
     if (!flags.ok) return badRequest(flags.message);
 
     const idempotencyKey = request.headers.get("idempotency-key");
-    const lead = await createLeadForTenant(user, payload, idempotencyKey, flags.intake ? { contactFlags: flags.intake } : undefined);
+    // Created by a signed-in user in the CRM: they own it (owner decision, 16 Dec 2026).
+    const lead = await createLeadForTenant(user, payload, idempotencyKey, { creatorOwns: true, ...(flags.intake ? { contactFlags: flags.intake } : {}) });
     const contactFlagResults = flags.results();
     return NextResponse.json(contactFlagResults ? { ...lead, contactFlagResults } : lead);
   } catch (error) {

@@ -11,3 +11,12 @@ export class ModuleAccessError extends Error {
     return `Your role can't ${what} ${this.moduleLabel.toLowerCase()}. Ask an admin if you need access.`;
   }
 }
+
+// Any other access refusal with its own wording (permission template actions, owner changes, notes on
+// a view-only record): serverError turns it into a 403 with this message.
+export class AccessDeniedError extends Error {
+  constructor(public readonly userMessage: string, code = "ACCESS_DENIED") {
+    super(code);
+    this.name = "AccessDeniedError";
+  }
+}

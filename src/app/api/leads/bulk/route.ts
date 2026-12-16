@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { deleteLeadsForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { assertLeadAction } from "@/lib/server/template-access";
 
 export async function DELETE(request: Request) {
   try {
     const user = await requireCurrentUser(request);
+    assertLeadAction(user, "delete");
     const payload = await request.json().catch(() => null);
     const ids = Array.isArray(payload?.ids)
       ? payload.ids.filter((value: unknown): value is string => typeof value === "string" && value.length > 0)

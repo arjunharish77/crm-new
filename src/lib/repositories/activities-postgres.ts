@@ -8,6 +8,7 @@ import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterValueKind } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
+import { deniedTypeIds } from "@/lib/template-actions";
 import { isLeadPhoneHiddenFor, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload, stripCallNumberLines } from "@/lib/server/field-permissions";
 import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { appendWhere } from "@/lib/repositories/leads-postgres";
@@ -92,16 +93,18 @@ export const SYSTEM_ACTIVITY_TYPES = {
   PAGE_VISIT: { name: "Page Visit", icon: "Globe", color: "#0ea5e9" },
   // A form submitted again by someone who is already a lead.
   FORM_SUBMISSION: { name: "Form submission", icon: "FileCheck", color: "#22c55e" },
+  // Every call outcome logged with the Disposition button (16 Dec 2026, migration 0206).
+  CALL_DISPOSITION: { name: "Call Disposition", icon: "ClipboardCheck", color: "#0ea5e9" },
 } as const;
 export type SystemActivityKey = keyof typeof SYSTEM_ACTIVITY_TYPES;
 
 type CoreActivityType = { name: string; icon: string; color: string; defaultOutcome: string; defaultSLA: number | null; order: number; systemKey?: SystemActivityKey };
 
+// "Call (logged manually)" and "Email (logged manually)" were removed (owner decision, 16 Dec 2026;
+// migration 0206 deleted them and their activities). A call's outcome is logged with Disposition.
 const CORE_ACTIVITY_TYPES: CoreActivityType[] = [
   { name: "Call", icon: "Phone", color: "#3b82f6", defaultOutcome: "FOLLOW_UP_NEEDED", defaultSLA: 60, order: 0, systemKey: "CALL" },
-  { name: "Call (logged manually)", icon: "PhoneOutgoing", color: "#3b82f6", defaultOutcome: "FOLLOW_UP_NEEDED", defaultSLA: 60, order: 1 },
   { name: "Email", icon: "Mail", color: "#8b5cf6", defaultOutcome: "SUCCESS", defaultSLA: null, order: 2, systemKey: "EMAIL" },
-  { name: "Email (logged manually)", icon: "Mail", color: "#8b5cf6", defaultOutcome: "SUCCESS", defaultSLA: 240, order: 3 },
   { name: "WhatsApp", icon: "MessageCircle", color: "#22c55e", defaultOutcome: "SUCCESS", defaultSLA: null, order: 4, systemKey: "WHATSAPP" },
   { name: "SMS", icon: "MessageSquare", color: "#f59e0b", defaultOutcome: "SUCCESS", defaultSLA: null, order: 5, systemKey: "SMS" },
   { name: "Meeting", icon: "Calendar", color: "#10b981", defaultOutcome: "SUCCESS", defaultSLA: 1440, order: 6 },
@@ -126,6 +129,13 @@ function tenantWhere(user: TenantUser, values: unknown[]) {
 // to ALL-access roles. Before this, no scope was applied at all and every OWN/TEAM user saw
 // every activity in the tenant. `activityRef` qualifies the Activity table in the caller's query.
 export function applyActivityScopeClause(clauses: string[], values: unknown[], user: TenantUser, tenantIdParam: number | null, activityRef = '"Activity"') {
+  // Permission template actions (16 Dec 2026): activities of a type whose View isn't allowed are
+  // left out wherever activities are read (lists, the record feed, search, exports).
+  const hiddenTypes = deniedTypeIds(user as any, "activities", "view");
+  if (hiddenTypes.length) {
+    values.push(hiddenTypes);
+    clauses.push(`(${activityRef}."typeId" is null or ${activityRef}."typeId"::text <> all($${values.length}::text[]))`);
+  }
   if (recordAccessLevel(user) === "ALL") return;
   const leadScope: string[] = [];
   applyRecordScopeClause(leadScope, values, user, "LEAD", tenantIdParam, "scope_l");

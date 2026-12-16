@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getLeadForTenant, getRecordShareForTenant, upsertRecordShareForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { assertLeadAction } from "@/lib/server/template-access";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -32,6 +33,7 @@ export async function GET(request: Request, { params }: Params) {
 export async function PUT(request: Request, { params }: Params) {
   try {
     const user = await requireCurrentUser(request);
+    assertLeadAction(user, "edit");
     const { id } = await params;
     const lead = await getLeadForTenant(user, id);
     if (!lead) return NextResponse.json({ message: "Lead not found" }, { status: 404 });

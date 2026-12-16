@@ -76,7 +76,8 @@ describe("session lead API", () => {
     expect(crm.createLeadForTenant).not.toHaveBeenCalled();
     const plain = await POST(new Request("https://x/api/leads", json({ name: "Asha" })));
     expect(await plain.json()).toEqual({ id: "lead-1", name: "Asha" });
-    expect(crm.createLeadForTenant.mock.calls[0][3]).toBeUndefined();
+    // No flags = no intake; the creator owns a lead made in the CRM (owner decision, 16 Dec 2026).
+    expect(crm.createLeadForTenant.mock.calls[0][3]).toEqual({ creatorOwns: true });
   });
 
   it("PATCH /api/leads/{id}: false never clears a flag that is on (KEPT_ON); true turns one on", async () => {

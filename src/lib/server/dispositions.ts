@@ -12,6 +12,7 @@ import { requireTenantId } from "@/lib/server/tenant-guard";
 import { getCallLogForUser } from "@/lib/server/call-log-access";
 import { logEvent } from "@/lib/server/logger";
 import { mergeDispositionWithCall } from "@/lib/telephony-call-status";
+import { BUILT_IN_KEYS, DISPOSITION_TARGET_FIELDS, dispositionFormFields, displayDispositionValue, effectiveFieldModes, effectiveLeadStatus, effectiveOpportunityStage, normalizeDispositionValue, type DispositionFieldMode } from "@/lib/call-disposition-fields";
 
 type TenantUser = {
   id: string;
@@ -24,6 +25,8 @@ type TenantUser = {
 // registration (the pattern OpportunityType/ActivityType use for genuinely open-ended custom
 // fields), since this set is closed and specific to logging a call outcome.
 const REQUIRABLE_FIELDS = new Set(["reasonLost", "interestLevel", "nextAction", "callbackAt", "notes"]);
+
+const OUTCOME_COLUMNS = 'id, "groupId", "parentOutcomeId", name, "order", "isActive", "requiredFields", "fieldSettings", "leadStatusKey", "opportunityStages", "subOutcomeRequired", "createdAt", "updatedAt"';
 
 function sanitizeRequiredFields(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -41,7 +44,7 @@ export async function listDispositionGroupsForTenant(user: TenantUser) {
       [tenantId],
     ),
     query<any>(
-      `select id, "groupId", "parentOutcomeId", name, "order", "isActive", "requiredFields", "createdAt", "updatedAt"
+      `select ${OUTCOME_COLUMNS}
        from "DispositionOutcome" where "tenantId" = $1 order by "order" asc, "createdAt" asc`,
       [tenantId],
     ),
@@ -132,6 +135,78 @@ export async function reorderDispositionGroupsForTenant(user: TenantUser, ids: s
   );
 }
 
+// ---- Outcome rules: field settings and status / stage mapping (16 Dec 2026) ----
+
+async function dispositionFieldKeys(tenantId: string) {
+  const rows = await query<{ key: string }>(`select key from "DispositionField" where "tenantId" = $1`, [tenantId]);
+  return new Set([...BUILT_IN_KEYS, ...rows.map((row) => row.key)]);
+}
+
+const JSON_RULE_COLUMNS = new Set(["fieldSettings", "opportunityStages", "requiredFields"]);
+
+// The rule columns an outcome update or create may set, validated. Only keys present in the input.
+async function outcomeRuleColumns(tenantId: string, input: Record<string, unknown>) {
+  const columns: Record<string, unknown> = {};
+  if ("fieldSettings" in input) {
+    const raw = input.fieldSettings;
+    if (raw === null) {
+      columns.fieldSettings = null;
+    } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const keys = await dispositionFieldKeys(tenantId);
+      const settings: Record<string, DispositionFieldMode> = {};
+      for (const [key, mode] of Object.entries(raw as Record<string, unknown>)) {
+        if (keys.has(key) && (mode === "HIDDEN" || mode === "SHOWN" || mode === "REQUIRED")) settings[key] = mode;
+      }
+      columns.fieldSettings = JSON.stringify(settings);
+      // Older readers (reports, the previous image) still look at requiredFields.
+      columns.requiredFields = JSON.stringify(Object.entries(settings).filter(([key, mode]) => mode === "REQUIRED" && REQUIRABLE_FIELDS.has(key)).map(([key]) => key));
+    } else {
+      throw new Error("DISPOSITION_RULES_INVALID");
+    }
+  }
+  if ("leadStatusKey" in input) {
+    const raw = input.leadStatusKey;
+    if (raw === null || raw === "") {
+      columns.leadStatusKey = raw;
+    } else {
+      const status = await queryOne<{ key: string }>(`select key from "LeadStatusDefinition" where "tenantId" = $1 and key = $2 limit 1`, [tenantId, String(raw)]);
+      if (!status) throw new Error("DISPOSITION_LEAD_STATUS_UNKNOWN");
+      columns.leadStatusKey = status.key;
+    }
+  }
+  if ("opportunityStages" in input) {
+    const raw = input.opportunityStages;
+    if (raw === null) {
+      columns.opportunityStages = null;
+    } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const stages: Record<string, string> = {};
+      for (const [typeId, stageId] of Object.entries(raw as Record<string, unknown>)) {
+        if (stageId === "" || stageId === null) {
+          stages[typeId] = "";
+          continue;
+        }
+        const stage = await queryOne(`select id from "StageDefinition" where "tenantId" = $1 and id = $2 and "opportunityTypeId" = $3 limit 1`, [tenantId, String(stageId), typeId]);
+        if (!stage) throw new Error("DISPOSITION_STAGE_UNKNOWN");
+        stages[typeId] = String(stageId);
+      }
+      columns.opportunityStages = JSON.stringify(stages);
+    } else {
+      throw new Error("DISPOSITION_RULES_INVALID");
+    }
+  }
+  if ("subOutcomeRequired" in input) columns.subOutcomeRequired = input.subOutcomeRequired !== false;
+  return columns;
+}
+
+async function updateOutcomeRuleColumns(tenantId: string, id: string, rules: Record<string, unknown>) {
+  const names = Object.keys(rules);
+  const sets = names.map((name, index) => `"${name}" = $${index + 1}${JSON_RULE_COLUMNS.has(name) ? "::jsonb" : ""}`);
+  return queryOne<any>(
+    `update "DispositionOutcome" set ${sets.join(", ")}, "updatedAt" = now() where "tenantId" = $${names.length + 1} and id = $${names.length + 2} returning ${OUTCOME_COLUMNS}`,
+    [...names.map((name) => rules[name]), tenantId, id],
+  );
+}
+
 // ---- Disposition outcomes ----
 
 export async function createDispositionOutcomeForTenant(user: TenantUser, groupId: string, input: Record<string, unknown>) {
@@ -158,7 +233,7 @@ export async function createDispositionOutcomeForTenant(user: TenantUser, groupI
   const row = await queryOne<any>(
     `insert into "DispositionOutcome" (id, "tenantId", "groupId", "parentOutcomeId", name, "order", "isActive", "requiredFields", "createdAt", "updatedAt")
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
-     returning id, "groupId", "parentOutcomeId", name, "order", "isActive", "requiredFields", "createdAt", "updatedAt"`,
+     returning ${OUTCOME_COLUMNS}`,
     [
       randomUUID(),
       tenantId,
@@ -171,8 +246,10 @@ export async function createDispositionOutcomeForTenant(user: TenantUser, groupI
       now,
     ],
   );
-  await createAuditLog(user, "CREATE", "DISPOSITION_OUTCOME", row!.id, null, row, null).catch(() => undefined);
-  return row;
+  const rules = await outcomeRuleColumns(tenantId, input);
+  const created = Object.keys(rules).length ? await updateOutcomeRuleColumns(tenantId, row!.id, rules) : row;
+  await createAuditLog(user, "CREATE", "DISPOSITION_OUTCOME", created!.id, null, created, null).catch(() => undefined);
+  return created;
 }
 
 export async function updateDispositionOutcomeForTenant(user: TenantUser, id: string, input: Record<string, unknown>) {
@@ -195,16 +272,20 @@ export async function updateDispositionOutcomeForTenant(user: TenantUser, id: st
     sets.push(`"isActive" = $${index++}`);
     values.push(input.isActive !== false);
   }
-  if ("requiredFields" in input) {
+  if ("requiredFields" in input && !("fieldSettings" in input)) {
     sets.push(`"requiredFields" = $${index++}`);
     values.push(JSON.stringify(sanitizeRequiredFields(input.requiredFields)));
+  }
+  for (const [name, value] of Object.entries(await outcomeRuleColumns(tenantId, input))) {
+    sets.push(`"${name}" = $${index++}${JSON_RULE_COLUMNS.has(name) ? "::jsonb" : ""}`);
+    values.push(value);
   }
   sets.push(`"updatedAt" = $${index++}`);
   values.push(new Date().toISOString());
   values.push(tenantId, id);
   const row = await queryOne<any>(
     `update "DispositionOutcome" set ${sets.join(", ")} where "tenantId" = $${index++} and id = $${index}
-     returning id, "groupId", "parentOutcomeId", name, "order", "isActive", "requiredFields", "createdAt", "updatedAt"`,
+     returning ${OUTCOME_COLUMNS}`,
     values,
   );
   if (!row) throw new Error("DISPOSITION_OUTCOME_NOT_FOUND");
@@ -233,6 +314,129 @@ export async function reorderDispositionOutcomesForTenant(user: TenantUser, grou
   );
 }
 
+// ---- Added fields (16 Dec 2026) ----
+
+const FIELD_COLUMNS = 'id, key, label, type, options, "targetEntity", "targetField", "order", "isActive", "createdAt", "updatedAt"';
+const FIELD_TYPES = new Set(["TEXT", "LONG_TEXT", "NUMBER", "DATE", "DATETIME", "DROPDOWN", "MULTI_SELECT", "BOOLEAN"]);
+
+export async function listDispositionFieldsForTenant(user: TenantUser) {
+  await assertTenantModule(user, "TELEPHONY");
+  const tenantId = requireTenantId(user);
+  return query<any>(`select ${FIELD_COLUMNS} from "DispositionField" where "tenantId" = $1 order by "order" asc, "createdAt" asc`, [tenantId]);
+}
+
+function fieldKeyFrom(label: string) {
+  const base = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "field";
+  return /^[a-z]/.test(base) ? base : `f_${base}`;
+}
+
+function cleanOptions(type: string, raw: unknown): string[] {
+  if (type !== "DROPDOWN" && type !== "MULTI_SELECT") return [];
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/\r?\n|,/) : [];
+  const options = [...new Set(list.map((item) => String(item).trim()).filter(Boolean))].slice(0, 100);
+  if (!options.length) throw new Error("DISPOSITION_FIELD_OPTIONS_REQUIRED");
+  return options;
+}
+
+// A field written into a lead or opportunity field: a known base field or one of that record's custom fields.
+async function cleanTarget(tenantId: string, entity: unknown, field: unknown): Promise<{ targetEntity: string | null; targetField: string | null }> {
+  if (!entity || !field) return { targetEntity: null, targetField: null };
+  const targetEntity = String(entity).toUpperCase();
+  if (targetEntity !== "LEAD" && targetEntity !== "OPPORTUNITY") throw new Error("DISPOSITION_FIELD_TARGET_INVALID");
+  const targetField = String(field);
+  if (DISPOSITION_TARGET_FIELDS[targetEntity].some((item) => item.key === targetField)) return { targetEntity, targetField };
+  const custom = targetField.startsWith("customFields.") ? targetField.slice("customFields.".length) : null;
+  if (custom) {
+    const exists = await queryOne(
+      `select f.id from "FieldDefinition" f join "ObjectDefinition" o on o.id = f."objectId"
+       where f."tenantId" = $1 and f."isCustom" = true and f."deletedAt" is null and f.key = $2 and lower(o.name) = $3 limit 1`,
+      [tenantId, custom, targetEntity.toLowerCase()],
+    );
+    if (exists) return { targetEntity, targetField };
+  }
+  throw new Error("DISPOSITION_FIELD_TARGET_INVALID");
+}
+
+export async function createDispositionFieldForTenant(user: TenantUser, input: Record<string, unknown>) {
+  await assertTenantModule(user, "TELEPHONY");
+  const tenantId = requireTenantId(user);
+  const label = String(input.label ?? "").trim();
+  if (!label) throw new Error("NAME_REQUIRED");
+  const type = String(input.type ?? "");
+  if (!FIELD_TYPES.has(type)) throw new Error("DISPOSITION_FIELD_TYPE_INVALID");
+  const options = cleanOptions(type, input.options);
+  const target = await cleanTarget(tenantId, input.targetEntity, input.targetField);
+  let key = fieldKeyFrom(label);
+  const taken = new Set([...BUILT_IN_KEYS, ...(await query<{ key: string }>(`select key from "DispositionField" where "tenantId" = $1`, [tenantId])).map((row) => row.key)]);
+  for (let n = 2; taken.has(key); n++) key = `${fieldKeyFrom(label)}_${n}`;
+  const last = await queryOne<{ order: number }>(`select "order" from "DispositionField" where "tenantId" = $1 order by "order" desc limit 1`, [tenantId]);
+  const row = await queryOne<any>(
+    `insert into "DispositionField" (id, "tenantId", key, label, type, options, "targetEntity", "targetField", "order", "isActive", "createdAt", "updatedAt")
+     values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, now(), now()) returning ${FIELD_COLUMNS}`,
+    [randomUUID(), tenantId, key, label, type, JSON.stringify(options), target.targetEntity, target.targetField, Number(last?.order ?? 0) + 1, input.isActive !== false],
+  );
+  await createAuditLog(user, "CREATE", "DISPOSITION_FIELD", row!.id, null, row, null).catch(() => undefined);
+  return row;
+}
+
+export async function updateDispositionFieldForTenant(user: TenantUser, id: string, input: Record<string, unknown>) {
+  await assertTenantModule(user, "TELEPHONY");
+  const tenantId = requireTenantId(user);
+  const existing = await queryOne<any>(`select ${FIELD_COLUMNS} from "DispositionField" where "tenantId" = $1 and id = $2`, [tenantId, id]);
+  if (!existing) throw new Error("DISPOSITION_FIELD_NOT_FOUND");
+  const label = "label" in input ? String(input.label ?? "").trim() : existing.label;
+  if (!label) throw new Error("NAME_REQUIRED");
+  // The type is fixed once created (saved answers keep their meaning); options and the target can change.
+  const options = "options" in input ? cleanOptions(existing.type, input.options) : existing.options;
+  const target = "targetEntity" in input || "targetField" in input ? await cleanTarget(tenantId, input.targetEntity, input.targetField) : { targetEntity: existing.targetEntity, targetField: existing.targetField };
+  const isActive = "isActive" in input ? input.isActive !== false : existing.isActive;
+  const row = await queryOne<any>(
+    `update "DispositionField" set label = $1, options = $2::jsonb, "targetEntity" = $3, "targetField" = $4, "isActive" = $5, "updatedAt" = now()
+     where "tenantId" = $6 and id = $7 returning ${FIELD_COLUMNS}`,
+    [label, JSON.stringify(options), target.targetEntity, target.targetField, isActive, tenantId, id],
+  );
+  await createAuditLog(user, "UPDATE", "DISPOSITION_FIELD", id, existing, row, null).catch(() => undefined);
+  return row;
+}
+
+export async function deleteDispositionFieldForTenant(user: TenantUser, id: string) {
+  await assertTenantModule(user, "TELEPHONY");
+  const tenantId = requireTenantId(user);
+  // Answers already saved keep their value in the disposition's history text.
+  await execute(`delete from "DispositionField" where "tenantId" = $1 and id = $2`, [tenantId, id]);
+  await createAuditLog(user, "DELETE", "DISPOSITION_FIELD", id, null, null, null).catch(() => undefined);
+}
+
+export async function reorderDispositionFieldsForTenant(user: TenantUser, ids: string[]) {
+  await assertTenantModule(user, "TELEPHONY");
+  const tenantId = requireTenantId(user);
+  for (const [index, id] of ids.entries()) {
+    await execute(`update "DispositionField" set "order" = $1, "updatedAt" = now() where "tenantId" = $2 and id = $3`, [index + 1, tenantId, id]);
+  }
+}
+
+// ---- Workspace switch: outcomes update lead status, opportunity stage and mapped fields ----
+
+export async function getDispositionSettingsForTenant(user: TenantUser) {
+  await assertTenantModule(user, "TELEPHONY");
+  const tenantId = requireTenantId(user);
+  const row = await queryOne<{ mappingEnabled: boolean }>(`select "mappingEnabled" from "DispositionSettings" where "tenantId" = $1`, [tenantId]);
+  return { mappingEnabled: !!row?.mappingEnabled };
+}
+
+export async function updateDispositionSettingsForTenant(user: TenantUser, input: Record<string, unknown>) {
+  await assertTenantModule(user, "TELEPHONY");
+  const tenantId = requireTenantId(user);
+  const mappingEnabled = input.mappingEnabled === true;
+  await execute(
+    `insert into "DispositionSettings" ("tenantId", "mappingEnabled", "updatedAt") values ($1, $2, now())
+     on conflict ("tenantId") do update set "mappingEnabled" = excluded."mappingEnabled", "updatedAt" = now()`,
+    [tenantId, mappingEnabled],
+  );
+  await createAuditLog(user, "UPDATE", "DISPOSITION_SETTINGS", tenantId, null, { mappingEnabled }, null).catch(() => undefined);
+  return { mappingEnabled };
+}
+
 // ---- Logging a call disposition ----
 
 export type LogCallDispositionInput = {
@@ -247,6 +451,8 @@ export type LogCallDispositionInput = {
   callbackAt?: string | null;
   notes?: string | null;
   campaignMemberId?: string | null;
+  // Values of the fields an admin added, by field key.
+  fieldValues?: Record<string, unknown> | null;
 };
 
 export async function listCallDispositionsForTenant(
@@ -274,10 +480,14 @@ export async function listCallDispositionsForTenant(
     values.push(filter.createdBy);
   }
   return query<any>(
-    `select cd.*, o.name as "outcomeName", g.name as "groupName"
+    `select cd.*, o.name as "outcomeName", parent.name as "parentOutcomeName", g.name as "groupName",
+            l.name as "leadName", op.title as "opportunityTitle"
      from "CallDisposition" cd
      left join "DispositionOutcome" o on o.id = cd."dispositionOutcomeId"
+     left join "DispositionOutcome" parent on parent.id = o."parentOutcomeId"
      left join "DispositionGroup" g on g.id = o."groupId"
+     left join "Lead" l on l.id = cd."leadId" and l."tenantId" = cd."tenantId"
+     left join "Opportunity" op on op.id = cd."opportunityId" and op."tenantId" = cd."tenantId"
      where ${conditions.join(" and ")}
      order by cd."createdAt" desc
      limit 100`,
@@ -285,29 +495,57 @@ export async function listCallDispositionsForTenant(
   );
 }
 
-// Reuses Task.dueAt as this app's existing "do X at time Y" mechanism for the disposition's
-// "callback date/time" field, rather than inventing a parallel scheduling concept -- matches
-// the checklist audit's own recommendation and gives callback tasks the SLA/reminder/
-// notification machinery Task already has for free.
+// Logging an outcome (the "Disposition" button). Owner decisions, 16 Dec 2026:
+//   - fields shown and mandatory per outcome / sub-outcome (call-disposition-fields.ts); a sub-outcome
+//     must be picked when the outcome requires one;
+//   - every outcome becomes a "Call Disposition" activity on the lead's (and opportunity's) timeline;
+//   - when the workspace switch is on: the lead's status, the opportunity's stage and fields mapped to
+//     lead / opportunity fields are updated. Those updates go through the normal record writers under
+//     this user's field permissions (a read-only or hidden field is left alone); a failed update never
+//     undoes the saved outcome and is reported back.
+// A callback time still creates a Task (Task.dueAt), as before.
 export async function logCallDispositionForTenant(user: TenantUser, rawInput: LogCallDispositionInput) {
   let input = rawInput;
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
   if (!input.dispositionOutcomeId) throw new Error("DISPOSITION_OUTCOME_REQUIRED");
 
-  const outcome = await queryOne<any>(
-    `select id, "groupId", name, "requiredFields" from "DispositionOutcome" where "tenantId" = $1 and id = $2`,
-    [tenantId, input.dispositionOutcomeId],
-  );
-  if (!outcome) throw new Error("DISPOSITION_OUTCOME_NOT_FOUND");
-
-  const requiredFields: string[] = Array.isArray(outcome.requiredFields) ? outcome.requiredFields : [];
-  for (const field of requiredFields) {
-    const value = (input as Record<string, unknown>)[field];
-    if (value === null || value === undefined || value === "") {
-      throw new Error(`DISPOSITION_FIELD_REQUIRED:${field}`);
-    }
+  const chosen = await queryOne<any>(`select ${OUTCOME_COLUMNS} from "DispositionOutcome" where "tenantId" = $1 and id = $2`, [tenantId, input.dispositionOutcomeId]);
+  if (!chosen) throw new Error("DISPOSITION_OUTCOME_NOT_FOUND");
+  const parent = chosen.parentOutcomeId ? await queryOne<any>(`select ${OUTCOME_COLUMNS} from "DispositionOutcome" where "tenantId" = $1 and id = $2`, [tenantId, chosen.parentOutcomeId]) : null;
+  const outcome = parent ?? chosen;
+  const subOutcome = parent ? chosen : null;
+  if (!subOutcome && outcome.subOutcomeRequired !== false) {
+    const children = await queryOne(`select 1 as found from "DispositionOutcome" where "tenantId" = $1 and "parentOutcomeId" = $2 and "isActive" limit 1`, [tenantId, outcome.id]);
+    if (children) throw new Error("DISPOSITION_SUB_OUTCOME_REQUIRED");
   }
+
+  // Fields: the five built-in ones and the ones added for this workspace.
+  const added = (await query<any>(`select ${FIELD_COLUMNS} from "DispositionField" where "tenantId" = $1 and "isActive"`, [tenantId])).map((row) => ({ ...row, options: Array.isArray(row.options) ? row.options : [], builtIn: false }));
+  const formFields = dispositionFormFields(added);
+  const modes = effectiveFieldModes(outcome, subOutcome, formFields.map((field) => field.key));
+  const builtInInput = input as unknown as Record<string, unknown>;
+  const rawValues = input.fieldValues && typeof input.fieldValues === "object" ? input.fieldValues : {};
+  const values: Record<string, unknown> = {};
+  for (const field of formFields) {
+    const mode = modes[field.key] ?? "HIDDEN";
+    if (mode === "HIDDEN") continue;
+    const raw = field.builtIn ? builtInInput[field.key] : (rawValues as Record<string, unknown>)[field.key];
+    const normalized = normalizeDispositionValue(field, raw);
+    if ("error" in normalized) throw new DispositionInputError(normalized.error);
+    if (normalized.value === null && mode === "REQUIRED") throw new DispositionInputError(`${field.label} is required for this outcome.`);
+    if (normalized.value !== null) values[field.key] = normalized.value;
+  }
+  // Built-in values only when shown for this outcome; hidden ones are dropped.
+  input = {
+    ...input,
+    interestLevel: (values.interestLevel as any) ?? null,
+    nextAction: (values.nextAction as string) ?? null,
+    callbackAt: (values.callbackAt as string) ?? null,
+    reasonLost: (values.reasonLost as string) ?? null,
+    notes: (values.notes as string) ?? null,
+  };
+  const fieldValues: Record<string, unknown> = Object.fromEntries(Object.entries(values).filter(([key]) => !BUILT_IN_KEYS.has(key)));
 
   // An outcome for a call belongs to that call's records, and the call must be one this user
   // may see in this workspace.
@@ -315,8 +553,7 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
   if (call) input = mergeDispositionWithCall(input, call);
 
   // Record-access-scoped lookups (not raw tenant-only queries) so a disposition can't be
-  // logged against a Lead/Opportunity the calling user isn't allowed to see -- same fix this
-  // session already applied to click-to-call's own lookup.
+  // logged against a Lead/Opportunity the calling user isn't allowed to see.
   let lead: any = null;
   let opportunity: any = null;
   if (input.leadId) {
@@ -327,14 +564,17 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
     opportunity = await getOpportunityForTenant(user, input.opportunityId);
     if (!opportunity) throw new Error("OPPORTUNITY_NOT_FOUND");
   }
+  // The lead the outcome belongs to: the lead itself, or the opportunity's lead.
+  const leadId: string | null = input.leadId || opportunity?.leadId || null;
+  const outcomeLabel = subOutcome ? `${outcome.name} > ${subOutcome.name}` : outcome.name;
 
   let taskId: string | null = null;
   if (input.callbackAt) {
     const task = await createTaskForTenant(user, {
-      title: input.nextAction ? `Callback: ${input.nextAction}` : `Callback -- ${outcome.name}`,
+      title: input.nextAction ? `Callback: ${input.nextAction}` : `Callback -- ${outcomeLabel}`,
       description: input.notes || null,
       priority: "MEDIUM",
-      leadId: input.leadId || null,
+      leadId,
       opportunityId: input.opportunityId || null,
       activityId: input.activityId || null,
       dueAt: input.callbackAt,
@@ -343,18 +583,26 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
     taskId = task?.id ?? null;
   }
 
+  // The "Call Disposition" activity: what the timelines and the Activities page show.
+  const historyLines = [
+    `Outcome: ${outcomeLabel}`,
+    ...formFields
+      .filter((field) => values[field.key] !== undefined)
+      .map((field) => `${field.label}: ${displayDispositionValue(field, values[field.key], (iso) => `${new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`)}`),
+  ];
   const now = new Date().toISOString();
   const row = await queryOne<any>(
     `insert into "CallDisposition" (
        id, "tenantId", "callLogId", "leadId", "opportunityId", "activityId", "dispositionOutcomeId",
-       "reasonLost", "interestLevel", "nextAction", "callbackAt", notes, "taskId", "createdBy", "createdAt"
-     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+       "reasonLost", "interestLevel", "nextAction", "callbackAt", notes, "taskId", "createdBy", "createdAt",
+       "fieldValues", "dispositionActivityId"
+     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17)
      returning *`,
     [
       randomUUID(),
       tenantId,
       input.callLogId || null,
-      input.leadId || null,
+      leadId,
       input.opportunityId || null,
       input.activityId || null,
       input.dispositionOutcomeId,
@@ -366,49 +614,125 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
       taskId,
       user.id,
       now,
+      JSON.stringify(fieldValues),
+      null,
     ],
   );
+
+  // After the outcome is saved, so a failed save never leaves an orphan activity.
+  if (leadId || input.opportunityId) {
+    const { createActivityForTenant, ensureSystemActivityType } = await import("@/lib/repositories/activities-postgres");
+    const activity = await createActivityForTenant(user as any, {
+      typeId: await ensureSystemActivityType(user as any, "CALL_DISPOSITION"),
+      leadId,
+      opportunityId: input.opportunityId || null,
+      notes: historyLines.join("\n"),
+      completedAt: now,
+    }, { system: true }).catch((error) => {
+      logEvent("error", "CALL_DISPOSITION_ACTIVITY_FAILED", { tenantId, dispositionId: row!.id, error: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200) });
+      return null;
+    });
+    if (activity?.id) {
+      await execute(`update "CallDisposition" set "dispositionActivityId" = $1 where id = $2 and "tenantId" = $3`, [activity.id, row!.id, tenantId]);
+      row!.dispositionActivityId = activity.id;
+    }
+  }
 
   await createAuditLog(user, "CREATE", "CALL_DISPOSITION", row!.id, null, row, null).catch(() => undefined);
 
   // The workspace's dialler may want the outcome too; it is sent from the outbox, never here.
   if (input.callLogId) {
     const { enqueueDispositionPush } = await import("@/lib/server/telephony-disposition-push");
-    // Best effort: the disposition is saved either way. Failures inside the push code are logged and
-    // shown on the call there; this catch logs anything that fails before it gets that far.
     await enqueueDispositionPush(tenantId, { dispositionId: row!.id, callLogId: input.callLogId }).catch((error) => {
       logEvent("error", "TELEPHONY_DISPOSITION_PUSH_SKIPPED", { tenantId, callLogId: input.callLogId, dispositionId: row!.id, error: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200) });
     });
   }
 
-  // A disposed call is resolved -- drop it out of the call-queue backlog rather than leaving
-  // it sitting there indefinitely after the agent already handled it.
+  // A disposed call is resolved -- drop it out of the call-queue backlog.
   if (input.callLogId) {
     await removeCallFromQueue(tenantId, input.callLogId).catch(() => undefined);
   }
 
   // An unmatched call logged against a lead becomes that lead's call.
-  if (call && !call.leadId && input.leadId) {
-    await execute(`update "TelephonyCallLog" set "leadId" = $1 where id::text = $2 and "tenantId" = $3 and "leadId" is null`, [input.leadId, call.id, tenantId]).catch(() => undefined);
+  if (call && !call.leadId && leadId) {
+    await execute(`update "TelephonyCallLog" set "leadId" = $1 where id::text = $2 and "tenantId" = $3 and "leadId" is null`, [leadId, call.id, tenantId]).catch(() => undefined);
   }
 
-  // Logging a disposition against a campaign call finalizes that member's attempt -- COMPLETED,
-  // or CALLBACK_SCHEDULED (paused until the requested time) when a callback was set. This is
-  // the one action that both logs the outcome AND advances the campaign, rather than requiring
-  // the agent to do two separate things for the same call.
+  // A campaign call's attempt is finalized by its outcome.
   if (input.campaignMemberId) {
     await recordCallCampaignAttemptOutcome(user, input.campaignMemberId, { callbackAt: input.callbackAt ?? null, disposed: true }).catch(() => undefined);
   }
 
-  // Reuses the exact same automation dispatcher every other entity-scoped trigger in this
-  // engine already fires through (LEAD_CREATED/OPPORTUNITY_CREATED/CALL_COMPLETED/etc.) --
-  // this closes the "disposition-selected" trigger that the telephony-automations checklist
-  // bullet's own prior pass explicitly flagged as blocked on this framework not existing yet.
-  if (input.leadId) {
-    await runAutomationsForEvent(user, "DISPOSITION_SELECTED", "LEAD", input.leadId, { ...lead, dispositionOutcomeName: outcome.name }).catch(() => undefined);
+  const mapping = await applyDispositionMapping(user, tenantId, { outcome, subOutcome, leadId, opportunity, added, values });
+
+  if (leadId) {
+    await runAutomationsForEvent(user, "DISPOSITION_SELECTED", "LEAD", leadId, { ...(lead ?? { id: leadId }), dispositionOutcomeName: chosen.name }).catch(() => undefined);
   } else if (input.opportunityId) {
-    await runAutomationsForEvent(user, "DISPOSITION_SELECTED", "OPPORTUNITY", input.opportunityId, { ...opportunity, dispositionOutcomeName: outcome.name }).catch(() => undefined);
+    await runAutomationsForEvent(user, "DISPOSITION_SELECTED", "OPPORTUNITY", input.opportunityId, { ...opportunity, dispositionOutcomeName: chosen.name }).catch(() => undefined);
   }
 
-  return row;
+  return { ...row, mapping };
+}
+
+export class DispositionInputError extends Error {
+  constructor(public readonly userMessage: string) {
+    super("DISPOSITION_INPUT_INVALID");
+    this.name = "DispositionInputError";
+  }
+}
+
+type MappingResult = { lead: "updated" | "skipped" | "off" | "none"; opportunity: "updated" | "skipped" | "off" | "none"; notes: string[] };
+
+// Lead status, opportunity stage and mapped fields, when the workspace switch is on.
+async function applyDispositionMapping(
+  user: TenantUser,
+  tenantId: string,
+  context: { outcome: any; subOutcome: any; leadId: string | null; opportunity: any; added: any[]; values: Record<string, unknown> },
+): Promise<MappingResult> {
+  const result: MappingResult = { lead: "none", opportunity: "none", notes: [] };
+  const settings = await queryOne<{ mappingEnabled: boolean }>(`select "mappingEnabled" from "DispositionSettings" where "tenantId" = $1`, [tenantId]);
+  if (!settings?.mappingEnabled) return { lead: "off", opportunity: "off", notes: [] };
+
+  const leadPatch: Record<string, unknown> = {};
+  const opportunityPatch: Record<string, unknown> = {};
+  const status = effectiveLeadStatus(context.outcome, context.subOutcome);
+  if (status && context.leadId) leadPatch.status = status;
+  const stage = context.opportunity ? effectiveOpportunityStage(context.outcome, context.subOutcome, context.opportunity.opportunityTypeId) : null;
+  if (stage && stage !== context.opportunity?.stageId) opportunityPatch.stageId = stage;
+  for (const field of context.added) {
+    const value = context.values[field.key];
+    if (value === undefined || !field.targetEntity || !field.targetField) continue;
+    const patch = field.targetEntity === "LEAD" ? (context.leadId ? leadPatch : null) : (context.opportunity ? opportunityPatch : null);
+    if (!patch) continue;
+    const stored = Array.isArray(value) ? value.join(", ") : value;
+    if (String(field.targetField).startsWith("customFields.")) {
+      const customFields = (patch.customFields as Record<string, unknown>) ?? {};
+      customFields[String(field.targetField).slice("customFields.".length)] = value;
+      patch.customFields = customFields;
+    } else {
+      patch[field.targetField] = stored;
+    }
+  }
+
+  if (Object.keys(leadPatch).length && context.leadId) {
+    try {
+      const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
+      const updated = await updateLeadForTenant(user as any, context.leadId, leadPatch);
+      result.lead = updated ? "updated" : "skipped";
+    } catch (error) {
+      result.lead = "skipped";
+      result.notes.push(`The lead wasn't updated: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+  }
+  if (Object.keys(opportunityPatch).length && context.opportunity) {
+    try {
+      const { updateOpportunityForTenant } = await import("@/lib/repositories/opportunities-postgres");
+      const updated = await updateOpportunityForTenant(user as any, context.opportunity.id, opportunityPatch);
+      result.opportunity = updated ? "updated" : "skipped";
+    } catch (error) {
+      result.opportunity = "skipped";
+      result.notes.push(`The opportunity wasn't updated: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+  }
+  return result;
 }

@@ -4,6 +4,8 @@
 // "TEAM Records" ("Can see team members' data"), silently behaved exactly like "ALL" (full
 // tenant-wide visibility). This is the shared, single implementation of all three levels, used
 // by both leads-postgres.ts and opportunities-postgres.ts so the same bug can't recur per-module.
+import { deniedTypeIds } from "@/lib/template-actions";
+
 export type RecordAccessLevel = "OWN" | "TEAM" | "ALL";
 
 type ScopedUser = {
@@ -18,6 +20,10 @@ type ScopedUser = {
   // here so `id` itself (and everything keyed off it elsewhere) is untouched. Real internal
   // users never set this, so `?? id` below is a no-op for every existing caller.
   recordScopeActorId?: string | null;
+  // Permission template actions: opportunity types the user may not View are left out.
+  permissionTemplates?: Array<{ permissions?: any }> | null;
+  isTenantAdmin?: boolean | null;
+  isPlatformAdmin?: boolean | null;
 };
 
 export function recordAccessLevel(user: ScopedUser): RecordAccessLevel {
@@ -48,10 +54,20 @@ export function applyRecordScopeClause(
   tenantIdParam: number | null,
   alias?: string,
 ) {
+  const col = (name: string) => (alias ? `${alias}."${name}"` : `"${name}"`);
+
+  // Permission template actions (16 Dec 2026): opportunities of a type whose View isn't allowed
+  // are left out wherever opportunities are read (lists, the record page, search, exports, reports).
+  if (recordType === "OPPORTUNITY") {
+    const hiddenTypes = deniedTypeIds(user, "opportunities", "view");
+    if (hiddenTypes.length) {
+      values.push(hiddenTypes);
+      clauses.push(`(${col("opportunityTypeId")} is null or ${col("opportunityTypeId")}::text <> all($${values.length}::text[]))`);
+    }
+  }
+
   const level = recordAccessLevel(user);
   if (level === "ALL") return;
-
-  const col = (name: string) => (alias ? `${alias}."${name}"` : `"${name}"`);
 
   const scopeActorId = user.recordScopeActorId ?? user.id;
   values.push(scopeActorId);

@@ -45,7 +45,7 @@ export function InboundCallPopupActions({ popup, onDismiss, onLogOutcome }: { po
             {onLogOutcome && (
                 <Button size="sm" variant="outline" onClick={onLogOutcome}>
                     <PhoneCall className="size-3.5" />
-                    Log outcome
+                    Disposition
                 </Button>
             )}
             {popup.externalUrl && (
@@ -225,7 +225,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                                                 Add activity
                                             </Button>
                                             <Button size="sm" variant="outline" onClick={() => openOutcome({ callLogId: active.callLogId, leadId: lead.id })}>
-                                                Log outcome
+                                                Disposition
                                             </Button>
                                             <Button size="sm" variant="ghost" asChild>
                                                 <Link href={`/dashboard/leads/${lead.id}`} onClick={dismiss}>

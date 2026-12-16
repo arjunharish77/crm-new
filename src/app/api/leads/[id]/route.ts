@@ -3,6 +3,7 @@ import { getLeadForTenant, updateLeadForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
 import { flagAccessForUser, prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
+import { assertLeadAction } from "@/lib/server/template-access";
 
 export async function GET(
   request: Request,
@@ -33,6 +34,7 @@ export async function PATCH(
 ) {
   try {
     const user = await requireCurrentUser(request);
+    assertLeadAction(user, "edit");
     const { id } = await params;
     const payload = await request.json().catch(() => null);
 

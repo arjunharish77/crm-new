@@ -26,6 +26,7 @@ import { NO_REPORT_FILTERS, parseReportFilters, type ReportFilters } from "@/lib
 import { MAX_TRANSFER_ATTEMPTS, TRANSFER_LEASE_MS } from "@/lib/server/transfer-limits";
 import { createUserNotification } from "@/lib/server/notifications";
 import { canUseModule } from "@/lib/module-access";
+import { deniedTypeIds, templateAllows } from "@/lib/template-actions";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { applyActivityScopeClause } from "@/lib/repositories/activities-postgres";
 
@@ -167,7 +168,18 @@ export function exportAccessDenial(user: TenantUser, moduleName: ExportModuleNam
     }
   }
   if (rule.permissionModule && !canUseModule(user, rule.permissionModule, "read")) return `ROLE:${rule.permissionModule}`;
+  // Permission template actions (16 Dec 2026): Export for leads. Opportunity and activity types the
+  // template doesn't let this person export are left out of the file (fetchExportRows).
+  if (moduleName === "LEADS" && !templateAllows(user as any, "leads", "export")) return "TEMPLATE:leads";
   return null;
+}
+
+// Opportunity / activity types whose Export the user's templates don't allow (left out of the file).
+function excludeTemplateTypes(user: TenantUser, module: "opportunities" | "activities", clauses: string[], values: unknown[], column: string) {
+  const denied = deniedTypeIds(user as any, module, "export");
+  if (!denied.length) return;
+  values.push(denied);
+  clauses.push(`(${column} is null or ${column}::text <> all($${values.length}::text[]))`);
 }
 
 export async function assertExportAllowed(user: TenantUser, moduleName: ExportModuleName, filters: Record<string, unknown> = {}) {
@@ -523,6 +535,7 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
     const modelScores = isModelScoringEnabled();
     const oppsTenantIdParam = user.tenantId ? values.length : null;
     applyRecordScopeClause(clauses, values, user, "OPPORTUNITY", oppsTenantIdParam, "o");
+    excludeTemplateTypes(user, "opportunities", clauses, values, 'o."opportunityTypeId"');
     applySelectedExportIds(clauses, values, filters, "o");
     const opportunityTypeId = typeof filters.opportunityTypeId === "string" ? filters.opportunityTypeId : null;
     if (opportunityTypeId) {
@@ -579,6 +592,7 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
     // Same rule as the Activities list: OWN/TEAM users see an activity only when its linked lead
     // or opportunity is one they can see.
     applyActivityScopeClause(clauses, values, user as any, user.tenantId ? values.length : null, "a");
+    excludeTemplateTypes(user, "activities", clauses, values, 'a."typeId"');
     applySelectedExportIds(clauses, values, filters, "a");
     const selectedActivityTypeId = typeof filters.selectedActivityTypeId === "string" ? filters.selectedActivityTypeId : null;
     if (selectedActivityTypeId) {

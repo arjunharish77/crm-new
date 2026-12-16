@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { updateLeadForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { assertLeadAction } from "@/lib/server/template-access";
 
 const MAX = 1000;
 
@@ -11,6 +12,7 @@ const MAX = 1000;
 export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser(request);
+    assertLeadAction(user, "edit");
     const body = await request.json().catch(() => null);
     const ids: string[] = Array.isArray(body?.ids) ? [...new Set<string>(body.ids.filter((id: unknown) => typeof id === "string" && id))] : [];
     const status = typeof body?.status === "string" ? body.status.trim() : "";

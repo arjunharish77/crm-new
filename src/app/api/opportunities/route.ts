@@ -7,6 +7,7 @@ import {
 } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { assertOpportunityRecordsAction, assertTypedAction } from "@/lib/server/template-access";
 
 export async function GET(request: Request) {
   try {
@@ -45,12 +46,15 @@ export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser(request);
     const payload = await request.json().catch(() => null);
+    // Permission template actions: Create for the chosen opportunity type.
+    await assertTypedAction(user, "opportunities", "create", [payload?.opportunityTypeId]);
 
     if (!payload?.title || !payload?.leadId || !payload?.opportunityTypeId) {
       return badRequest("Title, lead, and opportunity type are required");
     }
 
-    const opportunity = await createOpportunityForTenant(user, payload);
+    // Created by a signed-in user in the CRM: they own it (owner decision, 16 Dec 2026).
+    const opportunity = await createOpportunityForTenant(user, payload, { creatorOwns: true });
     return NextResponse.json(opportunity);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {

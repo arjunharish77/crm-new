@@ -121,7 +121,7 @@ function CallCampaignWorkspacePageContent() {
                             Call
                         </Button>
                         <Button variant="outline" onClick={() => setShowLogOutcome(true)}>
-                            Log outcome
+                            Disposition
                         </Button>
                         <Button variant="ghost" disabled={loading} onClick={getNext}>
                             <SkipForward className="size-4" />

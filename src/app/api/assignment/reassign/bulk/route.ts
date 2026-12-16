@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
 import { bulkReassignRecordOwners } from "@/lib/server/distribution-engine";
+import { assertCanChangeOwner } from "@/lib/server/template-access";
 
 // Bulk version of /api/assignment/reassign -- same governance (reason required, per-record
 // AssignmentLog/AuditLog row, previous-owner notification), applied sequentially so one bad
@@ -15,6 +16,8 @@ export async function POST(request: Request) {
       return badRequest("entityType, entityIds, newOwnerId, and reason are required");
     }
     if (body.entityIds.length > 500) return badRequest("At most 500 records can be reassigned at once");
+    // Audit (16 Dec 2026): edit rights on the records and an Owner field that isn't read-only or hidden.
+    await assertCanChangeOwner(user, body.entityType, body.entityIds.map(String));
     const outcome = await bulkReassignRecordOwners(user, body.entityType, body.entityIds.map(String), {
       newOwnerId: String(body.newOwnerId),
       reason: String(body.reason),

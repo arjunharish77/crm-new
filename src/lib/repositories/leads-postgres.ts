@@ -64,7 +64,13 @@ type LeadFilterInput =
 // the field-level permissions mask them ("hidden") in every response. They change only through
 // src/lib/server/contact-flags-service.ts (single and bulk, history-audited) and the CRM's own
 // automatic setting (contact-flags.ts), never through the generic lead update.
-export type LeadWriteOptions = { contactFlags?: FlagIntake };
+export type LeadWriteOptions = {
+  contactFlags?: FlagIntake;
+  // Owner decision (16 Dec 2026): a lead a signed-in user creates in the CRM is owned by that user
+  // and assignment rules don't change it. Leads arriving without a user (public forms, API keys,
+  // website push, imports) don't set this and still go through assignment rules.
+  creatorOwns?: boolean;
+};
 
 export const LEAD_COLUMNS = '"duplicateWarnings", "phoneReviewReason", "phoneCountryCode", "phoneNational", id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId", "doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp"';
 
@@ -581,8 +587,8 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
         name: payload.name, email: payload.email, phone: payload.phone, company: payload.company, source: payload.source, status,
       });
       const lead = await queryOne<any>(
-        `insert into "Lead" (id, name, email, phone, "phoneCountryCode", "phoneNational", company, source, status, "tenantId", "createdBy", "objectId", score, tags, "createdAt", "updatedAt")
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)
+        `insert into "Lead" (id, name, email, phone, "phoneCountryCode", "phoneNational", company, source, status, "tenantId", "createdBy", "objectId", score, tags, "createdAt", "updatedAt", "ownerId")
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16)
          returning ${LEAD_COLUMNS}`,
         [
           id,
@@ -600,6 +606,7 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
           score,
           [],
           now,
+          options.creatorOwns ? user.id : null,
         ],
         client,
       );
@@ -658,7 +665,8 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
   }
 
   const complete = async () => {
-    const distribution = await distributeRecord(user, "LEAD", raw.id, raw).catch(() => null);
+    // The creator already owns it (creatorOwns): assignment rules don't run for it.
+    const distribution = options.creatorOwns ? null : await distributeRecord(user, "LEAD", raw.id, raw).catch(() => null);
     const rawWithOwner = distribution?.assignedUserId ? { ...raw, ownerId: distribution.assignedUserId, assignedUserId: distribution.assignedUserId } : raw;
     await runLeadCreatedAfterCommit(user, rawWithOwner, { enquiryCall: !user.bulkCreate });
     return maskLead(user, rawWithOwner);
