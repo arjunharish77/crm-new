@@ -121,3 +121,19 @@ export function stripCallNumberLines(notes: string | null | undefined): string |
   if (!notes) return notes;
   return notes.split("\n").filter((line) => !CALL_NUMBER_LINE.test(line.trim())).join("\n");
 }
+
+// The stored notes' From/To number lines put back into notes edited by someone who couldn't see them:
+// each line goes after the line that came before it in the stored notes (or at the end).
+export function restoreCallNumberLines(storedNotes: string | null | undefined, editedNotes: string): string {
+  if (!storedNotes) return editedNotes;
+  const stored = storedNotes.split("\n");
+  const lines = editedNotes.split("\n");
+  stored.forEach((line, index) => {
+    if (!CALL_NUMBER_LINE.test(line.trim()) || lines.includes(line)) return;
+    let anchor = -1;
+    for (let back = index - 1; back >= 0 && anchor < 0; back--) anchor = lines.indexOf(stored[back]);
+    if (anchor >= 0) lines.splice(anchor + 1, 0, line);
+    else lines.push(line);
+  });
+  return lines.join("\n");
+}

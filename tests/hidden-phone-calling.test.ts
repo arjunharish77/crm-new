@@ -140,3 +140,15 @@ describe("hidden phone numbers: wiring", () => {
     expect(read("src/app/dashboard/call-center/page.tsx")).toContain("callLogId: row.id");
   });
 });
+
+describe("hidden phone numbers: editing call notes (review, 21 Dec 2026)", () => {
+  it("puts the stored From/To lines back where they were", async () => {
+    const { restoreCallNumberLines, stripCallNumberLines } = await import("@/lib/server/field-permissions");
+    const stored = ["Direction: INBOUND", "Provider call ID: MC-1", "From: +919876543210", "To: +918045000000", "Duration: 95s"].join("\n");
+    const seen = String(stripCallNumberLines(stored));
+    const edited = `${seen}\nCustomer asked for a brochure`;
+    expect(restoreCallNumberLines(stored, edited)).toBe([...stored.split("\n"), "Customer asked for a brochure"].join("\n"));
+    expect(restoreCallNumberLines(null, "x")).toBe("x");
+    expect(readFileSync("src/lib/repositories/activities-postgres.ts", "utf8")).toContain("sanitized.notes = restoreCallNumberLines(existing.notes, sanitized.notes)");
+  });
+});

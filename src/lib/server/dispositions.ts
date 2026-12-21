@@ -216,6 +216,8 @@ export async function createDispositionOutcomeForTenant(user: TenantUser, groupI
   if (!name) throw new Error("NAME_REQUIRED");
   const group = await queryOne<any>(`select id from "DispositionGroup" where "tenantId" = $1 and id = $2`, [tenantId, groupId]);
   if (!group) throw new Error("DISPOSITION_GROUP_NOT_FOUND");
+  // Rules are checked before anything is written, so a refused save never leaves an outcome behind.
+  const rules = await outcomeRuleColumns(tenantId, input);
   const parentOutcomeId = input.parentOutcomeId ? String(input.parentOutcomeId) : null;
   if (parentOutcomeId) {
     const parent = await queryOne<any>(
@@ -246,7 +248,6 @@ export async function createDispositionOutcomeForTenant(user: TenantUser, groupI
       now,
     ],
   );
-  const rules = await outcomeRuleColumns(tenantId, input);
   const created = Object.keys(rules).length ? await updateOutcomeRuleColumns(tenantId, row!.id, rules) : row;
   await createAuditLog(user, "CREATE", "DISPOSITION_OUTCOME", created!.id, null, created, null).catch(() => undefined);
   return created;
@@ -272,7 +273,7 @@ export async function updateDispositionOutcomeForTenant(user: TenantUser, id: st
     sets.push(`"isActive" = $${index++}`);
     values.push(input.isActive !== false);
   }
-  if ("requiredFields" in input && !("fieldSettings" in input)) {
+  if ("requiredFields" in input && !(input.fieldSettings && typeof input.fieldSettings === "object")) {
     sets.push(`"requiredFields" = $${index++}`);
     values.push(JSON.stringify(sanitizeRequiredFields(input.requiredFields)));
   }
@@ -663,7 +664,7 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
     await recordCallCampaignAttemptOutcome(user, input.campaignMemberId, { callbackAt: input.callbackAt ?? null, disposed: true }).catch(() => undefined);
   }
 
-  const mapping = await applyDispositionMapping(user, tenantId, { outcome, subOutcome, leadId, opportunity, added, values });
+  const mapping = await applyDispositionMapping(user, tenantId, { outcome, subOutcome, leadId, opportunity, added, values, dispositionId: row!.id });
 
   if (leadId) {
     await runAutomationsForEvent(user, "DISPOSITION_SELECTED", "LEAD", leadId, { ...(lead ?? { id: leadId }), dispositionOutcomeName: chosen.name }).catch(() => undefined);
@@ -683,12 +684,23 @@ export class DispositionInputError extends Error {
 
 type MappingResult = { lead: "updated" | "skipped" | "off" | "none"; opportunity: "updated" | "skipped" | "off" | "none"; notes: string[] };
 
-// Lead status, opportunity stage and mapped fields, when the workspace switch is on.
+// Lead status, opportunity stage and mapped fields, when the workspace switch is on. A system action
+// (owner decision, 21 Dec 2026): done by the CRM, not the agent -- the agent's template and field rules
+// don't limit it (they only decide what the agent may change by hand), and the record's history shows
+// "System · Call disposition", like automations. Only records the agent could open get here.
+// The id is the agent's only as the audit log's stand-in (it must be a real user of the workspace,
+// as for automations); the SYSTEM source is what history shows, and updatedBy stays empty. No role
+// or templates: field rules and template actions don't apply to the CRM's own action.
+function dispositionSystemActor(user: TenantUser, tenantId: string, dispositionId: string | null) {
+  return { id: user.id, tenantId, changeSource: { kind: "SYSTEM" as const, id: dispositionId, label: "Call disposition" } };
+}
+
 async function applyDispositionMapping(
   user: TenantUser,
   tenantId: string,
-  context: { outcome: any; subOutcome: any; leadId: string | null; opportunity: any; added: any[]; values: Record<string, unknown> },
+  context: { outcome: any; subOutcome: any; leadId: string | null; opportunity: any; added: any[]; values: Record<string, unknown>; dispositionId?: string | null },
 ): Promise<MappingResult> {
+  const system = dispositionSystemActor(user, tenantId, context.dispositionId ?? null);
   const result: MappingResult = { lead: "none", opportunity: "none", notes: [] };
   const settings = await queryOne<{ mappingEnabled: boolean }>(`select "mappingEnabled" from "DispositionSettings" where "tenantId" = $1`, [tenantId]);
   if (!settings?.mappingEnabled) return { lead: "off", opportunity: "off", notes: [] };
@@ -717,7 +729,7 @@ async function applyDispositionMapping(
   if (Object.keys(leadPatch).length && context.leadId) {
     try {
       const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
-      const updated = await updateLeadForTenant(user as any, context.leadId, leadPatch);
+      const updated = await updateLeadForTenant(system as any, context.leadId, leadPatch);
       result.lead = updated ? "updated" : "skipped";
     } catch (error) {
       result.lead = "skipped";
@@ -727,7 +739,7 @@ async function applyDispositionMapping(
   if (Object.keys(opportunityPatch).length && context.opportunity) {
     try {
       const { updateOpportunityForTenant } = await import("@/lib/repositories/opportunities-postgres");
-      const updated = await updateOpportunityForTenant(user as any, context.opportunity.id, opportunityPatch);
+      const updated = await updateOpportunityForTenant(system as any, context.opportunity.id, opportunityPatch);
       result.opportunity = updated ? "updated" : "skipped";
     } catch (error) {
       result.opportunity = "skipped";

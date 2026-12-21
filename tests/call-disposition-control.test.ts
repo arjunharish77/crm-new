@@ -139,15 +139,17 @@ describe("logging a disposition", () => {
     expect(activity[1].notes).toContain("Outcome: Interested > Wants fee details");
     expect(activity[1].notes).toContain("Course: MBA");
     expect(activity[2]).toEqual({ system: true });
-    expect(leadsRepo.updateLeadForTenant).toHaveBeenCalledWith(user, "lead-1", { status: "INTERESTED", customFields: { course: "MBA" } });
+    // A system action (21 Dec 2026): the CRM's own actor, not limited by the agent's template or field rules.
+    expect(leadsRepo.updateLeadForTenant).toHaveBeenCalledWith({ id: "user-1", tenantId: "tenant-a", changeSource: { kind: "SYSTEM", id: "disposition-1", label: "Call disposition" } }, "lead-1", { status: "INTERESTED", customFields: { course: "MBA" } });
     expect(result.mapping.lead).toBe("updated");
   });
 
   it("from an opportunity: moves its stage for its type and updates its lead", async () => {
     hasChildren = false;
     await logCallDispositionForTenant(user, { dispositionOutcomeId: "fees", opportunityId: "opp-1", fieldValues: { course: "BBA" } });
-    expect(opportunitiesRepo.updateOpportunityForTenant).toHaveBeenCalledWith(user, "opp-1", { stageId: "stage-applied" });
-    expect(leadsRepo.updateLeadForTenant).toHaveBeenCalledWith(user, "lead-1", { status: "INTERESTED", customFields: { course: "BBA" } });
+    const system = { id: "user-1", tenantId: "tenant-a", changeSource: { kind: "SYSTEM", id: "disposition-1", label: "Call disposition" } };
+    expect(opportunitiesRepo.updateOpportunityForTenant).toHaveBeenCalledWith(system, "opp-1", { stageId: "stage-applied" });
+    expect(leadsRepo.updateLeadForTenant).toHaveBeenCalledWith(system, "lead-1", { status: "INTERESTED", customFields: { course: "BBA" } });
     expect(activitiesRepo.createActivityForTenant.mock.calls[0][1]).toMatchObject({ leadId: "lead-1", opportunityId: "opp-1" });
   });
 
@@ -189,5 +191,27 @@ describe("wiring", () => {
 
   it("recent outcomes carry the lead and opportunity names", () => {
     expect(read("src/lib/server/dispositions.ts")).toContain('l.name as "leadName", op.title as "opportunityTitle"');
+  });
+});
+
+describe("review fixes (21 Dec 2026)", () => {
+  const read = (path: string) => readFileSync(path, "utf8");
+
+  it("an outcome's rules are checked before it is inserted", () => {
+    const source = read("src/lib/server/dispositions.ts");
+    const create = source.slice(source.indexOf("export async function createDispositionOutcomeForTenant"));
+    expect(create.indexOf("const rules = await outcomeRuleColumns(tenantId, input);")).toBeLessThan(create.indexOf('insert into "DispositionOutcome"'));
+  });
+
+  it("added date-and-time answers are sent as an exact moment", () => {
+    expect(read("src/components/telephony/log-call-outcome-dialog.tsx")).toContain('field.type === "DATETIME" ? new Date(String(values[field.key])).toISOString()');
+  });
+
+  it("click-to-call says 'can't be called back' only for a call-back", () => {
+    expect(read("src/app/api/integrations/telephony/click-to-call/route.ts")).toContain('if (body?.callLogId && error instanceof Error');
+  });
+
+  it("an outcome reset to the old behaviour takes its mandatory fields", () => {
+    expect(read("src/lib/server/dispositions.ts")).toContain('if ("requiredFields" in input && !(input.fieldSettings && typeof input.fieldSettings === "object"))');
   });
 });

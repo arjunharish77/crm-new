@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { matchOptionValue, matchOptionValues, type FieldOption } from "@/lib/option-match";
 import { execute, query, type Queryable } from "@/lib/db/query";
 import { DEFAULT_PHONE_COUNTRY, phoneForStorage, type CountryCode } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
@@ -36,6 +37,17 @@ const EMPTY: StoredValue = { valueString: null, valueNumber: null, valueBoolean:
 // The column a value goes in, by field type. Returns null for an empty value (the row is removed).
 // A Phone field is stored as E.164 like the lead's own phone; a value that is not a phone number
 // throws PhoneValidationError.
+// A dropdown / multi-select value is stored as the option's own spelling when exactly one option matches
+// it ignoring capitals and extra spaces ("mba" -> "MBA"); anything else is stored as given (16 Dec 2026).
+function optionSpelling(definition: FieldDefinitionRow, value: unknown): unknown {
+  const type = String(definition.type).toUpperCase();
+  const options = Array.isArray(definition.options) ? (definition.options as FieldOption[]) : [];
+  if (!options.length) return value;
+  if (type === "DROPDOWN" || type === "SELECT") return typeof value === "string" ? matchOptionValue(options, value) ?? value : value;
+  if (type === "MULTI_SELECT" || type === "MULTISELECT") return Array.isArray(value) ? matchOptionValues(options, value) : typeof value === "string" ? matchOptionValue(options, value) ?? value : value;
+  return value;
+}
+
 export function toStoredValue(type: string, value: unknown, options: { phoneCountry?: CountryCode } = {}): StoredValue | null {
   if (value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)) return null;
   switch (String(type).toUpperCase()) {
@@ -94,7 +106,7 @@ export async function saveCustomFieldValues(
     if (!(definition.key in values)) continue;
     let stored: StoredValue | null;
     try {
-      stored = toStoredValue(definition.type, values[definition.key], { phoneCountry });
+      stored = toStoredValue(definition.type, optionSpelling(definition, values[definition.key]), { phoneCountry });
     } catch (error) {
       if (options.skipInvalid) continue;
       throw error;

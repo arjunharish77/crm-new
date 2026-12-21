@@ -297,9 +297,11 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       ],
       links,
       lastModified: modified,
-      // A call's details above are always its latest state; its change history (the dialler's
-      // updates to the generated notes) is left out (16 Dec 2026).
-      history: call ? [] : historyFor(auditsByEntity.get(activity.id) ?? [], ctx, { type: "ACTIVITY", typeId: activity.typeId }),
+      // A call's details above are always its latest state, so the dialler's own updates to it are
+      // left out of its history; people's edits (notes, custom fields) stay (review, 21 Dec 2026).
+      history: call
+        ? historyFor(auditsByEntity.get(activity.id) ?? [], ctx, { type: "ACTIVITY", typeId: activity.typeId }).filter((entry) => entry.by.isPerson)
+        : historyFor(auditsByEntity.get(activity.id) ?? [], ctx, { type: "ACTIVITY", typeId: activity.typeId }),
     };
   };
 

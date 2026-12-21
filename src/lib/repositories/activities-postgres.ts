@@ -9,7 +9,7 @@ import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterValueKind } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { deniedTypeIds } from "@/lib/template-actions";
-import { isLeadPhoneHiddenFor, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload, stripCallNumberLines } from "@/lib/server/field-permissions";
+import { isLeadPhoneHiddenFor, maskCustomFieldsForUser, maskFieldsForUser, restoreCallNumberLines, sanitizeWritePayload, stripCallNumberLines } from "@/lib/server/field-permissions";
 import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { appendWhere } from "@/lib/repositories/leads-postgres";
 import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
@@ -523,6 +523,9 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
   // F03 fix: drop any field this user's permission template marks "readonly"/"hidden" for this
   // activity's type before it can influence the update (see field-permissions.ts).
   const { sanitized } = sanitizeWritePayload(user, "activities", payload, (payload.typeId as string | undefined) ?? existing.typeId);
+  // A user who can't see phone numbers got the notes without the call's From/To lines; their edit
+  // keeps the stored lines instead of erasing them for everyone (review, 21 Dec 2026).
+  if (typeof sanitized.notes === "string" && isLeadPhoneHiddenFor(user)) sanitized.notes = restoreCallNumberLines(existing.notes, sanitized.notes);
 
   const patch: Record<string, unknown> = {};
   for (const key of ["typeId", "leadId", "opportunityId", "outcome", "notes", "dueAt", "completedAt", "slaStatus", "slaTarget"]) {

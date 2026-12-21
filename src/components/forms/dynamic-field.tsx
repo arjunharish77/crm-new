@@ -16,6 +16,8 @@ import {
 import { cn } from '@/lib/utils';
 import { CustomFieldDefinition } from '@/types/custom-fields';
 import { formatWorkspaceDateInput, formatWorkspaceDateTimeInput, workspaceDateInputToIso, workspaceDateTimeInputToIso } from '@/lib/date-format';
+import { matchOptionValue, matchOptionValues } from '@/lib/option-match';
+import { useLeadStatuses } from '@/hooks/use-lead-statuses';
 
 interface DynamicFieldProps {
     field: CustomFieldDefinition;
@@ -93,17 +95,23 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
                 </div>
             );
 
-        case 'DROPDOWN':
+        case 'DROPDOWN': {
+            // A saved value is matched to its option ignoring capitals and extra spaces; one that
+            // matches no option is still shown (16 Dec 2026: imported "MBA" showed as "None").
+            const options: any[] = Array.isArray(field.options) ? field.options : [];
+            const matched = matchOptionValue(options, value);
+            const unlisted = value !== undefined && value !== null && value !== '' && matched === null ? String(value) : null;
             return (
                 <div className="min-w-0 space-y-1.5">
                     <Label htmlFor={fieldId} className="break-words">{label}</Label>
-                    <Select value={value || undefined} onValueChange={onChange}>
+                    <Select value={matched ?? unlisted ?? undefined} onValueChange={onChange}>
                         <SelectTrigger id={fieldId} className="w-full" aria-invalid={!!error}
                         aria-describedby={message ? messageId : undefined}>
                             <SelectValue placeholder="None" />
                         </SelectTrigger>
                         <SelectContent>
-                            {Array.isArray(field.options) && field.options.map((opt: any) => (
+                            {unlisted ? <SelectItem value={unlisted}>{unlisted} (not in the list)</SelectItem> : null}
+                            {options.map((opt: any) => (
                                 <SelectItem key={optionValue(opt)} value={optionValue(opt)}>
                                     {optionLabel(opt)}
                                 </SelectItem>
@@ -115,9 +123,16 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
                     )}
                 </div>
             );
+        }
+
+        case 'LEAD_STATUS':
+            return <LeadStatusField fieldId={fieldId} label={label} value={value} onChange={onChange} error={error} message={message} messageId={messageId} />;
 
         case 'MULTI_SELECT': {
-            const selected: string[] = Array.isArray(value) ? value : [];
+            const multiOptions: any[] = Array.isArray(field.options) ? field.options : [];
+            // Saved values matched to their options; ones that match none stay listed (and ticked).
+            const selected: string[] = matchOptionValues(multiOptions, Array.isArray(value) ? value : []);
+            const unlistedValues = selected.filter((item) => !multiOptions.some((opt: any) => optionValue(opt) === item));
             const toggle = (optValue: string) => {
                 onChange(
                     selected.includes(optValue)
@@ -129,8 +144,14 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
                 <div className="min-w-0 space-y-1.5">
                     <Label>{label}</Label>
                     <div className={cn('space-y-2 rounded-md border p-3', error && 'border-destructive')}>
-                        {Array.isArray(field.options) && field.options.length > 0 ? (
-                            field.options.map((opt: any) => {
+                        {unlistedValues.map((item) => (
+                            <label key={`unlisted:${item}`} className="flex items-center gap-2 text-sm">
+                                <Checkbox checked onCheckedChange={() => toggle(item)} />
+                                {item} <span className="text-muted-foreground">(not in the list)</span>
+                            </label>
+                        ))}
+                        {multiOptions.length > 0 ? (
+                            multiOptions.map((opt: any) => {
                                 const optValue = optionValue(opt);
                                 return (
                                     <label key={optValue} className="flex items-center gap-2 text-sm">
@@ -142,7 +163,7 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
                                     </label>
                                 );
                             })
-                        ) : (
+                        ) : unlistedValues.length ? null : (
                             <p className="text-xs text-muted-foreground">No options configured</p>
                         )}
                     </div>
@@ -222,4 +243,28 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
                 </div>
             );
     }
+}
+
+// The lead's status as the workspace's statuses (their labels), not the stored key in a text box
+// (16 Dec 2026: the edit form showed "NEW" where the list shows "Prospect").
+function LeadStatusField({ fieldId, label, value, onChange, error, message, messageId }: { fieldId: string; label: React.ReactNode; value: any; onChange: (value: any) => void; error?: string; message?: string; messageId: string }) {
+    const { statuses } = useLeadStatuses();
+    const current = value ? String(value) : '';
+    const choices = statuses.filter((status) => status.isActive || status.key === current);
+    const known = choices.some((status) => status.key === current);
+    return (
+        <div className="min-w-0 space-y-1.5">
+            <Label htmlFor={fieldId} className="break-words">{label}</Label>
+            <Select value={current || undefined} onValueChange={onChange}>
+                <SelectTrigger id={fieldId} className="w-full" aria-invalid={!!error} aria-describedby={message ? messageId : undefined}>
+                    <SelectValue placeholder="Choose a status" />
+                </SelectTrigger>
+                <SelectContent>
+                    {current && !known ? <SelectItem value={current}>{current}</SelectItem> : null}
+                    {choices.map((status) => <SelectItem key={status.key} value={status.key}>{status.label}</SelectItem>)}
+                </SelectContent>
+            </Select>
+            {message && <p id={messageId} className={cn('break-words text-xs', error ? 'text-destructive' : 'text-muted-foreground')}>{message}</p>}
+        </div>
+    );
 }

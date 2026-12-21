@@ -93,8 +93,9 @@ describe("getRecordFeedForUser", () => {
     expect(item.details.find((field) => field.label === "Recording")).toMatchObject({ href: "/api/telephony/call-recordings/call-1/media" });
     expect(item.details.find((field) => field.label === "Course")).toMatchObject({ value: "MBA" });
     expect(item.details.find((field) => field.label === "Last modified")).toMatchObject({ actor: { text: "Ravi K" }, value: "2026-12-03T09:00:00.000Z" });
-    // A call shows only its latest details: no change history (16 Dec 2026).
-    expect(item.history).toEqual([]);
+    // A call keeps people's edits in its history (here Ravi changed the outcome); the dialler's own
+    // updates are left out (review, 21 Dec 2026).
+    expect(item.history.map((entry) => entry.by.isPerson)).toEqual([true]);
     expect(labels).not.toContain("Outcome");
   });
 

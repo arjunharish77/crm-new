@@ -136,7 +136,9 @@ export function LogCallOutcomeDialog({
         }
         const shown = (key: string) => visibleFields.some((field) => field.key === key);
         const builtIn = (key: string) => (shown(key) && !isBlank(values[key]) ? values[key] : null);
-        const fieldValues = Object.fromEntries(visibleFields.filter((field) => !field.builtIn && !isBlank(values[field.key])).map((field) => [field.key, values[field.key]]));
+        // Date-and-time answers are sent as an exact moment (the browser knows the agent's time zone; the
+        // server would read "2026-12-21T10:00" in its own), like the callback time.
+        const fieldValues = Object.fromEntries(visibleFields.filter((field) => !field.builtIn && !isBlank(values[field.key])).map((field) => [field.key, field.type === "DATETIME" ? new Date(String(values[field.key])).toISOString() : values[field.key]]));
         setSaving(true);
         try {
             const result = await apiFetch<{ mapping?: { lead: string; opportunity: string; notes: string[] } }>("/call-dispositions", {

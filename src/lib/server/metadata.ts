@@ -16,7 +16,7 @@ export function getObjectMetadata(objectName: string) {
         { id: "lead_phone", key: "phone", label: "Phone", type: "TEXT", isRequired: false, isCustom: false },
         { id: "lead_company", key: "company", label: "Company", type: "TEXT", isRequired: false, isCustom: false },
         { id: "lead_source", key: "source", label: "Source", type: "TEXT", isRequired: false, isCustom: false },
-        { id: "lead_status", key: "status", label: "Status", type: "TEXT", isRequired: true, isCustom: false, defaultValue: "NEW" },
+        { id: "lead_status", key: "status", label: "Status", type: "LEAD_STATUS", isRequired: true, isCustom: false, defaultValue: "NEW" },
       ],
     };
   }
