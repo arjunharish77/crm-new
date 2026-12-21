@@ -1,0 +1,109 @@
+# Operations
+
+How production runs: the VPS, the deploy procedure, backups and restore tests, AWS, environment files, secrets, emergency switches. Owner rules for all of this are in [../WORKING_RULES.md](../WORKING_RULES.md). Detailed step-by-step runbooks stay in [../runbooks/](../runbooks/): [BACKUP_AND_RESTORE.md](../runbooks/BACKUP_AND_RESTORE.md), [REBUILD_ON_NEW_HOST.md](../runbooks/REBUILD_ON_NEW_HOST.md), [RESTRICTED_LOGIN_RELEASE.md](../runbooks/RESTRICTED_LOGIN_RELEASE.md), [SECRET_KEYS.md](../runbooks/SECRET_KEYS.md).
+
+## 1. The server
+
+- One VPS (hostname `srv1626934`), 4 vCPU / 16 GB / 200 GB NVMe (audit decision 7: keep it, upgrade later). Repo checkout at `/opt/unnatify-crm` (owned by the `deploy` user; never `sudo git`). Docker Compose v5.3.1 (≥ 2.24 needed). AWS CLI v2 installed (15 Dec 2026). Disk after the 21 Dec housekeeping: 63 GB used (33 %).
+- Public hosts: `app.unnatify.com` (CRM), `api.unnatify.com` (same API), `unnatividya.com` (website, separate app and database), verified tenant subdomains via on-demand TLS.
+- Services and networks: see [../crm/CRM.md](../crm/CRM.md) (Containers). Caddy shows a static maintenance page when web is down; public `/api/internal/*` is 404.
+- Cron (`/etc/cron.d/unnatify-crm`, root, times in UTC): nightly backup `30 21 * * *` (03:00 IST) and weekly restore test `0 23 * * 6` (Sunday 04:30 IST); logs `/var/log/unnatify-backup.log`, `/var/log/unnatify-restore-test.log` (logrotate weekly ×8). Website crons: scheduled-article publishing every 5 minutes (`deploy/vps/scripts/publish-scheduled-articles.sh`), weekly source check Monday 04:00 UTC (`weekly-unnatividya-source-check.sh`).
+
+## 2. Deploying the CRM (owner, one step at a time)
+
+Images are built **on the VPS** (owner never publishes to GHCR; CI publishes only when `PUBLISH_IMAGE=true`, which is off). Never deploy in the **02:30–04:00 IST** backup window. Run inside tmux, in bash, from `/opt/unnatify-crm`.
+
+1. Commit and push from the laptop (owner, when asked: `git add -A` in `/Users/arjunh/Documents/crm/crm`), wait for CI green.
+2. On the VPS, update the checkout without sudo: `git fetch origin && git reset --hard origin/main` (as `deploy`; the 16 Dec release used this after repairing root-owned `.git` objects with `chown -R deploy:deploy .git`).
+3. Build the CRM image for the commit (the image tag is `unnatify-crm:${CRM_VERSION}`; web and worker share it):
+
+   ```bash
+   DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
+   V=sha-$(git rev-parse --short HEAD)
+   sudo CRM_VERSION=$V $DC build web
+   ```
+
+   (This is the command given to the owner for the 21 Dec releases and the one `deploy.sh` names in its LOCAL_IMAGE comment: `sudo CRM_VERSION=$SHA docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env build web`. Check `docker images unnatify-crm` afterwards.)
+4. Deploy: `sudo LOCAL_IMAGE=1 deploy/vps/scripts/deploy.sh $V`. `deploy.sh` checks the image exists locally (no pull), refuses if the G5 keyring isn't configured, asks the image which migrations are pending (DRIFT stops it), and with pending migrations takes an off-server pre-deploy backup, holds the backup lock, stops web and worker (Caddy maintenance page), migrates with `crm_owner` (`migrate` service), starts the new version, waits for health, and starts the previous version again on failure. History in `deploy/vps/.deploy-history`.
+5. Read back: `curl -s https://app.unnatify.com/api/health` shows the version; paste output to the ledger.
+6. After the release: any post-release steps from the module doc (for example a secrets rewrap: dry run → `--apply` → dry run).
+
+Rules learned in production:
+- `sudo` is needed for build and deploy (since B2-6 `.env.db-admin` is root 600); never `sudo` for git.
+- After a pull that changes the Caddyfile: validate in a throwaway container, then `sudo $DC up -d --no-deps --force-recreate caddy` (reload re-reads the old inode). Compare host and container file hashes first.
+- Roll forward only after 0186/0195/0197; `rollback.sh` is not safe across those. Never deploy an image older than G5 step 1.
+- Recreate a single service to load a changed `.env`: `sudo $DC up -d --no-deps --no-build --pull never --force-recreate web` (add `worker` when it reads the same setting).
+- Keep the last two images for rollback (21 Dec: kept `sha-bff205c`, `sha-ae8d52b`; now also `sha-ac99871`); old images can be removed with the owner's approval.
+
+### Communications containers
+Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f0458a2`. Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Kill switches (T1–T13 in the archived P2/P3 runbook) include `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.
+
+### Website
+Separate image and database; follow [../unnatividya/UNNATIVIDYA.md](../unnatividya/UNNATIVIDYA.md#deploy). Website deploys also avoid the backup window.
+
+## 3. Backups and restore tests
+
+- **Nightly encrypted off-server backup** (`backup-offsite.sh`, `backup` compose service, phase B B1): `globals.sql`, `crm.dump`, `unnatividya.dump`, `files-in-s3.txt` (app files are in S3 since 13 Dec 2026, protected by bucket versioning) or a files tarball in local mode, `env.age` (without the master key or signing secret), `manifest.json`; each file `age`-encrypted, uploaded with SSE-KMS to `unnatify-crm-backups-433464105528` (Object Lock governance 30 days; backup IAM user can't delete). Last 2 sets also kept in `deploy/vps/backups/staging/`.
+- **Weekly automatic restore test** (`backup-restore-test.sh`) into a throwaway PostgreSQL: checks tenants/users counts, applied migrations, sealed values open with the live keyring (canary key ids `k202612`, `legacyv1`). Latest reported: 21 Dec 2026 (set `daily/20261219T213001Z`): 3 tenants, 18 users, 206 migrations (latest 0206), 5 sealed values, 49 s.
+- Pre-deploy backups `predeploy/<stamp>-<tag>` are taken by `deploy.sh`.
+- Targets: RPO 24 h; RTO 4 h (target only — the timed rebuild rehearsal was skipped by the owner on 13 Dec 2026, risk accepted). Point-in-time recovery (WAL archiving) deferred until about 10 customers.
+- Heartbeats to Better Stack (`BACKUP_HEARTBEAT_URL`, `RESTORE_HEARTBEAT_URL` in `.env.backup`) are optional "until the monitor exists" — the Better Stack monitor (phase B B3-0) is not recorded as set up.
+- Not backed up on purpose: Redis, Caddy certificates, Docker images (built on the server), the keyring and other secret files, `.env.backup`, `.env.db-admin`, the `age` key, ml-service `scoring-models/` (gap: fix before model scoring is switched on).
+- Details: [BACKUP_AND_RESTORE.md](../runbooks/BACKUP_AND_RESTORE.md); full rebuild: [REBUILD_ON_NEW_HOST.md](../runbooks/REBUILD_ON_NEW_HOST.md).
+
+## 4. AWS
+
+Account **433464105528**, region **ap-south-1**, CLI profile **`unnatify-production`** (never the laptop `default` profile, which is account 183631350701). AWS is closed for provisioning: every change needs explicit approval. Resources:
+- S3: `unnatify-crm-backups-433464105528` (backups; Object Lock, SSE-KMS), `unnatify-crm-files-433464105528` (app files; versioning 30 days).
+- IAM users: `unnatify-crm-backup`, `unnatify-crm-app-files`, `unnatify-prod-comm-send`, `unnatify-prod-comm-events`, `unnatify-prod-comm-provision` (+ managed policy `unnatify-prod-comm-provision-tenant-create`), `unnatify-prod-comm-send-tenant`.
+- SES (production access; quota 50,000/24 h, 14/s; increase to 200,000/50 requested 16 Dec), native tenants `unnatify-platform` and per-workspace `unnatify-prod-tenant-*`, configuration sets `unnatify-prod-platform-*` / `unnatify-prod-tenant-*-tx|-mkt`; SNS `unnatify-ses-events` (SignatureVersion 2); SQS `unnatify-ses-events-queue`, DLQs `unnatify-ses-events-dlq`, `unnatify-prod-ses-sns-dlq`; alarms → SNS `unnatify-prod-alerts` (email confirmed).
+- Budget: only "My Zero-Spend Budget" (USD 1) as of 13 Dec (adjust when the alert email is chosen).
+- Read-only verification: `bash deploy/aws/p1/verify-event-pipeline.sh` (see `deploy/aws/p1/README.md`).
+- Key rotation: AWS access keys every 90 days (G5 Q2). Comm keys due 13 Mar 2027 (send/events) and 15 Mar 2027 (provisioner, tenant sender); reminder 3 Mar 2027. Backup and app-files keys were also created 13 Dec 2026.
+
+## 5. Environment files
+
+| File | Where | Used by | Notes |
+|---|---|---|---|
+| `deploy/vps/.env` | VPS only, from `.env.example` (`cp -n`, never overwrite) | every service in Compose | `APP_DOMAIN`, `API_DOMAIN`, `ACME_EMAIL`, database URLs (restricted `crm_app`), `JWT_SECRET`, `ML_SERVICE_SECRET`, `FILE_DOWNLOAD_SIGNING_SECRET`, `CRM_SECRET_KEYRING_HOST_FILE`, `SECRET_WRITE_FORMAT=v2`, `FILE_STORAGE_DRIVER=s3` + bucket settings, `MODEL_SCORING_ENABLED` (unset/false), comm switches (`COMM_INTERNAL_API_ENABLED`, `COMM_TENANT_DISPATCH_ENABLED`, `COMM_PROVISIONING_API_ENABLED`, `COMM_CLICK_TRACKING`, `PLATFORM_AUTH_EMAIL_ROUTE`, `PLATFORM_INVITATION_EMAIL`), `COMM_*_HOST_FILE` lines, `TENANT_CUSTOM_DOMAINS_ENABLED=true`, `SYSTEM_SMTP_*` (SMTP rollback path), Sentry DSN, voice-bot secret, website settings (`UNNATIVIDYA_*`, `GROQ_API_KEY`/`GROQ_MODEL` for the website). The master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` was **removed** in G5 step 4 (it lives only in the keyring) |
+| `deploy/vps/.env.communications` | VPS | comm containers | from `communications.env.example`: `COMM_SERVICE_ENABLED`, `COMM_EVENTS_ENABLED`, `COMM_SES_SEND_MODE=live`, `COMM_SES_LIVE_CONFIRM`, `COMM_DISPATCH_WORKLOADS=auth,interactive,transactional,campaign`, `COMM_TENANT_SEND_ENABLED`, `COMM_TENANT_PROVISIONING_ENABLED`, `COMM_TENANT_CONFIGURATION_SETS_ENABLED`, account/topic/queue, Reply-To (empty until `support@unnatify.com` exists) |
+| `deploy/vps/.env.backup` | VPS, root 600 | `backup` service | from `backup.env.example`: bucket, backup IAM key, `age` recipient, heartbeat URLs |
+| `deploy/vps/.env.db-admin` | VPS, root 600 | `migrate`, backups | from `db-admin.env.example`: `crm_admin` / `crm_owner` URLs |
+| `/opt/unnatify-secrets/crm/*` | VPS, root-only folder | web, worker | `secret_keyring`, optional `aws_app_files`, `comm_signing_keys` (uid 1001) |
+| `/opt/unnatify-secrets/comm/*` | VPS, root-only folder | comm containers | AWS key files with `.created` dates, DB/Redis URLs, signing keys (uid 10010) |
+| `crm/.env` / `.env.local` | laptop | local dev | dev placeholders; production start refuses them (use scratch launch scripts with test values) |
+| `apps/unnatividya/.env` | laptop | website dev | see website doc |
+| `ml-service/.env.example` | template | ml-service dev | reads the CRM `.env` in dev |
+
+`npm run env:check` (`scripts/check-env-documented.js`) verifies every setting the code reads is documented (70 CRM + 30 service settings on 16 Dec). On the VPS, `sudo python3 deploy/vps/scripts/check-upgrade-env.py` checks secret files, modes, rotation dates (warns from day 80) and shared values without printing any value.
+
+## 6. Emergency switches
+
+- **Module emergency suspension** (any module, one or all tenants), even without the UI: `EMERGENCY="$DC run --rm --no-deps worker npx tsx scripts/module-emergency.ts"`; always `--dry-run` first; `--actor <active platform admin email> --reason "<incident>"`; `suspend` / `lift` restore each tenant's previous status; new tenants don't inherit a suspension (re-run). Details: [../crm/modules/platform-admin.md](../crm/modules/platform-admin.md).
+- **Communications emergency stop:** Platform admin › Communications › Controls (typed confirmation, reason); platform auth mail continues.
+- **Platform email route:** P1-4.7 console (SES ↔ SMTP; switching back cancels queued SES intents).
+- **Workspace email routing:** Platform admin › Email routing (LEGACY / SES_CANARY / SES / BLOCKED; Unnati Vidya rollback allowed until 29 Dec 2026 23:39 IST).
+- **Custom domains:** `TENANT_CUSTOM_DOMAINS_ENABLED=false` + recreate web.
+- **Voice bots:** module off by default; disable per workspace.
+- **Model scoring:** `MODEL_SCORING_ENABLED` unset (off).
+
+## 7. Monitoring
+
+- `/api/health` (database, redis, worker, version). `deploy/vps/scripts/healthcheck.sh`.
+- Sentry (hosted) for web and worker (user id only).
+- Platform admin: Module Health, Email health (heartbeats, queue ages, quota headroom, quarantine/DLQ jobs, stuck UNKNOWN/manual-decision counts, credit reconciliation, per-tenant route and reputation).
+- AWS CloudWatch alarms for SES bounce/complaint rates, queue age and DLQs → email.
+- Not built (phase B B3): ops metrics, ops check, Sentry scrub review, access-log shipping, external uptime monitor with heartbeats (Better Stack, decision D3; alerts to the owner + one technical contact by email and phone push, D4), breach runbook; automatic restart of unhealthy web/worker after 3 failed checks; Postgres tuning and container memory limits for web/worker/postgres (B2-1 baseline, B2-2; only the comm containers have limits today); 4 GB swap with `vm.swappiness=10`, `chrony`.
+
+## 8. Third-party setup still to provide (from the archived setup guide)
+
+Items the owner provides when the related work starts (step-by-step instructions in `docs-archive/crm-repo/docs/SETUP_REQUIREMENTS_GUIDE.md`):
+- Messaging Channels: India DLT registration (SMS), SMS provider test accounts (MSG91, Gupshup, Twilio, Exotel, Kaleyra), Meta WhatsApp Cloud API app or BSP accounts.
+- Payment gateways (Razorpay, Cashfree, PayU, Stripe, Juspay) test accounts.
+- Platform OAuth apps for connectors (Google, Microsoft 365, Meta, LinkedIn, Google Ads, Slack, Teams/Chat, Zoom/Calendly, accounting, e-signature, storage/SSO, automation platforms) and workspace test accounts (lead sources, telephony, KYC, data quality, BI, education systems, DigiLocker).
+- Voice bots: a CRM-only Groq account, Google Cloud Text-to-Speech project with a ₹1 budget alert, Azure Speech F0, Plivo India KYC and a normal-series number; keys entered in the CRM (never in chat).
+- Website: Search Console / Bing ownership, production Groq key, ZeptoMail.
+
+## Older sources
+
+`VPS_DEPLOYMENT.md` (first-install/wipe runbook, historical), `VPS_UPGRADE_2026_09.md` (9c3b95f upgrade, historical), `VPS_MODULE_EMERGENCY.md`, `SETUP_REQUIREMENTS_GUIDE.md`, `19_ENV_FILES_REFERENCE.md`, `08`–`11` VPS migration docs, `phase-b/b1`–`b3`, `PHASE_B_PLAN.md`, `communications-p1/RELEASE_RUNBOOK.md`, `communications-p2/RELEASE_RUNBOOK_P2_P3.md`, `communications-p1/p1-5-aws-runbook.md`, `deploy/vps/README.md` (kept, refreshed), memory `aws-accounts`.

@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
+import { ListToolbar, type QuickFilter } from "@/components/common/list-toolbar";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -27,8 +29,45 @@ function scheduleText(campaign: CampaignView): string {
   return "Not scheduled";
 }
 
-export function CampaignList({ campaigns }: { campaigns: CampaignView[] }) {
+// CA-20 (Piece 3 UI audit, 21 Dec 2026): search and status filters above the list.
+export type CampaignListFilter = "all" | "draft" | "review" | "ready" | "sending" | "sent" | "ended";
+const FILTER_STATUSES: Record<Exclude<CampaignListFilter, "all">, readonly string[]> = {
+  draft: ["DRAFT"],
+  review: ["VALIDATING", "PENDING_APPROVAL"],
+  ready: ["APPROVED", "SCHEDULED"],
+  sending: ["RUNNING", "PAUSED"],
+  sent: ["COMPLETED", "PARTIAL"],
+  ended: ["REJECTED", "FAILED", "CANCELLED"],
+};
+const FILTER_LABELS: Record<CampaignListFilter, string> = { all: "All", draft: "Draft", review: "Waiting for review", ready: "Approved or scheduled", sending: "Sending or paused", sent: "Sent", ended: "Rejected, failed or cancelled" };
+
+/** Campaigns matching the search (name or subject) and the status filter. Pure, for tests. */
+export function filterCampaigns(campaigns: readonly CampaignView[], search: string, filter: CampaignListFilter): CampaignView[] {
+  const term = search.trim().toLowerCase();
+  return campaigns.filter((campaign) => {
+    if (filter !== "all" && !FILTER_STATUSES[filter].includes(campaign.status)) return false;
+    return !term || `${campaign.name} ${campaign.subject ?? ""}`.toLowerCase().includes(term);
+  });
+}
+
+export function CampaignList({ campaigns: all }: { campaigns: CampaignView[] }) {
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<CampaignListFilter>("all");
+  const quickFilters: QuickFilter<CampaignListFilter>[] = (Object.keys(FILTER_LABELS) as CampaignListFilter[])
+    .map((key) => ({ value: key, label: FILTER_LABELS[key], count: key === "all" ? all.length : all.filter((campaign) => FILTER_STATUSES[key as Exclude<CampaignListFilter, "all">].includes(campaign.status)).length }))
+    .filter((option) => option.value === "all" || option.value === filter || (option.count ?? 0) > 0);
+  const campaigns = filterCampaigns(all, search, filter);
   return (
+    <div className="min-w-0 space-y-3">
+    {all.length > 1 ? (
+      <ListToolbar
+        search={{ value: search, onChange: setSearch, placeholder: "Search campaigns…", label: "Search campaigns" }}
+        quickFilters={quickFilters}
+        quickFilter={filter}
+        onQuickFilterChange={setFilter}
+      />
+    ) : null}
+    {!campaigns.length ? <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">No campaigns match.</p> : (
     <div className="min-w-0 overflow-x-auto rounded-xl border bg-card">
       <Table aria-label="Email campaigns">
         <TableHeader>
@@ -56,6 +95,8 @@ export function CampaignList({ campaigns }: { campaigns: CampaignView[] }) {
           ))}
         </TableBody>
       </Table>
+    </div>
+    )}
     </div>
   );
 }

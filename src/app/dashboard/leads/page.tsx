@@ -47,6 +47,7 @@ import { EditLeadDialog } from "./edit-lead-dialog";
 import { buildLeadColumns, LEAD_DEFAULT_HIDDEN } from "./columns";
 import { PhoneText } from "@/components/common/phone-text";
 import { useClickToCall } from "@/hooks/use-click-to-call";
+import { useRecordAccess } from "@/hooks/use-record-access";
 import { useEmailComposer } from "@/components/communications/composer/use-email-composer";
 import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
 
@@ -62,6 +63,14 @@ export default function LeadsPage() {
     const confirm = useConfirm();
     const nextFetchSignal = useAbortableRequest();
     const { statuses, display } = useLeadStatuses();
+    // Buttons the person can't use are hidden (role module level + permission template actions).
+    const { can, canChangeOwner, canWriteNotes } = useRecordAccess();
+    const canCreate = can("leads", "create");
+    const canEdit = can("leads", "edit");
+    const canDelete = can("leads", "delete");
+    const canExport = can("leads", "export");
+    const canAssign = canChangeOwner("leads");
+    const canAddToList = canWriteNotes("leads");
     // Score band, confidence and likelihood filters are model-based; they exist only while model scoring is on.
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     // Phone number -> click-to-call (Yes/No first; by record when the number is hidden); email -> Send email.
@@ -247,12 +256,12 @@ export default function LeadsPage() {
     const callLeadRef = useRef(callLead);
     useEffect(() => { callLeadRef.current = callLead; });
     const columns = useMemo(() => buildLeadColumns({
-        onStatusChange: (lead, status) => statusChangeRef.current(lead, status),
+        onStatusChange: canEdit ? (lead, status) => statusChangeRef.current(lead, status) : undefined,
         onCall: telephonyEnabled ? (lead) => callLeadRef.current(lead) : undefined,
         onEmail: (lead) => setEmailTarget({ lead, at: Date.now() }),
     }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [display, telephonyEnabled]);
+        [display, telephonyEnabled, canEdit]);
     // Custom fields as list columns, hidden until turned on in the column picker.
     const customFieldDefinitions = useCustomFieldDefinitions("LEAD");
     const allColumns = useMemo(() => [...columns, ...buildCustomFieldColumns<Lead>(customFieldDefinitions)], [columns, customFieldDefinitions]);
@@ -386,16 +395,16 @@ export default function LeadsPage() {
             <PageHeader
                 title="Leads"
                 meta={<span className="tabular-nums">{formatCount(categoryCounts.all)} leads</span>}
-                primaryAction={<CreateLeadDialog onSuccess={() => { fetchData(); fetchCounts(); }} />}
+                primaryAction={canCreate ? <CreateLeadDialog onSuccess={() => { fetchData(); fetchCounts(); }} /> : undefined}
                 secondaryActions={<>
                     <ImportButton module="LEAD" />
-                    <QueueExportButton
+                    {canExport ? <QueueExportButton
                         moduleName="LEADS"
                         filters={{ ...filters, urlFilters: effectiveFilters }}
                         selectedIds={isAllSelected ? [] : selectedRows}
                         currentPageIds={data.map((lead) => lead.id)}
                         totalItems={totalItems}
-                    />
+                    /> : null}
                     <ContextualFormsPanel
                         placement="LEAD_CREATE"
                         context={{}}
@@ -484,7 +493,7 @@ export default function LeadsPage() {
                                 <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${lead.name}`}><MoreHorizontal className="size-4" /></Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                                <DropdownMenuItem onSelect={() => setLeadToEdit(lead)}><Pencil className="size-4" />Edit</DropdownMenuItem>
+                                {canEdit ? <DropdownMenuItem onSelect={() => setLeadToEdit(lead)}><Pencil className="size-4" />Edit</DropdownMenuItem> : null}
                                 {telephonyEnabled && !lead.phoneReviewReason && (lead.phone || lead.phoneHidden) ? <DropdownMenuItem onSelect={() => callLead(lead)}><Phone className="size-4" />Call</DropdownMenuItem> : null}
                                 <DropdownMenuItem asChild><Link href={`/dashboard/tasks?create=1&leadId=${lead.id}`}><ListPlus className="size-4" />Add task</Link></DropdownMenuItem>
                             </DropdownMenuContent>
@@ -511,7 +520,7 @@ export default function LeadsPage() {
                 } : {
                     title: "No leads yet",
                     description: "Add your first lead, or connect a form or integration to bring them in.",
-                    action: <CreateLeadDialog onSuccess={fetchData} />,
+                    ...(canCreate ? { action: <CreateLeadDialog onSuccess={fetchData} /> } : {}),
                 }}
             />
 
@@ -522,14 +531,14 @@ export default function LeadsPage() {
                 onSelectAllMatching={handleSelectAllFiltered}
                 onClear={clearSelection}
                 actions={[
-                    { label: "Change status", icon: <Tag className="size-4" />, onClick: () => { setBulkStatus(""); setBulkStatusOpen(true); } },
-                    { label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setBulkAssignUserId(null); setBulkAssignReason(""); setBulkAssignOpen(true); } },
-                    { label: "Add to list", icon: <ListPlus className="size-4" />, onClick: () => setAddToListOpen(true) },
-                    { label: "Do not contact", icon: <BellOff className="size-4" />, onClick: () => setContactFlagsOpen(true) },
+                    ...(canEdit ? [{ label: "Change status", icon: <Tag className="size-4" />, onClick: () => { setBulkStatus(""); setBulkStatusOpen(true); } }] : []),
+                    ...(canAssign ? [{ label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setBulkAssignUserId(null); setBulkAssignReason(""); setBulkAssignOpen(true); } }] : []),
+                    ...(canAddToList ? [{ label: "Add to list", icon: <ListPlus className="size-4" />, onClick: () => setAddToListOpen(true) }] : []),
+                    ...(canEdit ? [{ label: "Do not contact", icon: <BellOff className="size-4" />, onClick: () => setContactFlagsOpen(true) }] : []),
                     ...(voiceBotCalling.canBulkCall || (voiceBotCalling.canCall && selectedCount === 1)
                         ? [{ label: "Call with voice bot", icon: <AudioLines className="size-4" />, onClick: () => setVoiceBotOpen(true) }]
                         : []),
-                    { label: "Delete", icon: <Trash2 className="size-4" />, onClick: handleDelete, destructive: true },
+                    ...(canDelete ? [{ label: "Delete", icon: <Trash2 className="size-4" />, onClick: handleDelete, destructive: true }] : []),
                 ]}
             />
 
@@ -622,7 +631,7 @@ export default function LeadsPage() {
 
             <EmailComposerDialog composer={listComposer} recordLabel={emailTarget?.lead.name || "Lead"} />
 
-            <RecordPreview entityId={quickViewLeadId} isOpen={!!quickViewLeadId} onClose={() => setQuickViewLeadId(null)} onEdit={(lead) => { setQuickViewLeadId(null); setLeadToEdit(lead); }} />
+            <RecordPreview entityId={quickViewLeadId} isOpen={!!quickViewLeadId} onClose={() => setQuickViewLeadId(null)} onEdit={canEdit ? (lead) => { setQuickViewLeadId(null); setLeadToEdit(lead); } : undefined} />
 
             {leadToEdit && (
                 <EditLeadDialog open={!!leadToEdit} onOpenChange={(open) => { if (!open) setLeadToEdit(null); }} lead={leadToEdit} onSuccess={() => { setLeadToEdit(null); fetchData(); }} />

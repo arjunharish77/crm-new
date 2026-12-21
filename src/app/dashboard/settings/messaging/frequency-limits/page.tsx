@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { getDisplaySettings } from "@/lib/date-format";
 import { PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/common/section";
 import { SaveBar } from "@/components/common/save-bar";
@@ -63,10 +64,14 @@ function capError(text: string) {
 }
 
 // Settings › Messaging & AI › Frequency limits (UI/UX plan decision 33): how many marketing
-// messages one person can get, and dates when no marketing goes out. Only campaign and journey
-// sends count and are held back; transactional messages (password resets, case replies,
-// scheduled reports) are never limited.
+// messages one person can get, and dates when no marketing goes out. Only Marketing › Campaigns
+// (email, WhatsApp, SMS, journeys) and automation sends count and are held back; transactional
+// messages (password resets, case replies, scheduled reports) are never limited. MF-02 (owner, 21 Dec
+// 2026): Communications email campaigns don't use these limits (they have their own recipient cap
+// and budget), and the page says so.
 export default function FrequencyLimitsPage() {
+    // MF-01 (owner, 21 Dec 2026): no-marketing dates run in the workspace time zone.
+    const timeZoneLabel = getDisplaySettings().timezone;
     const marketingEnabled = useModuleEnabled("MARKETING");
     const [saved, setSaved] = useState<Draft | null>(null);
     const [draft, setDraft] = useState<Draft | null>(null);
@@ -88,7 +93,7 @@ export default function FrequencyLimitsPage() {
 
     if (!marketingEnabled) {
         // UI audit 2026-12-16 (MF-03): Settings › Modules is a link; X-03 the standard page wrapper.
-        return <div className="min-w-0 space-y-4"><PageHeader title="Frequency limits" /><ErrorState kind="module" description="Frequency limits apply to campaigns. Turn on the Marketing module in Settings › Modules to use them." action={<Button asChild variant="outline"><Link href="/dashboard/settings/workspace/modules">Open Settings › Modules</Link></Button>} /></div>;
+        return <div className="min-w-0 space-y-4"><PageHeader title="Frequency limits" /><ErrorState kind="module" description="Frequency limits apply to Marketing campaigns, journeys and automations. Turn on the Marketing module in Settings › Modules to use them." action={<Button asChild variant="outline"><Link href="/dashboard/settings/workspace/modules">Open Settings › Modules</Link></Button>} /></div>;
     }
     if (failed) {
         return <div className="min-w-0 space-y-4"><PageHeader title="Frequency limits" /><ErrorState description="The frequency limits couldn't be loaded." onRetry={load} /></div>;
@@ -149,7 +154,7 @@ export default function FrequencyLimitsPage() {
 
     return (
         <div className="min-w-0 space-y-4">
-            <PageHeader title="Frequency limits" description="Stop people getting too many marketing messages. Campaign and journey messages over a limit are held back and logged; transactional messages are never limited." />
+            <PageHeader title="Frequency limits" description="Stop people getting too many marketing messages. Limits apply to Marketing campaigns (email, WhatsApp, SMS), journeys and automations: messages over a limit are held back and logged. Email campaigns in Communications aren't counted or limited here; they have their own recipient cap and budget. Transactional messages are never limited." />
             {!draft || !errors ? (
                 <div className="space-y-3" role="status" aria-busy="true"><span className="sr-only">Loading</span><Skeleton className="h-32" /><Skeleton className="h-32" /></div>
             ) : (
@@ -210,7 +215,7 @@ export default function FrequencyLimitsPage() {
                         layout="split"
                         id="quiet-dates"
                         title="No-marketing dates"
-                        description="No campaign or journey messages are sent on these dates, for example during exams or a holiday. Dates are in UTC."
+                        description={`No Marketing campaign, journey or automation messages are sent on these dates, for example during exams or a holiday. Email campaigns in Communications still send. Each date runs midnight to midnight in the workspace time zone (${timeZoneLabel}).`}
                     >
                         {draft.windows.length === 0 ? <p className="text-sm text-muted-foreground">No dates set. Marketing can go out on any day.</p> : null}
                         <ul className="space-y-3">

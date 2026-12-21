@@ -13,8 +13,10 @@ import { TableSkeleton } from "@/components/common/skeletons";
 import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
 import { Button } from "@/components/ui/button";
 import { TemplateList } from "@/components/communications/templates/builder/template-list";
+import { askAndRenameTemplate, templateNameError } from "@/components/communications/templates/builder/rename";
 import { contentPayload, draftFromVersion } from "@/components/communications/templates/builder/draft";
 import { TEMPLATES_PATH, type TemplateVersionView } from "@/components/communications/templates/builder/types";
+import { EmailSetupStrip } from "@/components/communications/setup/email-setup-strip";
 
 // Communications › Templates (Communications P3 WP-3C builder; moved from Settings › Messaging & AI ›
 // Email templates by WP-3O, P3-Q17; the old addresses redirect). The email template list and the entry to
@@ -31,7 +33,7 @@ const EDITORS = [
   { type: "custom_html", label: "Custom HTML", description: "Paste your own HTML. For designers; unsafe parts are removed.", icon: Code2 },
 ] as const;
 
-const nameError = (value: string) => (value.trim() ? (value.trim().length > 120 ? "Use 120 characters or fewer." : null) : "Give the template a name.");
+const nameError = templateNameError;
 
 export default function EmailTemplatesPage() {
   const router = useRouter();
@@ -72,13 +74,24 @@ export default function EmailTemplatesPage() {
     }
   };
 
-  // TB-22: names are fixed once saved (the database keeps a template's name with every version), so
-  // "rename" is a copy under a new name; the old one can then be archived.
+  // TB-22 (owner, 21 Dec 2026, migration 0207): a real rename (every version); Duplicate makes a copy.
+  const rename = async (template: TemplateVersionView) => {
+    setBusyId(template.id);
+    try {
+      const name = await askAndRenameTemplate(askText, template);
+      if (name) { toast.success(`Renamed to “${name}”`); await load(); }
+    } catch (error) {
+      toast.error((error as Error)?.message ?? "The template couldn't be renamed");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const duplicate = async (template: TemplateVersionView) => {
     if (template.editorType === "plain") return;
     const name = await askText({
       title: `Duplicate “${template.name}”`,
-      description: "The copy starts as a new draft (version 1) and needs approval before campaigns can use it. To rename a template, duplicate it and archive the old one.",
+      description: "The copy starts as a new draft (version 1) and needs approval before campaigns can use it. To change only the name, use Rename instead.",
       label: "Name of the copy",
       confirmLabel: "Duplicate",
       defaultValue: `${template.name} (copy)`.slice(0, 120),
@@ -125,6 +138,7 @@ export default function EmailTemplatesPage() {
   return (
     <div className="min-w-0 space-y-4">
       {header}
+      <EmailSetupStrip next={{ label: "use an approved template in a campaign", href: "/dashboard/communications/campaigns" }} />
       <Section title="New template" layout="split" description="Pick how you want to write it. You can't switch editors later; create another template instead.">
         <ul className="grid gap-2 sm:grid-cols-3" aria-label="Editors">
           {EDITORS.map((editor) => (
@@ -151,7 +165,7 @@ export default function EmailTemplatesPage() {
         ) : null}
       </Section>
       <Section title="Your email templates" layout="stacked">
-        {templates ? <TemplateList templates={templates} busyId={busyId} actions={{ onDuplicate: duplicate, onArchive: archive }} /> : <TableSkeleton rows={4} columns={6} />}
+        {templates ? <TemplateList templates={templates} busyId={busyId} actions={{ onRename: rename, onDuplicate: duplicate, onArchive: archive }} /> : <TableSkeleton rows={4} columns={6} />}
       </Section>
     </div>
   );

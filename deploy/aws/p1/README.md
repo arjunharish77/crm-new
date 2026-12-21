@@ -3,7 +3,7 @@
 The P1 SES event pipeline (SNS topic `unnatify-ses-events`, main queue `unnatify-ses-events-queue`,
 processing DLQ `unnatify-ses-events-dlq`, SNS-failure DLQ `unnatify-prod-ses-sns-dlq`, subscription with
 raw delivery off) was **built and verified by the administrator by hand on 2026-12-13** in account
-433464105528 (evidence: docs/communications-p1/LEDGER.md). AWS changes need the owner's explicit approval.
+433464105528 (evidence: the archived P1 ledger, `docs-archive/crm-repo/docs/communications-p1/LEDGER.md`; current AWS state in `docs/ops/OPERATIONS.md` §4). Since 15 Dec 2026 the topic policy also allows `configuration-set/unnatify-prod-tenant-*` (approval A1); the verifier accepts both patterns. AWS changes need the owner's explicit approval.
 
 **Active:** `verify-event-pipeline.sh` (read-only). It refuses to run unless the account is 433464105528,
 the profile `unnatify-production` and the region `ap-south-1`, and stops on the first failed command. It

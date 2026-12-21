@@ -69,6 +69,16 @@ function asOptions(value: unknown): Option[] {
     .map((row) => ({ id: String(row.id), name: typeof row.name === "string" && row.name ? row.name : String(row.id) }));
 }
 
+/**
+ * CA-16 (21 Dec 2026): a filter audience with no condition goes to every lead (or opportunity) the
+ * person can see. The picker warns, and the composer asks before submitting.
+ */
+export function audienceTargetsEveryone(audience: CampaignAudience | null | undefined): boolean {
+  if (!audience || (audience.type !== "FILTER" && audience.type !== "OPPORTUNITY")) return false;
+  const groups = Array.isArray(audience.filters) ? (audience.filters as Array<{ conditions?: unknown[] }>) : [];
+  return !groups.some((group) => Array.isArray(group?.conditions) && group.conditions.length > 0);
+}
+
 export function AudiencePreviewSummary({ preview }: { preview: AudiencePreviewView }) {
   const reasons = Object.entries(preview.sample.byReason).filter(([, count]) => count > 0);
   return (
@@ -205,7 +215,14 @@ export function AudiencePicker({ id, value, onChange, previewContext, error, dis
       ) : null}
       {value?.type === "FILTER" || value?.type === "OPPORTUNITY" ? (
         <div className="rounded-lg border p-3">
-          <p className="mb-2 text-xs text-muted-foreground">{value.type === "FILTER" ? "No condition means every lead you can see." : "No condition means every opportunity you can see."}</p>
+          {audienceTargetsEveryone(value) ? (
+            <p role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-status-warning bg-status-warning/30 px-2 py-1.5 text-xs" data-audience-everyone>
+              <Badge tone="warning">No conditions</Badge>
+              <span>
+                This sends to every {value.type === "FILTER" ? "lead" : "opportunity's lead"} you can see{preview ? ` (${formatNumber(preview.totalRecords)} ${preview.module === "OPPORTUNITY" ? "opportunities" : "leads"})` : ""}. Add a condition to narrow it{preview ? "" : ", or preview the audience to see how many"}.
+              </span>
+            </p>
+          ) : <p className="mb-2 text-xs text-muted-foreground">Only records matching these conditions receive it.</p>}
           <FilterBuilder fields={fields} value={astToFilterConfig(value.filters)} onChange={(config) => onChange({ type: value.type, filters: filterConfigToAst(config) })} />
         </div>
       ) : null}

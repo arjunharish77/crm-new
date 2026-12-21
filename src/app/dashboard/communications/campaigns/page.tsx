@@ -12,6 +12,7 @@ import { TableSkeleton } from "@/components/common/skeletons";
 import { Button } from "@/components/ui/button";
 import { CampaignCalendar, CampaignList } from "@/components/communications/campaigns/campaign-list";
 import { CAMPAIGNS_PATH, apiProblem, type CalendarView, type CampaignView } from "@/components/communications/campaigns/types";
+import { EmailSetupStrip } from "@/components/communications/setup/email-setup-strip";
 
 // Communications › Campaigns (P3 WP-3O): the workspace's email campaigns on the Communications engine and
 // the calendar of planned and past sends (WP-3E). SMS and WhatsApp campaigns and Journeys stay on the
@@ -62,6 +63,7 @@ export default function EmailCampaignsPage() {
   return (
     <div className="min-w-0 space-y-4">
       {header}
+      <EmailSetupStrip />
       <PageTabs tabs={TABS} value={tab} onChange={setTab} label="Email campaign views" />
       <div role="tabpanel" aria-labelledby={`tab-${tab}`} className="min-w-0">
         {tab === "list" ? (

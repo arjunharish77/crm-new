@@ -51,6 +51,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/providers/auth-provider";
 import { useClickToCall } from "@/hooks/use-click-to-call";
+import { useCanCreateAnyType, useRecordAccess } from "@/hooks/use-record-access";
 import { useUrlState } from "@/hooks/use-url-state";
 import { useLeadStatuses } from "@/hooks/use-lead-statuses";
 import { isFavoriteRecord, recordRecentView, toggleFavoriteRecord } from "@/lib/recent-records";
@@ -83,6 +84,12 @@ export default function LeadDetailPage() {
     const params = useParams();
     const router = useRouter();
     const { user } = useAuth();
+    // Buttons the person can't use are hidden (role module level + permission template actions).
+    const { can, canChangeOwner, canWriteNotes } = useRecordAccess();
+    const canEditLead = can("leads", "edit");
+    const canLogActivity = useCanCreateAnyType("activities");
+    const canAddNote = canWriteNotes("leads");
+    const canCreateOpportunity = useCanCreateAnyType("opportunities");
     const leadId = params.id as string;
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
     const catalogEnabled = useModuleEnabled("PRODUCT_CATALOG");
@@ -223,17 +230,18 @@ export default function LeadDetailPage() {
         return <ErrorState kind="permission" title="Lead not found" description="It may have been deleted or merged, or you may not have access to it." action={<Button variant="outline" asChild><Link href="/dashboard/leads">Back to leads</Link></Button>} />;
     }
 
-    const logActivityButton = telephonyEnabled ? (
+    // Disposition needs only phone calling (the server's rule); Log activity needs Create on some activity type.
+    const logActivityButton = !telephonyEnabled && !canLogActivity ? null : telephonyEnabled ? (
         <Button size="sm" onClick={() => setShowLogOutcomeDialog(true)}><PhoneCall className="size-4" />Disposition</Button>
     ) : (
         <Button size="sm" onClick={() => setShowActivityDialog(true)}><Plus className="size-4" />Log activity</Button>
     );
 
     const menuItems: DetailMenuItem[] = [
-        { label: "Edit lead", icon: <Pencil className="size-4" />, onSelect: () => setShowEditDialog(true) },
-        { label: telephonyEnabled ? "Log other activity" : "Disposition", icon: <Plus className="size-4" />, onSelect: () => (telephonyEnabled ? setShowActivityDialog(true) : setShowLogOutcomeDialog(true)), hidden: !telephonyEnabled },
+        { label: "Edit lead", icon: <Pencil className="size-4" />, onSelect: () => setShowEditDialog(true), hidden: !canEditLead },
+        { label: telephonyEnabled ? "Log other activity" : "Disposition", icon: <Plus className="size-4" />, onSelect: () => (telephonyEnabled ? setShowActivityDialog(true) : setShowLogOutcomeDialog(true)), hidden: !telephonyEnabled || !canLogActivity },
         { label: "Call with voice bot", icon: <AudioLines className="size-4" />, onSelect: () => setShowVoiceBotDialog(true), hidden: !voiceBotCalling.canCall || !lead.phone || !!lead.phoneReviewReason },
-        { label: "Create opportunity", icon: <Plus className="size-4" />, onSelect: () => setShowOpportunityDialog(true) },
+        { label: "Create opportunity", icon: <Plus className="size-4" />, onSelect: () => setShowOpportunityDialog(true), hidden: !canCreateOpportunity },
         { label: "Create case", icon: <LifeBuoy className="size-4" />, onSelect: () => setShowCaseDialog(true), hidden: !serviceDeskEnabled },
         { label: "Start application", icon: <GraduationCap className="size-4" />, onSelect: () => setShowApplicationDialog(true), hidden: !catalogEnabled || !canUseApplications(user, "create") },
         { label: "Apply task playbook", icon: <ClipboardList className="size-4" />, onSelect: () => setShowPlaybookDialog(true) },
@@ -260,13 +268,13 @@ export default function LeadDetailPage() {
                 title={lead.name}
                 subtitle={[lead.company, lead.email].filter(Boolean).join(" · ") || undefined}
                 meta={<>
-                    <LeadStatusSelect value={lead.status} onChange={changeStatus} disabled={savingStatus} ariaLabel={`Status for ${lead.name}`} />
-                    <OwnerControl entityType="LEAD" entityId={lead.id} ownerId={lead.ownerId} ownerName={lead.ownerName} onChanged={loadData} />
+                    <LeadStatusSelect value={lead.status} onChange={changeStatus} disabled={savingStatus || !canEditLead} ariaLabel={`Status for ${lead.name}`} />
+                    <OwnerControl entityType="LEAD" entityId={lead.id} ownerId={lead.ownerId} ownerName={lead.ownerName} onChanged={loadData} readOnly={!canChangeOwner("leads")} />
                 </>}
                 quickActions={<>
                     {logActivityButton}
                     <SendEmailButton blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                    <Button size="sm" variant="outline" onClick={() => focusComposer("note")}><NotebookPen className="size-4" />Add note</Button>
+                    {canAddNote ? <Button size="sm" variant="outline" onClick={() => focusComposer("note")}><NotebookPen className="size-4" />Add note</Button> : null}
                     <Button size="sm" variant="outline" onClick={() => focusComposer("task")}><ListPlus className="size-4" />Add task</Button>
                     <AiAssistantPanel entityType="LEAD" entityId={lead.id} entityLabel={lead.name} recipientEmail={lead.email} recipientPhone={lead.phoneReviewReason ? undefined : lead.phone} />
                     <ContextualFormsPanel placement="LEAD_DETAIL" context={{ leadId }} entityData={lead} onSaved={loadData} />
@@ -420,8 +428,8 @@ export default function LeadDetailPage() {
                     <button type="button" onClick={handleClickToCall} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</button>
                 ) : null}
                 <SendEmailButton variant="bar" blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Plus className="size-5" aria-hidden />{telephonyEnabled ? "Disposition" : "Log"}</button>
-                <button type="button" onClick={() => focusComposer("note")} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button>
+                {telephonyEnabled || canLogActivity ? <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Plus className="size-5" aria-hidden />{telephonyEnabled ? "Disposition" : "Log"}</button> : null}
+                {canAddNote ? <button type="button" onClick={() => focusComposer("note")} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button> : null}
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <button type="button" className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><MoreHorizontal className="size-5" aria-hidden />More</button>

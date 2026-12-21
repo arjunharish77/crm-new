@@ -1,11 +1,12 @@
-> **Existing VPS upgrades:** use [VPS_UPGRADE_2026_09.md](../../docs/VPS_UPGRADE_2026_09.md). The historical first-install/wipe instructions below are not an upgrade procedure and must not be used on the live database.
+> **Production procedures:** deploys, backups, AWS, env files and emergency switches are in [docs/ops/OPERATIONS.md](../../docs/ops/OPERATIONS.md); step-by-step runbooks in [docs/runbooks/](../../docs/runbooks/). The first-install notes below are not an upgrade procedure and must not be used on the live database.
 
 # CRM VPS Deployment
 
 This deployment runs the CRM on a VPS with direct Postgres, a separate worker process, and Caddy as the HTTPS reverse proxy.
 
-**For a full start-to-finish runbook** (removing a prior app, OS/firewall/SSH hardening,
-DNS, first deploy, backups, rollback), see [`docs/VPS_DEPLOYMENT.md`](../../docs/VPS_DEPLOYMENT.md).
+The old start-to-finish first-install runbook (removing a prior app, OS/firewall/SSH hardening, DNS)
+is archived at `docs-archive/crm-repo/docs/VPS_DEPLOYMENT.md` (see `docs/ARCHIVE_MAP.md`). Rebuilding
+on a new server: [docs/runbooks/REBUILD_ON_NEW_HOST.md](../../docs/runbooks/REBUILD_ON_NEW_HOST.md).
 This file is the quicker reference for someone who's already done it once.
 
 ## First Setup
@@ -34,16 +35,20 @@ The database host inside Docker Compose is `postgres`.
 
 ## Start
 
-Run the image GitHub Actions published (it pulls, migrates, starts web and worker, checks
-`/api/health`, and reverts if anything fails), then start the remaining services. Run deploys
-inside `tmux` (`tmux new -s deploy`): a release with migrations stops web and worker while it
-migrates, and a dropped SSH session would otherwise interrupt it (the script then starts the
-previous version again, but tmux lets it finish). Don't deploy during the 03:00 IST backup.
+The CRM image is **built on this server** (images are not published to GHCR; CI publishes only
+when `PUBLISH_IMAGE=true`). Build it for the checked-out commit, then deploy it with
+`LOCAL_IMAGE=1` (no pull). `deploy.sh` takes an off-server backup when migrations are pending,
+stops web and worker, migrates, starts the new version, checks `/api/health`, and starts the
+previous version again if anything fails. Use `sudo` for build and deploy (never for git). Run
+deploys inside `tmux` (`tmux new -s deploy`) and in bash. **Don't deploy between 02:30 and 04:00
+IST** (nightly backup at 03:00 IST). Full procedure: [docs/ops/OPERATIONS.md](../../docs/ops/OPERATIONS.md) §2.
 
 ```bash
-deploy/vps/scripts/deploy.sh sha-xxxxxxx      # or: latest
-docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env up -d
-docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env ps
+DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
+V=sha-$(git rev-parse --short HEAD)
+sudo CRM_VERSION=$V $DC build web
+sudo LOCAL_IMAGE=1 deploy/vps/scripts/deploy.sh $V
+sudo $DC ps
 deploy/vps/scripts/healthcheck.sh
 ```
 
@@ -133,15 +138,17 @@ lines nothing changes. Create, rotate, verify and restore them with `keyring-ini
 `keyring-add-key.sh`, `keyring-verify.sh` and `check-upgrade-env.py`:
 [docs/runbooks/SECRET_KEYS.md](../../docs/runbooks/SECRET_KEYS.md).
 
-## Communications Service (P1, not deployed yet)
+## Communications Service (deployed 15 Dec 2026)
 
-`communications-sender`, `communications-events` and `comm-redis` are in the Compose profile `comm`:
-`up -d` and `deploy.sh` never start them. One image (Dockerfile target `communications`, user uid
+`communications-sender`, `communications-events`, `communications-provisioner` and `comm-redis` are in
+the Compose profile `comm`: `up -d` and `deploy.sh` never start them. Production runs
+`unnatify-comm:sha-f0458a2` (built on this server); state and switches are in
+[docs/crm/modules/communications-email.md](../../docs/crm/modules/communications-email.md). One image (Dockerfile target `communications`, user uid
 10010) runs both roles (`COMM_ROLE`). Settings: `deploy/vps/.env.communications` (from
 `communications.env.example`). Secrets: files in `/opt/unnatify-secrets/comm` switched on by the
 `COMM_*_HOST_FILE` lines in `.env` (see the `secrets:` block in `docker-compose.yml` for owners,
-modes and which container gets which file). With the default `COMM_SERVICE_ENABLED=false` they only
-answer `/livez` and `/readyz`. Bring up / check / prove credentials (only during the P1 release):
+modes and which container gets which file). With `COMM_SERVICE_ENABLED=false` they only answer `/livez` and `/readyz`. Bring up / check / prove
+credentials:
 
 ```bash
 docker compose -f docker-compose.yml --profile comm up -d --no-deps --wait comm-redis communications-events communications-sender
@@ -151,7 +158,7 @@ docker compose -f docker-compose.yml --profile comm exec communications-sender n
 
 Rotate one role's file by moving a new file over the old path, then recreate only that container
 (`--profile comm up -d --no-deps --force-recreate communications-sender`); its `/readyz` shows
-`stale_credentials` until then. Design and limits: `docs/communications-p1/reports/WP-1-REPORT.md`.
+`stale_credentials` until then. Design and limits: archived WP-1 report (`docs/ARCHIVE_MAP.md`).
 
 Signed CRM internal API (WP-3). `web` is on the internal `comm-net` network with the sender, which
 calls `http://web:3000/api/internal/communications/*` (Caddy answers 404 for `/api/internal/*`
@@ -166,7 +173,7 @@ deploy/vps/scripts/deploy-communications.sh sha-1a2b3c4                 # pull; 
 deploy/vps/scripts/deploy-communications.sh sha-1a2b3c4 --allow-unready crm_ping   # before the API is on
 ```
 
-Details: `docs/communications-p1/reports/WP-3-REPORT.md`.
+Details: archived WP-3 report (`docs/ARCHIVE_MAP.md`).
 
 ## Restore Rehearsal
 
@@ -190,10 +197,10 @@ A real disaster restore into production follows the runbook (web and worker stop
 
 ## Local Development
 
-Local development does not require Docker:
+Local development does not require Docker. Never run a plain `npm install` in `crm/` (the outer
+folder is a workspace root); install with the move-aside command in [docs/WORKING_RULES.md](../../docs/WORKING_RULES.md) §2, then:
 
 ```bash
-npm install
 npm run db:setup:local
 npm run db:migrate:local
 npm run db:seed:local
@@ -205,11 +212,10 @@ npm run dev
 
 Tenant branding and one tenant-owned CRM subdomain per tenant have an additive migration
 (`0198_tenant_branding_domains.sql`) and an opt-in environment flag,
-`TENANT_CUSTOM_DOMAINS_ENABLED=false` by default. Keep APP_URL canonical. Logo uploads and
-branded canonical login links do not require custom-domain activation.
+`TENANT_CUSTOM_DOMAINS_ENABLED` (false in the example; **set to true in production on 16 Dec 2026**).
+Keep APP_URL canonical. Logo uploads and branded canonical login links do not require
+custom-domain activation. Rollback: set the flag false and recreate web.
 
-Follow [Tenant branding and custom domains](../../docs/TENANT_BRANDING_AND_CUSTOM_DOMAINS.md)
-for the tenant DNS wizard, Caddy permission endpoint, activation commands, acceptance and
-rollback. Read [the current handoff](../../docs/TENANT_BRANDING_HANDOFF.md) for shared release
-check limits before deployment. This documentation does not mean a real domain has been
-connected or that the independent website needs a rebuild.
+The tenant DNS wizard, Caddy permission endpoint, live acceptance list and rollback are in
+[docs/crm/modules/branding-domains.md](../../docs/crm/modules/branding-domains.md). As of 22 Dec
+2026 no tenant domain is connected yet (UNext `crm.u-next.com` is waiting on their DNS).

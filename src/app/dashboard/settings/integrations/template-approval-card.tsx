@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 
 import { useState, useEffect } from "react";
 import { Send } from "lucide-react";
@@ -13,19 +14,16 @@ import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/common/dialogs-provider";
-import { CHANNELS, CommunicationTemplate, TemplateApprovalStatus } from "./integrations-shared";
+import { isDesignedTemplate, CHANNELS, CommunicationTemplate, TemplateApprovalStatus } from "./integrations-shared";
+import { TEMPLATE_APPROVAL_STATUS } from "@/lib/communication-copy/template-copy";
 
 
 // Template approval and versions (UI/UX plan decision 33). Every save of a template adds a new
 // version in Draft; an admin requests approval, then approves or rejects it. With "Require
 // approval" on (decided 2026-10-03; off by default) only Approved versions send, and the author
 // of a version can't approve it -- the server enforces both.
-export const TEMPLATE_APPROVAL: Record<TemplateApprovalStatus, { label: string; tone: 'neutral' | 'warning' | 'success' | 'danger' }> = {
-    DRAFT: { label: 'Draft', tone: 'neutral' },
-    PENDING_APPROVAL: { label: 'Waiting for approval', tone: 'warning' },
-    APPROVED: { label: 'Approved', tone: 'success' },
-    REJECTED: { label: 'Rejected', tone: 'danger' },
-};
+// Shared with the template builder (src/lib/communication-copy/template-copy.ts).
+export const TEMPLATE_APPROVAL = TEMPLATE_APPROVAL_STATUS as Record<TemplateApprovalStatus, { label: string; tone: 'neutral' | 'warning' | 'success' | 'danger' }>;
 
 
 export function TemplateApprovalCard({ templates, onUpdated, onEdit }: {
@@ -133,7 +131,7 @@ export function TemplateApprovalCard({ templates, onUpdated, onEdit }: {
         <Card>
             <CardHeader>
                 <CardTitle>Templates</CardTitle>
-                <CardDescription>The current version of each template and its review status. Saving a template adds a new version in Draft.</CardDescription>
+                <CardDescription>The current version of each template and its review status. Saving a template adds a new version in Draft. Designed email templates are edited and approved in <Link className="underline underline-offset-2" href="/dashboard/communications/templates">Communications › Templates</Link>.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
                 <div className="flex flex-wrap items-start gap-3 rounded-lg border p-3">
@@ -170,11 +168,18 @@ export function TemplateApprovalCard({ templates, onUpdated, onEdit }: {
                                             {[channel?.label ?? template.channel, template.version ? `Version ${template.version}` : null, template.locale && template.locale !== 'en' ? template.locale : null, template.approvalStatus === 'APPROVED' && template.approvedAt ? `Approved ${formatWorkspaceDateTime(template.approvedAt)}` : null].filter(Boolean).join(' · ')}
                                         </p>
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-1">
-                                        {approvalActions(template)}
-                                        <Button size="sm" variant="ghost" onClick={() => onEdit(template)}>Edit</Button>
-                                        <Button size="sm" variant="ghost" onClick={() => openVersions(template)}>Versions</Button>
-                                    </div>
+                                    {isDesignedTemplate(template) ? (
+                                        // IN-02: designed in the builder; its approval is there too.
+                                        <Button size="sm" variant="outline" asChild>
+                                            <Link href={template.id ? `/dashboard/communications/templates/${encodeURIComponent(template.id)}` : "/dashboard/communications/templates"}>Open in Communications</Link>
+                                        </Button>
+                                    ) : (
+                                        <div className="flex flex-wrap items-center gap-1">
+                                            {approvalActions(template)}
+                                            <Button size="sm" variant="ghost" onClick={() => onEdit(template)}>Edit</Button>
+                                            <Button size="sm" variant="ghost" onClick={() => openVersions(template)}>Versions</Button>
+                                        </div>
+                                    )}
                                 </li>
                             );
                         })}

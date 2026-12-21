@@ -142,6 +142,11 @@ vi.mock("@/lib/db/transaction", () => ({
       state.analyticsSql.push(s);
       expect(p[0] === context.tenantId || s.startsWith("select ($1::date)")).toBe(true);
       if (s.startsWith("select ($1::date)")) return { rows: [{ startsAt: new Date("2026-11-14T18:30:00Z"), endsAt: new Date("2026-12-14T18:30:00Z") }] };
+      // CA-19/RE-04: per send day (node-postgres gives a date as a LOCAL-midnight Date, or a string).
+      if (s.includes(`from "CommunicationRollupDaily" r`) && s.includes(`group by r."bucketDate"`)) return { rows: [
+        { bucketDate: "2026-12-14", messages: 6, accepted: 6, delivered: 5, deliveredClickTracked: 5, clicksUnique: 1, clicksHumanUnique: 1, clicksTotal: 1, clicksAutomated: 0 },
+        { bucketDate: new Date(2026, 11, 13), messages: 4, accepted: 4, delivered: 4, deliveredClickTracked: 4, clicksUnique: 2, clicksHumanUnique: 1, clicksTotal: 3, clicksAutomated: 1 },
+      ] };
       if (s.includes(`from "CommunicationRollupDaily" r`)) return { rows: [{ campaignId: "camp-1", messages: 10, accepted: 10, delivered: 9, deliveredClickTracked: 9, clicksUnique: 3, clicksHumanUnique: 2, clicksTotal: 4, clicksAutomated: 1 }] };
       if (s.startsWith(`select id, name from "MarketingCampaign"`)) return { rows: [{ id: "camp-1", name: '=HYPERLINK("http://evil.example","win")' }] };
       if (s.startsWith("with conv as")) return { rows: [{ campaignId: "camp-1", runId: "run-1", variantKey: "A", linkKey: "link-1", conversions: 2, leadsConverted: 1, opportunitiesCreated: 1, opportunitiesWon: 0, attributedValue: null }] };
@@ -379,6 +384,17 @@ describe("GET /api/communications/analytics/[dataset]", () => {
     expect(body.meta.freshness).toMatchObject({ pendingBuckets: 0, rawEventRetentionDays: 90, aggregateRetentionDays: 730 });
     expect(body.columns.find((c: Row) => c.key === "attributedConversions").label).toContain("attributed, not caused");
     expect(state.analyticsSql.filter((s) => !s.startsWith("select ($1::date)")).every((s) => s.includes(`"tenantId" = $1`) || s.includes(`"tenantId" = $1`))).toBe(true);
+  });
+
+  it("overview: one row of totals with rates from the summed counts; by day: one row per send day, oldest first (CA-19/RE-04)", async () => {
+    const overview = await (await call("comm_campaign_overview", "?from=2026-11-15&to=2026-12-14")).json();
+    expect(overview.rows).toHaveLength(1);
+    expect(overview.rows[0]).toMatchObject({ messages: 10, delivered: 9, clickRate: 0.3333, openRateEstimate: null, attributedConversions: 2 });
+    expect(state.analyticsSql.some((s) => s.includes(`from "CommunicationRollupDaily" r`) && !s.includes("group by"))).toBe(true);
+    const daily = await (await call("comm_campaign_daily", "?from=2026-11-15&to=2026-12-14")).json();
+    expect(daily.rows.map((row: Row) => row.day)).toEqual(["2026-12-13", "2026-12-14"]);
+    expect(daily.rows[0]).toMatchObject({ messages: 4, delivered: 4, clicksUnique: 2, clickRate: 0.5 });
+    expect(daily.columns.map((c: Row) => c.key)).toEqual(["day", "messages", "delivered", "opensUnique", "openRateEstimate", "clicksUnique", "clickRate", "bounced"]);
   });
 
   it("CSV export: formula injection neutralised, N/A written, caveats appended, audited", async () => {

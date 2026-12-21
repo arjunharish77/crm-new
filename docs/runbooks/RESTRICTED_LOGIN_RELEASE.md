@@ -2,7 +2,7 @@
 
 **What this is:** the hardening release the owner decided must happen **before customer go-live** (Communications P0 group 2, G2 design §9 decision 3), in its own release so it can be rolled back on its own. After it, the CRM's database login `crm_app` is no longer a superuser, owns nothing, can't change the schema, can't reach other databases and can't create temporary tables. **Row filtering stays bypassed** (`crm_app` keeps BYPASSRLS) until phase F's staging-tested switch: owner decision D5 = A. Don't describe this release as "RLS enforced".
 
-**Built and tested in:** phase B B2-3/B2-4/B2-5, report [../phase-b/reports/B2-3-4-5-report.md](../phase-b/reports/B2-3-4-5-report.md). Plan: [../phase-b/b2-db-hardening.md](../phase-b/b2-db-hardening.md) (Task B2-6).
+**Built and tested in:** phase B B2-3/B2-4/B2-5, report and plan archived at `docs-archive/crm-repo/docs/phase-b/reports/B2-3-4-5-report.md` and `docs-archive/crm-repo/docs/phase-b/b2-db-hardening.md`. **Status: done on production on 15 Dec 2026** (HARDENED; step 7 restore test with the new roles passed the same evening; see `docs/LEDGER.md`). Keep this runbook for a rebuild or a repeat on a new host (Task B2-6).
 
 **Never paste passwords into chat, tickets, the ledger or a shell command line.** The outputs this runbook asks you to record contain no secrets.
 
@@ -26,7 +26,7 @@
 
 ---
 
-## Preconditions (all of them; record each in `docs/phase-b/LEDGER.md`)
+## Preconditions (all of them; record each in `docs/LEDGER.md`)
 
 1. **B1-5 is complete:** at least one cron-run restore test from S3 passed in the last 7 days, and the rebuild rehearsal is done.
 2. **B2-5 evidence is green on the release commit:** `scripts/db-restricted-login-smoke.ts` passes in CI, and the full smoke loop as the hardened login has been rerun if the schema changed since the B2-5 report.
@@ -104,7 +104,7 @@ sudo deploy/vps/scripts/harden-db-roles.sh
 
 It prints the check before, applies `deploy/vps/sql/harden-db-roles.sql` in **one transaction** (passwords go to psql on stdin, never on a command line), then prints the check after. **Its last line must be `HARDENED`.** On the production shape you will see `NOTICE: ... crm_app was the bootstrap superuser; renamed to crm_bootstrap ...` and `NOTICE: ... N objects moved to crm_owner` (about 300 today). Paste the "After" part into the ledger as "B2-6 after".
 
-**Only if the Communications P1 schema `comm` already exists** (P1 migration 0172 ran before this release; check with `sudo $DC exec -T postgres psql -U crm_admin -d crm -Atc "select to_regnamespace('comm') is not null"`): run `sudo deploy/vps/scripts/comm-service-role.sh` now, then `sudo deploy/vps/scripts/comm-service-role.sh --check`, which must end with `READY`. The hardening leaves `comm` owned by `crm_bootstrap`; this moves it to `crm_owner` and re-applies the `comm_service` and `crm_app` grants (P1 WP-2 report). That includes the M-3 claim fence `comm.attempt_claim_fence()` (migration 0183, a SECURITY DEFINER trigger function): it then runs as `crm_owner`, which owns the message tables, so it needs no BYPASSRLS; `--check` check 19 confirms it ([M-3 report](../communications-p1/reports/M3-FENCE-REPORT.md)). If `comm` doesn't exist yet, skip this: P1 migrations will run as `crm_owner` and own it from the start.
+**Only if the Communications P1 schema `comm` already exists** (P1 migration 0172 ran before this release; check with `sudo $DC exec -T postgres psql -U crm_admin -d crm -Atc "select to_regnamespace('comm') is not null"`): run `sudo deploy/vps/scripts/comm-service-role.sh` now, then `sudo deploy/vps/scripts/comm-service-role.sh --check`, which must end with `READY`. The hardening leaves `comm` owned by `crm_bootstrap`; this moves it to `crm_owner` and re-applies the `comm_service` and `crm_app` grants (P1 WP-2 report). That includes the M-3 claim fence `comm.attempt_claim_fence()` (migration 0183, a SECURITY DEFINER trigger function): it then runs as `crm_owner`, which owns the message tables, so it needs no BYPASSRLS; `--check` check 19 confirms it (M-3 report, archived at `docs-archive/crm-repo/docs/communications-p1/reports/M3-FENCE-REPORT.md`). If `comm` doesn't exist yet, skip this: P1 migrations will run as `crm_owner` and own it from the start.
 
 ### 6. Restart PostgreSQL on the new env, then the app
 
@@ -134,7 +134,7 @@ Checks (all must pass):
 - Record the date, both outputs and these results in the ledger.
 - Then remove the pre-release copy of the env file. It holds the old superuser password (useless now that `crm_bootstrap` can't log in, but still a secret): `sudo shred -u deploy/vps/.env.pre-hardening`.
 
-**After B2-6** (through the coordinator, not this runbook): update `docs/communications-phase-0/AGENT_HANDOFF.md` and the G2 design's recorded state: "crm_app restricted (no superuser, ownership/DDL, other-database access or PUBLIC TEMP); row filtering still bypassed until phase F". Add to the go-live checklist that `.env.db-admin` exists with mode 0600 and is sealed in the password manager. On a rebuild ([REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md)), `POSTGRES_USER=crm_admin` now initialises the new volume, and `globals.sql` brings back `crm_bootstrap`, `crm_owner` and `crm_app` with their password hashes.
+**After B2-6** (through the coordinator, not this runbook): update `docs/crm/modules/security-secrets.md` (the old `AGENT_HANDOFF.md` and G2 design are archived) with the recorded state: "crm_app restricted (no superuser, ownership/DDL, other-database access or PUBLIC TEMP); row filtering still bypassed until phase F". Add to the go-live checklist that `.env.db-admin` exists with mode 0600 and is sealed in the password manager. On a rebuild ([REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md)), `POSTGRES_USER=crm_admin` now initialises the new volume, and `globals.sql` brings back `crm_bootstrap`, `crm_owner` and `crm_app` with their password hashes.
 
 ---
 

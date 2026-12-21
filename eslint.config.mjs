@@ -87,6 +87,7 @@ const eslintConfig = defineConfig([
     "handoff_v2/**",
     "crm-audit-bundle/**",
     "crm-audit-bundle-new/**",
+    "docs-archive/**",
     "ui-audit-2026-09/**",
   ]),
 ]);

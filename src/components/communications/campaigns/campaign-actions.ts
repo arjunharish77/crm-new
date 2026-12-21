@@ -13,6 +13,8 @@ export type CampaignActionOption = {
   reason: "required" | "optional" | "none";
   destructive?: boolean;
   confirm?: string;
+  /** CA-18 (21 Dec 2026): shown but not usable, with the reason (approve/reject on your own campaign). */
+  disabledReason?: string;
 };
 
 const LABELS: Record<CampaignUserAction, Omit<CampaignActionOption, "action">> = {
@@ -30,7 +32,13 @@ const LABELS: Record<CampaignUserAction, Omit<CampaignActionOption, "action">> =
 
 const ORDER: CampaignUserAction[] = ["approve", "reject", "launch", "schedule", "resume", "pause", "withdraw", "reopen", "cancel"];
 
-export function campaignActionsFor(campaign: Pick<CampaignView, "status" | "scheduledAt" | "recurrence">, rights: { manage: boolean; approve: boolean }, options: { pausedFrom?: CampaignStatus | null } = {}): CampaignActionOption[] {
+/**
+ * `currentUserId` + the campaign's owners (creator, submitter, current version's author): the server
+ * refuses approve/reject from them (SELF_APPROVAL_FORBIDDEN), so those buttons are disabled with the reason.
+ */
+export function campaignActionsFor(campaign: Pick<CampaignView, "status" | "scheduledAt" | "recurrence"> & Partial<Pick<CampaignView, "createdBy" | "submittedBy">>, rights: { manage: boolean; approve: boolean }, options: { pausedFrom?: CampaignStatus | null; currentUserId?: string | null; versionAuthor?: string | null } = {}): CampaignActionOption[] {
+  const owners = [campaign.createdBy, campaign.submittedBy, options.versionAuthor].filter((id): id is string => !!id);
+  const own = !!options.currentUserId && owners.includes(options.currentUserId);
   const state = { status: campaign.status as CampaignStatus, pausedFrom: options.pausedFrom ?? null };
   return ORDER.filter((action) => {
     const right = action === "approve" || action === "reject" ? rights.approve : rights.manage;
@@ -38,7 +46,11 @@ export function campaignActionsFor(campaign: Pick<CampaignView, "status" | "sche
     if (action === "schedule" && !campaign.scheduledAt && !campaign.recurrence) return false;
     // A draft is submitted from the composer (it saves first); cancel a draft from here.
     return targetStatusFor(action, state) !== null;
-  }).map((action) => ({ action, ...LABELS[action] }));
+  }).map((action) => ({
+    action,
+    ...LABELS[action],
+    ...(own && (action === "approve" || action === "reject") ? { disabledReason: "You created or submitted this campaign, so another approver has to decide." } : {}),
+  }));
 }
 
 export type TimelineEvent = { at: string; title: string; detail?: string; tone?: "success" | "warning" | "danger" | "info" | "neutral" };

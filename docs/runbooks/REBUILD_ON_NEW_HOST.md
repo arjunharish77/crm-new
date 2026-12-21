@@ -6,9 +6,9 @@
 - AWS console access (to read the backup bucket) or the backup IAM user's key from the password manager (`.env.backup` entry);
 - the `age` private key (`crm-backup.agekey`, password manager or sealed printout);
 - **the master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` and `FILE_DOWNLOAD_SIGNING_SECRET`** (their own password-manager entry or sealed printout). **They are not in any backup** (spec §19). Without the master key, the CRM starts but every stored integration secret is unreadable;
-- **once G5 is live: the keyring** (`secret_keyring`, its own password-manager entry "Unnatify CRM keyring" or its sealed printout, kept apart from the `age` key's copies; [SECRET_KEYS.md](SECRET_KEYS.md) §2), and the app-files AWS key if it was moved into `aws_app_files`. **Never in a backup.** After G5 step 4 the keyring is the only copy of the master key;
+- **the keyring** (G5 is live since 15 Dec 2026) (`secret_keyring`, its own password-manager entry "Unnatify CRM keyring" or its sealed printout, kept apart from the `age` key's copies; [SECRET_KEYS.md](SECRET_KEYS.md) §2), and the app-files AWS key if it was moved into `aws_app_files`. **Never in a backup.** After G5 step 4 the keyring is the only copy of the master key;
 - `.env.db-admin` (after B2-5) from the password manager;
-- GHCR read access (a token for `docker login ghcr.io`);
+- read access to the git repository (`arjunharish77/crm-new`) to clone it on the new server (images are built on the server; nothing is pulled from GHCR);
 - DNS access for the app domains.
 
 Write down the start time. Record each step's duration in the ledger afterwards (B1-5 rehearsal).
@@ -18,7 +18,7 @@ Write down the start time. Record each step's duration in the ledger afterwards 
 ## 1. New server
 
 - Ubuntu LTS VPS in India (Mumbai), at least the current size (4 CPU, 15 GiB).
-- Follow [../VPS_DEPLOYMENT.md](../VPS_DEPLOYMENT.md) Part 3: updates, `ufw` (22/80/443), SSH hardening, fail2ban, Docker and the compose plugin.
+- Follow the old first-install runbook, archived at `docs-archive/crm-repo/docs/VPS_DEPLOYMENT.md` (see also [OPERATIONS.md](../ops/OPERATIONS.md)), Part 3: updates, `ufw` (22/80/443), SSH hardening, fail2ban, Docker and the compose plugin.
 - `sudo apt-get install -y age chrony`.
 - A 4 GB swap file with `vm.swappiness=10` (B2-2).
 
@@ -59,15 +59,20 @@ Write down the start time. Record each step's duration in the ledger afterwards 
    - **Never generate a new master key here:** stored integration secrets would become unreadable.
    - If the server's IP or domains changed, update `APP_DOMAIN`, `API_DOMAIN`, `UNNATIVIDYA_DOMAIN` now.
 5. Restore `.env.db-admin` from the password manager, if B2-5 is live.
-6. **Restore the keyring from its offline copy, before web is started** (only if the restored `.env` has `CRM_SECRET_KEYRING_HOST_FILE`, i.e. G5 is live). Follow [SECRET_KEYS.md](SECRET_KEYS.md) §2 "Restoring the keyring onto a server": folder `/opt/unnatify-secrets/crm` root 0700, file owner uid 1001, mode 0400, then `sudo deploy/vps/scripts/keyring-add-key.sh --status` must show the key ids recorded in the entry. If `.env` has `CRM_AWS_APP_FILES_HOST_FILE`, recreate `aws_app_files` the same way (SECRET_KEYS.md §5.1; a new IAM key is fine). A configured file that is missing stops web and worker from starting. Never take the keyring from a backup set: it is never in one.
+6. **Restore the keyring from its offline copy, before web is started** (the restored `.env` has `CRM_SECRET_KEYRING_HOST_FILE`: G5 is live since 15 Dec 2026). Follow [SECRET_KEYS.md](SECRET_KEYS.md) §2 "Restoring the keyring onto a server": folder `/opt/unnatify-secrets/crm` root 0700, file owner uid 1001, mode 0400, then `sudo deploy/vps/scripts/keyring-add-key.sh --status` must show the key ids recorded in the entry. If `.env` has `CRM_AWS_APP_FILES_HOST_FILE`, recreate `aws_app_files` the same way (SECRET_KEYS.md §5.1; a new IAM key is fine). A configured file that is missing stops web and worker from starting. Never take the keyring from a backup set: it is never in one.
 
 ## 4. Images
 
+The CRM image is built on the server from the commit named by the backup manifest's `CRM_VERSION` (it is not published to GHCR):
+
 ```bash
-echo "<GHCR token>" | sudo docker login ghcr.io -u <user> --password-stdin
 DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
-sudo $DC pull web worker postgres redis caddy
+git checkout <commit from CRM_VERSION, without the sha- prefix>
+sudo CRM_VERSION=<CRM_VERSION> $DC build web
+sudo $DC pull postgres redis caddy
 ```
+
+Set `CRM_VERSION=<CRM_VERSION>` in `deploy/vps/.env` (or keep it on every compose command) so web and worker use that image. Updated 22 Dec 2026: the earlier GHCR pull steps no longer apply (owner builds images on the VPS).
 
 **Voice-bot and ml-service are still built on the server** (OPS-2; phase F publishes them). Build ml-service (`sudo $DC build ml-service`). Leave the voice bot stopped: it is off at launch.
 

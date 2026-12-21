@@ -19,7 +19,7 @@ describe("lead quick preview", () => {
 
   it("the Leads list opens its Edit lead dialog from the preview", () => {
     const page = read("src/app/dashboard/leads/page.tsx");
-    expect(page).toMatch(/<RecordPreview[^\n]*onEdit=\{\(lead\) => \{ setQuickViewLeadId\(null\); setLeadToEdit\(lead\); \}\}/);
+    expect(page).toMatch(/<RecordPreview[^\n]*onEdit=\{canEdit \? \(lead\) => \{ setQuickViewLeadId\(null\); setLeadToEdit\(lead\); \} : undefined\}/);
     expect(page).not.toMatch(/<RecordPreview[^\n]*entityType=/);
   });
 });

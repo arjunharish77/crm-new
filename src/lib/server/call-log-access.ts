@@ -1,6 +1,6 @@
 import { queryOne, execute } from "@/lib/db/query";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
-import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
+import { getLeadForTenant, updateLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { createActivityForTenant, ensureSystemActivityType } from "@/lib/repositories/activities-postgres";
 import { createAuditLog } from "@/lib/server/crm";
@@ -70,6 +70,23 @@ export async function getCallDialTargetForUser(user: TenantUser, callLogId: stri
   return { number: (inbound ? row.fromNumber : row.toNumber) ?? null, leadId: row.leadId ?? null, opportunityId: row.opportunityId ?? null };
 }
 
+// A lead created from the incoming-call popup by someone who can't see phone numbers is saved
+// without one (the popup never gets the number). Linking the call gives it the customer's number
+// (inbound -> the caller, outbound -> the number dialled) if it still has none (21 Dec 2026). A
+// system action, like automations: it doesn't need the person's edit right or phone-field access.
+// A failure here never undoes the link.
+async function fillLeadPhoneFromCall(user: TenantUser, leadId: string, callLogId: string, row: any) {
+  const inbound = String(row.direction ?? "").toUpperCase() === "INBOUND";
+  const number = String((inbound ? row.fromNumber : row.toNumber) ?? "").trim();
+  if (!number || !user.tenantId) return;
+  const current = await queryOne<{ phone: string | null }>(`select phone from "Lead" where "tenantId" = $1 and id::text = $2 limit 1`, [user.tenantId, leadId]);
+  if (!current || String(current.phone ?? "").trim()) return;
+  const system = { id: user.id, tenantId: user.tenantId, changeSource: { kind: "SYSTEM" as const, id: callLogId, label: "Linked call" } };
+  await updateLeadForTenant(system as any, leadId, { phone: number }).catch((error: any) => {
+    console.warn(JSON.stringify({ event: "call_link_phone_fill_failed", callLogId, leadId, reason: typeof error?.code === "string" ? error.code : "UPDATE_FAILED" }));
+  });
+}
+
 // Link a call that matched no lead (an unknown caller) to the lead created or chosen for it, and
 // log its Call activity on that lead's timeline, as a matched call would have had.
 export async function linkCallLogToLead(user: TenantUser, callLogId: string, leadId: string): Promise<CallLogView> {
@@ -101,6 +118,9 @@ export async function linkCallLogToLead(user: TenantUser, callLogId: string, lea
     await execute(`update "TelephonyCallLog" set "activityId" = $1 where id::text = $2 and "tenantId" = $3 and "activityId" is null`, [activity.id, callLogId, user.tenantId]);
   }
   await createAuditLog(user as any, "UPDATE", "TELEPHONY_CALL_LOG", callLogId, { leadId: null }, { leadId }, null).catch(() => undefined);
+  await fillLeadPhoneFromCall(user, leadId, callLogId, row).catch((error: any) => {
+    console.warn(JSON.stringify({ event: "call_link_phone_fill_failed", callLogId, leadId, reason: typeof error?.code === "string" ? error.code : "LOOKUP_FAILED" }));
+  });
   const updated = await queryOne<any>(`select ${COLUMNS} from "TelephonyCallLog" where "tenantId" = $1 and id::text = $2 limit 1`, [user.tenantId, callLogId]);
   return viewFor(user, updated ?? { ...row, leadId });
 }

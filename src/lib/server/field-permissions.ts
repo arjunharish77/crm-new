@@ -4,37 +4,12 @@
 // but it was only ever consulted by the custom-report-builder path (reporting-query.ts) -- the
 // actual Lead/Opportunity CRUD APIs returned every column regardless of what an admin configured.
 // This module is the shared, single source of truth both paths now use.
-type TenantUserLike = {
-  role?: { permissions?: any } | string | null;
-  permissionTemplates?: any[] | null;
-};
+import { fieldPermissionMap, type FieldAccess, type FieldPermissionModule, type FieldPermissionUser } from "@/lib/field-permission-map";
 
-export type FieldPermissionModule = "leads" | "opportunities" | "activities";
-export type FieldAccess = "editable" | "readonly" | "hidden";
+export { fieldPermissionMap };
+export type { FieldAccess, FieldPermissionModule };
 
-const MODULE_SCOPE: Record<FieldPermissionModule, string> = {
-  leads: "lead",
-  opportunities: "opportunity",
-  activities: "activity",
-};
-
-export function fieldPermissionMap(user: TenantUserLike, module: FieldPermissionModule, typeId?: string | null): Record<string, FieldAccess> {
-  const role = user.role && typeof user.role === "object" ? user.role : null;
-  const legacy = role?.permissions?.fieldPermissions?.[module];
-  const next: Record<string, FieldAccess> = legacy && typeof legacy === "object" ? { ...(legacy as Record<string, FieldAccess>) } : {};
-  const baseScope = MODULE_SCOPE[module];
-  const typeScope = typeId && module !== "leads" ? `${baseScope}:${typeId}` : null;
-  const templates = Array.isArray(user.permissionTemplates) ? user.permissionTemplates : [];
-  for (const template of templates) {
-    const fieldPermissions = template?.permissions?.fieldPermissions;
-    if (!fieldPermissions || typeof fieldPermissions !== "object") continue;
-    const base = fieldPermissions[baseScope];
-    const typed = typeScope ? fieldPermissions[typeScope] : null;
-    if (base && typeof base === "object") Object.assign(next, base);
-    if (typed && typeof typed === "object") Object.assign(next, typed);
-  }
-  return next;
-}
+type TenantUserLike = FieldPermissionUser;
 
 // Applied to every record read from the server -- a "hidden" field's value is replaced with
 // null and flagged (`${field}Hidden`) so the UI can distinguish "genuinely empty" from

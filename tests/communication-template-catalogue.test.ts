@@ -65,6 +65,15 @@ function run(sqlRaw: string, p: any[] = []) {
     rows.forEach((r) => (r.isActive = p[4]));
     return { rowCount: rows.length, rows: [] };
   }
+  // TB-22 rename (migration 0207): another family with the new name (any case), then every version renamed.
+  if (/^select 1 from "CommunicationTemplate" where "tenantId" = \$1 and channel = \$2 and locale = \$3 and lower\(name\) = lower\(\$4\) and name <> \$5/.test(s)) {
+    return out(db.templates.filter((r) => r.tenantId === p[0] && r.channel === p[1] && r.locale === p[2] && r.name.toLowerCase() === String(p[3]).toLowerCase() && r.name !== p[4]).slice(0, 1));
+  }
+  if (/^update "CommunicationTemplate" set name = \$5/.test(s)) {
+    const rows = db.templates.filter((r) => r.tenantId === p[0] && r.channel === p[1] && r.name === p[2] && r.locale === p[3]);
+    rows.forEach((r) => (r.name = p[4]));
+    return { rowCount: rows.length, rows: [] };
+  }
   if (/^update "CommunicationTemplate" set "usedAt"/.test(s)) {
     const rows = db.templates.filter((r) => r.tenantId === p[0] && r.id === p[1] && !r.usedAt);
     rows.forEach((r) => (r.usedAt = new Date().toISOString()));
@@ -418,5 +427,45 @@ describe("P3 WP-3C: approval route refuses versions without rendered HTML", () =
     expect((await call("REJECTED")).status).toBe(200);
     expect((await call("APPROVED", "missing_id")).status).toBe(404);
     expect(legacyApproval.setTemplateApprovalStatusForTenant.mock.calls.map((args) => args[2])).toEqual(["PENDING_APPROVAL", "REJECTED"]);
+  });
+});
+
+describe("rename (TB-22, owner 21 Dec 2026, migration 0207)", () => {
+  it("renames every version of the template, approved ones included, and audits it", async () => {
+    const created = await svc.createTemplate(admin, createInput("Welcome") as any);
+    db.templates[0].approvalStatus = "APPROVED";
+    await svc.createTemplateVersion(admin, created!.template.id, createInput("Welcome") as any);
+    expect(db.templates.filter((r) => r.name === "Welcome")).toHaveLength(2);
+    audit.rows = [];
+    expect(await svc.renameTemplate(admin, created!.template.id, { name: "  Welcome series " })).toEqual({ name: "Welcome series", changedVersions: 2 });
+    expect(db.templates.map((r) => r.name)).toEqual(["Welcome series", "Welcome series"]);
+    expect(db.templates.map((r) => r.approvalStatus)).toEqual(["APPROVED", "DRAFT"]);
+    expect(audit.rows).toHaveLength(1);
+    expect(JSON.stringify(audit.rows[0].row)).toContain("COMMUNICATION_TEMPLATE_RENAMED");
+    // Both families are locked before the check.
+    expect(db.statements.filter((st) => /pg_advisory_xact_lock/.test(st.sql)).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("refuses a name another template has (any letter case); a case-only change is fine; same name is a no-op", async () => {
+    const a = await svc.createTemplate(admin, createInput("Welcome") as any);
+    await svc.createTemplate(admin, createInput("Promo") as any);
+    expect(await code(svc.renameTemplate(admin, a!.template.id, { name: "PROMO" }))).toBe("TEMPLATE_NAME_TAKEN");
+    expect(await svc.renameTemplate(admin, a!.template.id, { name: "WELCOME" })).toEqual({ name: "WELCOME", changedVersions: 1 });
+    expect(await svc.renameTemplate(admin, a!.template.id, { name: "WELCOME" })).toEqual({ name: "WELCOME", changedVersions: 0 });
+  });
+
+  it("only admins, only their own workspace", async () => {
+    const a = await svc.createTemplate(admin, createInput("Welcome") as any);
+    expect(await code(svc.renameTemplate({ id: "u", tenantId: T1, isTenantAdmin: false }, a!.template.id, { name: "X" }))).toBe("FORBIDDEN");
+    expect(await code(svc.renameTemplate(adminT2, a!.template.id, { name: "X" }))).toBe("TEMPLATE_NOT_FOUND");
+    expect(db.templates[0].name).toBe("Welcome");
+  });
+
+  it("maps the database's rename-only refusal to 409", async () => {
+    const source = (await import("node:fs")).readFileSync("src/lib/server/communication-template-catalogue.ts", "utf8");
+    expect(source).toContain('message.includes("COMM_TEMPLATE_RENAME_ONLY")');
+    const migration = (await import("node:fs")).readFileSync("migrations/0207_comm_template_rename.sql", "utf8");
+    expect(migration).toContain("(to_jsonb(new) - 'name' - 'updatedAt' - 'contentHash') is distinct from (to_jsonb(old) - 'name' - 'updatedAt' - 'contentHash')");
+    expect(migration).not.toMatch(/\bnew\."name", new\."locale"/); // name left out of the frozen identity tuple
   });
 });

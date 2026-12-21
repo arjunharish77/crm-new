@@ -5,7 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
-import { getDisplaySettings } from "@/lib/date-format";
+import { formatWorkspaceDateTime, getDisplaySettings } from "@/lib/date-format";
+import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
+import { useConfirm } from "@/components/common/dialogs-provider";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { CheckCircle2, ChevronDown, ChevronRight, Circle } from "lucide-react";
 import { Section } from "@/components/common/section";
 import { ErrorSummary, FormField } from "@/components/common/form-field";
 import { Button } from "@/components/ui/button";
@@ -14,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { AudiencePicker } from "@/components/communications/campaigns/audience-picker";
+import { AudiencePicker, audienceTargetsEveryone } from "@/components/communications/campaigns/audience-picker";
 import { OptionSelect } from "@/components/communications/shared/option-select";
 import { codesText } from "@/lib/communication-copy/codes";
 import { ScheduleEditor, scheduleDraftFrom, schedulePayload, type ScheduleDraft } from "@/components/communications/campaigns/schedule-editor";
@@ -27,6 +31,7 @@ import {
 } from "@/components/communications/campaigns/types";
 import { ApprovedTemplatePreview } from "@/components/communications/campaigns/approved-template-preview";
 import type { ApprovedTemplateVersionView } from "@/components/communications/templates/builder/types";
+import { templateBlockerSummary } from "@/lib/communication-copy/template-copy";
 
 // Communications P3 WP-3O: the email campaign composer (WP-3A drafts). Template version and sender (or
 // the routing rules / default when none is picked, WP-G/3J), audience with preview (WP-3D), schedule
@@ -151,6 +156,46 @@ export function fieldForInputPath(path: string | null | undefined): ComposerFiel
   return map[head] ?? null;
 }
 
+/** CA-15 (21 Dec 2026): the "ready to submit" checklist beside the composer. Pure, for tests. */
+export type ChecklistItem = { key: "content" | "audience" | "schedule" | "cost"; label: string; done: boolean; detail: string; href: string };
+export function composerChecklist(draft: ComposerDraft, options: { costChecked: boolean }): ChecklistItem[] {
+  const content = !!draft.name.trim() && !!draft.subject.trim() && (!!draft.templateId || !!draft.body.trim());
+  const audience = audienceReady(draft.audience);
+  const schedule = draft.schedule.mode === "NONE" || draft.schedule.mode === "RECURRING" || (!!draft.schedule.date && !!draft.schedule.time);
+  return [
+    { key: "content", label: "Content", done: content, detail: content ? "Name, subject and email set" : "Add a name, a subject and a template or email text", href: "#composer-content" },
+    { key: "audience", label: "Audience", done: audience, detail: audience ? (audienceTargetsEveryone(draft.audience) ? "Everyone you can see (no conditions)" : "Chosen") : "Choose who receives it", href: "#composer-audience" },
+    { key: "schedule", label: "Schedule", done: schedule, detail: draft.schedule.mode === "NONE" ? "Send by hand after approval" : draft.schedule.mode === "RECURRING" ? "Repeats" : schedule ? "One send at a set time" : "Choose a date and a time", href: "#composer-schedule" },
+    { key: "cost", label: "Recipients and cost checked", done: options.costChecked, detail: options.costChecked ? "Checked on the saved draft" : "Optional: check before submitting", href: "#composer-cost" },
+  ];
+}
+
+/** CA-12: the submit button says what happens next. */
+export function submitLabel(draft: ComposerDraft, requestReview: boolean): string {
+  if (requestReview) return "Submit for review";
+  if (draft.schedule.mode === "ONE_TIME") return "Submit, then schedule";
+  if (draft.schedule.mode === "RECURRING") return "Submit, then start the schedule";
+  return "Submit";
+}
+
+/** CA-13: the subject a template choice fills in (only when the subject is empty or still the old template's). */
+export function subjectAfterTemplateChange(currentSubject: string, previousTemplateSubject: string | null | undefined, nextTemplateSubject: string | null | undefined): string | null {
+  if (!nextTemplateSubject) return null;
+  const subject = currentSubject.trim();
+  if (!subject || (!!previousTemplateSubject && subject === previousTemplateSubject.trim())) return nextTemplateSubject;
+  return null;
+}
+
+/** CA-15: an optional part of the form, collapsed until opened (or while it holds values or errors). */
+function OptionalSection({ id, title, description, open, onToggle, summary, children }: { id: string; title: string; description: string; open: boolean; onToggle: () => void; summary: string; children: React.ReactNode }) {
+  return (
+    <Section id={id} title={title} layout="split" description={description}
+      actions={<Button type="button" size="xs" variant="ghost" aria-expanded={open} aria-controls={`${id}-body`} onClick={onToggle}>{open ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}{open ? "Hide" : "Show"}</Button>}>
+      <div id={`${id}-body`}>{open ? children : <p className="text-sm text-muted-foreground">{summary}</p>}</div>
+    </Section>
+  );
+}
+
 const FIELD_LABELS: Partial<Record<ComposerFieldId, string>> = { "campaign-name": "Name", "campaign-subject": "Subject", "campaign-audience": "Audience", "campaign-schedule": "Schedule", "campaign-ab": "A/B test" };
 
 export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView | null; onSaved?: (campaign: CampaignView) => void }) {
@@ -168,6 +213,17 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
   const [templatesForbidden, setTemplatesForbidden] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [senders, setSenders] = useState<Option[] | null>(null);
+  const confirm = useConfirm();
+  // CA-12: after Submit, what happens next (schedule / send now / later, or "sent for approval").
+  const [afterSubmit, setAfterSubmit] = useState<CampaignView | null>(null);
+  const [afterBusy, setAfterBusy] = useState<"schedule" | "launch" | null>(null);
+  // CA-15: optional parts start collapsed unless they hold something.
+  const [open, setOpen] = useState(() => ({
+    caps: !!draft.maxRecipients.trim() || !!draft.budgetCredits.trim() || draft.audiencePolicy === "DYNAMIC",
+    tracking: draft.trackingMode !== "ON" || Object.values(draft.utm).some((value) => !!value?.trim()),
+    ab: !!draft.abTest,
+  }));
+  const [costChecked, setCostChecked] = useState(false);
 
   useEffect(() => {
     apiFetch<ApprovedTemplateVersionView[]>("/communications/templates/approved")
@@ -188,10 +244,13 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
   const status = current?.status ?? "DRAFT";
   const editable = EDITABLE.includes(status);
   const resetsApproval = !!current && current.status !== "DRAFT" && editable;
+  // TB-19 (21 Dec 2026): leaving with unsaved changes asks first.
+  useUnsavedChangesGuard(dirty && editable, "the changes to this campaign");
 
   const update = (patch: Partial<ComposerDraft>) => {
     setDraft((value) => ({ ...value, ...patch }));
     setDirty(true);
+    setCostChecked(false);
     const cleared = Object.keys(patch);
     if (cleared.length) setErrors((value) => {
       const next = { ...value };
@@ -222,12 +281,19 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
     }
     const unplaced = problem.errors.filter((item) => !item.field).map((item) => item.message);
     setErrors(next);
+    if (next["campaign-max-recipients"] || next["campaign-budget"]) setOpen((value) => ({ ...value, caps: true }));
+    if (next["campaign-tracking"] || next["campaign-utm"]) setOpen((value) => ({ ...value, tracking: true }));
+    if (next["campaign-ab"]) setOpen((value) => ({ ...value, ab: true }));
     setBanner(Object.keys(next).length && !unplaced.length ? null : { kind: "error", message: unplaced.length ? unplaced.join(" ") : problem.message });
   };
 
   const save = async (): Promise<CampaignView | null> => {
     const local = composerClientErrors(draft);
-    if (Object.keys(local).length) { setErrors(local); return null; }
+    if (Object.keys(local).length) {
+      setErrors(local);
+      if (local["campaign-max-recipients"] || local["campaign-budget"]) setOpen((value) => ({ ...value, caps: true }));
+      return null;
+    }
     setBanner(null);
     const payload = composerPayload(draft);
     if (!current) {
@@ -261,7 +327,27 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
     }
   };
 
+  // CA-14: the cost check saves first. A new campaign keeps this page (the address is updated in place)
+  // so the result stays on screen.
+  const ensureSaved = async (): Promise<string | null> => {
+    try {
+      const saved = await save();
+      if (saved && !campaign) window.history.replaceState(null, "", `${CAMPAIGNS_PATH}/${encodeURIComponent(saved.id)}/edit`);
+      return saved?.id ?? null;
+    } catch (error) {
+      showProblem(error, "The campaign couldn't be saved.");
+      return null;
+    }
+  };
+
   const onSubmit = async () => {
+    // CA-16: an audience filter without conditions goes to everyone the person can see.
+    if (audienceTargetsEveryone(draft.audience) && !(await confirm({
+      title: "Send to everyone you can see?",
+      description: `The audience has no conditions, so this campaign goes to every ${draft.audience?.type === "OPPORTUNITY" ? "opportunity's lead" : "lead"} you can see (people who can't be emailed are still left out). Add a condition to narrow it, or submit anyway.`,
+      confirmLabel: "Submit anyway",
+      cancelLabel: "Go back",
+    }))) return;
     setBusy("submit");
     try {
       const saved = dirty || !current ? await save() : current;
@@ -273,14 +359,32 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
       const result = await apiFetch<{ campaign: CampaignView; audience?: { recordCount: number | null } }>(`/communications/campaigns/${encodeURIComponent(saved.id)}/transitions`, {
         method: "POST", body: JSON.stringify({ action: "submit", expectedLockVersion: saved.lockVersion, ...(requestReview ? { requestApproval: true } : {}) }),
       });
-      toast.success(result.campaign.status === "PENDING_APPROVAL" ? "Submitted for review" : "Submitted and approved: schedule it or send it from the campaign page");
-      router.push(`${CAMPAIGNS_PATH}/${encodeURIComponent(saved.id)}`);
+      setCurrent(result.campaign);
+      setAfterSubmit(result.campaign);
     } catch (error) {
       showProblem(error, "The campaign couldn't be submitted.");
     } finally {
       setBusy(null);
     }
   };
+
+  const openCampaign = (id: string) => { setAfterSubmit(null); router.push(`${CAMPAIGNS_PATH}/${encodeURIComponent(id)}`); };
+  const afterSubmitAction = async (action: "schedule" | "launch") => {
+    if (!afterSubmit) return;
+    if (action === "launch" && !(await confirm({ title: "Send now?", description: "Every send check runs first (approval, reputation, credits).", confirmLabel: "Send now" }))) return;
+    setAfterBusy(action);
+    try {
+      await apiFetch(`/communications/campaigns/${encodeURIComponent(afterSubmit.id)}/transitions`, { method: "POST", body: JSON.stringify({ action, expectedLockVersion: afterSubmit.lockVersion }) });
+      toast.success(action === "launch" ? "Sending started" : afterSubmit.recurrence ? "The schedule is on" : "Scheduled");
+    } catch (error) {
+      const problem = apiProblem(error, action === "launch" ? "The campaign couldn't be sent." : "The campaign couldn't be scheduled.");
+      toast.error(`${problem.errors.length ? problem.errors.map((item) => item.message).join(" ") : problem.message} You can try again from the campaign page.`);
+    } finally {
+      setAfterBusy(null);
+      openCampaign(afterSubmit.id);
+    }
+  };
+  const checklist = composerChecklist(draft, { costChecked: costChecked && !dirty });
 
   const summary = Object.entries(errors).map(([fieldId, message]) => ({ fieldId, message: `${FIELD_LABELS[fieldId as ComposerFieldId] ? `${FIELD_LABELS[fieldId as ComposerFieldId]}: ` : ""}${message}` }));
   const disabled = !editable || busy !== null;
@@ -297,7 +401,9 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
         </div>
       ) : null}
 
-      <Section title="Campaign" layout="split" description="A name for your team; recipients never see it.">
+      <div className="min-w-0 xl:grid xl:grid-cols-[minmax(0,1fr)_220px] xl:gap-6">
+      <div className="min-w-0">
+      <Section id="composer-content" title="Campaign" layout="split" description="A name for your team; recipients never see it.">
         <FormField id="campaign-name" label="Name" required error={errors["campaign-name"]}>
           <Input value={draft.name} maxLength={200} disabled={disabled} onChange={(event) => update({ name: event.target.value })} />
         </FormField>
@@ -307,7 +413,7 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
       </Section>
 
       <Section title="Content and sender" layout="split" description="Pick a template version, or write a plain email. The sender must be allowed for marketing email.">
-        <FormField id="campaign-subject" label="Subject" required error={errors["campaign-subject"]} help={selectedTemplate?.subject ? `The template's subject is "${selectedTemplate.subject}".` : undefined}>
+        <FormField id="campaign-subject" label="Subject" required error={errors["campaign-subject"]} help={selectedTemplate?.subject ? (draft.subject.trim() === selectedTemplate.subject.trim() ? "Filled in from the template. Change it if you like." : `The template's subject is "${selectedTemplate.subject}".`) : undefined}>
           <Input value={draft.subject} maxLength={998} disabled={disabled} onChange={(event) => update({ subject: event.target.value })} />
         </FormField>
         <FormField id="campaign-template" label="Template version" error={errors["campaign-template"]}
@@ -316,9 +422,13 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
             : selectedUnlisted
               ? "This campaign uses a version that isn't approved, or whose template was archived. Pick an approved version, or write the email below."
               : selectedTemplate?.sendBlockers?.length
-                ? `Not ready to send: ${codesText(selectedTemplate.sendBlockers).join("; ")}. Ask a workspace admin to fix it in Templates.`
+                ? `Not ready to send: ${templateBlockerSummary(selectedTemplate.sendBlockers, selectedTemplate.approvalStatus).toLowerCase()}. Ask a workspace admin to fix it in Templates.`
                 : "Approved versions of active email templates. A new version appears here once an admin approves it."}>
-          <OptionSelect id="campaign-template" value={draft.templateId ?? ""} disabled={disabled || templates === null} onValueChange={(next) => update({ templateId: next || null })}
+          <OptionSelect id="campaign-template" value={draft.templateId ?? ""} disabled={disabled || templates === null} onValueChange={(next) => {
+              const chosen = templates?.find((template) => template.id === next) ?? null;
+              const subject = subjectAfterTemplateChange(draft.subject, selectedTemplate?.subject, chosen?.subject);
+              update({ templateId: next || null, ...(subject !== null ? { subject } : {}) });
+            }}
             emptyLabel={templates === null ? "Loading…" : "No template: write the email below"}
             options={templateOptions.map((option) => ({ value: option.id, label: option.label }))} />
         </FormField>
@@ -347,7 +457,7 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
         </FormField>
       </Section>
 
-      <Section title="Audience" layout="split" description="Who receives it, how it is counted, and the caps.">
+      <Section id="composer-audience" title="Audience" layout="split" description="Who receives it, how it is counted, and the caps.">
         <AudiencePicker id="campaign-audience" value={draft.audience} onChange={(audience) => update({ audience })} error={errors["campaign-audience"]} disabled={disabled}
           previewContext={{ templateIds: [draft.templateId, ...(draft.abTest?.variants ?? []).map((variant) => variant.templateId)].filter((value): value is string => !!value), subject: draft.subject, body: draft.templateId ? "" : draft.body }} />
         <fieldset className="space-y-2">
@@ -361,7 +471,13 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
             </RadioGroup>
           )}
         </fieldset>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <Button type="button" size="xs" variant="ghost" aria-expanded={open.caps || draft.audiencePolicy === "DYNAMIC"} aria-controls="campaign-caps" onClick={() => setOpen((value) => ({ ...value, caps: !value.caps }))}>
+            {open.caps || draft.audiencePolicy === "DYNAMIC" ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}Recipient cap and budget{draft.audiencePolicy === "DYNAMIC" ? " (a live audience needs a cap)" : " (optional)"}
+          </Button>
+        </div>
+        {open.caps || draft.audiencePolicy === "DYNAMIC" ? (
+        <div className="grid gap-3 sm:grid-cols-2" id="campaign-caps">
           <FormField id="campaign-max-recipients" label="Recipient cap" error={errors["campaign-max-recipients"]} help="Above it, the send is held for a new approval; it's never cut short.">
             <Input inputMode="numeric" value={draft.maxRecipients} disabled={disabled} onChange={(event) => update({ maxRecipients: event.target.value })} />
           </FormField>
@@ -369,14 +485,17 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
             <Input inputMode="numeric" value={draft.budgetCredits} disabled={disabled} onChange={(event) => update({ budgetCredits: event.target.value })} />
           </FormField>
         </div>
+        ) : null}
       </Section>
 
-      <Section title="Schedule" layout="split" description="Send once, or repeat. A campaign can also be sent by hand after approval.">
+      <Section id="composer-schedule" title="Schedule" layout="split" description="Send once, or repeat. A campaign can also be sent by hand after approval.">
         <ScheduleEditor id="campaign-schedule" draft={draft.schedule} onChange={(schedule) => update({ schedule })} workspaceTimeZone={workspaceTimeZone} disabled={disabled}
           error={errors["campaign-schedule"] ?? errors["campaign-timezone"] ?? errors["campaign-late-send"] ?? errors["campaign-quiet-hours"]} />
       </Section>
 
-      <Section title="Tracking" layout="split" description="Open and click tracking for this campaign. Opens are estimates; unsubscribe links are never tracked.">
+      <OptionalSection id="composer-tracking" title="Tracking" description="Open and click tracking for this campaign. Opens are estimates; unsubscribe links are never tracked."
+        open={open.tracking} onToggle={() => setOpen((value) => ({ ...value, tracking: !value.tracking }))}
+        summary={`${trackingOn ? "Opens and clicks are tracked" : "Tracking is off"}${Object.values(draft.utm).some((value) => !!value?.trim()) ? ", UTM tags set" : ", no UTM tags"}.`}>
         <div className="space-y-1.5" id="campaign-tracking">
           <label className="inline-flex items-start gap-2 text-sm">
             <Checkbox checked={trackingOn} disabled={disabled} onCheckedChange={(checked) => update({ trackingMode: checked === true ? "ON" : "OFF" })} aria-describedby="campaign-tracking-help" />
@@ -398,16 +517,34 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
           </div>
           {errors["campaign-utm"] ? <p className="text-xs text-destructive">{errors["campaign-utm"]}</p> : null}
         </fieldset>
-      </Section>
+      </OptionalSection>
 
-      <Section title="A/B test" layout="split" description="Optional. You choose which version the rest get, after looking at the results.">
+      <OptionalSection id="composer-ab" title="A/B test" description="Optional. You choose which version the rest get, after looking at the results."
+        open={open.ab} onToggle={() => setOpen((value) => ({ ...value, ab: !value.ab }))} summary={draft.abTest ? `${draft.abTest.variants.length + 1} versions set up.` : "No A/B test."}>
         <AbTestEditor id="campaign-ab" value={draft.abTest} onChange={(abTest) => update({ abTest: abTest && !draft.abTest ? { ...abTest, variants: abTest.variants.map((variant) => ({ ...variant, subject: variant.subject || draft.subject })) } : abTest })}
           templates={templateOptions} senders={senders ?? []} trackingOn={trackingOn} recurring={draft.schedule.mode === "RECURRING"} error={errors["campaign-ab"]} disabled={disabled} />
-      </Section>
+      </OptionalSection>
 
-      <Section title="Dry run and cost" layout="split" description="Eligible recipients, credits and whether your balance covers them.">
-        <EstimatePanel campaignId={current?.id ?? null} dirty={dirty} />
+      <Section id="composer-cost" title="Recipients and cost" layout="split" description="Eligible recipients, credits and whether your balance covers them.">
+        <EstimatePanel campaignId={current?.id ?? null} dirty={dirty} ensureSaved={editable ? ensureSaved : undefined} disabled={busy !== null} onEstimated={() => setCostChecked(true)} />
       </Section>
+      </div>
+      <aside className="hidden xl:block" aria-label="Ready to submit">
+        <div className="sticky top-4 space-y-2 rounded-xl border bg-card p-3 text-sm">
+          <p className="font-medium">Ready to submit</p>
+          <ul className="space-y-2">
+            {checklist.map((item) => (
+              <li key={item.key}>
+                <a href={item.href} className="flex items-start gap-2 rounded-md hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {item.done ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-status-success-foreground" aria-hidden /> : <Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}
+                  <span className="min-w-0"><span className="block">{item.label}<span className="sr-only">{item.done ? ": done" : ": not done"}</span></span><span className="block text-xs text-muted-foreground">{item.detail}</span></span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </aside>
+      </div>
 
       <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t bg-background/95 py-3 backdrop-blur">
         {editable ? (
@@ -417,8 +554,38 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
           </label>
         ) : null}
         <Button type="button" variant="outline" onClick={onSave} isLoading={busy === "save"} disabled={!editable || busy !== null}>Save draft</Button>
-        <Button type="button" onClick={onSubmit} isLoading={busy === "submit"} disabled={!editable || busy !== null}>{requestReview ? "Submit for review" : "Submit"}</Button>
+        <Button type="button" onClick={onSubmit} isLoading={busy === "submit"} disabled={!editable || busy !== null}>{submitLabel(draft, requestReview)}</Button>
       </div>
+
+      {/* CA-12 (owner, 21 Dec 2026: dialog after submit): what happens next. */}
+      <StandardDialog
+        open={!!afterSubmit}
+        onClose={() => { if (afterSubmit && !afterBusy) openCampaign(afterSubmit.id); }}
+        title={afterSubmit?.status === "APPROVED" ? "Approved" : afterSubmit?.status === "PENDING_APPROVAL" ? "Sent for approval" : "Submitted"}
+        actions={afterSubmit?.status === "APPROVED" ? (
+          <>
+            <Button type="button" variant="ghost" disabled={afterBusy !== null} onClick={() => openCampaign(afterSubmit.id)}>Later</Button>
+            <Button type="button" variant={afterSubmit.scheduledAt || afterSubmit.recurrence ? "outline" : "default"} isLoading={afterBusy === "launch"} disabled={afterBusy !== null} onClick={() => void afterSubmitAction("launch")}>Send now</Button>
+            {afterSubmit.scheduledAt || afterSubmit.recurrence ? (
+              <Button type="button" isLoading={afterBusy === "schedule"} disabled={afterBusy !== null} onClick={() => void afterSubmitAction("schedule")}>
+                {afterSubmit.recurrence ? "Start the schedule" : `Schedule for ${formatWorkspaceDateTime(afterSubmit.scheduledAt!)}`}
+              </Button>
+            ) : null}
+          </>
+        ) : afterSubmit ? <Button type="button" onClick={() => openCampaign(afterSubmit.id)}>Open the campaign</Button> : null}
+      >
+        {afterSubmit?.status === "APPROVED" ? (
+          <p className="text-sm">
+            {afterSubmit.recurrence
+              ? "It can send now. Start the repeating schedule, send once now, or decide later on the campaign page."
+              : afterSubmit.scheduledAt
+                ? `Schedule it for ${formatWorkspaceDateTime(afterSubmit.scheduledAt)}${afterSubmit.scheduleTimezone ? ` (${afterSubmit.scheduleTimezone})` : ""}, send it now, or decide later on the campaign page.`
+                : "Send it now, or later from the campaign page."}
+          </p>
+        ) : afterSubmit?.status === "PENDING_APPROVAL" ? (
+          <p className="text-sm">An approver has to approve it first. You can schedule it or send it once it&apos;s approved.</p>
+        ) : <p className="text-sm">The campaign was submitted. Its page shows what happens next.</p>}
+      </StandardDialog>
     </div>
   );
 }

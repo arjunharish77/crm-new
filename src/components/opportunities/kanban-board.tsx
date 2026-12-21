@@ -27,11 +27,13 @@ interface KanbanBoardProps {
     opportunities: Opportunity[];
     onDragEnd: (opportunityId: string, newStageId: string) => void;
     onEdit?: (opportunity: Opportunity) => void;
+    /** No Edit on this type (21 Dec 2026): cards can't be dragged between stages. */
+    dragDisabled?: boolean;
 }
 
 const NO_STAGE_COLUMN = "__no_stage__";
 
-export function KanbanBoard({ opportunityType, opportunities, onDragEnd, onEdit }: KanbanBoardProps) {
+export function KanbanBoard({ opportunityType, opportunities, onDragEnd, onEdit, dragDisabled = false }: KanbanBoardProps) {
     const [activeId, setActiveId] = useState<string | null>(null);
 
     const sensors = useSensors(
@@ -103,7 +105,7 @@ export function KanbanBoard({ opportunityType, opportunities, onDragEnd, onEdit 
         >
             <div className="flex h-full gap-2.5 overflow-x-auto px-0.5 pb-1.5">
                 {columns.map((col) => (
-                    <KanbanColumn key={col.id} stage={col} items={col.items} onEdit={onEdit} />
+                    <KanbanColumn key={col.id} stage={col} items={col.items} onEdit={onEdit} dragDisabled={dragDisabled} />
                 ))}
             </div>
 
@@ -121,7 +123,7 @@ export function KanbanBoard({ opportunityType, opportunities, onDragEnd, onEdit 
     );
 }
 
-function KanbanColumn({ stage, items, onEdit }: { stage: StageDefinition; items: Opportunity[]; onEdit?: (opp: Opportunity) => void }) {
+function KanbanColumn({ stage, items, onEdit, dragDisabled }: { stage: StageDefinition; items: Opportunity[]; onEdit?: (opp: Opportunity) => void; dragDisabled?: boolean }) {
     const { setNodeRef } = useDroppable({
         id: stage.id,
     });
@@ -151,7 +153,7 @@ function KanbanColumn({ stage, items, onEdit }: { stage: StageDefinition; items:
                 >
                     <div className="flex flex-col gap-2">
                         {items.map((opp) => (
-                            <KanbanCard key={opp.id} opportunity={opp} onEdit={onEdit} />
+                            <KanbanCard key={opp.id} opportunity={opp} onEdit={onEdit} dragDisabled={dragDisabled} />
                         ))}
                     </div>
                 </SortableContext>

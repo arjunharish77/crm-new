@@ -1,10 +1,10 @@
 # Backup and restore runbook (CRM VPS)
 
-**Scope:** the nightly off-server backup and the weekly restore test (phase B section B1, which is also Communications P0 group 6). Plan: [../phase-b/b1-backups-restore.md](../phase-b/b1-backups-restore.md). Rebuilding on a new server: [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md).
+**Scope:** the nightly off-server backup and the weekly restore test (phase B section B1, which is also Communications P0 group 6). Plan: archived `docs-archive/crm-repo/docs/phase-b/b1-backups-restore.md` (summary in `docs/ops/OPERATIONS.md` §3). Rebuilding on a new server: [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md).
 
 **Targets:** data loss of at most 24 hours (RPO, nightly sets) and a 4-hour rebuild (RTO target). Point-in-time recovery is deferred until about 10 customers.
 
-**Owner decisions behind this runbook:** AWS S3 Mumbai (ap-south-1), with separate buckets and keys for backups and app files; 30-day retention; a weekly automatic restore test; **D1 = A** (the `age` private key is a root-only file on the server, plus a password-manager copy and a sealed printout); **D2 = A** (S3 Object Lock, governance mode, 30 days, set when the bucket is created). **The master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` is never in a backup** (spec §19; [G5 contract](../communications-phase-0/G5_CREDENTIAL_CONTRACT.md)).
+**Owner decisions behind this runbook:** AWS S3 Mumbai (ap-south-1), with separate buckets and keys for backups and app files; 30-day retention; a weekly automatic restore test; **D1 = A** (the `age` private key is a root-only file on the server, plus a password-manager copy and a sealed printout); **D2 = A** (S3 Object Lock, governance mode, 30 days, set when the bucket is created). **The master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` is never in a backup** (spec §19; G5 contract, archived at `docs-archive/crm-repo/docs/communications-phase-0/G5_CREDENTIAL_CONTRACT.md`).
 
 Never paste keys, passwords, heartbeat URLs or access keys into chat, tickets or the ledger.
 
@@ -128,7 +128,7 @@ Keep these as separate entries:
 - `deploy/vps/.env.backup`;
 - the `age` key (`crm-backup.agekey`);
 - **the master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` and `FILE_DOWNLOAD_SIGNING_SECRET`, as their own entry**, plus a sealed printout. The backups don't carry them; a rebuild needs this copy;
-- once G5 is live, **the keyring** (`/opt/unnatify-secrets/crm/secret_keyring`) as its own entry plus a sealed printout, kept apart from the `age` key's copies (G5 Q3 = A; [SECRET_KEYS.md](SECRET_KEYS.md) §2);
+- **the keyring** (G5 is live since 15 Dec 2026) (`/opt/unnatify-secrets/crm/secret_keyring`) as its own entry plus a sealed printout, kept apart from the `age` key's copies (G5 Q3 = A; [SECRET_KEYS.md](SECRET_KEYS.md) §2);
 - after B2-5, `deploy/vps/.env.db-admin`.
 
 ### 1.8 Old local dumps (OPS-13)
@@ -333,7 +333,7 @@ Why the master key is excluded: `crm.dump` holds every tenant credential sealed 
 |---|---|
 | Redis | BullMQ repeatable jobs are re-registered when the worker starts; outboxes and durable state live in PostgreSQL |
 | Caddy certificates (`caddy-data`) | Caddy re-issues them by itself (mind Let's Encrypt rate limits on a rebuild) |
-| Docker images | the CRM image is in GHCR at the manifest's `CRM_VERSION`; voice-bot and ml-service are built on the server (OPS-2) |
+| Docker images | all images are built on the server from the git checkout (the CRM image is not published to GHCR; the manifest's `CRM_VERSION` names the commit to rebuild); voice-bot and ml-service are built on the server too (OPS-2) |
 | The master key and `FILE_DOWNLOAD_SIGNING_SECRET` | spec §19: restored from their offline copy, never from a backup |
 | The keyring and the other G5 secret files (`/opt/unnatify-secrets/crm/*`) | spec §19 / G5: never in a backup set (they sit outside `deploy/vps/`); restored from the owner's offline copy ([SECRET_KEYS.md](SECRET_KEYS.md) §2), or reissued (AWS key) |
 | `.env.backup`, `.env.db-admin`, the `age` key | in the password manager; a backup can't hold the key that opens it |

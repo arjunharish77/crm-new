@@ -89,7 +89,7 @@ export function PreviewStep({ module, preview, loading, error, onRetry, onEditMa
 
                     {(preview.sampleWarnings?.length ?? 0) > 0 ? (
                         <div data-preview-warnings className="min-w-0">
-                            <h3 className="text-sm font-medium">Warnings{preview.flagCellsSkipped ? ` (${formatCount(preview.flagCellsSkipped)} do-not-contact cells will be skipped)` : ""}</h3>
+                            <h3 className="text-sm font-medium">Warnings{preview.flagCellsSkipped ? ` (${formatCount(preview.flagCellsSkipped)} do-not-contact cells will be skipped)` : ""}{preview.phonesReadAsInternational ? ` (${formatCount(preview.phonesReadAsInternational)} phone numbers read as international)` : ""}</h3>
                             <ul className="mt-2 space-y-1 rounded-lg border p-3 text-sm">
                                 {preview.sampleWarnings!.map((item) => <li key={`w-${item.row}-${item.message}`} className="break-words"><span className="font-medium tabular-nums">Row {item.row}:</span> {item.message}</li>)}
                             </ul>

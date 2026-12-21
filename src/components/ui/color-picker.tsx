@@ -1,6 +1,8 @@
 'use client';
 
+import { useEffect, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -8,6 +10,13 @@ import { cn } from '@/lib/utils';
 interface ColorPickerProps {
     value: string;
     onChange: (color: string) => void;
+    /** Also offer a "Custom colour" hex field (#rrggbb), e.g. for email brand colours (TB-15, 21 Dec 2026). */
+    allowCustom?: boolean;
+    /** Accessible name of the trigger, e.g. "Button colour". */
+    label?: string;
+    id?: string;
+    invalid?: boolean;
+    describedBy?: string;
 }
 
 // Material Design inspired color palette
@@ -32,14 +41,20 @@ const COLOR_PALETTE = [
     '#64748b', '#475569', '#334155', '#1e293b',
 ];
 
-export function ColorPicker({ value, onChange }: ColorPickerProps) {
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+export function ColorPicker({ value, onChange, allowCustom = false, label, id, invalid, describedBy }: ColorPickerProps) {
+    const customId = useId();
+    const [custom, setCustom] = useState(value);
+    useEffect(() => setCustom(value), [value]);
+    const customValid = HEX.test(custom);
     return (
         <Popover>
             <PopoverTrigger asChild>
-                <Button variant="outline" className="w-full justify-start gap-2">
+                <Button id={id} type="button" variant="outline" className="w-full justify-start gap-2" aria-label={label ? `${label}: ${value}` : undefined} aria-invalid={invalid || undefined} aria-describedby={describedBy}>
                     <div
                         className="h-4 w-4 rounded border"
-                        style={{ backgroundColor: value }}
+                        style={{ backgroundColor: HEX.test(value) ? value : 'transparent' }}
                     />
                     <span className="font-mono text-xs">{value}</span>
                 </Button>
@@ -51,6 +66,9 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
                         {COLOR_PALETTE.map((color) => (
                             <button
                                 key={color}
+                                type="button"
+                                aria-label={color}
+                                aria-pressed={value === color}
                                 onClick={() => onChange(color)}
                                 className={cn(
                                     'h-8 w-8 rounded border-2 transition-all hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
@@ -65,6 +83,28 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
                             </button>
                         ))}
                     </div>
+                    {allowCustom ? (
+                        <div className="space-y-1 border-t pt-2">
+                            <label htmlFor={customId} className="text-xs font-medium">Custom colour</label>
+                            <div className="flex items-center gap-2">
+                                <span className="h-8 w-8 shrink-0 rounded border" style={{ backgroundColor: customValid ? custom : 'transparent' }} aria-hidden />
+                                <Input
+                                    id={customId}
+                                    value={custom}
+                                    maxLength={7}
+                                    placeholder="#1a2b3c"
+                                    aria-invalid={!customValid}
+                                    className="font-mono text-xs"
+                                    onChange={(event) => {
+                                        const next = event.target.value.trim();
+                                        setCustom(next);
+                                        if (HEX.test(next)) onChange(next);
+                                    }}
+                                />
+                            </div>
+                            {!customValid ? <p className="text-xs text-destructive">Use a colour like #1a2b3c</p> : null}
+                        </div>
+                    ) : null}
                 </div>
             </PopoverContent>
         </Popover>

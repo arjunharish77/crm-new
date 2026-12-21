@@ -79,6 +79,8 @@ export const newVersionSchema = templateContentSchema.extend({ basedOnVersionId:
 export const folderNameSchema = z.object({ name: templateName.max(80) }).strict();
 export const moveFolderSchema = z.object({ folderId: recordId.nullable() }).strict();
 export const archiveSchema = z.object({ archived: z.boolean() }).strict();
+// TB-22 (21 Dec 2026): rename every version of a template.
+export const renameTemplateSchema = z.object({ name: templateName }).strict();
 export const cloneSystemSchema = z.object({ name: templateName, locale: locale.optional(), folderId: recordId.nullable().optional() }).strict();
 const sampleValuesSchema = z
   .record(z.string().regex(/^[a-z][a-z0-9_]{0,47}$/), z.string().max(500))

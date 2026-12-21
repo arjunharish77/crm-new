@@ -13,12 +13,15 @@ import { RecordPicker, type PickedRecord } from "@/components/common/record-pick
 // Owner in the record header (UI/UX plan §11.4 "Reassign owner": 3 clicks; decision 17: reason
 // optional for one record). Uses the governed reassignment, so the assignment log, the previous
 // owner's notification and any approval rule all apply.
-export function OwnerControl({ entityType, entityId, ownerId, ownerName, onChanged }: {
+// readOnly (21 Dec 2026): the person can't change the owner (no Edit on the record, or the Owner field
+// is read-only or hidden for them), so the owner shows as plain text with no button.
+export function OwnerControl({ entityType, entityId, ownerId, ownerName, onChanged, readOnly = false }: {
     entityType: "LEAD" | "OPPORTUNITY";
     entityId: string;
     ownerId: string | null | undefined;
     ownerName: string | null | undefined;
     onChanged: () => void;
+    readOnly?: boolean;
 }) {
     const [open, setOpen] = useState(false);
     const [picked, setPicked] = useState<PickedRecord | null>(null);
@@ -43,6 +46,15 @@ export function OwnerControl({ entityType, entityId, ownerId, ownerName, onChang
             setSaving(false);
         }
     };
+
+    if (readOnly) {
+        return (
+            <span className="inline-flex h-7 items-center gap-1 px-2 text-sm text-muted-foreground" aria-label={`Owner: ${ownerName || "unassigned"}`}>
+                <UserRound className="size-3.5" aria-hidden />
+                <span className="max-w-40 truncate">{ownerName || "Unassigned"}</span>
+            </span>
+        );
+    }
 
     return (
         <>

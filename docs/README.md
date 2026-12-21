@@ -1,0 +1,64 @@
+# Documentation: start here
+
+This folder is the **single source of truth** for the Unnatify CRM, its Communications service, operations and the Unnati Vidya website (consolidated and checked against the code and `git log` on 22 Dec 2026). Every task starts here.
+
+## How to use it
+
+1. Read [WORKING_RULES.md](WORKING_RULES.md) (git, npm, secrets, approvals, databases, deploys, status words). They bind everyone.
+2. Read [crm/CRM.md](crm/CRM.md) for the product, architecture and current status, then the **module doc** for the area you're touching (table below).
+3. Check [crm/BACKLOG.md](crm/BACKLOG.md) for what's pending and its priority, and the latest entries at the end of [LEDGER.md](LEDGER.md) for what changed recently.
+4. After each task: update the module doc (Done / Pending / Owner decisions), BACKLOG.md and append a dated entry to LEDGER.md, using the status vocabulary (implemented locally → locally tested → reviewed → committed → deployed → production accepted; planned, deferred (by owner), on hold, superseded, unverified).
+5. Ask business decisions one at a time, recommended option first, and record the answer with its date in the module doc.
+
+## Map
+
+| Need | Document |
+|---|---|
+| Owner rules | [WORKING_RULES.md](WORKING_RULES.md) |
+| Release history and new entries | [LEDGER.md](LEDGER.md) |
+| Product, architecture, containers, modules, status | [crm/CRM.md](crm/CRM.md) |
+| Everything pending, by priority | [crm/BACKLOG.md](crm/BACKLOG.md) |
+| Old September checklist items (unverified) | [crm/LEGACY_GAP_CHECKLIST_OPEN.md](crm/LEGACY_GAP_CHECKLIST_OPEN.md) |
+| VPS, deploys, backups, AWS, env files, emergency switches | [ops/OPERATIONS.md](ops/OPERATIONS.md) |
+| Step-by-step runbooks (kept in place) | [runbooks/BACKUP_AND_RESTORE.md](runbooks/BACKUP_AND_RESTORE.md), [runbooks/REBUILD_ON_NEW_HOST.md](runbooks/REBUILD_ON_NEW_HOST.md), [runbooks/RESTRICTED_LOGIN_RELEASE.md](runbooks/RESTRICTED_LOGIN_RELEASE.md), [runbooks/SECRET_KEYS.md](runbooks/SECRET_KEYS.md) |
+| Unnati Vidya website | [unnatividya/UNNATIVIDYA.md](unnatividya/UNNATIVIDYA.md) |
+| Where every old document went | [ARCHIVE_MAP.md](ARCHIVE_MAP.md) |
+
+### Module docs
+
+| Module doc | Covers |
+|---|---|
+| [core-records.md](crm/modules/core-records.md) | Leads, opportunities, activities, tasks, lists, views, custom fields, statuses, do-not-contact flags, phone standard |
+| [access-permissions.md](crm/modules/access-permissions.md) | Roles, permission templates, field rules, record scope, ownership, admins, sign-in security |
+| [telephony.md](crm/modules/telephony.md) | Click-to-call, hidden numbers, dispositions, call centre, recordings, custom connector (MCube), Plivo, inbound popup |
+| [voice-bot.md](crm/modules/voice-bot.md) | Voice bots (on hold) |
+| [communications-email.md](crm/modules/communications-email.md) | Communications service, SES, send intent, senders, domains, routing, credits, templates/builder, campaigns, approvals, preferences, Send email |
+| [marketing.md](crm/modules/marketing.md) | Legacy campaigns, journeys, frequency limits, cost/ROI, messaging Channels plan |
+| [automations.md](crm/modules/automations.md) | Automation engine and steps |
+| [applications-catalog.md](crm/modules/applications-catalog.md) | Applications, catalogue, eligibility, documents, reminders, admissions suite plan |
+| [service-desk.md](crm/modules/service-desk.md) | Cases, SLA, macros, surveys, knowledge base |
+| [reports-analytics.md](crm/modules/reports-analytics.md) | Reports, dashboards, schedules, email/campaign analytics |
+| [data-import-export.md](crm/modules/data-import-export.md) | CSV import and wizard, exports, privacy exports |
+| [integrations-api.md](crm/modules/integrations-api.md) | API v1, API keys, SCIM, webhooks, forms, external push, marketplace, website push |
+| [platform-admin.md](crm/modules/platform-admin.md) | Tenants, modules, Super Admin, health, emergency suspension, demo workspace |
+| [security-secrets.md](crm/modules/security-secrets.md) | G5 keyring, DB roles, RLS, audits, scanning, privacy and legal (DPDP) |
+| [branding-domains.md](crm/modules/branding-domains.md) | Tenant branding, custom CRM subdomains, on-demand TLS |
+| [ui-design-system.md](crm/modules/ui-design-system.md) | Design standard, UI rounds, open UI packages UI-04…UI-24 |
+| [ai-ml.md](crm/modules/ai-ml.md) | AI assistant, scoring, ml-service, ML fix plan |
+| [rewards.md](crm/modules/rewards.md) | Gamification, partner payouts, commission |
+
+## The archive rule
+
+All older plans, ledgers, handoffs, reports and evidence were moved to **`docs-archive/`** at the repo root (git-ignored, kept only on the owner's machine), mirroring their old locations (`docs-archive/crm-repo/docs/…`, `docs-archive/crm-repo/root/…`, `docs-archive/crm-repo/apps-unnatividya-docs/…`, `docs-archive/outer-workspace/…`). [ARCHIVE_MAP.md](ARCHIVE_MAP.md) lists every file and the new doc that covers it.
+
+- **Read the archive only when something here is unclear or contradictory**, then fix the doc here so the next person doesn't need the archive.
+- Never write new content into the archive and never move files back out of it (copy facts into the new docs instead).
+- Code comments still mention old doc paths (for example `docs/communications-p3/reports/WP-3P-FIXES-REPORT.md`); find them through ARCHIVE_MAP.md.
+
+## Kept in place (not archived)
+
+- `README.md`, `AGENTS.md`, `CLAUDE.md` at the repo root; component READMEs (`deploy/vps/README.md`, `deploy/aws/p1/README.md`, `ml-service/README.md`, `voice-bot/README.md`, `public/brand/README.md`, `tests/fixtures/communications/README.md`); `docs/runbooks/*` (scripts and `.env.example` files point at them).
+- `ui-audit-2026-09/` (git-ignored output folder of the `scripts/ui-*.cjs` browser smokes; `scripts/ui-ai-report-smoke.cjs` reads a file in it).
+- `apps/unnatividya/docs/FACTS_RECHECK_2026-11-30.json` (read by the website CI smoke `prepared-updates-batch-smoke.mts`).
+- `apps/unnatividya/design_handoff_unnati_vidya/` (design asset package), `apps/unnatividya/AGENTS.md` and `CLAUDE.md`.
+- Outer workspace `/Users/arjunh/Documents/crm/docs/` commercial pricing sheet (referenced from [crm/CRM.md](crm/CRM.md)).

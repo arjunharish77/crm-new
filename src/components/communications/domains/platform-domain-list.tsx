@@ -10,6 +10,7 @@ import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { codeWithDetail } from "@/lib/communication-copy/codes";
 import { humanizeEnum } from "@/lib/display/status";
 import { DomainStatusBadge } from "./domain-status-badge";
+import { WorkspaceFilterBar, filterWorkspaceRows, type WorkspaceFilterMode } from "@/components/communications/shared/workspace-filter";
 
 // Super Admin view (p2-1 task 1.8, reduced for the slice): every workspace's switch and limit (Q4,
 // the only thing a Super Admin changes here) and a READ-ONLY list of domains. No repair, restart,
@@ -55,17 +56,33 @@ export function TenantDomainSettingsRow({ tenant, onSave, saving }: { tenant: Pl
     );
 }
 
-export function PlatformDomainList({ tenants, domains, onSaveSettings, savingTenantId }: {
+export function PlatformDomainList({ tenants: allTenants, domains: allDomains, onSaveSettings, savingTenantId }: {
     tenants: PlatformTenantRow[];
     domains: PlatformDomainRow[];
     onSaveSettings: (value: { tenantId: string; enabled: boolean; domainLimit: number }) => void;
     savingTenantId?: string | null;
 }) {
+    // PA-07: one search for both tables (workspace, or domain) and a quick filter.
+    const [search, setSearch] = useState("");
+    const [mode, setMode] = useState<WorkspaceFilterMode>("all");
+    const domainProblem = (domain: PlatformDomainRow) => !!domain.lastErrorCode || !!domain.driftCodes?.length || domain.state === "FAILED" || domain.state === "VERIFICATION_TIMED_OUT";
+    const problemTenants = new Set(allDomains.filter(domainProblem).map((domain) => domain.tenantId));
+    const tenants = filterWorkspaceRows(allTenants, search, mode, {
+        enabled: (tenant) => tenant.enabled,
+        problems: (tenant) => problemTenants.has(tenant.tenantId),
+        text: (tenant) => allDomains.filter((domain) => domain.tenantId === tenant.tenantId).map((domain) => domain.displayDomain).join(" "),
+    });
+    const domains = filterWorkspaceRows(allDomains, search, mode, {
+        enabled: (domain) => allTenants.find((tenant) => tenant.tenantId === domain.tenantId)?.enabled ?? false,
+        problems: domainProblem,
+        text: (domain) => domain.displayDomain,
+    });
     return (
         <div className="min-w-0 space-y-8">
             <section aria-labelledby="domain-workspaces" className="min-w-0 space-y-2">
                 <h2 id="domain-workspaces" className="text-base font-semibold">Workspaces</h2>
                 <p className="text-sm text-muted-foreground">Email domains are off for every workspace until turned on here. Every change is audited.</p>
+                <WorkspaceFilterBar id="domain-workspaces" search={search} onSearch={setSearch} mode={mode} onMode={setMode} enabledLabel="With email domains on" problemsLabel="With a domain problem" shown={tenants.length} total={allTenants.length} />
                 <div className="overflow-x-auto">
                     <Table>
                         <TableHeader>
@@ -81,6 +98,7 @@ export function PlatformDomainList({ tenants, domains, onSaveSettings, savingTen
             </section>
             <section aria-labelledby="domain-list" className="min-w-0 space-y-2">
                 <h2 id="domain-list" className="text-base font-semibold">Domains (read only)</h2>
+                {allDomains.length && !domains.length ? <p className="text-sm text-muted-foreground">No domains match.</p> : null}
                 {domains.length ? (
                     <div className="overflow-x-auto">
                         <Table>
@@ -109,9 +127,9 @@ export function PlatformDomainList({ tenants, domains, onSaveSettings, savingTen
                             </TableBody>
                         </Table>
                     </div>
-                ) : (
+                ) : !allDomains.length ? (
                     <p className="text-sm text-muted-foreground">No domains have been added yet.</p>
-                )}
+                ) : null}
             </section>
         </div>
     );

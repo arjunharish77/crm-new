@@ -178,7 +178,7 @@ function mapDatabaseError(error: unknown): never {
   if (error instanceof TemplateCatalogueError) throw error;
   const message = String((error as Error)?.message ?? "");
   const code = (error as { code?: string })?.code;
-  if (message.includes("COMM_TEMPLATE_VERSION_IMMUTABLE") || message.includes("COMM_TEMPLATE_APPROVAL_FINAL") || message.includes("COMM_TEMPLATE_VERSION_IN_USE")) {
+  if (message.includes("COMM_TEMPLATE_VERSION_IMMUTABLE") || message.includes("COMM_TEMPLATE_APPROVAL_FINAL") || message.includes("COMM_TEMPLATE_VERSION_IN_USE") || message.includes("COMM_TEMPLATE_RENAME_ONLY")) {
     throw new TemplateCatalogueError("TEMPLATE_VERSION_IMMUTABLE");
   }
   if (code === "23505") {
@@ -470,6 +470,39 @@ export async function setTemplateArchived(user: TemplateUser, id: string, archiv
     if (rowCount) await audit(tx, user, archived ? "COMMUNICATION_TEMPLATE_ARCHIVED" : "COMMUNICATION_TEMPLATE_RESTORED", "COMMUNICATION_TEMPLATE", id, { isActive: archived }, { isActive: !archived, versions: rowCount });
     return { archived, changedVersions: rowCount ?? 0 };
   });
+}
+
+/**
+ * Rename a whole template: every version of the family (Piece 3 audit TB-22, owner 21 Dec 2026). Only
+ * the name changes; content, versions and approvals stay frozen (migration 0207 lets the trigger allow
+ * a pure rename and nothing else). Campaigns and workflows point at version ids, so they keep working.
+ */
+export async function renameTemplate(user: TemplateUser, id: string, input: { name: string }) {
+  const tenantId = requireManager(user);
+  try {
+    return await inTenant(user, tenantId, async (tx) => {
+      const anchor = await loadVersion(tx, tenantId, id);
+      const name = input.name.trim();
+      if (name === anchor.name) return { name, changedVersions: 0 };
+      // Both families locked in a fixed order, so two renames can't deadlock or swap names halfway.
+      const keys = [anchor.name, name].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+      for (const key of keys) await lockFamily(tx, tenantId, anchor.channel, key, anchor.locale);
+      // Another template may not have the new name (any letter case). A change of letter case only is fine.
+      const { rows: taken } = await tx.query(
+        `select 1 from "CommunicationTemplate" where "tenantId" = $1 and channel = $2 and locale = $3 and lower(name) = lower($4) and name <> $5 limit 1`,
+        [tenantId, anchor.channel, anchor.locale, name, anchor.name],
+      );
+      if (taken[0]) throw new TemplateCatalogueError("TEMPLATE_NAME_TAKEN");
+      const { rowCount } = await tx.query(
+        `update "CommunicationTemplate" set name = $5, "updatedAt" = $6 where "tenantId" = $1 and channel = $2 and name = $3 and locale = $4`,
+        [tenantId, anchor.channel, anchor.name, anchor.locale, name, new Date().toISOString()],
+      );
+      await audit(tx, user, "COMMUNICATION_TEMPLATE_RENAMED", "COMMUNICATION_TEMPLATE", id, { name: anchor.name }, { name, versions: rowCount ?? 0 });
+      return { name, changedVersions: rowCount ?? 0 };
+    });
+  } catch (error) {
+    mapDatabaseError(error);
+  }
 }
 
 /** Move a whole template (every version) into a folder, or out of folders (null). */

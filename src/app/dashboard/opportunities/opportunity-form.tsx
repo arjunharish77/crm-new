@@ -19,6 +19,7 @@ import { RecordPicker } from '@/components/common/record-picker';
 import { OpportunityType, StageDefinition } from '@/types/opportunities';
 import { useObjectMetadata } from '@/hooks/use-object-metadata';
 import { formFieldType } from '@/lib/custom-field-types';
+import { useRecordAccess } from '@/hooks/use-record-access';
 
 interface OpportunityFormProps {
     initialData?: any;
@@ -38,8 +39,15 @@ const NONE_VALUE = '__none__';
  * Stages are configured per OpportunityType.
  */
 export function OpportunityForm({ initialData, onSuccess, onCancel }: OpportunityFormProps) {
-    const [types, setTypes] = useState<OpportunityType[]>([]);
+    const [allTypes, setTypes] = useState<OpportunityType[]>([]);
     const [selectedType, setSelectedType] = useState<OpportunityType | null>(null);
+    // Only the types the person may create (new) or edit (existing) are offered; an existing
+    // record's own type always stays in the list (21 Dec 2026).
+    const { can } = useRecordAccess();
+    const types = useMemo(() => {
+        const action = initialData?.id ? 'edit' : 'create';
+        return allTypes.filter((type) => type.id === initialData?.opportunityTypeId || can('opportunities', action, type.id));
+    }, [allTypes, can, initialData?.id, initialData?.opportunityTypeId]);
 
     // The form's fields: built-in and workspace custom fields, plus the chosen type's own fields.
     const { metadata: baseMetadata, loading: metadataLoading, error: metadataError, retry: retryMetadata } = useObjectMetadata('opportunity');

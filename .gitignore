@@ -78,6 +78,9 @@ deploy/vps/scripts/__pycache__/
 /crm-audit-bundle/
 /crm-audit-bundle-new/
 
+# Archived old documentation (local only; the source of truth is docs/, see docs/ARCHIVE_MAP.md).
+/docs-archive/
+
 # Generated public-catalog readiness validator (built with the seed export).
 /apps/unnatividya/scripts/generated/
 

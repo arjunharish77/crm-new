@@ -8,28 +8,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-## Communications engineering continuity
+## Documentation (source of truth)
 
-For work related to `docs/Unnatify_Communications_Engineering_Spec.md`, start with
-`docs/communications-phase-0/AGENT_HANDOFF.md` and `PROGRESS.md` in the same folder,
-then read the complete approved specification and relevant specialist records.
-`NEXT_AGENT_PROMPT.md` in that folder provides copyable continuation instructions;
-keep it aligned when the current snapshot or next task changes.
-Work against the latest working files and preserve unrelated edits; the audit HEAD
-is a historical baseline, not a replacement for the current tree.
-
-At the end of each meaningful Communications slice, update the handoff's current
-status/next task, append the dated outcome and verification limits to the progress
-log, and update affected implementation/review/runbook and traceability evidence.
-Distinguish implemented, tested, fixture-applied, normal-dev-applied, deployed and
-production-activated states. Record actual approvals and failed/unrun checks;
-never infer release readiness from a narrow passing test. These upkeep rules do
-not expand task scope or authorize production changes or edits to the independent
-Unnati Vidya website.
-
-## Phase A / demo / telephony continuity
-
-For the phase A stop-ship work, contextual prefill, the demo workspace and the telephony
-rework, start with `docs/phase-a/HANDOFF.md` and the latest entries in
-`docs/phase-a/work-log/LEDGER.md`. Keep both updated after every task (status, rulings,
-deploy notes). Never write to git; the owner commits once at the end.
+- Start every task at `docs/README.md`, then read `docs/WORKING_RULES.md` and the relevant module doc in `docs/crm/modules/` (website work: `docs/unnatividya/UNNATIVIDYA.md`; operations: `docs/ops/OPERATIONS.md`).
+- After each task, update the module doc (Done, Pending, Owner decisions with dates), `docs/crm/BACKLOG.md` and append a dated entry to `docs/LEDGER.md` (status, decisions, deploy notes). Use the status vocabulary exactly: implemented locally → locally tested → reviewed → committed → deployed → production accepted; plus planned, deferred (by owner), on hold, superseded, unverified.
+- Read `docs-archive/` (git-ignored old plans, ledgers and reports; index in `docs/ARCHIVE_MAP.md`) only when something in the new docs is unclear or contradictory, and then fix the new doc.
+- Never write to git (no add, commit, push, stash, reset, checkout, `git mv` or `git rm`); the owner commits once, at the end, with `git add -A`. Read-only git is fine.
+- Follow `docs/WORKING_RULES.md` for npm, secrets, approvals, databases, deploys and the backup window.

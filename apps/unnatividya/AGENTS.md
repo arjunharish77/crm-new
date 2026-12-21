@@ -1,3 +1,5 @@
+> **Documentation:** the source of truth for this website is [`docs/unnatividya/UNNATIVIDYA.md`](../../docs/unnatividya/UNNATIVIDYA.md) in the CRM repo (status, owner decisions, pending work, deploy and weekly checks), with the owner's rules in [`docs/WORKING_RULES.md`](../../docs/WORKING_RULES.md). The old `apps/unnatividya/docs/` files are archived in the git-ignored `docs-archive/crm-repo/apps-unnatividya-docs/` (index: `docs/ARCHIVE_MAP.md`); `docs/FACTS_RECHECK_2026-11-30.json` stays here because a CI smoke reads it. Don't change website code without the owner's explicit approval.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

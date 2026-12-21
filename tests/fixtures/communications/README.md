@@ -13,5 +13,7 @@ Rules for every fixture-driven test:
 - The worker never follows a URL from a message. `UnsubscribeURL` and `SubscribeURL` are never requested.
   The only fetch is the signing certificate, and only from the pinned host `sns.ap-south-1.amazonaws.com`
   (cached).
-- Real event fixtures (SEND, DELIVERY, BOUNCE permanent, COMPLAINT abuse) are added from redacted
-  production samples when P1-3.4 starts: recipient addresses replaced, message IDs kept synthetic.
+- Real event fixtures (SEND, DELIVERY, BOUNCE permanent, COMPLAINT abuse) were planned for P1-3.4 but
+  were not added as files: the event tests build synthetic SES events in code (for example the
+  `sesEvent()` helper in `tests/communications-service/events/normalize.test.ts`). If redacted
+  production samples are added later, replace recipient addresses and keep message IDs synthetic.

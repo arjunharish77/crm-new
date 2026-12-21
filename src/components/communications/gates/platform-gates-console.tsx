@@ -18,6 +18,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import type { StatusTone } from "@/lib/display/status";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
+import { WorkspaceFilterBar, filterWorkspaceRows, type WorkspaceFilterMode } from "@/components/communications/shared/workspace-filter";
+import Link from "next/link";
 
 // Communications P2 WP-A: Super Admin controls for tenant communications. The platform emergency
 // stop (holds every workspace's communications; sign-in and security email are not affected) and
@@ -211,9 +213,19 @@ export function FeatureChangeDialog({ editing, onClose, onSaved }: { editing: Ed
     );
 }
 
-export function TenantGatesTable({ tenants, onEdit }: { tenants: TenantGates[]; onEdit: (tenant: TenantGates) => void }) {
-    if (!tenants.length) return <p className="text-sm text-muted-foreground">No workspaces yet.</p>;
+export function TenantGatesTable({ tenants: allTenants, onEdit }: { tenants: TenantGates[]; onEdit: (tenant: TenantGates) => void }) {
+    // PA-07: search and "only with a feature on" / "only with problems" (suspended workspace, suspended feature or ended trial).
+    const [search, setSearch] = useState("");
+    const [mode, setMode] = useState<WorkspaceFilterMode>("all");
+    if (!allTenants.length) return <p className="text-sm text-muted-foreground">No workspaces yet.</p>;
+    const states = (tenant: TenantGates) => Object.values(tenant.features).map((cell) => cell?.state ?? "OFF");
+    const tenants = filterWorkspaceRows(allTenants, search, mode, {
+        enabled: (tenant) => states(tenant).some((state) => state === "ON" || state === "TRIAL"),
+        problems: (tenant) => (!!tenant.tenantStatus && tenant.tenantStatus !== "ACTIVE") || states(tenant).some((state) => state === "SUSPENDED" || state === "TRIAL_EXPIRED"),
+    });
     return (
+        <div className="min-w-0 space-y-3">
+        <WorkspaceFilterBar id="gates-workspaces" search={search} onSearch={setSearch} mode={mode} onMode={setMode} enabledLabel="With a feature on" problemsLabel="With problems" shown={tenants.length} total={allTenants.length} />
         <div className="overflow-x-auto">
             <Table>
                 <TableHeader>
@@ -238,6 +250,8 @@ export function TenantGatesTable({ tenants, onEdit }: { tenants: TenantGates[]; 
                     ))}
                 </TableBody>
             </Table>
+            {!tenants.length ? <p className="py-3 text-sm text-muted-foreground">No workspaces match.</p> : null}
+        </div>
         </div>
     );
 }
@@ -258,7 +272,7 @@ export function PlatformGatesConsole() {
             <EmergencyStopPanel stop={data.emergencyStop} onChanged={load} />
             <Section
                 title="Workspace features"
-                description="Every Communications feature is off for a workspace until switched on here. A trial stops sending the moment it ends. Email domains (and the domain limit) are set on the Email domains page. These features only affect the new Communications service, not today's email connectors."
+                description={<>Every Communications feature is off for a workspace until switched on here. A trial stops sending the moment it ends. Email domains (and the domain limit) are set on the <Link className="underline underline-offset-2" href="/platform-admin/communications/email-domains">Email domains</Link> page. These features only affect the new Communications service, not today&apos;s email connectors.</>}
             >
                 <TenantGatesTable
                     tenants={data.tenants}

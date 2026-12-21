@@ -22,7 +22,7 @@ import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { assertSafeSmtpDestination } from "@/lib/server/outbound-request-guard";
 import { isPermanentSendError, PermanentSendError, sendSmtpEmail } from "@/lib/server/smtp-sender";
 import { appBaseUrlString } from "@/lib/app-url";
-import { getTenantTimeZone, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
+import { getTenantTimeZone, timeZoneFromFeatureFlags, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { bestEffort } from "@/lib/db/transaction-safety";
 import { withUserManagementContext } from "@/lib/server/user-management-context";
@@ -335,7 +335,7 @@ export async function upsertCommunicationProviderForTenant(user: TenantUser, inp
 }
 
 const TEMPLATE_COLUMNS = `id, "tenantId", channel, name, subject, body, tokens, metadata, version, locale, "approvalStatus",
-  "declaredTokens", "tokenDefaults", "lockedHeader", "lockedFooter", "approvedBy", "approvedAt", "isActive", "createdBy", "createdAt", "updatedAt"`;
+  "declaredTokens", "tokenDefaults", "lockedHeader", "lockedFooter", "approvedBy", "approvedAt", "isActive", "createdBy", "createdAt", "updatedAt", "editorType"`;
 
 // "Current" = the highest-numbered isActive row per (channel, name, locale) -- editing a
 // template inserts a new version rather than overwriting (Module 8 item 12), matching the
@@ -570,10 +570,14 @@ export async function upsertCommunicationTemplateForTenant(user: TenantUser, inp
   const tokens = input.tokens?.length ? input.tokens : extractTokens(`${input.subject ?? ""}\n${input.body}`);
   const declaredTokens = input.declaredTokens?.length ? input.declaredTokens : tokens;
 
-  const existing = await queryOne<{ version: number }>(
-    `select max(version) as version from "CommunicationTemplate" where "tenantId" = $1 and channel = $2 and name = $3 and locale = $4`,
+  // IN-02 (21 Dec 2026): a template designed in Communications › Templates (blocks, rich text or custom
+  // HTML) is edited there only. A plain-text save here would add a plain version to its history.
+  const existing = await queryOne<{ version: number; editorType?: string | null }>(
+    `select max(version) as version, (array_agg("editorType" order by version desc))[1] as "editorType"
+       from "CommunicationTemplate" where "tenantId" = $1 and channel = $2 and name = $3 and locale = $4`,
     [tenantId, channel, name, locale],
   );
+  if (existing?.editorType && existing.editorType !== "plain") throw new Error("TEMPLATE_DESIGNED_IN_BUILDER");
   const nextVersion = (existing?.version ?? 0) + 1;
   const now = new Date().toISOString();
   const row = await queryOne<any>(
@@ -780,14 +784,22 @@ export async function isOptedOut(tenantId: string, channel: Channel, entityType?
 // sourceType MARKETING_CAMPAIGN/AUTOMATION) -- transactional/system communications sharing the
 // same outbox (password resets, case replies, report deliveries) must never be capped or
 // blackout-blocked.
+// MF-01 (owner, 21 Dec 2026): a no-marketing date runs midnight to midnight in the WORKSPACE time zone
+// (it used to be UTC, so an IST date ran 05:30 to 05:30). The zone comes in the same query.
+export function exclusionWindowToday(timeZone: string, now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
 async function checkExclusionWindow(tenantId: string, client?: Queryable): Promise<string | null> {
   const settings = await queryOne<any>(
-    `select "exclusionWindows" from "MarketingFatigueSettings" where "tenantId" = $1`,
+    `select f."exclusionWindows", c."featureFlags"
+       from "MarketingFatigueSettings" f left join "TenantConfig" c on c."tenantId" = f."tenantId"
+      where f."tenantId" = $1`,
     [tenantId],
     client,
   );
   const windows: Array<{ startDate?: string; endDate?: string; reason?: string }> = settings?.exclusionWindows ?? [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = exclusionWindowToday(timeZoneFromFeatureFlags(settings?.featureFlags));
   const active = windows.find((w) => w?.startDate && w?.endDate && w.startDate <= today && today <= w.endDate);
   return active ? active.reason || "EXCLUSION_WINDOW" : null;
 }

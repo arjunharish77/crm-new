@@ -31,7 +31,10 @@ function label(block: Block) {
   return `${blockTypeLabel(block.type)}: ${blockSummary(block)}`.slice(0, 120);
 }
 
-function SortableBlock({ block, index, count, selected, actions, hasIssue }: { block: Block; index: number; count: number; selected: boolean; actions: CanvasActions; hasIssue: boolean }) {
+/** The row actions a list of blocks needs (the canvas, and each column of a Columns block). */
+export type RowActions = Pick<CanvasActions, "onSelect" | "onReorder" | "onMove" | "onDuplicate" | "onDelete">;
+
+function SortableBlock({ block, index, count, selected, actions, hasIssue }: { block: Block; index: number; count: number; selected: boolean; actions: RowActions; hasIssue: boolean }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: block.id });
   const name = blockTypeLabel(block.type);
   return (
@@ -68,20 +71,38 @@ function SortableBlock({ block, index, count, selected, actions, hasIssue }: { b
   );
 }
 
-export function BlockCanvas({ doc, selectedId, purpose, actions, issueIds }: { doc: BlockDocument; selectedId: string | null; purpose: string; actions: CanvasActions; issueIds?: ReadonlySet<string> }) {
+/**
+ * A sortable list of block rows: select, drag (pointer or keyboard) or Move up / down, Duplicate, Delete.
+ * Used for the email's blocks and, since TB-25 (21 Dec 2026), for the blocks inside each column.
+ */
+export function BlockRowList({ blocks, selectedId, actions, listLabel, issueIds }: { blocks: readonly Block[]; selectedId: string | null; actions: RowActions; listLabel: string; issueIds?: ReadonlySet<string> }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
-  const { body, footer } = splitFooter(doc);
-  const byId = new Map(body.map((block) => [block.id, block]));
-  const position = (id: string | number) => body.findIndex((block) => block.id === id) + 1;
+  const byId = new Map(blocks.map((block) => [block.id, block]));
+  const position = (id: string | number) => blocks.findIndex((block) => block.id === id) + 1;
   const announcements: Announcements = {
-    onDragStart: ({ active }) => `Picked up ${label(byId.get(String(active.id))!)}. It is block ${position(active.id)} of ${body.length}.`,
-    onDragOver: ({ active, over }) => (over ? `${blockTypeLabel(byId.get(String(active.id))!.type)} moved to position ${position(over.id)} of ${body.length}.` : "Not over a position."),
-    onDragEnd: ({ active, over }) => (over ? `Dropped ${blockTypeLabel(byId.get(String(active.id))!.type)} at position ${position(over.id)} of ${body.length}.` : "Dropped."),
+    onDragStart: ({ active }) => `Picked up ${label(byId.get(String(active.id))!)}. It is block ${position(active.id)} of ${blocks.length}.`,
+    onDragOver: ({ active, over }) => (over ? `${blockTypeLabel(byId.get(String(active.id))!.type)} moved to position ${position(over.id)} of ${blocks.length}.` : "Not over a position."),
+    onDragEnd: ({ active, over }) => (over ? `Dropped ${blockTypeLabel(byId.get(String(active.id))!.type)} at position ${position(over.id)} of ${blocks.length}.` : "Dropped."),
     onDragCancel: ({ active }) => `Cancelled. ${blockTypeLabel(byId.get(String(active.id))!.type)} stayed at position ${position(active.id)}.`,
   };
   const onDragEnd = (event: DragEndEvent) => {
     if (event.over && event.active.id !== event.over.id) actions.onReorder(String(event.active.id), String(event.over.id));
   };
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={{ announcements, screenReaderInstructions: { draggable: "To reorder a block, press space to lift it, use the arrow keys to move it, press space again to drop it, or escape to cancel." } }}>
+      <SortableContext items={blocks.map((block) => block.id)} strategy={verticalListSortingStrategy}>
+        <ol className="space-y-2" aria-label={listLabel}>
+          {blocks.map((block, index) => (
+            <SortableBlock key={block.id} block={block} index={index} count={blocks.length} selected={selectedId === block.id} actions={actions} hasIssue={!!issueIds?.has(block.id)} />
+          ))}
+        </ol>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
+export function BlockCanvas({ doc, selectedId, purpose, actions, issueIds }: { doc: BlockDocument; selectedId: string | null; purpose: string; actions: CanvasActions; issueIds?: ReadonlySet<string> }) {
+  const { body, footer } = splitFooter(doc);
   const full = doc.blocks.length >= MAX_BLOCKS;
   const marketing = purpose === "MARKETING";
   const selectedBody = selectedId ? body.find((block) => block.id === selectedId) : undefined;
@@ -108,15 +129,7 @@ export function BlockCanvas({ doc, selectedId, purpose, actions, issueIds }: { d
         {full ? `The email has the most blocks allowed (${MAX_BLOCKS}).` : selectedBody ? `New blocks go below the selected ${blockTypeLabel(selectedBody.type).toLowerCase()} block.` : "New blocks go at the end, above the footer."}
       </p>
       {body.length ? (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={{ announcements, screenReaderInstructions: { draggable: "To reorder a block, press space to lift it, use the arrow keys to move it, press space again to drop it, or escape to cancel." } }}>
-          <SortableContext items={body.map((block) => block.id)} strategy={verticalListSortingStrategy}>
-            <ol className="space-y-2" aria-label="Email blocks">
-              {body.map((block, index) => (
-                <SortableBlock key={block.id} block={block} index={index} count={body.length} selected={selectedId === block.id} actions={actions} hasIssue={!!issueIds?.has(block.id)} />
-              ))}
-            </ol>
-          </SortableContext>
-        </DndContext>
+        <BlockRowList blocks={body} selectedId={selectedId} actions={actions} listLabel="Email blocks" issueIds={issueIds} />
       ) : (
         <div className="space-y-2 rounded-xl border border-dashed p-4 text-center">
           <LayoutTemplate className="mx-auto size-6 text-muted-foreground" aria-hidden />

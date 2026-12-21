@@ -139,6 +139,8 @@ export interface ImportPreview {
     isDestructive: boolean;
     sampleErrors: { row: number; message: string }[];
     flagCellsSkipped?: number;
+    // Phones written without "+" read as international numbers (21 Dec 2026).
+    phonesReadAsInternational?: number;
     sampleWarnings?: { row: number; message: string }[];
 }
 
@@ -210,6 +212,13 @@ export interface CommunicationTemplate {
     createdBy?: string | null;
     createdAt?: string;
     updatedAt?: string;
+    /** IN-02: "plain" here; blocks / rich_text / html are designed (and approved) in Communications › Templates. */
+    editorType?: string | null;
+}
+
+/** IN-02 (21 Dec 2026): a designed email template is edited and approved in Communications › Templates. */
+export function isDesignedTemplate(template: Pick<CommunicationTemplate, "editorType">): boolean {
+    return !!template.editorType && template.editorType !== "plain";
 }
 
 

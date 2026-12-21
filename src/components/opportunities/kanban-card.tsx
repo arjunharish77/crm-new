@@ -15,9 +15,11 @@ interface KanbanCardProps {
     opportunity: Opportunity;
     isDragging?: boolean;
     onEdit?: (opportunity: Opportunity) => void;
+    /** The person can't change stages (no Edit on this type): the card can't be dragged. */
+    dragDisabled?: boolean;
 }
 
-export function KanbanCard({ opportunity, isDragging: isOverlay, onEdit }: KanbanCardProps) {
+export function KanbanCard({ opportunity, isDragging: isOverlay, onEdit, dragDisabled = false }: KanbanCardProps) {
     const {
         attributes,
         listeners,
@@ -31,6 +33,7 @@ export function KanbanCard({ opportunity, isDragging: isOverlay, onEdit }: Kanba
             type: "dnd-card",
             item: opportunity,
         },
+        disabled: dragDisabled,
     });
 
     const style = {

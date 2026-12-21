@@ -9,6 +9,7 @@ import { Section } from "@/components/common/section";
 import { EmptyState } from "@/components/common/empty-state";
 import { Input } from "@/components/ui/input";
 import { AnalyticsDataset } from "@/components/communications/campaigns/analytics-dataset";
+import { CampaignOverview } from "@/components/communications/campaigns/campaign-overview";
 import { OptionSelect } from "@/components/communications/shared/option-select";
 import { getDisplaySettings } from "@/lib/date-format";
 import { useCommunicationsAccess } from "@/hooks/use-communications-access";
@@ -22,6 +23,7 @@ import { EMAIL_REPORT_DATASETS, EMAIL_REPORT_KEYS } from "@/lib/communication-re
 //    credits and cost for workspace admins), shown here with their caveats and an audited CSV download.
 const CAMPAIGN_DATASETS: Array<{ key: string; title: string; admin?: boolean }> = [
   { key: "comm_campaign_summary", title: "Campaigns: summary" },
+  { key: "comm_campaign_daily", title: "Campaigns: by day" },
   { key: "comm_campaign_runs", title: "Campaigns: sends" },
   { key: "comm_campaign_variants", title: "Campaigns: A/B versions" },
   { key: "comm_campaign_links", title: "Campaigns: links" },
@@ -79,6 +81,8 @@ export default function CommunicationsReportsPage() {
               <Input id="report-to" type="date" value={to} min={from} onChange={(event) => event.target.value && setTo(event.target.value)} />
             </div>
           </div>
+          {/* RE-04 (21 Dec 2026): headline numbers and the daily trend for the chosen dates, above the report table. */}
+          <CampaignOverview params={params} title="All email campaigns in this period" />
           <AnalyticsDataset key={`${chosen.key}:${from}:${to}`} datasetKey={chosen.key} title={chosen.title} params={params} />
         </Section>
       ) : null}

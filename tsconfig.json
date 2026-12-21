@@ -31,5 +31,5 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", "apps", "ml-service"]
+  "exclude": ["node_modules", "apps", "ml-service", "docs-archive"]
 }

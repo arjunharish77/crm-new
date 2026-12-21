@@ -19,7 +19,10 @@ import { ACTIVE_RUN_STATUSES, RunMonitor } from "@/components/communications/cam
 import { AbResults } from "@/components/communications/campaigns/ab-results";
 import { ResendDialog } from "@/components/communications/campaigns/resend-dialog";
 import { AnalyticsDataset } from "@/components/communications/campaigns/analytics-dataset";
+import { CampaignOverview } from "@/components/communications/campaigns/campaign-overview";
 import { audienceFieldLabel } from "@/components/communications/campaigns/audience-picker";
+import { ApprovedTemplatePreview } from "@/components/communications/campaigns/approved-template-preview";
+import { useAuth } from "@/providers/auth-provider";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { TableSkeleton } from "@/components/common/skeletons";
 import { humanizeEnum } from "@/lib/display/status";
@@ -62,6 +65,9 @@ export default function EmailCampaignPage() {
   const confirm = useConfirm();
   const askText = useAskText();
   const [campaign, setCampaign] = useState<CampaignView | null>(null);
+  const { user } = useAuth();
+  // Templates are managed by workspace admins only; everyone with the campaign sees the preview (CA-17).
+  const isWorkspaceAdmin = !!(user as { isTenantAdmin?: boolean; isPlatformAdmin?: boolean } | null)?.isTenantAdmin || !!(user as { isPlatformAdmin?: boolean } | null)?.isPlatformAdmin;
   const [versions, setVersions] = useState<CampaignVersionView[]>([]);
   const [runs, setRuns] = useState<RunView[]>([]);
   const [audience, setAudience] = useState<AudienceView | null>(null);
@@ -133,7 +139,9 @@ export default function EmailCampaignPage() {
   }, [tab, active, loadRuns]);
 
   const rights = campaign?.rights ?? { manage: false, approve: false };
-  const actions = useMemo(() => (campaign ? campaignActionsFor(campaign, rights) : []), [campaign, rights]);
+  const currentUserId = user?.id ?? null;
+  const versionAuthor = versions.length ? [...versions].sort((a, b) => b.versionNumber - a.versionNumber)[0].createdBy : null;
+  const actions = useMemo(() => (campaign ? campaignActionsFor(campaign, rights, { currentUserId, versionAuthor }) : []), [campaign, rights, currentUserId, versionAuthor]);
   const timeline = useMemo(() => (campaign ? campaignTimeline(campaign, versions, runs) : []), [campaign, versions, runs]);
 
   const runAction = async (option: CampaignActionOption) => {
@@ -214,11 +222,18 @@ export default function EmailCampaignPage() {
         : undefined}
       secondaryActions={actions.length ? (
         <div className="flex flex-wrap gap-2">
-          {actions.map((option) => (
+          {actions.map((option) => option.disabledReason ? (
+            // CA-18: approve/reject on your own campaign: visible, not usable, with the reason.
+            <span key={option.action} className="inline-flex" title={option.disabledReason}>
+              <Button type="button" size="sm" variant="outline" disabled aria-describedby={`campaign-action-${option.action}-why`}>{option.label}</Button>
+              <span id={`campaign-action-${option.action}-why`} className="sr-only">{option.disabledReason}</span>
+            </span>
+          ) : (
             <Button key={option.action} type="button" size="sm" variant={option.destructive ? "destructive" : option.action === "approve" || option.action === "launch" ? "default" : "outline"} isLoading={busy === option.action} disabled={busy !== null} onClick={() => runAction(option)}>
               {option.label}
             </Button>
           ))}
+          {actions.some((option) => option.disabledReason) ? <p className="w-full text-xs text-muted-foreground">You created or submitted this campaign, so another approver has to approve or reject it.</p> : null}
         </div>
       ) : undefined}
     />
@@ -241,7 +256,7 @@ export default function EmailCampaignPage() {
             <Section title="Summary" layout="split">
               <DescriptionList columns={2} items={[
                 { label: "Subject", value: campaign.subject ?? "—" },
-                { label: "Template", value: campaign.templateId ? <Link className="underline underline-offset-2" href={`/dashboard/communications/templates/${encodeURIComponent(campaign.templateId)}`}>View template</Link> : "Plain email" },
+                { label: "Template", value: campaign.templateId ? (isWorkspaceAdmin ? <Link className="underline underline-offset-2" href={`/dashboard/communications/templates/${encodeURIComponent(campaign.templateId)}`}>View template</Link> : "A template (preview below)") : "Plain email" },
                 { label: "Sender", value: campaign.senderIdentityId ? <span className="break-all">{senderLabel ?? "Loading…"}</span> : AUTOMATIC_SENDER },
                 { label: "Schedule", value: campaign.recurrence ? `Repeats (${campaign.recurrence.freq.toLowerCase()}) at ${campaign.recurrence.time}, ${campaign.scheduleTimezone ?? "workspace time"}` : campaign.scheduledAt ? `${formatWorkspaceDateTime(campaign.scheduledAt)}${campaign.scheduleTimezone ? ` (${campaign.scheduleTimezone})` : ""}` : "Not scheduled" },
                 { label: "Next send", value: campaign.nextOccurrenceAt ? formatWorkspaceDateTime(campaign.nextOccurrenceAt) : "—" },
@@ -251,6 +266,12 @@ export default function EmailCampaignPage() {
                 { label: "Budget per send", value: campaign.budgetCredits !== null ? `${formatNumber(campaign.budgetCredits)} credits` : "None" },
                 { label: "A/B test", value: campaign.abTest ? `${campaign.abTest.variants.length + 1} versions, ${campaign.abTest.testPercent >= 100 ? "everyone split" : `${campaign.abTest.testPercent} % test share`}` : "No" },
               ]} />
+            </Section>
+            {/* CA-17 (21 Dec 2026): the email itself, for everyone who can open the campaign (managers included). */}
+            <Section title="Email preview" layout="split" description={campaign.templateId ? "The approved template version this campaign uses, with sample values." : "The plain email this campaign sends."}>
+              {campaign.templateId ? <ApprovedTemplatePreview templateId={campaign.templateId} />
+                : campaign.body?.trim() ? <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/30 p-3 text-sm">{campaign.body}</pre>
+                  : <p className="text-sm text-muted-foreground">No email content yet.</p>}
             </Section>
             <Section title="Audience" layout="split" description="As frozen when the campaign was submitted. No addresses are shown here.">
               {audience?.definition ? (
@@ -290,6 +311,7 @@ export default function EmailCampaignPage() {
         {current === "analytics" ? (
           <div className="space-y-6">
             <p className="text-sm text-muted-foreground">Conversions are <strong>attributed, not caused</strong>: credited to the last campaign email click before them. <strong>Opens are estimates.</strong></p>
+            <CampaignOverview params={{ campaignId: campaign.id }} title="Last 30 days at a glance" />
             <AnalyticsDataset title="Summary" datasetKey="comm_campaign_summary" params={{ campaignId: campaign.id }}
               columns={["accepted", "delivered", "deliveryRate", "bounced", "complained", "opensUnique", "openRateEstimate", "clicksUnique", "clickRate", "clicksHumanUnique", "creditsCaptured", "attributedConversions"]} />
             <AnalyticsDataset title="Sends" datasetKey="comm_campaign_runs" params={{ campaignId: campaign.id }}

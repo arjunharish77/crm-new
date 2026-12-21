@@ -43,6 +43,12 @@ purely additive, never a hard dependency.
 
 ## Docker
 
-Built and run as the `ml-service` service in `deploy/vps/docker-compose.yml`, sharing the
+Built and run as the `ml-service` service in `deploy/vps/docker-compose.yml` (built on the VPS), sharing the
 `app-storage` volume with `web`/`worker` so trained model artifacts are readable by whichever
 container needs them next, without a separate object-storage dependency.
+
+Status (22 Dec 2026): **model scoring is off in production** (`MODEL_SCORING_ENABLED` unset; lead
+scores are rule-based only) until the ML fix planned after launch (`docs/crm/modules/ai-ml.md`).
+The service still answers next-best-action scoring. `ML_SERVICE_SECRET` was reissued with its own
+value on 15 Dec 2026. Since app files moved to S3 (13 Dec 2026), the local `scoring-models/` on
+`app-storage` is **not** in the nightly backup; fix that before model scoring is switched on.

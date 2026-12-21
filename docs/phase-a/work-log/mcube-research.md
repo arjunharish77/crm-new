@@ -1,8 +1,0 @@
-# MCube research (2026-12-08) — verdict (b): click-to-call shape known from CRM vendor guides; callback/recording field names not public.
-Two platforms:
-- VMC: GET https://mcube.vmc.in/api/outboundcall?apikey=&exenumber=<agent/DID>&custnumber=<lead>&url=1 (also POST per Meritto, + refid) → msg=success, callid. Customer pull: GET /api/getCustmerdetails?apiKey=&agentPhoneNumber=. DIDs: GET /api/getBusinessNumbers?apiKey=
-- Cloud: POST https://api.mcube.com/Restmcube-api/outbound-calls, header HTTP_AUTHORIZATION: <token>, body exenumber, custnumber, refurl (callback URL per request), refid → status=succ, called, msg. Customer pull: POST https://api.mcube.com/cloudcomputing-api/getCustomerDetails {secretkey, emp_phone}. DIDs: POST https://config.mcube.com/cloudcomputing-api/commondids {secretkey}
-Numbers: national 10-digit without +91 (inferred). Domestic only. Agent called first, then customer bridged.
-Hang-up callback: configured per group ("On Hangup" in Mcube Track) or per request refurl; fields unpublished; no signature documented → use unguessable token in URL. Recording likely in payload (unknown field). Inbound popup push exists (one request per agent ring); fields unpublished.
-Sources: help.leadsquared.com/mobile-cloud-calling-set-up-for-mcube/, help.meritto.com mcube-new-config & mcube-old-config, support.kylas.io how-to-integrate-mcube-with-kylas, strategicerp.com mcube 2.0 article.
-Need from owner/MCube: platform (VMC vs Cloud) + key; hang-up payload spec (fields, method, content type, callid mapping, recording URL); callback registration; refid echo; recording access; rate limits; popup push availability.

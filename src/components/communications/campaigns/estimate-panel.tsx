@@ -72,16 +72,31 @@ export function EstimateSummary({ estimate }: { estimate: CampaignEstimateView }
   );
 }
 
-export function EstimatePanel({ campaignId, dirty }: { campaignId: string | null; dirty: boolean }) {
+/**
+ * CA-14 (21 Dec 2026): "Check recipients and cost" saves the draft first when it has unsaved changes
+ * (or was never saved) through `ensureSaved`, then estimates the saved version. `onEstimated` tells
+ * the composer's checklist the cost was checked.
+ */
+export function EstimatePanel({ campaignId, dirty, ensureSaved, onEstimated, disabled = false }: {
+  campaignId: string | null;
+  dirty: boolean;
+  /** Saves the draft and returns its id (null when the save failed or was refused). */
+  ensureSaved?: () => Promise<string | null>;
+  onEstimated?: (estimate: CampaignEstimateView) => void;
+  disabled?: boolean;
+}) {
   const [estimate, setEstimate] = useState<CampaignEstimateView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async () => {
-    if (!campaignId) return;
     setBusy(true);
     setError(null);
     try {
-      setEstimate(await apiFetch<CampaignEstimateView>(`/communications/campaigns/${encodeURIComponent(campaignId)}/estimate`));
+      const id = (dirty || !campaignId) && ensureSaved ? await ensureSaved() : campaignId;
+      if (!id) return;
+      const result = await apiFetch<CampaignEstimateView>(`/communications/campaigns/${encodeURIComponent(id)}/estimate`);
+      setEstimate(result);
+      onEstimated?.(result);
     } catch (caught) {
       const problem = apiProblem(caught, "The estimate couldn't be made.");
       setError(problem.errors.length ? problem.errors.map((item) => item.message).join(" ") : problem.message);
@@ -89,12 +104,13 @@ export function EstimatePanel({ campaignId, dirty }: { campaignId: string | null
       setBusy(false);
     }
   };
+  const canRun = !!campaignId || !!ensureSaved;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={run} disabled={!campaignId} isLoading={busy}>Run a dry run</Button>
+        <Button type="button" variant="outline" size="sm" onClick={run} disabled={!canRun || disabled} isLoading={busy}>Check recipients and cost</Button>
         <span className="text-xs text-muted-foreground">
-          {!campaignId ? "Save the draft first." : dirty ? "Uses the saved draft: save your changes first." : "Counts eligible recipients and estimates credits. Nothing is sent."}
+          {!canRun ? "Save the draft first." : dirty || !campaignId ? "Saves the draft first, then counts eligible recipients and estimates credits. Nothing is sent." : "Counts eligible recipients and estimates credits. Nothing is sent."}
         </span>
       </div>
       <div aria-live="polite">

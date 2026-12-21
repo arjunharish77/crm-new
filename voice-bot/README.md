@@ -1,6 +1,8 @@
 # Voice bot service
 
-Holds the CRM voice bots' conversations (voice bot plan, `docs/VOICE_BOT_PLAN.md`, wave C). Built on [Pipecat](https://github.com/pipecat-ai/pipecat) 1.12.
+Holds the CRM voice bots' conversations. Built on [Pipecat](https://github.com/pipecat-ai/pipecat) 1.12. Status, decisions and pending work: `docs/crm/modules/voice-bot.md` (the old plan and setup guide are archived; see `docs/ARCHIVE_MAP.md`).
+
+**Status (22 Dec 2026): on hold.** Deployed 28 Oct 2026; the module is off for every workspace. Open production bug: Test call / Call my phone fail with "Invalid URL".
 
 ```
 caller audio → Silero VAD + Smart Turn v3 (on this server) → Groq Whisper
@@ -63,4 +65,4 @@ Dependencies are pinned in `requirements.txt`. To update them, re-resolve with `
 
 ## Deployment
 
-See `docs/VOICE_BOT_SETUP.md`, section 7.
+See `docs/crm/modules/voice-bot.md` and `docs/ops/OPERATIONS.md`; the full server setup steps (old `VOICE_BOT_SETUP.md` §7) are archived at `docs-archive/crm-repo/docs/VOICE_BOT_SETUP.md`.

@@ -20,6 +20,8 @@ export type SettingsPage = {
     description: string;
     keywords?: string[];
     gate?: SettingsGate;
+    // A sub-heading inside the group on the Settings home (X-06, owner 21 Dec 2026: Messaging & AI).
+    subgroup?: string;
 };
 
 export type SettingsGroupKey = "workspace" | "access" | "security" | "data" | "automation" | "calling" | "service" | "messaging" | "integrations" | "analytics" | "rewards";
@@ -84,30 +86,30 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 
     { group: "service", title: "Service desk", href: `${base}/service/desk`, icon: LifeBuoy, description: "Case types, statuses, queues, service levels, macros and the knowledge base.", keywords: ["cases", "queues", "macros", "knowledge base", "case sla"], gate: { module: "SERVICE_DESK" } },
 
-    { group: "messaging", title: "Email, SMS & WhatsApp", href: `${base}/integrations?section=messaging`, icon: MessagesSquare, description: "Sending providers, sender details and templates for each channel.", keywords: ["email", "sms", "whatsapp", "smtp", "templates", "channels"] },
+    { group: "messaging", subgroup: "Channel providers", title: "Email, SMS & WhatsApp", href: `${base}/integrations?section=messaging`, icon: MessagesSquare, description: "Sending providers, sender details and templates for each channel.", keywords: ["email", "sms", "whatsapp", "smtp", "templates", "channels"] },
+    { group: "messaging", subgroup: "Sending rules", title: "Frequency limits", href: `${base}/messaging/frequency-limits`, icon: Gauge, description: "How many Marketing campaign, journey and automation messages one person can get, and no-marketing dates. Communications email campaigns aren't limited here.", keywords: ["fatigue", "caps", "frequency", "quiet dates", "blackout", "exclusion"], gate: { module: "MARKETING" } },
+    { group: "messaging", subgroup: "Email setup", title: "Email setup", href: "/dashboard/communications/setup", icon: ListTodo, description: "In Communications: a checklist of what this workspace needs before it can send email through Unnatify, and who fixes each item.", keywords: ["email setup", "checklist", "onboarding", "domain", "sender", "postal address", "credits", "reputation", "readiness"] }, // Communications P2 WP-M
+    // Communications P2 domain setup: hidden unless a Super Admin turned Email domains on (feature
+    // key COMMUNICATIONS_EMAIL_DOMAINS, missing means off; see use-communications-email-domains.ts).
+    { group: "messaging", subgroup: "Email setup", title: "Email domains", href: "/dashboard/communications/domains", icon: Globe, description: "In Communications: verify the domain your emails come from: DNS records to copy and their status.", keywords: ["dkim", "spf", "dns", "domain", "verify", "ses", "sending domain", "mail from"], gate: { feature: "communicationsEmailDomains" } },
+    { group: "messaging", subgroup: "Email setup", title: "Email senders", href: "/dashboard/communications/senders", icon: AtSign, description: "In Communications: shared and personal sender addresses on verified domains, who can use each, defaults and Reply-To.", keywords: ["sender", "from", "reply-to", "personal sender", "shared sender", "ses"], gate: { feature: "communicationsEmailDomains" } },
     // Communications P3 WP-3C: the email builder, in the Communications section since WP-3O (Q17). Templates,
     // Email setup, Email domains and Email senders stay listed here so Settings and search still find them;
     // they open the Communications pages (like Voice bots), and their old Settings addresses redirect.
-    { group: "messaging", title: "Email templates", href: "/dashboard/communications/templates", icon: LayoutTemplate, description: "In Communications: design email templates with drag-and-drop blocks, rich text or custom HTML, with a safe preview.", keywords: ["email builder", "drag and drop", "template", "newsletter", "html email", "rich text", "design"] },
-    { group: "messaging", title: "Message snippets", href: `${base}/messaging/snippets`, icon: TextQuote, description: "Reusable text, such as a signature or footer, for message templates.", keywords: ["snippets", "signature", "footer", "templates", "email", "sms", "whatsapp"] },
-    { group: "messaging", title: "Frequency limits", href: `${base}/messaging/frequency-limits`, icon: Gauge, description: "How many marketing messages one person can get, and no-marketing dates.", keywords: ["fatigue", "caps", "frequency", "quiet dates", "blackout", "exclusion"], gate: { module: "MARKETING" } },
-    { group: "messaging", title: "Email setup", href: "/dashboard/communications/setup", icon: ListTodo, description: "In Communications: a checklist of what this workspace needs before it can send email through Unnatify, and who fixes each item.", keywords: ["email setup", "checklist", "onboarding", "domain", "sender", "postal address", "credits", "reputation", "readiness"] }, // Communications P2 WP-M
-    // Communications P2 domain setup: hidden unless a Super Admin turned Email domains on (feature
-    // key COMMUNICATIONS_EMAIL_DOMAINS, missing means off; see use-communications-email-domains.ts).
-    { group: "messaging", title: "Email domains", href: "/dashboard/communications/domains", icon: Globe, description: "In Communications: verify the domain your emails come from: DNS records to copy and their status.", keywords: ["dkim", "spf", "dns", "domain", "verify", "ses", "sending domain", "mail from"], gate: { feature: "communicationsEmailDomains" } },
-    { group: "messaging", title: "Email senders", href: "/dashboard/communications/senders", icon: AtSign, description: "In Communications: shared and personal sender addresses on verified domains, who can use each, defaults and Reply-To.", keywords: ["sender", "from", "reply-to", "personal sender", "shared sender", "ses"], gate: { feature: "communicationsEmailDomains" } },
+    { group: "messaging", subgroup: "Email setup", title: "Email templates", href: "/dashboard/communications/templates", icon: LayoutTemplate, description: "In Communications: design email templates with drag-and-drop blocks, rich text or custom HTML, with a safe preview.", keywords: ["email builder", "drag and drop", "template", "newsletter", "html email", "rich text", "design"] },
+    { group: "messaging", subgroup: "Email setup", title: "Message snippets", href: `${base}/messaging/snippets`, icon: TextQuote, description: "Reusable text, such as a signature or footer, for message templates.", keywords: ["snippets", "signature", "footer", "templates", "email", "sms", "whatsapp"] },
     // Communications P3 WP-3J: ordered rules that pick the shared sender when none is chosen.
-    { group: "messaging", title: "Email routing", href: `${base}/messaging/email-routing`, icon: Signpost, description: "Rules that choose the shared sender when none is picked: by record, owner, team, campaign or workflow, then the default.", keywords: ["routing", "routing rules", "sender rules", "from address", "business unit", "default sender"], gate: { feature: "communicationsEmailDomains" } },
+    { group: "messaging", subgroup: "Sending rules", title: "Email routing", href: `${base}/messaging/email-routing`, icon: Signpost, description: "Rules that choose the shared sender when none is picked: by record, owner, team, campaign or workflow, then the default.", keywords: ["routing", "routing rules", "sender rules", "from address", "business unit", "default sender"], gate: { feature: "communicationsEmailDomains" } },
     // Communications P2 WP-I: read-only balance and usage; shown once Communications email is on.
-    { group: "messaging", title: "Email credits", href: `${base}/messaging/email-credits`, icon: Coins, description: "Email credits left this month, prepaid packs and recent use (read only).", keywords: ["credits", "quota", "balance", "usage", "prepaid", "postpaid", "billing"], gate: { module: "COMMUNICATIONS_EMAIL" } },
+    { group: "messaging", subgroup: "Credits & alerts", title: "Email credits", href: `${base}/messaging/email-credits`, icon: Coins, description: "Email credits left this month, prepaid packs and recent use (read only).", keywords: ["credits", "quota", "balance", "usage", "prepaid", "postpaid", "billing"], gate: { module: "COMMUNICATIONS_EMAIL" } },
     // Communications P2 WP-L: who is told about bounced, failed or spam-reported emails, and the low-credit alert.
-    { group: "messaging", title: "Email alerts", href: `${base}/messaging/email-alerts`, icon: BellRing, description: "Tell senders when their emails bounce, fail or are marked as spam, and warn admins when email credits run low.", keywords: ["bounce", "complaint", "spam", "failed email", "low credits", "notifications", "alerts"], gate: { module: "COMMUNICATIONS_EMAIL" } },
+    { group: "messaging", subgroup: "Credits & alerts", title: "Email alerts", href: `${base}/messaging/email-alerts`, icon: BellRing, description: "Tell senders when their emails bounce, fail or are marked as spam, and warn admins when email credits run low.", keywords: ["bounce", "complaint", "spam", "failed email", "low credits", "notifications", "alerts"], gate: { module: "COMMUNICATIONS_EMAIL" } },
     // Communications P3 WP-3H/3O: approval rules for email campaigns (off by default, P3-Q4; workspace admins).
-    { group: "messaging", title: "Email campaign approvals", href: `${base}/messaging/email-approvals`, icon: Stamp, description: "Rules that send some email campaigns for review before they can be scheduled or sent. Off by default.", keywords: ["approval rules", "review", "campaign approval", "two levels", "approvers", "email campaigns", "four eyes"], gate: { module: "COMMUNICATIONS_EMAIL_CAMPAIGNS" } },
+    { group: "messaging", subgroup: "Sending rules", title: "Email campaign approvals", href: `${base}/messaging/email-approvals`, icon: Stamp, description: "Rules that send some email campaigns for review before they can be scheduled or sent. Off by default.", keywords: ["approval rules", "review", "campaign approval", "two levels", "approvers", "email campaigns", "four eyes"], gate: { module: "COMMUNICATIONS_EMAIL_CAMPAIGNS" } },
     // Communications P2 WP-H (owner decision 14 Dec 2026): the postal address, the public preference page's links and
     // the suppression list. The consent purposes admin is no longer shown (do-not-contact flags replaced it).
-    { group: "messaging", title: "Email preferences", href: `${base}/messaging/email-preferences`, icon: MailCheck, description: "Your postal address for marketing emails, the unsubscribe page people see, and suppressed addresses.", keywords: ["unsubscribe", "opt out", "do not email", "postal address", "suppression", "bounce", "complaint", "preference center", "gdpr", "dpdp"] },
-    { group: "messaging", title: "AI assistant", href: `${base}/messaging/ai-assistant`, icon: Bot, description: "What the AI assistant can do and which model it uses.", gate: { module: "AI_COPILOT" } },
+    { group: "messaging", subgroup: "Sending rules", title: "Email preferences", href: `${base}/messaging/email-preferences`, icon: MailCheck, description: "Your postal address for marketing emails, the unsubscribe page people see, and suppressed addresses.", keywords: ["unsubscribe", "opt out", "do not email", "postal address", "suppression", "bounce", "complaint", "preference center", "gdpr", "dpdp"] },
+    { group: "messaging", subgroup: "AI", title: "AI assistant", href: `${base}/messaging/ai-assistant`, icon: Bot, description: "What the AI assistant can do and which model it uses.", gate: { module: "AI_COPILOT" } },
 
     { group: "integrations", title: "Integrations", href: `${base}/integrations`, icon: PlugZap, description: "Webhooks, lead capture, imports, external push and connection health.", keywords: ["webhooks", "import", "csv", "lead capture", "external push", "health"] },
     { group: "integrations", title: "Marketplace", href: `${base}/integrations/marketplace`, icon: Store, description: "Apps you can install, and apps you build.", keywords: ["apps"], gate: { module: "MARKETPLACE" } },
@@ -121,6 +123,27 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 ];
 
 export const SETTINGS_HOME = base;
+
+// Sub-heading order inside a group (X-06). Entries without a sub-heading come first, untitled.
+const SUBGROUP_ORDER: Partial<Record<SettingsGroupKey, string[]>> = {
+    messaging: ["Email setup", "Sending rules", "Credits & alerts", "Channel providers", "AI"],
+};
+
+// A group's pages split under their sub-headings, in the set order (one untitled section when the
+// group has none). The Settings menu uses the same order without the headings.
+export function settingsSections(group: SettingsGroupKey, pages: SettingsPage[]): Array<{ title: string | null; pages: SettingsPage[] }> {
+    const order = SUBGROUP_ORDER[group] ?? [];
+    const untitled = pages.filter((page) => !page.subgroup || !order.includes(page.subgroup));
+    const sections = [
+        ...(untitled.length ? [{ title: null as string | null, pages: untitled }] : []),
+        ...order.map((title) => ({ title: title as string | null, pages: pages.filter((page) => page.subgroup === title) })).filter((section) => section.pages.length),
+    ];
+    return sections;
+}
+
+export function orderedSettingsPages(group: SettingsGroupKey, pages: SettingsPage[]): SettingsPage[] {
+    return settingsSections(group, pages).flatMap((section) => section.pages);
+}
 
 // The page for a URL, for the breadcrumb and the active item: an entry that points at a section
 // (…?section=phone-system) wins when that section is open, otherwise the longest matching path.

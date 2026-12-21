@@ -6,6 +6,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: v
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useParams: () => ({}), usePathname: () => "/dashboard/communications/campaigns" }));
 vi.mock("@/lib/api", () => ({ apiFetch: vi.fn(() => new Promise(() => undefined)) }));
 vi.mock("@/hooks/use-lead-status-options", () => ({ useLeadStatusOptions: () => [] }));
+vi.mock("@/components/common/dialogs-provider", () => ({ useConfirm: () => vi.fn(async () => true), useAskText: () => vi.fn(async () => null) }));
 
 import * as ab from "@/lib/communication-campaigns/ab-test";
 import { EXCLUSION_REASONS } from "@/lib/communication-audiences/definition";
@@ -268,22 +269,33 @@ describe("screens (static render)", () => {
 
   it("composer: labelled fields, the audience fieldset, schedule radios, tracking and A/B, and submit/review controls", () => {
     const html = render(createElement(CampaignComposer, { campaign: null }));
-    for (const id of ["campaign-name", "campaign-subject", "campaign-template", "campaign-sender", "campaign-audience", "campaign-max-recipients", "campaign-budget", "campaign-tracking", "campaign-utm", "campaign-ab"]) {
+    for (const id of ["campaign-name", "campaign-subject", "campaign-template", "campaign-sender", "campaign-audience"]) {
       expect(html, id).toContain(`id="${id}"`);
     }
+    // CA-15 (21 Dec 2026): caps, tracking/UTM and A/B start collapsed (summaries shown) for a new campaign.
+    for (const id of ["campaign-max-recipients", "campaign-budget", "campaign-utm", "campaign-ab"]) expect(html, id).not.toContain(`id="${id}"`);
+    expect(html).toContain("Opens and clicks are tracked, no UTM tags.");
+    expect(html).toContain("No A/B test.");
+    expect(html).toContain('aria-controls="campaign-caps"');
+    expect(html).toContain('aria-label="Ready to submit"');
     expect(html).toContain('for="campaign-name"');
     expect(html).toContain('aria-label="When to send"');
-    expect(html).toContain("Track opens and clicks");
     expect(html).toContain("Ask for a review before it can be sent");
-    expect(html).toContain("Save the draft first.");
+    // CA-14: the cost check saves first.
+    expect(html).toContain("Check recipients and cost");
+    expect(html).toContain("Saves the draft first, then counts eligible recipients");
+    // A campaign that holds caps and UTM tags opens those parts.
+    const opened = render(createElement(CampaignComposer, { campaign: campaign({ maxRecipients: 500, budgetCredits: 900, utmDefaults: { utm_source: "newsletter" } }) }));
+    for (const id of ["campaign-max-recipients", "campaign-budget", "campaign-tracking", "campaign-utm"]) expect(opened, id).toContain(`id="${id}"`);
+    expect(opened).toContain("Track opens and clicks");
     expect(html).toContain('href="/dashboard/settings/messaging/email-routing"');
     // UI audit CA-11/X-01: the shared Select and RadioGroup, no native controls; CA-07 friendly UTM labels.
     expect(html).not.toMatch(/<select(?![^>]*aria-hidden="true")/); // Radix keeps a hidden, aria-hidden select for forms
     for (const input of html.match(/<input[^>]*type="radio"[^>]*>/g) ?? []) expect(input).toContain('aria-hidden="true"');
     expect(html).toContain('role="radio"');
     expect(html).toContain('aria-label="Audience at send time"');
-    expect(html).toContain("Source <span");
-    expect(html).toContain("The most credits one send may use.");
+    expect(opened).toContain("Source <span");
+    expect(opened).toContain("The most credits one send may use.");
   });
 });
 

@@ -13,7 +13,7 @@ function webhookSecretContext(tenantId: string | null, subscriptionId: string): 
 }
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { tenantPhoneColumns, getTenantPhoneCountry } from "@/lib/server/phone";
-import { phonePartsOfStored, phonePartExportText, phoneExportText, phoneForStorage, isPhoneCountry, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
+import { phonePartsOfStored, phonePartExportText, phoneExportText, phoneForImport, isPhoneCountry, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, queryOneAsSystem, type Queryable } from "@/lib/db/query";
@@ -1911,6 +1911,7 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
   const rowErrors: Array<{ row: number; message: string }> = [];
   const rowWarnings: Array<{ row: number; message: string }> = [];
   let flagCellsSkipped = 0;
+  let phonesReadAsInternational = 0;
   if (importModule === "LEAD") assertLeadAction(user as any, "import");
   const defaultPhoneCountry = importModule === "LEAD" ? await getTenantPhoneCountry(user.tenantId) : "IN";
   const flagAccess = flagAccessForUser(user as never);
@@ -1923,7 +1924,11 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
       const skippedNotes = flagNoteTexts(planFlagIntake(cells, flagAccess, null).notes.filter(note => note.outcome === "NOT_EDITABLE"));
       flagCellsSkipped += skippedNotes.length;
       for (const message of [...skippedNotes, ...(ignoredNote ? [ignoredNote] : [])]) rowWarnings.push({ row: index + 1, message });
-      if (importModule === "LEAD" && payload.phone !== undefined) payload.phone = phoneForStorage(payload.phone, defaultPhoneCountry);
+      if (importModule === "LEAD" && payload.phone !== undefined) {
+        const read = phoneForImport(payload.phone, defaultPhoneCountry);
+        payload.phone = read.phone;
+        if (read.warning) { phonesReadAsInternational += 1; rowWarnings.push({ row: index + 1, message: read.warning }); }
+      }
       const duplicateId = await findDuplicateForImport(user, importModule, payload);
       if (!(duplicateId && duplicateMode === "SKIP")) await assertImportRowAllowed(user, importModule, payload, duplicateId && duplicateMode === "UPDATE" ? duplicateId : null);
       if (duplicateId && duplicateMode === "SKIP") wouldSkip += 1;
@@ -1943,6 +1948,7 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
     isDestructive: duplicateMode === "UPDATE" && wouldUpdate > 0,
     sampleErrors: rowErrors.slice(0, 10),
     flagCellsSkipped,
+    phonesReadAsInternational,
     sampleWarnings: rowWarnings.slice(0, 10),
   };
 }
@@ -2149,7 +2155,11 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
       const { cells, ignoredNote } = importRowFlagCells(importModule, payload, flagAccess);
       const extraNotes = ignoredNote ? [ignoredNote] : [];
       const intake: FlagIntake = { cells, access: flagAccess, context: flagContext };
-      if (importModule === "LEAD" && payload.phone !== undefined) payload.phone = phoneForStorage(payload.phone, defaultPhoneCountry);
+      if (importModule === "LEAD" && payload.phone !== undefined) {
+        const read = phoneForImport(payload.phone, defaultPhoneCountry);
+        payload.phone = read.phone;
+        if (read.warning) extraNotes.push(read.warning);
+      }
       const duplicateId = await findDuplicateForImport(writer, importModule, payload);
       if (duplicateId && duplicateMode === "SKIP") {
         skipped += 1;

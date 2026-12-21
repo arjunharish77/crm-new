@@ -550,7 +550,9 @@ describe("communications connectors", () => {
     });
 
     it("blocks a marketing send during a tenant-wide exclusion window", async () => {
-      const today = new Date().toISOString().slice(0, 10);
+      // MF-01 (21 Dec 2026): "today" is the workspace's date (no zone set -> the default, Asia/Kolkata).
+      const { exclusionWindowToday } = await import("@/lib/server/communications");
+      const today = exclusionWindowToday("Asia/Kolkata");
       queryOneMock
         .mockResolvedValueOnce(null) // isSuppressed
         // isOptedOut makes no query here: entityType/entityId aren't passed, so it short-circuits.
@@ -567,6 +569,19 @@ describe("communications connectors", () => {
       expect(row.status).toBe("SUPPRESSED");
       // checkFatigueCap must never even be queried once the exclusion window has already blocked the send.
       expect(queryOneMock).toHaveBeenCalledTimes(4);
+    });
+
+    it("a no-marketing date runs midnight to midnight in the workspace time zone (MF-01)", async () => {
+      const { exclusionWindowToday } = await import("@/lib/server/communications");
+      // 20 Dec 19:00 UTC is already 21 Dec 00:30 in India, still 20 Dec in London and New York.
+      const at = new Date("2026-12-20T19:00:00Z");
+      expect(exclusionWindowToday("Asia/Kolkata", at)).toBe("2026-12-21");
+      expect(exclusionWindowToday("Europe/London", at)).toBe("2026-12-20");
+      expect(exclusionWindowToday("America/New_York", at)).toBe("2026-12-20");
+      const source = (await import("node:fs")).readFileSync("src/lib/server/communications.ts", "utf8");
+      expect(source).toContain('left join "TenantConfig" c on c."tenantId" = f."tenantId"');
+      expect(source).toContain("exclusionWindowToday(timeZoneFromFeatureFlags(settings?.featureFlags))");
+      expect(source).not.toContain('const today = new Date().toISOString().slice(0, 10);\n  const active = windows');
     });
 
     it("never applies fatigue/exclusion checks to a non-marketing (transactional) send", async () => {
@@ -612,6 +627,17 @@ describe("communications connectors", () => {
       expect(row.approvalStatus).toBe("DRAFT");
       const insertCall = queryOneMock.mock.calls[1];
       expect(insertCall[1][8]).toBe(3); // version param
+    });
+
+    it("refuses a plain-text save of a template designed in Communications › Templates (IN-02)", async () => {
+      queryOneMock.mockResolvedValueOnce({ version: 4, editorType: "blocks" });
+      const { upsertCommunicationTemplateForTenant } = await import("@/lib/server/communications");
+      await expect(upsertCommunicationTemplateForTenant(
+        { id: "admin-1", tenantId: "tenant-1" },
+        { channel: "EMAIL", name: "Newsletter", body: "plain text" },
+      )).rejects.toThrow("TEMPLATE_DESIGNED_IN_BUILDER");
+      expect(queryOneMock).toHaveBeenCalledTimes(1); // nothing inserted
+      expect(String(queryOneMock.mock.calls[0][0])).toContain('(array_agg("editorType" order by version desc))[1]');
     });
 
     it("flags tokens used in the body that were not declared", async () => {

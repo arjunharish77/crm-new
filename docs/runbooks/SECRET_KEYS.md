@@ -1,6 +1,6 @@
 # Secret keys runbook (CRM VPS): keyring, AWS app-files key, shared secrets
 
-**Scope:** Communications P0 group 5 (G5), operations part. This covers where the master key and the other platform keys live, who holds the offline copies, the G5 release (steps 1–6), rotations, and what to do after a compromise. Design: [G5_CREDENTIAL_CONTRACT.md](../communications-phase-0/G5_CREDENTIAL_CONTRACT.md) §3.3, §3.4, §4.1. Backups: [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md). New server: [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md).
+**Scope:** Communications P0 group 5 (G5), operations part. This covers where the master key and the other platform keys live, who holds the offline copies, the G5 release (steps 1–6), rotations, and what to do after a compromise. Design: G5_CREDENTIAL_CONTRACT.md (archived: `docs-archive/crm-repo/docs/communications-phase-0/G5_CREDENTIAL_CONTRACT.md`; summary in `docs/crm/modules/security-secrets.md`) §3.3, §3.4, §4.1. Backups: [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md). New server: [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md).
 
 **Owner decisions (13 December 2026):**
 - **Q1 = A:** the master key is a protected key file on the server, never in backups, with offline copies.
@@ -12,7 +12,7 @@
 - The scripts print key ids, dates, owners and modes only.
 - Engineering never holds a key. Every step here is an owner/operator action on the VPS.
 
-**Status:** this runbook and its scripts are in the repository. Nothing has been run on the VPS yet. Steps that name `scripts/secrets-rewrap.ts`, the `SecretKeyCheck` table, or the keyring loader's startup checks depend on the G5 core code release (contract §4.1 step 0). The release notes of that version are the authority for exact names.
+**Status (22 Dec 2026):** G5 steps 1–5 were run on production on 15 Dec 2026 (keyring created with current key `k202612` and `legacyV1`; writers on v2; rewrap final clean dry run 15 Dec; `JWT_SECRET`, `ML_SERVICE_SECRET`, `FILE_DOWNLOAD_SIGNING_SECRET` reissued; master key removed from `.env`; backup restore test with the canary keys passed). **Step 6 (retire `legacyV1`) is due on or after 15 Jan 2027.** Records: `docs/LEDGER.md` and `docs/crm/modules/security-secrets.md`. Historical note: Steps that name `scripts/secrets-rewrap.ts`, the `SecretKeyCheck` table, or the keyring loader's startup checks depend on the G5 core code release (contract §4.1 step 0). The release notes of that version are the authority for exact names.
 
 All commands run on the VPS from the checkout:
 
@@ -36,9 +36,9 @@ DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
 **How the switch works:** `deploy/vps/docker-compose.yml` always declares the secrets `crm_secret_keyring` and `crm_aws_app_files` for web and worker. Their host paths come from `deploy/vps/.env`:
 - `CRM_SECRET_KEYRING_HOST_FILE=/opt/unnatify-secrets/crm/secret_keyring`. Compose then sets `SECRET_KEYRING_FILE=/run/secrets/crm_secret_keyring`.
 - `CRM_AWS_APP_FILES_HOST_FILE=/opt/unnatify-secrets/crm/aws_app_files`. Compose then sets `AWS_SHARED_CREDENTIALS_FILE=/run/secrets/crm_aws_app_files` and `AWS_PROFILE=crm-files`.
-- `CRM_COMM_SIGNING_KEYS_HOST_FILE=/opt/unnatify-secrets/crm/comm_signing_keys` (Communications P1). Compose then sets `COMM_SIGNING_KEYS_FILE=/run/secrets/crm_comm_signing_keys` in **web only** and mounts `crm_comm_signing_keys` there; the worker gets neither. Rotation: docs/communications-p1/p1-5-aws-runbook.md Step 8.
+- `CRM_COMM_SIGNING_KEYS_HOST_FILE=/opt/unnatify-secrets/crm/comm_signing_keys` (Communications P1). Compose then sets `COMM_SIGNING_KEYS_FILE=/run/secrets/crm_comm_signing_keys` in **web only** and mounts `crm_comm_signing_keys` there; the worker gets neither. Rotation: docs-archive/crm-repo/docs/communications-p1/p1-5-aws-runbook.md Step 8.
 
-**Communications P1 files (note added 2026-12-13; procedure: [RELEASE_RUNBOOK.md](../communications-p1/RELEASE_RUNBOOK.md) Phase C; no values here):**
+**Communications P1 files (note added 2026-12-13; procedure: the P1 RELEASE_RUNBOOK (archived: `docs-archive/crm-repo/docs/communications-p1/RELEASE_RUNBOOK.md`) Phase C; no values here):**
 
 | File | Location, owner, mode | Mounted into | Rotation |
 |---|---|---|---|

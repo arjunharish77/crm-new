@@ -7,7 +7,7 @@ import { Phone } from "lucide-react";
 import { Lead } from "@/types/leads";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { NbaCountChip } from "@/components/next-best-action/nba-count-chip";
-import { LeadStatusSelect } from "@/components/leads/lead-status";
+import { LeadStatusBadge, LeadStatusSelect } from "@/components/leads/lead-status";
 import { formatWorkspaceDate, formatWorkspaceRelativeTime, isPastDate } from "@/lib/date-format";
 import { statusDisplay } from "@/lib/display/status";
 import { leadScoreDisplay } from "@/lib/display/score";
@@ -17,7 +17,8 @@ import { PhoneText } from "@/components/common/phone-text";
 export type LeadColumnActions = {
     // Inline status edit -- resolves once the PATCH settles (or throws), so the cell can
     // roll back optimistic UI on failure without the parent needing to know cell internals.
-    onStatusChange: (lead: Lead, status: string) => Promise<void>;
+    // Absent when the person can't edit leads: the status shows as a plain badge.
+    onStatusChange?: (lead: Lead, status: string) => Promise<void>;
     // Clicking the phone number places a click-to-call (with a Yes/No confirmation); absent when
     // phone calling is off, and the number is plain text. Never a tel: link.
     onCall?: (lead: Lead) => void;
@@ -28,7 +29,7 @@ export type LeadColumnActions = {
 // Columns hidden until a user turns them on (decisions 5 and 21). Saved choices are kept.
 export const LEAD_DEFAULT_HIDDEN = { email: false, createdAt: false, pendingNbaCount: false };
 
-function StatusCell({ lead, onStatusChange }: { lead: Lead; onStatusChange: LeadColumnActions["onStatusChange"] }) {
+function StatusCell({ lead, onStatusChange }: { lead: Lead; onStatusChange: NonNullable<LeadColumnActions["onStatusChange"]> }) {
     const [status, setStatus] = useState(lead.status);
     const [saving, setSaving] = useState(false);
 
@@ -174,7 +175,10 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             header: "Status",
             enableSorting: true,
             size: 130,
-            cell: ({ row }) => <StatusCell lead={row.original} onStatusChange={actions.onStatusChange} />,
+            // Read-only badge for people who can't edit leads (21 Dec 2026).
+            cell: ({ row }) => actions.onStatusChange
+                ? <StatusCell lead={row.original} onStatusChange={actions.onStatusChange} />
+                : <LeadStatusBadge value={row.original.status} />,
         },
         {
             accessorKey: "ownerName",

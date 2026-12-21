@@ -51,6 +51,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/providers/auth-provider";
 import { useClickToCall } from "@/hooks/use-click-to-call";
+import { useCanCreateAnyType, useRecordAccess } from "@/hooks/use-record-access";
 import { useUrlState } from "@/hooks/use-url-state";
 import { isFavoriteRecord, recordRecentView, toggleFavoriteRecord } from "@/lib/recent-records";
 import { useRecordsChanged } from "@/lib/records-events";
@@ -80,6 +81,8 @@ export default function OpportunityDetailPage() {
     const params = useParams();
     const router = useRouter();
     const { user } = useAuth();
+    const { can, canChangeOwner, canWriteNotes } = useRecordAccess();
+    const canLogActivity = useCanCreateAnyType("activities");
     const askText = useAskText();
     const opportunityId = params.id as string;
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
@@ -214,15 +217,19 @@ export default function OpportunityDetailPage() {
     const scoreBand = score ? statusDisplay("scoreBand", score.scoreBand) : null;
     const closeOverdue = !!opportunity.expectedCloseDate && isPastDate(opportunity.expectedCloseDate) && !currentStage?.isClosed;
 
-    const logActivityButton = telephonyEnabled ? (
+    // Buttons the person can't use are hidden (role module level + permission template actions for this type).
+    const canEditOpportunity = can("opportunities", "edit", opportunity.opportunityTypeId);
+    const canAddNote = canWriteNotes("opportunities");
+    // Disposition needs only phone calling (the server's rule); Log activity needs Create on some activity type.
+    const logActivityButton = !telephonyEnabled && !canLogActivity ? null : telephonyEnabled ? (
         <Button size="sm" onClick={() => setShowLogOutcomeDialog(true)}><PhoneCall className="size-4" />Disposition</Button>
     ) : (
         <Button size="sm" onClick={() => setShowActivityDialog(true)}><Plus className="size-4" />Log activity</Button>
     );
 
     const menuItems: DetailMenuItem[] = [
-        { label: "Edit opportunity", icon: <Pencil className="size-4" />, onSelect: () => setShowEditDialog(true) },
-        { label: "Log other activity", icon: <Plus className="size-4" />, onSelect: () => setShowActivityDialog(true), hidden: !telephonyEnabled },
+        { label: "Edit opportunity", icon: <Pencil className="size-4" />, onSelect: () => setShowEditDialog(true), hidden: !canEditOpportunity },
+        { label: "Log other activity", icon: <Plus className="size-4" />, onSelect: () => setShowActivityDialog(true), hidden: !telephonyEnabled || !canLogActivity },
         { label: "Call with voice bot", icon: <AudioLines className="size-4" />, onSelect: () => setShowVoiceBotDialog(true), hidden: !voiceBotCalling.canCall || !lead?.phone || !!lead.phoneReviewReason },
         { label: "Create case", icon: <LifeBuoy className="size-4" />, onSelect: () => setShowCaseDialog(true), hidden: !serviceDeskEnabled },
         { label: "Start application", icon: <GraduationCap className="size-4" />, onSelect: () => setShowApplicationDialog(true), hidden: !catalogEnabled || !canUseApplications(user, "create") },
@@ -244,12 +251,12 @@ export default function OpportunityDetailPage() {
                 subtitle={[formatMoney(opportunity.amount ?? 0), opportunity.opportunityType?.name, lead?.name].filter(Boolean).join(" · ")}
                 meta={<>
                     {currentStage ? <StatusBadge tone={currentStage.isClosed ? (currentStage.isWon ? "success" : "danger") : "neutral"} dotColor={currentStage.isClosed ? null : currentStage.color} label={currentStage.label || currentStage.name} /> : null}
-                    <OwnerControl entityType="OPPORTUNITY" entityId={opportunity.id} ownerId={opportunity.ownerId} ownerName={opportunity.ownerName} onChanged={loadData} />
+                    <OwnerControl entityType="OPPORTUNITY" entityId={opportunity.id} ownerId={opportunity.ownerId} ownerName={opportunity.ownerName} onChanged={loadData} readOnly={!canChangeOwner("opportunities", opportunity.opportunityTypeId)} />
                 </>}
                 quickActions={<>
                     {logActivityButton}
                     <SendEmailButton blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                    <Button size="sm" variant="outline" onClick={() => focusComposer("note")}><NotebookPen className="size-4" />Add note</Button>
+                    {canAddNote ? <Button size="sm" variant="outline" onClick={() => focusComposer("note")}><NotebookPen className="size-4" />Add note</Button> : null}
                     <Button size="sm" variant="outline" onClick={() => focusComposer("task")}><ListPlus className="size-4" />Add task</Button>
                     <AiAssistantPanel entityType="OPPORTUNITY" entityId={opportunity.id} entityLabel={opportunity.title} recipientEmail={lead?.email} recipientPhone={lead?.phone} />
                     <ContextualFormsPanel placement="OPPORTUNITY_DETAIL" context={{ leadId: opportunity.leadId, opportunityId: opportunity.id }} entityData={opportunity} onSaved={loadData} />
@@ -260,7 +267,7 @@ export default function OpportunityDetailPage() {
 
             {stages.length ? (
                 <div className="mb-4">
-                    <StagePath stages={stages} currentStageId={opportunity.stageId} onSelect={changeStage} disabled={savingStage} />
+                    <StagePath stages={stages} currentStageId={opportunity.stageId} onSelect={changeStage} disabled={savingStage || !canEditOpportunity} />
                 </div>
             ) : null}
 
@@ -390,8 +397,8 @@ export default function OpportunityDetailPage() {
                     <button type="button" onClick={callLead} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</button>
                 ) : null}
                 <SendEmailButton variant="bar" blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Plus className="size-5" aria-hidden />{telephonyEnabled ? "Disposition" : "Log"}</button>
-                <button type="button" onClick={() => focusComposer("note")} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button>
+                {telephonyEnabled || canLogActivity ? <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Plus className="size-5" aria-hidden />{telephonyEnabled ? "Disposition" : "Log"}</button> : null}
+                {canAddNote ? <button type="button" onClick={() => focusComposer("note")} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button> : null}
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <button type="button" className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><MoreHorizontal className="size-5" aria-hidden />More</button>

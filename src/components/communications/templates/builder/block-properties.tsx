@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from "lucide-react";
 import type { Block, BlockDocument, LeafBlock } from "@/lib/communication-templates/block-document";
 import { FONT_FAMILIES, SOCIAL_NETWORKS } from "@/lib/communication-templates/block-document";
@@ -9,9 +9,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ColorPicker } from "@/components/ui/color-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { RichTextEditor } from "@/components/communications/templates/builder/rich-text-editor";
+import { BlockRowList } from "@/components/communications/templates/builder/block-canvas";
 import { InsertFieldMenu, useCaretInsert, useFieldInsert } from "@/components/communications/templates/builder/insert-field-menu";
 import { LEAF_PALETTE, blockSummary, blockTypeLabel, defaultIdSource, duplicateBlock, inlineToPlain, moveItem, newBlock, plainToInline } from "@/components/communications/templates/builder/block-model";
 
@@ -70,16 +72,12 @@ function NumberInput({ label, value, min, max, onChange }: { label: string; valu
   );
 }
 
+// TB-15 (21 Dec 2026): the shared colour picker (palette + a custom hex field for brand colours).
 function ColourInput({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   const valid = /^#[0-9a-fA-F]{6}$/.test(value);
   return (
     <Field label={label} error={valid ? null : "Use a colour like #1a2b3c"}>
-      {(id, describedBy) => (
-        <div className="flex items-center gap-2">
-          <input type="color" aria-label={`${label} picker`} value={valid ? value : "#000000"} onChange={(event) => onChange(event.target.value)} className="h-10 w-12 rounded-md border bg-card" />
-          <Input id={id} value={value} maxLength={7} aria-describedby={describedBy} aria-invalid={!valid} onChange={(event) => onChange(event.target.value)} />
-        </div>
-      )}
+      {(id, describedBy) => <ColorPicker id={id} label={label} value={value} onChange={onChange} allowCustom invalid={!valid} describedBy={describedBy} />}
     </Field>
   );
 }
@@ -234,6 +232,9 @@ type ColumnsBlock = Extract<Block, { type: "columns" }>;
 
 function ColumnsProperties({ block, onChange, variables, purpose }: { block: ColumnsBlock; onChange: (block: ColumnsBlock) => void; variables: readonly TemplateVariable[]; purpose: string }) {
   const setColumns = (columns: ColumnsBlock["columns"]) => onChange({ ...block, columns });
+  const updateColumn = (index: number, update: (blocks: LeafBlock[]) => LeafBlock[]) =>
+    setColumns(block.columns.map((item, i) => (i === index ? { ...item, blocks: update(item.blocks) } : item)));
+  const [selectedLeaf, setSelectedLeaf] = useState<string | null>(null);
   const widths = block.columns.map((col) => col.widthPercent);
   const custom = widths.every((width) => width !== undefined);
   const total = widths.reduce<number>((sum, width) => sum + (width ?? 0), 0);
@@ -252,27 +253,39 @@ function ColumnsProperties({ block, onChange, variables, purpose }: { block: Col
         <fieldset key={c} className="space-y-2 rounded-lg border p-2">
           <legend className="px-1 text-sm font-medium">Column {c + 1}</legend>
           {custom ? <NumberInput label="Width (%)" value={col.widthPercent} min={10} max={90} onChange={(widthPercent) => setColumns(block.columns.map((item, i) => (i === c ? { ...item, widthPercent: widthPercent ?? 10 } : item)))} /> : null}
-          {col.blocks.map((leaf, l) => (
-            <details key={leaf.id} className="rounded-md border px-2 py-1">
-              <summary className="cursor-pointer text-sm">{blockTypeLabel(leaf.type)}: <span className="text-muted-foreground">{blockSummary(leaf)}</span></summary>
-              <div className="space-y-2 py-2">
-                <BlockProperties block={leaf} variables={variables} purpose={purpose} onChange={(next) => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: item.blocks.map((x, j) => (j === l ? (next as LeafBlock) : x)) } : item)))} />
-                <div className="flex flex-wrap gap-1">
-                  <Button type="button" variant="ghost" size="xs" aria-label={`Move ${blockTypeLabel(leaf.type)} up`} disabled={l === 0} onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: moveItem(item.blocks, l, l - 1) } : item)))}><ArrowUp /></Button>
-                  <Button type="button" variant="ghost" size="xs" aria-label={`Move ${blockTypeLabel(leaf.type)} down`} disabled={l === col.blocks.length - 1} onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: moveItem(item.blocks, l, l + 1) } : item)))}><ArrowDown /></Button>
-                  <Button type="button" variant="ghost" size="xs" disabled={col.blocks.length >= 20} onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: [...item.blocks.slice(0, l + 1), duplicateBlock(leaf, defaultIdSource), ...item.blocks.slice(l + 1)] } : item)))}><Copy /> Duplicate</Button>
-                  <Button type="button" variant="ghost" size="xs" onClick={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: item.blocks.filter((_, j) => j !== l) } : item)))}><Trash2 /> Remove</Button>
-                </div>
-              </div>
-            </details>
-          ))}
+          {/* TB-25 (21 Dec 2026): the same rows as the main canvas (select, drag or move, duplicate, delete);
+              the selected block's settings open under the list. */}
+          {col.blocks.length ? (
+            <BlockRowList
+              blocks={col.blocks}
+              selectedId={selectedLeaf}
+              listLabel={`Blocks in column ${c + 1}`}
+              actions={{
+                onSelect: (id) => setSelectedLeaf((current) => (current === id ? null : id)),
+                onReorder: (activeId, overId) => updateColumn(c, (blocks) => moveItem(blocks, blocks.findIndex((x) => x.id === activeId), blocks.findIndex((x) => x.id === overId))),
+                onMove: (id, delta) => updateColumn(c, (blocks) => { const at = blocks.findIndex((x) => x.id === id); return moveItem(blocks, at, at + delta); }),
+                onDuplicate: (id) => updateColumn(c, (blocks) => {
+                  if (blocks.length >= 20) return blocks;
+                  const at = blocks.findIndex((x) => x.id === id);
+                  return [...blocks.slice(0, at + 1), duplicateBlock(blocks[at], defaultIdSource) as LeafBlock, ...blocks.slice(at + 1)];
+                }),
+                onDelete: (id) => { updateColumn(c, (blocks) => blocks.filter((x) => x.id !== id)); if (selectedLeaf === id) setSelectedLeaf(null); },
+              }}
+            />
+          ) : <p className="text-xs text-muted-foreground">No blocks in this column yet.</p>}
+          {col.blocks.map((leaf, l) => (leaf.id === selectedLeaf ? (
+            <div key={leaf.id} className="space-y-2 rounded-md border bg-muted/30 p-2">
+              <p className="text-xs font-medium">{blockTypeLabel(leaf.type)} settings</p>
+              <BlockProperties block={leaf} variables={variables} purpose={purpose} onChange={(next) => updateColumn(c, (blocks) => blocks.map((x, j) => (j === l ? (next as LeafBlock) : x)))} />
+            </div>
+          ) : null))}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" variant="outline" size="xs" disabled={col.blocks.length >= 20} aria-label={`Add a block to column ${c + 1}`}><Plus /> Add block</Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
               {LEAF_PALETTE.map((entry) => (
-                <DropdownMenuItem key={entry.type} onSelect={() => setColumns(block.columns.map((item, i) => (i === c ? { ...item, blocks: [...item.blocks, newBlock(entry.type, defaultIdSource) as LeafBlock] } : item)))}>
+                <DropdownMenuItem key={entry.type} onSelect={() => { const added = newBlock(entry.type, defaultIdSource) as LeafBlock; updateColumn(c, (blocks) => [...blocks, added]); setSelectedLeaf(added.id); }}>
                   {entry.label}
                 </DropdownMenuItem>
               ))}

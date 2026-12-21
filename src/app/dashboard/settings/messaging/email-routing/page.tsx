@@ -23,6 +23,8 @@ import { RowActionsMenu } from "@/components/communications/shared/row-actions-m
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import type { RoutingAdminView, RoutingPreviewView, RoutingRuleInput, RoutingRuleView, RoutingVersionView } from "@/components/communications/routing/types";
+import { EmailSetupStrip } from "@/components/communications/setup/email-setup-strip";
+import { RecordPicker } from "@/components/common/record-picker";
 
 // Settings › Messaging & AI › Email routing (Communications P3 WP-3J; spec §14). Workspace admins order
 // the rules that choose a shared sender when the person sending doesn't pick one, see each rule's
@@ -43,6 +45,9 @@ export default function EmailRoutingPage() {
     const [editing, setEditing] = useState<string | null>(null);
     const [history, setHistory] = useState<{ ruleId: string; versions: RoutingVersionView[] } | null>(null);
     const [preview, setPreview] = useState<RoutingPreviewView | null>(null);
+    // MR-01 (21 Dec 2026): where the test was started ("new" = the Add a rule form, a rule id = that rule's
+    // edit form, "test" = the Test a message section), so the result shows right there.
+    const [previewFrom, setPreviewFrom] = useState<string>("test");
     const [test, setTest] = useState({ category: "BUSINESS_COMMUNICATION" as SenderCategory, entryPoint: "INDIVIDUAL", recordType: "LEAD", recordId: "", actor: "ME", userId: "", senderId: "" });
 
     const load = useCallback(async () => {
@@ -104,8 +109,9 @@ export default function EmailRoutingPage() {
             toast.error(errorText(caught, "The history couldn't be loaded."));
         }
     };
-    const runTest = async (draft?: RoutingRuleInput & { id?: string }) => {
+    const runTest = async (draft?: RoutingRuleInput & { id?: string }, from = "test") => {
         setPreview(null);
+        setPreviewFrom(from);
         try {
             const body = {
                 category: test.category,
@@ -141,6 +147,7 @@ export default function EmailRoutingPage() {
     return (
         <div className="min-w-0 space-y-4">
             {header}
+            <EmailSetupStrip next={{ label: "design an email template", href: "/dashboard/communications/templates" }} />
 
             <Section title="How a sender is chosen" layout="split">
                 <ol className="list-decimal space-y-1 pl-5 text-sm">
@@ -188,8 +195,9 @@ export default function EmailRoutingPage() {
                                     </ul>
                                 ) : null}
                                 {editing === rule.id ? (
-                                    <RoutingRuleForm data={data} rule={rule} saving={saving} error={formError} onSubmit={(input) => save(rule, input)} onCancel={() => setEditing(null)} onTest={(input) => void runTest({ ...input, id: rule.id })} />
+                                    <RoutingRuleForm data={data} rule={rule} saving={saving} error={formError} onSubmit={(input) => save(rule, input)} onCancel={() => setEditing(null)} onTest={(input) => void runTest({ ...input, id: rule.id }, rule.id)} />
                                 ) : null}
+                                {editing === rule.id && preview && previewFrom === rule.id ? <RoutingTestResult preview={preview} inForm /> : null}
                             </li>
                         ))}
                     </ol>
@@ -198,11 +206,14 @@ export default function EmailRoutingPage() {
 
             <Section title="Add a rule" layout="split" description="New rules go to the bottom; move them up to check them earlier.">
                 {data.senders.length
-                    ? <RoutingRuleForm key={data.rules.length} data={data} saving={saving} error={editing ? null : formError} onSubmit={add} onTest={(input) => void runTest(input)} />
+                    ? <RoutingRuleForm key={data.rules.length} data={data} saving={saving} error={editing ? null : formError} onSubmit={add} onTest={(input) => void runTest(input, "new")} />
+                    : null}
+                {data.senders.length && preview && previewFrom === "new" ? <RoutingTestResult preview={preview} inForm /> : null}
+                {data.senders.length ? null
                     : <p className="text-sm text-muted-foreground">Add a shared sender first, under <Link className="underline underline-offset-2" href="/dashboard/communications/senders">Email senders</Link>.</p>}
             </Section>
 
-            <Section title="Test a message" layout="split" description="See which sender an email would get right now. Nothing is sent.">
+            <Section id="routing-test" title="Test a message" layout="split" description="See which sender an email would get right now. Nothing is sent.">
                 <form className="min-w-0 space-y-3" onSubmit={(e) => { e.preventDefault(); void runTest(); }} aria-label="Test routing">
                     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                         <div className="min-w-0 space-y-1.5">
@@ -217,12 +228,14 @@ export default function EmailRoutingPage() {
                         </div>
                         <div className="min-w-0 space-y-1.5">
                             <Label htmlFor="test-record-type">Sample record</Label>
-                            <OptionSelect id="test-record-type" value={test.recordType} onValueChange={(next) => setTest({ ...test, recordType: next })}
+                            <OptionSelect id="test-record-type" value={test.recordType} onValueChange={(next) => setTest({ ...test, recordType: next, recordId: "" })}
                                 options={[{ value: "LEAD", label: "Lead" }, { value: "OPPORTUNITY", label: "Opportunity" }]} />
                         </div>
                         <div className="min-w-0 space-y-1.5">
-                            <Label htmlFor="test-record-id">Record ID (optional)</Label>
-                            <Input id="test-record-id" value={test.recordId} maxLength={128} onChange={(e) => setTest({ ...test, recordId: e.target.value })} spellCheck={false} autoComplete="off" />
+                            {/* MR-02 (21 Dec 2026): search by name instead of pasting an ID. */}
+                            <Label htmlFor="test-record-id">{test.recordType === "OPPORTUNITY" ? "Opportunity" : "Lead"} (optional)</Label>
+                            <RecordPicker key={test.recordType} id="test-record-id" entity={test.recordType === "OPPORTUNITY" ? "opportunity" : "lead"} value={test.recordId || null}
+                                onChange={(id) => setTest({ ...test, recordId: id ?? "" })} placeholder={test.recordType === "OPPORTUNITY" ? "Search opportunities" : "Search leads"} />
                         </div>
                         <div className="min-w-0 space-y-1.5">
                             <Label htmlFor="test-actor">Sent by</Label>
@@ -244,8 +257,18 @@ export default function EmailRoutingPage() {
                     </div>
                     <Button type="submit" variant="outline" disabled={test.actor === "USER" && !test.userId}>Test</Button>
                 </form>
-                {preview ? (
-                    <div className="mt-3 min-w-0 space-y-2 rounded-md border p-3 text-sm" role="status" aria-live="polite">
+                {preview && previewFrom === "test" ? <RoutingTestResult preview={preview} /> : null}
+            </Section>
+        </div>
+    );
+}
+
+/** The routing test's answer; under the rule form that asked (MR-01) or in Test a message. */
+function RoutingTestResult({ preview, inForm = false }: { preview: RoutingPreviewView; inForm?: boolean }) {
+    return (
+        <div className="min-w-0 space-y-1">
+            {inForm ? <p className="text-xs text-muted-foreground">Test result with this rule, for the sample message set under <a className="underline underline-offset-2" href="#routing-test">Test a message</a>:</p> : null}
+            <div className="mt-3 min-w-0 space-y-2 rounded-md border p-3 text-sm" role="status" aria-live="polite">
                         {preview.result.ok
                             ? <p><StatusBadge tone="success" label="Would send" /> from <span className="break-all font-medium">{preview.result.sender.name} &lt;{preview.result.sender.address}&gt;</span></p>
                             : <p><StatusBadge tone="warning" label="Blocked" /> {preview.result.message}</p>}
@@ -260,8 +283,6 @@ export default function EmailRoutingPage() {
                             </ol>
                         ) : null}
                     </div>
-                ) : null}
-            </Section>
         </div>
     );
 }

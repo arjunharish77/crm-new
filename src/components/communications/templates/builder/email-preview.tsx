@@ -5,6 +5,7 @@ import { Monitor, Smartphone } from "lucide-react";
 import type { PreviewResponse } from "@/components/communications/templates/builder/types";
 import { linkDecisionText } from "@/components/communications/templates/builder/issue-copy";
 import { cn } from "@/lib/utils";
+import { Checkbox } from "@/components/ui/checkbox";
 
 // Communications P3 WP-3C: the sandboxed preview. The HTML comes from the server (rendered,
 // sanitized, link policy applied, preview values filled in, links made inert, CSP meta added) and
@@ -71,12 +72,12 @@ export function EmailPreview({
             </button>
           ))}
         </div>
-        <label className="flex items-center gap-1 text-xs">
-          <input type="checkbox" checked={loadImages} onChange={(event) => onLoadImagesChange(event.target.checked)} />
+        <label className="flex items-center gap-1.5 text-xs">
+          <Checkbox checked={loadImages} onCheckedChange={(checked) => onLoadImagesChange(checked === true)} />
           Load remote images
         </label>
-        <label className="flex items-center gap-1 text-xs">
-          <input type="checkbox" checked={tall} onChange={(event) => setTall(event.target.checked)} />
+        <label className="flex items-center gap-1.5 text-xs">
+          <Checkbox checked={tall} onCheckedChange={(checked) => setTall(checked === true)} />
           Taller preview
         </label>
         {loading ? <span className="text-xs text-muted-foreground" role="status">Updating preview…</span> : null}

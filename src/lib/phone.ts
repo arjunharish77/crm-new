@@ -72,6 +72,37 @@ export function phoneForStorage(value: unknown, country: CountryCode = DEFAULT_P
   return phoneParts(value, country)?.phone ?? null;
 }
 
+// Imports (21 Dec 2026): a number written without its "+" ("971 547908902") that isn't valid for
+// the workspace country but is valid once "+" is added is read as that international number, with
+// a warning for the row. Only for 11+ digits (a country code plus a number): a shorter string is more
+// likely a mistyped local number. And never when dropping any one digit leaves a valid local number
+// ("79876543210" is an Indian mobile with a stray 0, not Russia's +7): that row still fails, as before.
+// Anything else behaves as phoneForStorage (blank -> null, invalid -> throws).
+function couldBeLocalWithStrayDigit(digits: string, country: CountryCode) {
+  for (let index = 0; index < digits.length; index++) {
+    try {
+      if (phoneParts(digits.slice(0, index) + digits.slice(index + 1), country)) return true;
+    } catch { /* not valid without this digit either */ }
+  }
+  return false;
+}
+
+export function phoneForImport(value: unknown, country: CountryCode = DEFAULT_PHONE_COUNTRY): { phone: string | null; warning: string | null } {
+  try {
+    return { phone: phoneForStorage(value, country), warning: null };
+  } catch (error) {
+    const input = phoneInputText(value);
+    const digits = input.replace(/\D/g, "");
+    if (typeof value === "string" && /^\d[\d\s().-]*$/.test(input) && !input.startsWith("00") && digits.length >= 11 && !couldBeLocalWithStrayDigit(digits, country)) {
+      try {
+        const parts = phoneParts(`+${input}`, country);
+        if (parts) return { phone: parts.phone, warning: `Phone read as an international number: +${parts.phoneCountryCode} ${parts.phoneNational} (it isn't a valid number for ${country} as written). Check it if that's wrong.` };
+      } catch { /* not valid either way: the original error */ }
+    }
+    throw error;
+  }
+}
+
 // Export-time split of an already stored value (custom Phone fields, case phones, legacy rows).
 export function phonePartsOfStored(value: unknown) {
   if (typeof value !== "string" || !/^\s*'?(\+|00)/.test(value)) return null;

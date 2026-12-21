@@ -122,6 +122,20 @@ export const DATASETS = {
       C("clicksUnique", "Emails with a click", "count"), C("clicksHumanUnique", "Emails with a human-like click", "count"), C("clicksAutomated", "Clicks flagged automated", "count"),
       C("attributedConversions", `Attributed conversions ${ATTRIBUTION_LABEL}`, "count")],
   },
+  // CA-19 / RE-04 (21 Dec 2026): the KPI tiles (one row of totals; rates from the summed counts, never
+  // averaged) and the trend chart (one row per send day).
+  comm_campaign_overview: {
+    label: "Email campaigns: overview",
+    financial: false,
+    columns: [...DELIVERY_COLUMNS, ...ENGAGEMENT_COLUMNS, C("creditsCaptured", "Credits used", "credits"), C("attributedConversions", `Attributed conversions ${ATTRIBUTION_LABEL}`, "count")],
+  },
+  comm_campaign_daily: {
+    label: "Email campaigns: by day",
+    financial: false,
+    columns: [C("day", "Day sent", "text"), C("messages", "Emails written (dispatched)", "count"), C("delivered", "Delivered", "count"),
+      C("opensUnique", "Opened (estimate)", "count"), C("openRateEstimate", "Open rate, estimate", "rate"), C("clicksUnique", "Clicked", "count"), C("clickRate", "Click rate", "rate"),
+      C("bounced", "Bounced", "count")],
+  },
   comm_campaign_financial: {
     label: "Email campaigns: credits and cost",
     financial: true,
@@ -216,6 +230,8 @@ async function rollupGroups(tx: Queryable, range: Range, rowKind: "MESSAGE" | "L
   if (range.filters.campaignId) { values.push(range.filters.campaignId); clauses.push(`r."campaignId" = $${values.length}`); }
   if (range.filters.runId) { values.push(range.filters.runId); clauses.push(`r."runId" = $${values.length}`); }
   const groups = groupBy.map((g) => `r."${g}"`).join(", ");
+  // No grouping: one row of totals (CA-19 overview).
+  if (!groupBy.length) return (await tx.query(`select ${SUM_COLUMNS} from "CommunicationRollupDaily" r where ${clauses.join(" and ")}`, values)).rows;
   return (await tx.query(`select ${groups}, ${SUM_COLUMNS} from "CommunicationRollupDaily" r where ${clauses.join(" and ")} group by ${groups}`, values)).rows;
 }
 
@@ -275,6 +291,20 @@ async function buildRows(tx: Queryable, key: DatasetKey, range: Range): Promise<
     const names = await campaignNames(tx, tenantId, groups.map((g) => g.campaignId));
     return groups.map((g) => ({ campaignName: names.get(g.campaignId) ?? null, campaignId: g.campaignId, ...metricColumns(countsOf(g)), attributedConversions: attribution.get(g.campaignId) ?? 0 }))
       .sort((a, b) => String(a.campaignName).localeCompare(String(b.campaignName)));
+  }
+  if (key === "comm_campaign_overview") {
+    const [totals] = await rollupGroups(tx, range, "MESSAGE", []);
+    const conversions = (await attributedConversions(tx, range)).reduce((sum, row) => sum + row.conversions, 0);
+    return [{ ...metricColumns(countsOf(totals ?? {})), attributedConversions: conversions }];
+  }
+  if (key === "comm_campaign_daily") {
+    const groups = await rollupGroups(tx, range, "MESSAGE", ["bucketDate"]);
+    // node-postgres turns a `date` into a Date at LOCAL midnight; read the local parts (toISOString would shift it a day in IST).
+    const dayOf = (value: unknown) => (value instanceof Date ? `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}` : String(value).slice(0, 10));
+    return groups.map((g) => {
+      const m = metricColumns(countsOf(g));
+      return { day: dayOf(g.bucketDate), messages: m.messages, delivered: m.delivered, opensUnique: m.opensUnique, openRateEstimate: m.openRateEstimate, clicksUnique: m.clicksUnique, clickRate: m.clickRate, bounced: m.bounced };
+    }).sort((a, b) => a.day.localeCompare(b.day));
   }
   if (key === "comm_campaign_runs") {
     const groups = await rollupGroups(tx, range, "MESSAGE", ["campaignId", "runId"]);

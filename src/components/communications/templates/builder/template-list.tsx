@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Archive, ArchiveRestore, Copy, LayoutTemplate, MoreHorizontal, Pencil } from "lucide-react";
+import { Archive, ArchiveRestore, Copy, LayoutTemplate, MoreHorizontal, Pencil, PenLine } from "lucide-react";
 import { EmptyState } from "@/components/common/empty-state";
 import { ListToolbar, type QuickFilter } from "@/components/common/list-toolbar";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -42,6 +42,7 @@ export function filterTemplates(templates: readonly TemplateVersionView[], { sea
 
 export type TemplateRowActions = {
   onDuplicate?: (template: TemplateVersionView) => void;
+  onRename?: (template: TemplateVersionView) => void;
   onArchive?: (template: TemplateVersionView, archived: boolean) => void;
 };
 
@@ -118,6 +119,7 @@ export function TemplateList({ templates, actions = {}, busyId = null }: { templ
                         <DropdownMenuItem asChild>
                           <Link href={plain ? PLAIN_TEMPLATES_PATH : href}><Pencil /> {plain ? "Edit in Settings" : "Open"}</Link>
                         </DropdownMenuItem>
+                        {!plain && actions.onRename ? <DropdownMenuItem onSelect={() => actions.onRename?.(template)}><PenLine /> Rename…</DropdownMenuItem> : null}
                         {!plain && actions.onDuplicate ? <DropdownMenuItem onSelect={() => actions.onDuplicate?.(template)}><Copy /> Duplicate…</DropdownMenuItem> : null}
                         {actions.onArchive ? (
                           <>

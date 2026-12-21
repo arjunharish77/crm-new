@@ -23,6 +23,7 @@ import { BLOCKED_TEXT, type AvailableSendersView, type SendersAdminView, type Se
 import { OptionSelect } from "@/components/communications/shared/option-select";
 import { RowActionsMenu } from "@/components/communications/shared/row-actions-menu";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
+import { EmailSetupStrip } from "@/components/communications/setup/email-setup-strip";
 
 // Communications › Senders (Communications P2 WP-G; owner decision Q7). Moved from Settings › Messaging & AI ›
 // Email senders by P3 WP-3O (P3-Q17); the old address redirects (src/lib/legacy-routes.ts).
@@ -145,6 +146,7 @@ export default function EmailSendersPage() {
     return (
         <div className="min-w-0 space-y-4">
             {header}
+            <EmailSetupStrip next={{ label: "routing rules (which sender is used when none is picked)", href: "/dashboard/settings/messaging/email-routing" }} />
 
             <Section title="Senders you can use" layout="split" description="Only senders you're allowed to use, on domains verified for sending, are listed.">
                 {mine.senders.length ? (

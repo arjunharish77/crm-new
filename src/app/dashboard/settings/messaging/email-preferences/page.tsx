@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { afterSectionSave, sectionSaveBody } from "@/lib/communication-preferences/section-save";
 
 // Settings › Messaging & AI › Email preferences (Communications P2 WP-H, simplified by the owner decision
 // of 14 Dec 2026: do-not-contact flags replace per-purpose consent for sending). The workspace postal
@@ -40,6 +41,7 @@ const SETTINGS_FIELDS: Array<{ key: Exclude<keyof Settings, "postalAddress" | "p
 export default function EmailPreferencesPage() {
     const askText = useAskText();
     const [settings, setSettings] = useState<Settings | null>(null);
+    const [savedSettings, setSavedSettings] = useState<Settings | null>(null);
     const [suppressions, setSuppressions] = useState<Suppression[] | null>(null);
     const [nextCursor, setNextCursor] = useState<string | null>(null);
     const [failed, setFailed] = useState(false);
@@ -57,7 +59,9 @@ export default function EmailPreferencesPage() {
     const load = useCallback(async () => {
         setFailed(false);
         try {
-            setSettings(await apiFetch<Settings>("/communications/preferences/settings"));
+            const loaded = await apiFetch<Settings>("/communications/preferences/settings");
+            setSettings(loaded);
+            setSavedSettings(loaded);
             await loadSuppressions(null);
         } catch {
             setFailed(true);
@@ -80,6 +84,24 @@ export default function EmailPreferencesPage() {
         }
     };
 
+    // MP-01: save one section; afterwards only that section takes the stored values, so unsaved edits in
+    // the other form stay as they are.
+    const saveSection = async (section: "postal" | "page") => {
+        if (!settings || !savedSettings) return;
+        setBusy(true);
+        try {
+            await apiFetch("/communications/preferences/settings", { method: "PUT", body: JSON.stringify(sectionSaveBody(section, savedSettings, settings)) });
+            const fresh = await apiFetch<Settings>("/communications/preferences/settings");
+            setSavedSettings(fresh);
+            setSettings((current) => (current ? afterSectionSave(section, current, fresh) : fresh));
+            toast.success(section === "postal" ? "Postal address saved" : "Preference page saved");
+        } catch (caught: any) {
+            toast.error(caught?.message || "That couldn't be saved");
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const header = <PageHeader title="Email preferences" description="Your postal address for marketing emails, the page people use to unsubscribe, and the addresses nobody can email." />;
     if (failed) return <div className="min-w-0 space-y-4">{header}<ErrorState description="Email preferences couldn't be loaded." onRetry={load} /></div>;
     if (!settings || !suppressions) {
@@ -97,7 +119,7 @@ export default function EmailPreferencesPage() {
             {header}
 
             <Section layout="split" id="postal-address" title="Postal address" description="Printed at the bottom of marketing emails. Emails built with the template builder can't be sent until it is set.">
-                <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void run(() => apiFetch("/communications/preferences/settings", { method: "PUT", body: JSON.stringify(settings) }), "Postal address saved"); }}>
+                <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void saveSection("postal"); }}>
                     <Label htmlFor="setting-postalAddress">Workspace postal address</Label>
                     <Textarea id="setting-postalAddress" rows={3} maxLength={500} value={settings.postalAddress ?? ""} placeholder={"Building, street\nCity, postcode\nCountry"} onChange={(event) => setSettings({ ...settings, postalAddress: event.target.value })} />
                     <p className="text-xs text-muted-foreground">5 to 500 characters. Who can be emailed is decided by each lead&apos;s Do not Email flag and the suppression list below.</p>
@@ -106,7 +128,7 @@ export default function EmailPreferencesPage() {
             </Section>
 
             <Section layout="split" id="page" title="Preference page" description="The page people reach from the unsubscribe link in your emails. Unsubscribing there turns on Do not Email for every lead with that address. It works without signing in and shows only these links, the sender name and a masked address.">
-                <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void run(() => apiFetch("/communications/preferences/settings", { method: "PUT", body: JSON.stringify(settings) }), "Preference page saved"); }}>
+                <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void saveSection("page"); }}>
                     {SETTINGS_FIELDS.map((field) => (
                         <div key={field.key} className="space-y-1">
                             <Label htmlFor={`setting-${field.key}`}>{field.label}</Label>

@@ -216,50 +216,12 @@ export function blockIdsWithIssues(issues: readonly ContentIssue[], doc: BlockDo
 // ---------------------------------------------------------------------------------------------
 // Approval status and send blockers (TB-04)
 // ---------------------------------------------------------------------------------------------
-export type ApprovalTone = "neutral" | "warning" | "success" | "danger";
-/** Same labels and tones as the Settings approval card (template-approval-card.tsx), kept here so the builder doesn't import Settings. */
-export const APPROVAL_STATUS: Record<string, { label: string; tone: ApprovalTone }> = {
-  DRAFT: { label: "Draft", tone: "neutral" },
-  PENDING_APPROVAL: { label: "Waiting for approval", tone: "warning" },
-  APPROVED: { label: "Approved", tone: "success" },
-  REJECTED: { label: "Rejected", tone: "danger" },
-};
-
-export function approvalStatusOf(status: string | null | undefined) {
-  return APPROVAL_STATUS[String(status ?? "DRAFT")] ?? { label: humanise(String(status)).replace(/\.$/, ""), tone: "neutral" as const };
-}
-
-const BLOCKER_TEXT: Record<string, string> = {
-  TEMPLATE_ARCHIVED: "Archived",
-  TEMPLATE_PURPOSE_REQUIRED: "Choose a purpose",
-  TEMPLATE_NOT_APPROVED: "Waiting for approval",
-  TEMPLATE_REJECTED: "Rejected",
-  TEMPLATE_HTML_NOT_RENDERED: "Save once to build the email",
-  TEMPLATE_HTML_NOT_SANITIZED: "Save once to check the HTML",
-};
-
-export function blockerText(code: string): string {
-  return BLOCKER_TEXT[code] ?? humanise(code).replace(/\.$/, "");
-}
-
-/** Blockers in words, without repeating what the approval badge already says. */
-export function blockerSummary(codes: readonly string[], status?: string | null): string {
-  const shown = codes.filter((code) => !(code === "TEMPLATE_NOT_APPROVED" && status === "PENDING_APPROVAL") && !(code === "TEMPLATE_REJECTED" && status === "REJECTED"));
-  return [...new Set(shown.map(blockerText))].join(" · ");
-}
-
-// ---------------------------------------------------------------------------------------------
-// Link tracking decisions in the preview (TB-06)
-// ---------------------------------------------------------------------------------------------
-const LINK_DECISION_TEXT: Record<string, string> = {
-  TRACKED: "tracked",
-  NOT_MARKETING: "not tracked: only marketing email is tracked",
-  SYSTEM_LINK: "never tracked: unsubscribe and preference links",
-  NON_WEB_SCHEME: "not tracked: email and phone links",
-  AUTHOR_NO_TRACK: "not tracked: you turned tracking off for this link",
-  TRACKING_OFF: "not tracked: click tracking is off",
-};
-
-export function linkDecisionText(decision: string, tracked: boolean): string {
-  return LINK_DECISION_TEXT[decision] ?? (tracked ? "tracked" : "not tracked");
-}
+// Approval states, send blockers and link decisions moved to the shared module (Batch C leftover, 21 Dec 2026).
+export {
+  TEMPLATE_APPROVAL_STATUS as APPROVAL_STATUS,
+  templateApprovalStatusOf as approvalStatusOf,
+  templateBlockerText as blockerText,
+  templateBlockerSummary as blockerSummary,
+  linkDecisionText,
+  type ApprovalTone,
+} from "@/lib/communication-copy/template-copy";

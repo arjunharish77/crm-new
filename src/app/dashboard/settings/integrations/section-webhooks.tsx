@@ -59,7 +59,8 @@ function WebhookSamples() {
 
 // The "webhooks" section of Settings › Integrations, moved here from page.tsx.
 // UI audit 2026-12-16: IN-06 the URL wraps, IN-07 the delete button is labelled, IN-08 an Active/Paused
-// badge (not only icon and colour), IN-10 events in words (code as tooltip), IN-12 sentence case.
+// badge (not only icon and colour), IN-10 events in words (code as tooltip), IN-12 sentence case; IN-09
+// (21 Dec 2026) the phone format sits after the webhook's name and the token help shows once.
 export function WebhooksSection({ s }: { s: IntegrationsSettings }) {
     const [savingFormat, setSavingFormat] = useState<string | null>(null);
     const { setWebhooks, webhooks, loading, setIsAddingWebhook, togglingWebhookId, testingWebhookId, handleDeleteWebhook, handleToggleWebhookActive, handleTestWebhook, openWebhookDeliveries } = s;
@@ -74,6 +75,8 @@ export function WebhooksSection({ s }: { s: IntegrationsSettings }) {
                     </div>
 
                     <WebhookSamples />
+                    {/* IN-09: the phone-token help once, above the list (it used to repeat on every row). */}
+                    {webhooks.length ? <PhoneTokenHelp context="webhook" /> : null}
 
                     {loading ? (
                         <div className="flex justify-center py-8">
@@ -90,15 +93,6 @@ export function WebhooksSection({ s }: { s: IntegrationsSettings }) {
                                 {webhooks.map((wh) => (
                                     <div key={wh.id} className="min-w-0 space-y-3 p-4">
                                         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-                                            <div className="w-full sm:max-w-xs" aria-busy={savingFormat === wh.id}>
-                                                <PhoneFormatSelect value={wh.phoneFormat ?? "E164"} onChange={async phoneFormat => {
-                                                    if (savingFormat) return;
-                                                    setSavingFormat(wh.id);
-                                                    try { const updated = await apiFetch<Webhook>(`/integrations/webhooks/${wh.id}`, { method: "PATCH", body: JSON.stringify({ phoneFormat }) }); setWebhooks(current => current.map(item => item.id === wh.id ? updated : item)); toast.success("Webhook phone format saved"); }
-                                                    catch (error: any) { toast.error(error.message || "Could not save phone format"); }
-                                                    finally { setSavingFormat(null); }
-                                                }} />
-                                            </div>
                                             <div className="flex min-w-0 flex-wrap items-start gap-3">
                                                 {wh.isActive ? (
                                                     <CheckCircle2 aria-hidden className="mt-0.5 size-5 shrink-0 text-status-success-foreground" />
@@ -116,6 +110,16 @@ export function WebhooksSection({ s }: { s: IntegrationsSettings }) {
                                                             <Badge key={ev} variant="outline" title={ev}>{webhookEventLabel(ev)}</Badge>
                                                         ))}
                                                         <Badge variant="outline">{wh.rateLimitPerMinute ?? 60}/min</Badge>
+                                                    </div>
+                                                    {/* IN-09 (21 Dec 2026): the phone format is one of the row's settings, after its name. */}
+                                                    <div className="mt-3 w-full sm:max-w-xs" aria-busy={savingFormat === wh.id}>
+                                                        <PhoneFormatSelect value={wh.phoneFormat ?? "E164"} onChange={async phoneFormat => {
+                                                            if (savingFormat) return;
+                                                            setSavingFormat(wh.id);
+                                                            try { const updated = await apiFetch<Webhook>(`/integrations/webhooks/${wh.id}`, { method: "PATCH", body: JSON.stringify({ phoneFormat }) }); setWebhooks(current => current.map(item => item.id === wh.id ? updated : item)); toast.success("Webhook phone format saved"); }
+                                                            catch (error: any) { toast.error(error.message || "Could not save phone format"); }
+                                                            finally { setSavingFormat(null); }
+                                                        }} />
                                                     </div>
                                                 </div>
                                             </div>
@@ -135,7 +139,6 @@ export function WebhooksSection({ s }: { s: IntegrationsSettings }) {
                                                 </Button>
                                             </div>
                                         </div>
-                                        <PhoneTokenHelp context="webhook" />
                                     </div>
                                 ))}
                             </div>

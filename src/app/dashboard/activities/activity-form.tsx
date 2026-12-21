@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { DynamicFormRenderer } from '@/components/common/DynamicFormRenderer';
 import { useObjectMetadata } from '@/hooks/use-object-metadata';
+import { useRecordAccess } from '@/hooks/use-record-access';
 import { apiFetch } from '@/lib/api';
 import { RecordPicker } from '@/components/common/record-picker';
 import { useAuth } from '@/providers/auth-provider';
@@ -44,7 +45,14 @@ export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormP
     const rolePermissions = user?.role && typeof user.role === 'object' ? (user.role as any).permissions : null;
     const linkRequired = !!rolePermissions?.isPartnerRole || rolePermissions?.recordAccess === 'OWN' || rolePermissions?.recordAccess === 'TEAM';
     const { metadata: coreMetadata, loading: coreLoading } = useObjectMetadata('activity');
-    const [activityTypes, setActivityTypes] = useState<ActivityType[]>([]);
+    const [loadedActivityTypes, setActivityTypes] = useState<ActivityType[]>([]);
+    // Only the types the person may create (new) or edit (existing) are offered; an existing
+    // activity's own type always stays in the list (21 Dec 2026).
+    const { can } = useRecordAccess();
+    const activityTypes = useMemo(() => {
+        const action = initialData?.id ? 'edit' : 'create';
+        return loadedActivityTypes.filter((type) => type.id === initialData?.typeId || can('activities', action, type.id));
+    }, [loadedActivityTypes, can, initialData?.id, initialData?.typeId]);
     const [typeSpecificFields, setTypeSpecificFields] = useState<any[]>([]);
     const [selectedTypeId, setSelectedTypeId] = useState<string>(initialData?.typeId || '');
     const [bootstrapError, setBootstrapError] = useState<string | null>(null);

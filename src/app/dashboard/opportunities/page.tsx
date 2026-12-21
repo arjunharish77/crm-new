@@ -41,6 +41,7 @@ import { ImportButton } from "@/components/imports/import-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useUrlState } from "@/hooks/use-url-state";
+import { useRecordAccess } from "@/hooks/use-record-access";
 import { getSavedViewMode, saveViewMode } from "@/lib/workspace-layout";
 import { deleteOpportunitiesInBatches, fetchMatchingIds, plural, reassignOwnersInBatches, showBulkResult } from "@/lib/bulk-selection";
 import { chipsFromGroups, EMPTY_FILTERS, groupsToFilterConfig, groupsToQuery, parseGroups } from "@/lib/filter-groups";
@@ -78,6 +79,8 @@ export default function OpportunitiesPage() {
     const askText = useAskText();
     const nextFetchSignal = useAbortableRequest();
     const nextCountSignal = useAbortableRequest();
+    // Buttons the person can't use are hidden (role module level + permission template actions, per type).
+    const { can, canChangeOwner } = useRecordAccess();
 
     const [search, setSearch] = useUrlState<string>("q", "");
     const [view, setView] = useUrlState<View>("view", "all", { allowed: VIEWS });
@@ -224,12 +227,20 @@ export default function OpportunitiesPage() {
 
     const selectedType = useMemo(() => opportunityTypes.find((type) => type.id === selectedTypeId) ?? null, [opportunityTypes, selectedTypeId]);
     const allStages = useMemo(() => opportunityTypes.flatMap((type: any) => type.stages ?? []), [opportunityTypes]);
+    // The type picked in the toolbar narrows the checks; "All types" uses the module-wide setting.
+    const scopeTypeId = selectedTypeId !== "ALL" ? selectedTypeId : null;
+    const canCreate = opportunityTypes.length ? opportunityTypes.some((type) => can("opportunities", "create", type.id)) : can("opportunities", "create");
+    const canExport = can("opportunities", "export", scopeTypeId);
+    const canDelete = can("opportunities", "delete", scopeTypeId);
+    const canEditScope = can("opportunities", "edit", scopeTypeId);
+    const canAssign = canChangeOwner("opportunities", scopeTypeId);
 
     // Won and Lost ask for a reason (UI/UX plan §11.4); it is kept on the stage history.
     const updateOpportunityStage = async (id: string, stageId: string) => {
         const opportunity = data.find((item) => item.id === id);
         const stage = allStages.find((item: any) => item.id === stageId);
         if (!opportunity || !stage || opportunity.stageId === stageId) return;
+        if (!can("opportunities", "edit", opportunity.opportunityTypeId)) { toast.error("You can't change this opportunity's stage."); return; }
         let stageChangeNote: string | undefined;
         if (stage.isClosed) {
             const reason = await askText({
@@ -460,7 +471,7 @@ export default function OpportunitiesPage() {
                 <PageHeader
                     title="Opportunities"
                     meta={<span className="tabular-nums">{formatCount(counts.all)} opportunities</span>}
-                    primaryAction={<CreateOpportunityDialog onSuccess={() => { fetchData(); fetchCounts(); }} />}
+                    primaryAction={canCreate ? <CreateOpportunityDialog onSuccess={() => { fetchData(); fetchCounts(); }} /> : undefined}
                     secondaryActions={<>
                         <SegmentedControl
                             label="View"
@@ -473,13 +484,13 @@ export default function OpportunitiesPage() {
                             ]}
                         />
                         <ImportButton module="OPPORTUNITY" />
-                        <QueueExportButton
+                        {canExport ? <QueueExportButton
                             moduleName="OPPORTUNITIES"
                             filters={{ ...filters, opportunityTypeId: selectedTypeId !== "ALL" ? selectedTypeId : null, viewMode: mode, urlFilters: filtersWithView(view) }}
                             selectedIds={isAllSelected ? [] : selectedRows}
                             currentPageIds={data.map((opportunity) => opportunity.id)}
                             totalItems={totalItems}
-                        />
+                        /> : null}
                         <ContextualFormsPanel placement="OPPORTUNITY_CREATE" context={{}} requireModules={["lead", "opportunity"]} triggerLabel="Lead + opportunity" autoOpenSingle onSaved={fetchData} />
                     </>}
                 />
@@ -519,7 +530,7 @@ export default function OpportunitiesPage() {
                                         <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${opportunity.title}`}><MoreHorizontal className="size-4" /></Button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end">
-                                        <DropdownMenuItem onSelect={() => setOpportunityToEdit(opportunity)}><Pencil className="size-4" />Edit</DropdownMenuItem>
+                                        {can("opportunities", "edit", opportunity.opportunityTypeId) ? <DropdownMenuItem onSelect={() => setOpportunityToEdit(opportunity)}><Pencil className="size-4" />Edit</DropdownMenuItem> : null}
                                         {opportunity.leadId ? <DropdownMenuItem asChild><Link href={`/dashboard/leads/${opportunity.leadId}`}>Open lead</Link></DropdownMenuItem> : null}
                                     </DropdownMenuContent>
                                 </DropdownMenu>
@@ -540,7 +551,7 @@ export default function OpportunitiesPage() {
                             action: <Button variant="outline" onClick={() => { setSearch(""); setView("all"); applyFilterGroups([]); }}>Clear search and filters</Button>,
                         } : {
                             title: "No opportunities yet", description: "Create one from a lead, or add one here.",
-                            action: <CreateOpportunityDialog onSuccess={fetchData} />,
+                            ...(canCreate ? { action: <CreateOpportunityDialog onSuccess={fetchData} /> } : {}),
                         }}
                     />
                 ) : mode === "KANBAN" ? (
@@ -559,7 +570,7 @@ export default function OpportunitiesPage() {
                         ) : loading ? (
                             <div className="h-80 animate-pulse rounded-xl bg-muted" aria-busy="true" />
                         ) : (
-                            <KanbanBoard opportunities={data} opportunityType={selectedType} onDragEnd={updateOpportunityStage} onEdit={setOpportunityToEdit} />
+                            <KanbanBoard opportunities={data} opportunityType={selectedType} onDragEnd={updateOpportunityStage} onEdit={canEditScope ? setOpportunityToEdit : undefined} dragDisabled={!canEditScope} />
                         )}
                         {totalItems > data.length ? <p className="text-sm text-muted-foreground">The board shows the first {data.length.toLocaleString()} of {totalItems.toLocaleString()}. Narrow the view or use the list for the rest.</p> : null}
                     </div>
@@ -574,12 +585,12 @@ export default function OpportunitiesPage() {
                     onSelectAllMatching={() => { setSelectedRows(data.map((item) => item.id)); setIsAllSelected(true); }}
                     onClear={clearSelection}
                     actions={[
-                        { label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setBulkAssignUserId(null); setBulkAssignReason(""); setBulkAssignOpen(true); } },
-                        { label: "Do not contact", icon: <BellOff className="size-4" />, onClick: () => setContactFlagsOpen(true) },
+                        ...(canAssign ? [{ label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setBulkAssignUserId(null); setBulkAssignReason(""); setBulkAssignOpen(true); } }] : []),
+                        ...(canEditScope ? [{ label: "Do not contact", icon: <BellOff className="size-4" />, onClick: () => setContactFlagsOpen(true) }] : []),
                         ...(voiceBotCalling.canBulkCall || (voiceBotCalling.canCall && selectedCount === 1)
                             ? [{ label: "Call with voice bot", icon: <AudioLines className="size-4" />, onClick: () => setVoiceBotOpen(true) }]
                             : []),
-                        { label: "Delete", icon: <Trash2 className="size-4" />, onClick: handleDelete, destructive: true },
+                        ...(canDelete ? [{ label: "Delete", icon: <Trash2 className="size-4" />, onClick: handleDelete, destructive: true }] : []),
                     ]}
                 />
 

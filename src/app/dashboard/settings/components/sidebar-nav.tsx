@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { SETTINGS_GROUPS, SETTINGS_HOME, settingsPageFor, settingsPageMatches } from "@/lib/settings-pages";
+import { orderedSettingsPages, SETTINGS_GROUPS, SETTINGS_HOME, settingsPageFor, settingsPageMatches } from "@/lib/settings-pages";
 import { useVisibleSettingsPages } from "@/hooks/use-settings-pages";
 
 export { useVisibleSettingsPages };
@@ -33,7 +33,7 @@ export function SettingsSidebar() {
                 >
                     <option value={SETTINGS_HOME}>All settings</option>
                     {SETTINGS_GROUPS.map((group) => {
-                        const items = pages.filter((page) => page.group === group.key);
+                        const items = orderedSettingsPages(group.key, pages.filter((page) => page.group === group.key));
                         if (!items.length) return null;
                         return (
                             <optgroup key={group.key} label={group.title}>
@@ -50,7 +50,7 @@ export function SettingsSidebar() {
                 </div>
                 <div className="max-h-[calc(100dvh-var(--app-header-offset)-120px)] overflow-y-auto overscroll-contain pr-2">
                     {SETTINGS_GROUPS.map((group) => {
-                        const items = matching.filter((page) => page.group === group.key);
+                        const items = orderedSettingsPages(group.key, matching.filter((page) => page.group === group.key));
                         if (!items.length) return null;
                         return (
                             <div key={group.key} className="mb-4">

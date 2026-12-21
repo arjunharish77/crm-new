@@ -17,6 +17,7 @@ import { PlatformCreditWorkspace, type CreditAction, type PlatformCreditDetail }
 import { formatCredits, parseMajorToMinor, priceText } from "@/components/communications/credits/format";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { OptionSelect } from "@/components/communications/shared/option-select";
+import { WorkspaceFilterBar, filterWorkspaceRows, type WorkspaceFilterMode } from "@/components/communications/shared/workspace-filter";
 
 // Platform admin › Email credits (Communications P2 WP-I; audit A01: a communications credit ledger
 // with manual settlement, separate from partner invoices, no payment gateway). Price versions,
@@ -108,6 +109,10 @@ export default function PlatformEmailCreditsPage() {
     const [selected, setSelected] = useState<string | null>(null);
     const [detail, setDetail] = useState<PlatformCreditDetail | null>(null);
     const [busy, setBusy] = useState(false);
+    // PA-07 (21 Dec 2026): search and a quick filter for the workspace table.
+    const [creditSearch, setCreditSearch] = useState("");
+    const [creditMode, setCreditMode] = useState<WorkspaceFilterMode>("all");
+    const creditTenants = overview ? filterWorkspaceRows(overview.tenants, creditSearch, creditMode, { enabled: (tenant) => !!tenant.configured, problems: (tenant) => !tenant.configured || Number(tenant.held) > 0 }) : [];
 
     const load = useCallback(async () => {
         setFailed(false);
@@ -173,11 +178,12 @@ export default function PlatformEmailCreditsPage() {
                         <PriceVersionForm tenants={overview.tenants} onCreated={load} />
                     </Section>
                     <Section title="Workspaces" description="Choose a workspace to change its credits.">
+                        <WorkspaceFilterBar id="credit-workspaces" search={creditSearch} onSearch={setCreditSearch} mode={creditMode} onMode={setCreditMode} enabledLabel="Set up" problemsLabel="Not set up, or emails on hold" shown={creditTenants.length} total={overview.tenants.length} />
                         <div className="min-w-0 overflow-x-auto">
                             <Table>
                                 <TableHeader><TableRow><TableHead>Workspace</TableHead><TableHead className="text-right">Included / month</TableHead><TableHead className="text-right">Prepaid available</TableHead><TableHead>Postpaid</TableHead><TableHead className="text-right">Used (30 days)</TableHead><TableHead className="text-right">On hold</TableHead><TableHead /></TableRow></TableHeader>
                                 <TableBody>
-                                    {overview.tenants.map((tenant) => (
+                                    {creditTenants.map((tenant) => (
                                         <TableRow key={tenant.tenantId} data-state={selected === tenant.tenantId ? "selected" : undefined}>
                                             <TableCell className="min-w-0 break-words font-medium">{tenant.tenantName}</TableCell>
                                             <TableCell className="text-right tabular-nums">{tenant.configured ? formatCredits(tenant.includedQuotaPerPeriod) : "Not set up"}</TableCell>

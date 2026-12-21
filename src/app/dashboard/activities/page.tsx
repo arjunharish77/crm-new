@@ -22,6 +22,7 @@ import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useUrlState } from "@/hooks/use-url-state";
+import { useCanCreateAnyType, useRecordAccess } from "@/hooks/use-record-access";
 import { fetchMatchingIds, plural, runForEach } from "@/lib/bulk-selection";
 import { chipsFromGroups, parseGroups } from "@/lib/filter-groups";
 import { useRecordsChanged } from "@/lib/records-events";
@@ -49,6 +50,7 @@ function rangeStart(range: Range) {
 export default function ActivitiesPage() {
     const router = useRouter();
     const { user } = useAuth();
+    const { can } = useRecordAccess();
     const confirm = useConfirm();
     const nextFetchSignal = useAbortableRequest();
     const [search, setSearch] = useUrlState<string>("q", "");
@@ -58,6 +60,11 @@ export default function ActivitiesPage() {
     const [filters, setFilters] = useState<FilterGroup[]>([]);
     const [filterOpen, setFilterOpen] = useState(false);
     const [activityTypes, setActivityTypes] = useState<Array<{ label: string; value: string }>>([]);
+    // Buttons the person can't use are hidden (role module level + permission template actions; the type filter narrows them).
+    const scopeTypeId = typeId !== "all" ? typeId : null;
+    const canCreate = useCanCreateAnyType("activities");
+    const canExport = can("activities", "export", scopeTypeId);
+    const canEditScope = can("activities", "edit", scopeTypeId);
     const [data, setData] = useState<Activity[]>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
@@ -196,8 +203,8 @@ export default function ActivitiesPage() {
             <PageHeader
                 title="Activities"
                 meta={<span className="tabular-nums">{loading ? " " : `${formatCount(totalItems)} ${hasNarrowing ? "matching" : "activities"}`}</span>}
-                primaryAction={<CreateActivityDialog onSuccess={fetchData} />}
-                secondaryActions={
+                primaryAction={canCreate ? <CreateActivityDialog onSuccess={fetchData} /> : undefined}
+                secondaryActions={!canExport ? undefined :
                     <QueueExportButton
                         moduleName="ACTIVITIES"
                         filters={{ urlFilters: queryParams().get("filters") ?? "" }}
@@ -266,7 +273,7 @@ export default function ActivitiesPage() {
                             <DropdownMenuContent align="end">
                                 {activity.leadId ? <DropdownMenuItem asChild><Link href={`/dashboard/leads/${activity.leadId}?tab=activity`}>Open lead</Link></DropdownMenuItem> : null}
                                 {activity.opportunityId ? <DropdownMenuItem asChild><Link href={`/dashboard/opportunities/${activity.opportunityId}?tab=activity`}>Open opportunity</Link></DropdownMenuItem> : null}
-                                {!activity.completedAt ? (
+                                {!activity.completedAt && can("activities", "edit", activity.typeId) ? (
                                     <DropdownMenuItem onSelect={async () => {
                                         try {
                                             await apiFetch(`/activities/${activity.id}`, { method: "PATCH", body: JSON.stringify({ completedAt: new Date().toISOString() }) });
@@ -299,7 +306,7 @@ export default function ActivitiesPage() {
                     action: <Button variant="outline" onClick={clearAll}>Clear search and filters</Button>,
                 } : {
                     title: "No activities yet", description: "Calls, meetings and other interactions you log show here.",
-                    action: <CreateActivityDialog onSuccess={fetchData} />,
+                    ...(canCreate ? { action: <CreateActivityDialog onSuccess={fetchData} /> } : {}),
                 }}
             />
 
@@ -309,7 +316,7 @@ export default function ActivitiesPage() {
                 allMatchingSelected={isAllSelected}
                 onSelectAllMatching={() => { setSelectedRows(data.map((activity) => activity.id)); setIsAllSelected(true); }}
                 onClear={clearSelection}
-                actions={[{ label: "Mark completed", icon: <CheckCircle2 className="size-4" />, onClick: handleBulkMarkCompleted }]}
+                actions={canEditScope ? [{ label: "Mark completed", icon: <CheckCircle2 className="size-4" />, onClick: handleBulkMarkCompleted }] : []}
             />
 
             <AdvancedFilterDrawer open={filterOpen} onClose={() => setFilterOpen(false)} initialGroups={filters} storageKey="activities" previewCount={previewFilterCount} fields={filterFields} onApply={applyFilterGroups} />

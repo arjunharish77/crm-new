@@ -9,6 +9,8 @@ import type { RichTextDoc } from "@/lib/communication-templates/block-document";
 import { checkTemplateUrl, type TemplateVariable } from "@/lib/communication-templates/variables";
 import { NO_TRACK_CLASS, editorJsonToRichTextDoc, richTextDocToEditorJson } from "@/components/communications/templates/builder/rich-text-map";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
 // Communications P3 WP-3C (P3-E8): the pinned rich-text editor for text blocks and rich-text
@@ -109,8 +111,8 @@ function LinkForm({ editor, onDone, tracking = true }: { editor: Editor; onDone:
         autoFocus
       />
       {tracking ? (
-        <label className="flex items-center gap-1 text-xs">
-          <input type="checkbox" checked={noTrack} onChange={(event) => setNoTrack(event.target.checked)} />
+        <label className="flex items-center gap-1.5 text-xs">
+          <Checkbox checked={noTrack} onCheckedChange={(checked) => setNoTrack(checked === true)} />
           Don&apos;t track this link
         </label>
       ) : null}
@@ -184,19 +186,14 @@ export function RichTextEditor({ value, onChange, variables, label, allowHeading
         <ToolButton label="Add or edit link" active={state?.link} onClick={() => setLinkOpen(true)}><Link2 /></ToolButton>
         <ToolButton label="Remove link" disabled={!state?.link} onClick={run((e) => e.chain().focus().extendMarkRange("link").unsetLink().run())}><Unlink /></ToolButton>
         {insertMenu ? <span className="ml-1 inline-flex">{insertMenu(insertVariable)}</span> : variables.length ? (
-          <label className="ml-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
-            <Braces className="size-3.5" aria-hidden />
-            <span className="sr-only">Insert variable</span>
-            <select
-              className="h-8 rounded-lg border bg-background px-1 text-xs"
-              value=""
-              aria-label="Insert variable"
-              onChange={(event) => insertVariable(event.target.value)}
-            >
-              <option value="">Insert variable…</option>
-              {variables.map((variable) => <option key={variable.key} value={variable.key}>{variable.label ?? variable.key}</option>)}
-            </select>
-          </label>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" size="xs" variant="ghost" aria-label="Insert variable" className="ml-1 text-muted-foreground"><Braces className="size-3.5" aria-hidden />Insert variable…</Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {variables.map((variable) => <DropdownMenuItem key={variable.key} onSelect={() => insertVariable(variable.key)}>{variable.label ?? variable.key}</DropdownMenuItem>)}
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : null}
       </div>
       {linkOpen && editor ? <LinkForm editor={editor} onDone={() => setLinkOpen(false)} tracking={linkTracking} /> : null}

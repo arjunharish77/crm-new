@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Globe } from "lucide-react";
+import { Globe, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
@@ -15,6 +16,7 @@ import { DomainStatusBadge } from "@/components/communications/domains/domain-st
 import type { DomainDetailView, DomainListView } from "@/components/communications/domains/types";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { cn } from "@/lib/utils";
+import { EmailSetupStrip } from "@/components/communications/setup/email-setup-strip";
 
 // Communications › Domains (Communications P2 domain setup; owner decisions Q4-Q6). Moved from Settings ›
 // Messaging & AI › Email domains by P3 WP-3O (P3-Q17); the old address redirects. Workspace admins only (the API checks).
@@ -35,6 +37,7 @@ export default function EmailDomainsPage() {
     const [checking, setChecking] = useState(false);
     const [retrying, setRetrying] = useState(false);
     const [addError, setAddError] = useState<string | null>(null);
+    const [showAdd, setShowAdd] = useState(false);
 
     const loadList = useCallback(async () => {
         setFailed(false);
@@ -74,6 +77,7 @@ export default function EmailDomainsPage() {
             setSelectedId(created.id);
             setDetail(created);
             await loadList();
+            setShowAdd(false);
         } catch (caught: any) {
             setAddError(caught?.message || "The domain couldn't be added");
         } finally {
@@ -140,14 +144,23 @@ export default function EmailDomainsPage() {
     if (forbidden) return <div className="min-w-0 space-y-4">{header}<ErrorState kind="permission" title="Only workspace admins can manage email domains" /></div>;
     if (failed) return <div className="min-w-0 space-y-4">{header}<ErrorState title="Email domains couldn't be loaded" onRetry={loadList} /></div>;
     const atLimit = !!list && list.used >= list.domainLimit;
+    const hasDomains = !!list && list.domains.length > 0;
+    const addSection = (
+        <Section title="Add a domain" description={list ? `${list.used} of ${list.domainLimit} domains used.` : undefined} layout="split"
+            actions={hasDomains ? <Button type="button" size="sm" variant="ghost" onClick={() => setShowAdd(false)}>Cancel</Button> : undefined}>
+            <AddDomainForm onSubmit={add} saving={saving} disabled={!list || atLimit} error={atLimit ? "This workspace has reached its email domain limit." : addError} />
+        </Section>
+    );
 
     return (
         <div className="min-w-0 space-y-4">
             {header}
-            <Section title="Add a domain" description={list ? `${list.used} of ${list.domainLimit} domains used.` : undefined} layout="split">
-                <AddDomainForm onSubmit={add} saving={saving} disabled={!list || atLimit} error={atLimit ? "This workspace has reached its email domain limit." : addError} />
-            </Section>
-            <Section title="Your domains" layout="split" description="Pick a domain to see its DNS records and status.">
+            <EmailSetupStrip next={{ label: "add a sender on a verified domain", href: "/dashboard/communications/senders" }} />
+            {/* DO-04 (21 Dec 2026): with no domains the form comes first; once there are domains, the list and
+                the DNS details lead and "Add a domain" opens the form below them. */}
+            {!hasDomains ? addSection : null}
+            <Section title="Your domains" layout="split" description="Pick a domain to see its DNS records and status."
+                actions={hasDomains && !showAdd ? <Button type="button" size="sm" variant="outline" disabled={atLimit} onClick={() => setShowAdd(true)}><Plus className="size-4" aria-hidden />Add a domain</Button> : undefined}>
                 {list && list.domains.length ? (
                     <ul className="space-y-1" aria-label="Email domains">
                         {list.domains.map((domain) => (
@@ -177,6 +190,7 @@ export default function EmailDomainsPage() {
                     <DomainDetail domain={detail} checking={checking} onCheck={check} onRequestRemoval={requestRemoval} retrying={retrying} onRetrySetup={retrySetup} />
                 </Section>
             ) : null}
+            {hasDomains && showAdd ? addSection : null}
         </div>
     );
 }

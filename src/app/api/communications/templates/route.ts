@@ -48,6 +48,9 @@ export async function PUT(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
+    if (error instanceof Error && error.message === "TEMPLATE_DESIGNED_IN_BUILDER") {
+      return NextResponse.json({ error: "This template is designed in Communications › Templates. Edit it there.", errorCode: "TEMPLATE_DESIGNED_IN_BUILDER" }, { status: 409 });
+    }
     return serverError("Failed to save communication template", error);
   }
 }

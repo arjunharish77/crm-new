@@ -8,6 +8,8 @@ import type { Block, BlockDocument } from "@/lib/communication-templates/block-d
 import type { TemplateVariable } from "@/lib/communication-templates/variables";
 import { apiFetch } from "@/lib/api";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
+import { useAskText } from "@/components/common/dialogs-provider";
+import { askAndRenameTemplate } from "@/components/communications/templates/builder/rename";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -190,6 +192,21 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
     setDraft((current) => ({ ...current, ...patch }));
     setDirty(true);
   }, []);
+  // TB-22: rename a saved template (every version). The name isn't part of the draft's content, so
+  // unsaved edits are kept and nothing is marked changed.
+  const askText = useAskText();
+  const renameSaved = async () => {
+    if (!version) return;
+    try {
+      const name = await askAndRenameTemplate(askText, { id: version.id, name: version.name });
+      if (!name) return;
+      setVersion((current) => (current ? { ...current, name } : current));
+      setDraft((current) => ({ ...current, name }));
+      toast.success(`Renamed to “${name}”`);
+    } catch (error) {
+      toast.error((error as Error)?.message ?? "The template couldn't be renamed");
+    }
+  };
   const changeDesign = useCallback((update: (doc: BlockDocument) => BlockDocument) => {
     setDraft((current) => (current.design ? { ...current, design: update(current.design) } : current));
     setDirty(true);
@@ -361,8 +378,15 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <div className="space-y-1 text-sm">
             <label htmlFor={fieldIds.name} className="font-medium">Name</label>
-            <Input id={fieldIds.name} value={draft.name} maxLength={120} disabled={!!version} aria-describedby={version ? `${fieldIds.name}-hint` : undefined} onChange={(event) => change({ name: event.target.value })} />
-            {version ? <p id={`${fieldIds.name}-hint`} className="text-xs text-muted-foreground">Names can&apos;t change after the first save. To rename, use Duplicate in the template list, then archive this one.</p> : null}
+            {version ? (
+              <div className="flex min-w-0 items-center gap-2">
+                <Input id={fieldIds.name} value={draft.name} maxLength={120} disabled aria-describedby={`${fieldIds.name}-hint`} />
+                <Button type="button" size="sm" variant="outline" onClick={() => void renameSaved()}>Rename…</Button>
+              </div>
+            ) : (
+              <Input id={fieldIds.name} value={draft.name} maxLength={120} onChange={(event) => change({ name: event.target.value })} />
+            )}
+            {version ? <p id={`${fieldIds.name}-hint`} className="text-xs text-muted-foreground">Rename changes the name of every version; the content and approvals stay as they are.</p> : null}
           </div>
           <div className="space-y-1 text-sm xl:col-span-2">
             <label htmlFor={fieldIds.subject} className="font-medium">Subject</label>

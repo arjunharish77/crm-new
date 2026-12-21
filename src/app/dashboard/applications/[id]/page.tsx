@@ -14,8 +14,8 @@ import { useRecordTitle } from "@/components/app-states/page-title";
 import { applicationLinks } from "@/lib/application-links";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useClickToCall } from "@/hooks/use-click-to-call";
-import { telHref, whatsAppHref } from "@/lib/phone-client";
-import { MessageCircle, Phone, PhoneCall } from "lucide-react";
+import { PhoneText } from "@/components/common/phone-text";
+import { Phone, PhoneCall } from "lucide-react";
 export default function ApplicationDetail({ params }: { params: Promise<{ id: string }> }) {
     const { id } = use(params);
     const [record, setRecord] = useState<any>(null),
@@ -72,16 +72,19 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
                                 <Link href={link.href} className="font-medium hover:underline">{link.text}</Link>
                             </span>
                         ))}
-                        {lead?.phone && !lead.phoneReviewReason ? (
+                        {/* Same as the lead page (21 Dec 2026): click-to-call with a Yes/No confirmation, no dialer
+                            links and no chat button; a hidden number shows as "Hidden" and is called by record. */}
+                        {lead && !lead.phoneReviewReason && (lead.phone || lead.phoneHidden) ? (
                             <span className="flex flex-wrap items-center gap-1.5">
+                                <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                                 {telephonyEnabled ? (
-                                    <Button size="sm" variant="outline" onClick={() => placeCall(lead.phone, { leadId: record.leadId, opportunityId: record.opportunityId, label: lead.name })}><PhoneCall className="size-4" />Call</Button>
-                                ) : telHref(lead.phone) ? (
-                                    <Button size="sm" variant="outline" asChild><a href={telHref(lead.phone)!}><Phone className="size-4" />Call</a></Button>
-                                ) : null}
-                                {whatsAppHref(lead.phone) ? (
-                                    <Button size="sm" variant="outline" asChild><a href={whatsAppHref(lead.phone)!} target="_blank" rel="noopener noreferrer"><MessageCircle className="size-4" />WhatsApp</a></Button>
-                                ) : null}
+                                    <>
+                                        <button type="button" onClick={() => placeCall(lead.phone || null, { leadId: record.leadId, opportunityId: record.opportunityId, label: lead.name })} aria-label={`Call ${lead.name}`} className="rounded-sm tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                            {lead.phone ? <PhoneText value={lead.phone} /> : <span className="text-muted-foreground">Hidden</span>}
+                                        </button>
+                                        <Button size="sm" variant="outline" onClick={() => placeCall(lead.phone || null, { leadId: record.leadId, opportunityId: record.opportunityId, label: lead.name })}><PhoneCall className="size-4" />Call</Button>
+                                    </>
+                                ) : lead.phone ? <span className="tabular-nums"><PhoneText value={lead.phone} /></span> : <span className="text-muted-foreground">Hidden</span>}
                             </span>
                         ) : null}
                     </div>

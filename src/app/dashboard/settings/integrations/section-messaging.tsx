@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { PhoneFormatSelect } from "@/components/common/phone-format-select";
 import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 
@@ -22,10 +23,11 @@ import { useConfirm } from "@/components/common/dialogs-provider";
 import { CHANNELS, FieldInput, FieldTextarea, type CommunicationProvider } from "./integrations-shared";
 import { RevealedSecretValue, useHideSecretOnLeave } from "./revealed-secret";
 import { TemplateApprovalCard } from "./template-approval-card";
+import { ProviderConfigFields } from "./provider-config-fields";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 
 // The "messaging" section of Settings › Integrations, moved here from page.tsx unchanged.
-// UI audit 2026-12-16 (copy and consistency only; the structured SMTP form is IN-01, not done here):
+// UI audit 2026-12-16. IN-01 (21 Dec 2026): structured connector fields (provider-config-fields.tsx), JSON under Advanced.
 // IN-03 sentence case and channel names, IN-04 channel/provider labels and outbox statuses in words
 // (StatusBadge), IN-05 the "Connector enabled" label toggles its switch, IN-13 inline error and skeleton.
 const PROVIDER_TYPE_LABEL: Record<string, string> = { SMTP: "SMTP", GENERIC_HTTP: "Generic HTTP API" };
@@ -63,7 +65,7 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                             <CardHeader>
                                 <CardTitle>{channelLabel(communicationChannel)} provider</CardTitle>
                                 <CardDescription>
-                                    Secrets are write-only. Leave secret JSON empty when updating non-secret settings.
+                                    Passwords and other secrets are write-only: saved ones are never shown, and an empty field keeps the saved value.
                                 </CardDescription>
                             </CardHeader>
                             <CardContent className="space-y-4">
@@ -116,23 +118,29 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                                     </div>
                                 </div>
 
-                                <div className="grid gap-3 lg:grid-cols-2">
-                                    <FieldTextarea
-                                        label="Public config (JSON)"
-                                        rows={8}
-                                        value={JSON.stringify(communicationProvider.publicConfig ?? {}, null, 2)}
-                                        onChange={(value) => updateCommunicationJson('publicConfig', value, communicationProvider.publicConfig)}
-                                    />
-                                    <div className="min-w-0 space-y-1">
+                                <ProviderConfigFields
+                                    provider={communicationProvider}
+                                    onChange={setCommunicationProvider}
+                                    advanced={
+                                    <div className="grid gap-3 lg:grid-cols-2">
                                         <FieldTextarea
-                                            label="Secret config (JSON)"
+                                            label="Public config (JSON)"
                                             rows={8}
-                                            value={JSON.stringify(communicationProvider.secretConfig ?? {}, null, 2)}
-                                            onChange={(value) => updateCommunicationJson('secretConfig', value, communicationProvider.secretConfig)}
+                                            value={JSON.stringify(communicationProvider.publicConfig ?? {}, null, 2)}
+                                            onChange={(value) => updateCommunicationJson('publicConfig', value, communicationProvider.publicConfig)}
                                         />
-                                        <p className="text-xs text-muted-foreground">Saved values show as ******** and are kept when you save. Type a new value to replace one, or set a key to null to remove it.</p>
+                                        <div className="min-w-0 space-y-1">
+                                            <FieldTextarea
+                                                label="Secret config (JSON)"
+                                                rows={8}
+                                                value={JSON.stringify(communicationProvider.secretConfig ?? {}, null, 2)}
+                                                onChange={(value) => updateCommunicationJson('secretConfig', value, communicationProvider.secretConfig)}
+                                            />
+                                            <p className="text-xs text-muted-foreground">Saved values show as ******** and are kept when you save. Type a new value to replace one, or set a key to null to remove it.</p>
+                                        </div>
                                     </div>
-                                </div>
+                                    }
+                                />
 
                                 <div className="flex justify-end">
                                     <Button disabled={savingCommunication} onClick={handleSaveCommunicationProvider}>
@@ -199,6 +207,13 @@ export function MessagingSection({ s }: { s: IntegrationsSettings }) {
                             <CardHeader>
                                 <CardTitle>{channelLabel(communicationChannel)} template</CardTitle>
                                 <CardDescription>Use double-brace tokens such as {'{{leadName}}'}, {'{{course}}'}, and {'{{ownerName}}'}.</CardDescription>
+                                {communicationChannel === 'EMAIL' ? (
+                                    // IN-02 (21 Dec 2026): one place for designed email; this editor is for plain text (and SMS / WhatsApp).
+                                    <Alert variant="info" className="mt-2">
+                                        <Info />
+                                        <AlertDescription>This editor is for plain-text email. Designed email templates (blocks, rich text or HTML) are made and approved in <Link className="underline underline-offset-2" href="/dashboard/communications/templates">Communications › Templates</Link>.</AlertDescription>
+                                    </Alert>
+                                ) : null}
                             </CardHeader>
                             <CardContent className="space-y-4">
                                 <div className="grid gap-3 md:grid-cols-2">

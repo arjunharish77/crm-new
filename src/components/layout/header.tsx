@@ -36,6 +36,7 @@ import { canUseApplications } from '@/lib/application-access';
 import { useRegisterShortcut, useKeyboardShortcutsHelp } from '@/lib/keyboard-shortcuts';
 import { emitRecordsChanged } from '@/lib/records-events';
 import { useModuleAccess } from '@/hooks/use-module-access';
+import { useCanCreateAnyType, useRecordAccess } from '@/hooks/use-record-access';
 import Link from "next/link";
 import { WorkspaceBrand } from "@/components/brand/tenant-brand";
 
@@ -61,8 +62,13 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
     const catalogEnabled = useModuleEnabled('PRODUCT_CATALOG');
 
     // Create needs "write" on the module -- the rule the server enforces (lib/module-access.ts).
+    // Leads, opportunities and activities also need Create in the permission template (21 Dec 2026).
     const can = useModuleAccess();
-    const canAccessModule = (key: string) => can(key, 'write');
+    const { can: canRecord } = useRecordAccess();
+    const canCreateOpportunityType = useCanCreateAnyType('opportunities');
+    const canCreateActivityType = useCanCreateAnyType('activities');
+    const canAccessModule = (key: string) => can(key, 'write')
+        && (key === 'leads' ? canRecord('leads', 'create') : key === 'opportunities' ? canCreateOpportunityType : key === 'activities' ? canCreateActivityType : true);
 
     const menuItems = createMenuItems({
         canWrite: canAccessModule,
@@ -226,9 +232,9 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                 <GlobalSearch
                     open={searchOpen}
                     onOpenChange={setSearchOpen}
-                    onCreateLead={() => setCreateLeadOpen(true)}
-                    onCreateOpportunity={() => setCreateOpportunityOpen(true)}
-                    onCreateActivity={() => setCreateActivityOpen(true)}
+                    onCreateLead={menuItems.includes('lead') ? () => setCreateLeadOpen(true) : undefined}
+                    onCreateOpportunity={menuItems.includes('opportunity') ? () => setCreateOpportunityOpen(true) : undefined}
+                    onCreateActivity={menuItems.includes('activity') ? () => setCreateActivityOpen(true) : undefined}
                     recordDefaults={contextDefaults}
                 />
                 <CreateLeadDialog

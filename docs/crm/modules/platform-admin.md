@@ -1,0 +1,65 @@
+# Platform admin
+
+Tenants (workspaces), module entitlements and plans, Super Admin screens, feature gates, module health, emergency suspension, platform audit, demo workspace, usage limits.
+
+## What it is
+
+Platform admins (separate `PlatformAdmin` membership, MFA required) run all workspaces from `/platform-admin`: create tenants, set modules (Enabled / Trial with end date / Suspended / Disabled) and usage limits, impersonate (audited), suspend/reactivate workspaces, see module health, the platform audit trail and the Communications controls (emergency stop, platform email console, email credits and prices, email routing, reputation, email health, domain list).
+
+## How it works
+
+- **Module catalogue** is created by migrations (0037, 0118 lifecycle, 0120 health, 0122 emergency suspension, 0126 feature flags folded into modules, 0161 phase A defaults, 0179 Communications keys). Core modules always on (Dashboard, Leads, Lists, Activities, Tasks, Views, Security & Admin). A missing setting counts as enabled, **except** Communications keys and VOICE_BOT (missing row = off). Not-built keys (COUNSELING, QUALITY_MANAGEMENT, DEVOPS_OPS) can't be enabled. Dependencies enforced (e.g. Payouts needs Partners; Journey Orchestration needs Automations and Marketing; VOICE_BOT needs Telephony; Communications bulk needs email). Module entitlement is authoritative over old feature flags.
+- **Impact preview** before disabling/suspending (automations, scheduled campaigns/journeys, report schedules, assignment rules, forms, webhooks paused; data kept). Health badges per module ("Recheck health"; Platform Admin › Module Health). Tenant admins see Settings › Modules and can request access.
+- **Create tenant:** bundles Starter / Admissions / Full or one by one; usage limits (users, partner logins, storage, messages; empty = unlimited); first admin user (forced password change; invitation email available since P1); optional demo data. Communications modules default off in the create dialog.
+- **Emergency suspension** without the UI: `scripts/module-emergency.ts` in a one-off worker container (`suspend` / `lift` with `--module`, `--all-tenants` or tenants, `--actor <active platform admin email>`, `--reason`, `--dry-run` first); new tenants don't inherit a suspension (re-run `suspend`). Communications has its own **emergency stop** (Platform admin › Communications › Controls; typed confirmation + reason; tenant enqueues recorded SUPPRESSED; platform auth mail unaffected).
+- **Platform audit** `PlatformAuditLog` (0169): append-only, trigger-enforced, platform-only reader `GET /api/platform-admin/audit`.
+- **Tenant suspension:** queued messages held; messages held over 7 days are cancelled at reactivation; suspension over 7 days keeps campaigns paused and cancels overdue steps/webhooks (`Tenant.suspendedAt`, 0160).
+- **Demo workspace** (`npm run demo:seed` / `demo:reset`, `scripts/demo-workspace.ts`): separate "Demo" workspace (about 300 leads, 120 opportunities "University 1".."University 8", 600 activities/calls/tasks over 90 days, cases, applications, campaigns, forms, partners, payouts, gamification, reports); logins admin@, head@, sneha@, priya@, arjun@, partner@ on `@unnati-demo.example`; production refuses without `DEMO_PASSWORD`; never touches other workspaces; never sends anything.
+
+## Owner decisions
+
+- Audit decision 3 / Q1 (3 Dec 2026): invoice manually; per-workspace plan limits set by the platform admin (users, messages, AI and voice spend); Razorpay subscriptions later. Q5: sales-led onboarding (platform admin creates workspaces), self-serve deferred.
+- Phase A decision 22: suspended workspace queue held; cancel messages held over 7 days on reactivation; over 7 days of suspension: campaigns stay paused, overdue steps and webhooks cancelled. Decision 24: Voice bots hidden on the Modules page unless the workspace has bots.
+- B21 (13 Dec 2026): no hash chain in v1; keep the platform audit forever; view/filter only, no export.
+- Demo (5 Dec 2026): contextual prefill first; demo script runs locally and on production as a separate "Demo" workspace with reset/remove; medium data with role logins; one fixed password from `DEMO_PASSWORD` (required on production); random valid Indian mobiles with no warnings.
+- 8 Dec 2026: there was no live customer tenant then ("don't worry about current data") — superseded since UNext and Unnati Vidya went live on 15–16 Dec.
+- 15 Dec 2026: UNext's Communications email modules (enabled at creation) kept on.
+
+## Done
+
+| Item | Status | Release |
+|---|---|---|
+| Module entitlements, lifecycle, health badges, emergency suspension CLI, impact preview, per-handler module gating (444 handlers audited 29 Sep), provisioning saves entitlements in one transaction | deployed | Sep–Oct 2026 |
+| Phase A A5 module availability, unbuilt modules off by default, dead settings removed | deployed | `c606f5e` |
+| B09 module/provisioning/bootstrap/emergency hardening, B21 platform audit (suspend/reactivate and networks no longer 500; global security policy PATCH works) | deployed | `c606f5e` / `0373aa6` |
+| Communications Super Admin screens (controls, platform email, credits, routing, reputation, email health) | deployed | `sha-7eafaae` |
+| Demo workspace D1–D13 | deployed (code); Demo Tenant data partly removed by 0206 | `c606f5e` |
+
+## Pending
+
+- **Reseed the Demo Tenant** (0206 removed its 800 manual call/email activities and unlinked 200 tasks) (P2 ledger 16 Dec).
+- PA-1 billing: plans, subscriptions, GST invoices, payments ("Plan" is a label) — Razorpay after launch; per-workspace plan limits for AI, voice and API spend (PA-5, SAAS-5) (audit §4.4; decision 3).
+- PA-3/SAAS-1 workspace-level trial/expiry and self-serve signup (deferred, Q5).
+- PA-4 region settings, education starter template, welcome email (phase C).
+- PA-7/H3 sandbox workspaces still send real messages; sandbox sink + banner (phase C/MH-10).
+- PA-9/PA-8 support tools (find a user across workspaces, resend an invite) and customer-side notice of impersonation.
+- PA-6 Platform Admin overview loads every user and lead row to count them (scale, phase F).
+- BE-26/PA-2 off-boarding a workspace (146 workspace FKs don't cascade; 19 tables have no FK) (audit §4.2).
+- Piece 3 Batch D PA-07/PA-08: Super Admin workspace search/filters (Controls, Email domains, Credits) and the per-workspace Email onboarding panel on Controls — implemented locally, locally tested (not committed) (see [communications-email.md](communications-email.md)).
+- UI-20 platform-admin clarity: tenant configuration with enabled/trial/readiness states, domain/logo integration, deep links, human-readable audit labels (UI review).
+- Not-built modules (Counseling G4/MH-12, Quality Management, DevOps & Ops) and module lifecycle hooks / usage telemetry (platform-admin review 29 Sep; LeadSquared checklist modules 14, 19, 20, 21).
+- Old Supabase-era admin pages `rate-limits`, `retention`, `usage` were UI stubs in July (00_ROADMAP phase 0) — current state unverified.
+- Platform admins' 2FA enrolment on production (owner).
+
+## Known issues / risks
+
+- Catalogue visibility ≠ feature completion (28+ switches; Product Catalog module checklist was 6/20 complete in Sep).
+- `isModuleEnabledForTenant` reads through RLS; system contexts must use system reads.
+
+## Where the code is
+
+`src/app/platform-admin/`, `src/app/api/platform-admin/`, `src/lib/server/{admin,admin-modules,platform-modules,module-entitlements,module-lifecycle,module-health,module-impact,module-emergency,platform-audit,platform-audit-read,tenant-suspension,usage-limits,entitlements,user-onboarding}.ts`, `src/lib/{module-availability,module-dependencies,module-access,tenant-provisioning}.ts`, `scripts/module-emergency.ts`, `scripts/demo-workspace.ts`, `scripts/demo/`, `scripts/audit-module-gates.cjs`.
+
+## Older sources
+
+`PLATFORM_ADMIN_MODULE_REVIEW.md`, `VPS_MODULE_EMERGENCY.md`, `communications-phase-0/B09_*`, `B21_PLATFORM_AUDIT_*`, `phase-a/d-demo-prefill.md`, `phase-a/a5-data-settings.md`, `product-readiness-audit/05-admin-saas.md`, `00_ROADMAP.md`.
