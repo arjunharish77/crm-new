@@ -27,7 +27,7 @@ Workflow automations (AutomationV2 builder at `/dashboard/automations-v2`) trigg
 | Phase A A3 (engine, webhooks wait/background, event backlog, migrations 0154–0156), FIX-A batch | deployed | `c606f5e` |
 | B18/B19 system automations | deployed | `c606f5e` |
 | WP-3N workflow integration (0202), engagement jobs | deployed | `sha-7eafaae` |
-| MF-02: Frequency limits page wording covers automations | implemented locally | not committed |
+| MF-02: Frequency limits page wording covers automations | deployed (`05c5c97`, 22 Dec) | browser checks owed |
 
 ## Pending
 

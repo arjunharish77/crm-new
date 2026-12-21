@@ -16,7 +16,7 @@ Workspaces connect one phone provider under **Settings › Integrations › Phon
 - **Dispositions** (migration 0206, `dispositions.ts`, `disposition-admin.ts`): outcomes with sub-outcomes (required or optional), per-outcome form fields (`DispositionField`: text, long text, number, date, date-time, dropdown, multi-select, boolean) shown hidden/shown/required per outcome, optional write-back to a lead or opportunity field, lead status / opportunity stage mapping per type (workspace switch `DispositionSettings.mappingEnabled`, off by default). Saving creates a "Call Disposition" system activity. The button is called "Disposition" everywhere. The mapping is a **system action** (not limited by the agent's template or field rules; history shows "System · Call disposition").
 - **Recordings:** CRM-stored recordings and the dialler's https recording links both play through `/api/telephony/call-recordings/<id>/media` (`readCallRecordingMediaForTenant` streams external links server-side with `safeOutboundFetchBytes`: SSRF guard, ≤ 3 redirects, 60 s, 50 MB cap; PLAY/DOWNLOAD audited). Retention per workspace (Compliance & consent).
 - **Call feed:** call activities show a one-line summary ("Successful Inbound Call with <agent> for 3m 20s"); people's edits to call activities keep their history; system/dialler entries are hidden from it.
-- **Linked calls:** `linkCallLogToLead` fills an empty lead phone from the call's customer number as a system action ("Linked call") — implemented locally 21 Dec.
+- **Linked calls:** `linkCallLogToLead` fills an empty lead phone from the call's customer number as a system action ("Linked call") — deployed in `05c5c97` (22 Dec).
 - Call centre: queues, callbacks, my open leads, call campaigns (`call-campaigns.ts`, batched), call scripts, agent availability.
 
 ## Owner decisions
@@ -42,14 +42,14 @@ Workspaces connect one phone provider under **Settings › Integrations › Phon
 | Dispositions rebuild (0206) | deployed | `sha-ae8d52b` (16 Dec); UNext shows Disposition button and Call Disposition activities |
 | Dialler recordings through the CRM; one-line call summary; change history as a table | deployed | `sha-bff205c` (16 Dec) |
 | Review fixes: outcome rules before insert, date-time answers in agent time, mapping as system action, masked note edits keep numbers, call history keeps people's edits, "can't be called back" only with a callLogId | deployed | `sha-ac99871` (21 Dec) |
-| Phone fill from linked calls; Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp); Disposition no longer hidden by Activities rights | implemented locally + locally tested | not committed (21 Dec) |
+| Phone fill from linked calls; Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp); Disposition no longer hidden by Activities rights | deployed (`05c5c97`, 22 Dec) | browser checks owed |
 | MCube ↔ CRM integration API document (Claude Docs) for UNext | written 13 Dec | outside the repo |
 
 ## Pending
 
 - Owner browser checks: click-to-call confirmation, hidden numbers, phone settings screen, the T19 block in Call updates, inbound popup at 390 px light/dark, masked headers survive save/test call, rotate shows the secret once, Reveal writes an audit row, non-admins get 403 (phase-a HANDOFF; G5 telephony report; P2 ledger 16 Dec).
 - Recording fetch not yet tried against a real MCube recording link (P2 ledger 16 Dec).
-- Creating a lead from a hidden-number popup: the popup links the call after creating the lead, and `linkCallLogToLead` fills an empty lead phone from the call (SYSTEM action) — implemented locally, locally tested (not committed) 21 Dec; a live check with a hidden-number user is owed after deploy.
+- Creating a lead from a hidden-number popup: the popup links the call after creating the lead, and `linkCallLogToLead` fills an empty lead phone from the call (SYSTEM action) — deployed (`05c5c97`, 22 Dec); browser checks owed 21 Dec; a live check with a hidden-number user is owed after deploy.
 - Exports/reports rely on existing field masking for hidden numbers (P2 ledger 16 Dec).
 - Custom diallers store only `httpStatus` on the call log, not the reply body — product note, owner offered, not decided (P1 ledger 15 Dec).
 - Telephony review parked minors: M4 (UX only), M7 (correlation; guide advises echoing `{{call.id}}`), M14 (signed endpoint trusts body `leadId`, tenant-signed), M15 (guide wording), M16 (extra smoke coverage); T10: no admin notification on final outcome-push failure (phase-a ledger 13 Dec).

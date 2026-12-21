@@ -15,7 +15,7 @@ Each user has a role (module levels per module: none / view / edit / full, plus 
 - **Owner change** (single and bulk): needs module write + template Edit + Owner field not read-only/hidden (checked in both module-wide and typed scopes).
 - **Notes:** read needs module read; add/edit/delete/pin need module write.
 - **Record scope:** shared `report-scope.ts` / `record-scope.ts` give lists and reports the same rules (tenant, own/team/all, record shares, merged records).
-- **UI follows the server (implemented locally, 21 Dec):** `useRecordAccess()` (`src/hooks/use-record-access.ts`) hides or disables Create, Export, Edit, Status, Owner, Add note, Disposition/Log activity, Create opportunity, bulk actions, Kanban drag, header Create menu by module level and template actions; `useCanCreateAnyType` hides create entries when no type allows Create; nothing hidden before the user loads. Server enforcement is unchanged (UI only hides). Import stays admin-only.
+- **UI follows the server (deployed in `05c5c97`, 22 Dec):** `useRecordAccess()` (`src/hooks/use-record-access.ts`) hides or disables Create, Export, Edit, Status, Owner, Add note, Disposition/Log activity, Create opportunity, bulk actions, Kanban drag, header Create menu by module level and template actions; `useCanCreateAnyType` hides create entries when no type allows Create; nothing hidden before the user loads. Server enforcement is unchanged (UI only hides). Import stays admin-only.
 - **Admins:** tenant admin = role with Admin & Settings Full (`isTenantAdminPermissions`, `TENANT_ADMIN_ROLE_SQL`); partner roles can't have Admin & Settings other than none; every workspace keeps at least one admin (phase A decision 1).
 - **Sign-in security** (phase A A1): TOTP 2FA (platform admins must enrol; `ALLOW_PLATFORM_ADMIN_WITHOUT_MFA=true` waives it locally only), MFA backup codes, password policy, session revocation, HttpOnly cookie sessions, tokens without a `sid` refused, sign-in IP allowlist with a per-workspace partner switch (API keys and SCIM unaffected), forced password change for admin-created users, partner logins and first workspace admins (P1 decision). Login lockout and abuse alerts.
 - **SCIM** (B13) and **API keys** (B12–B15): delegated credentials act in their saved scope; see [integrations-api.md](integrations-api.md).
@@ -35,7 +35,7 @@ Each user has a role (module levels per module: none / view / edit / full, plus 
 | Field-permission enforcement + own/team/all scope across list/detail/export (audit WP04), HttpOnly cookie sessions + SSE reauth (WP05), RLS policy parity on all tenant tables (WP07, enforcement off) | deployed | Sep–Oct 2026 |
 | Phase A A1 (auth, 2FA, IP allowlist, secrets at rest), A6 (admin-only settings sweep), tenant-admin roles (0150) | deployed | `c606f5e` (13 Dec) |
 | Permissions enforcement and creator ownership; template actions enforced; search/owner/notes fixes; linked-lead masking fix | deployed | `sha-ae8d52b` / `sha-efd80e7` (16 Dec) |
-| Permission-aware buttons (`useRecordAccess`, `useCanCreateAnyType`) + review fixes (Kanban drag guard, owner rule both scopes, Disposition not tied to Activities rights) | implemented locally + locally tested (tests/ui-permission-buttons.test.ts) | not committed (21 Dec) |
+| Permission-aware buttons (`useRecordAccess`, `useCanCreateAnyType`) + review fixes (Kanban drag guard, owner rule both scopes, Disposition not tied to Activities rights) | deployed (`05c5c97`, 22 Dec) | browser checks owed |
 
 ## Pending
 

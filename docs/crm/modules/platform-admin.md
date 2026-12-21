@@ -45,7 +45,7 @@ Platform admins (separate `PlatformAdmin` membership, MFA required) run all work
 - PA-9/PA-8 support tools (find a user across workspaces, resend an invite) and customer-side notice of impersonation.
 - PA-6 Platform Admin overview loads every user and lead row to count them (scale, phase F).
 - BE-26/PA-2 off-boarding a workspace (146 workspace FKs don't cascade; 19 tables have no FK) (audit §4.2).
-- Piece 3 Batch D PA-07/PA-08: Super Admin workspace search/filters (Controls, Email domains, Credits) and the per-workspace Email onboarding panel on Controls — implemented locally, locally tested (not committed) (see [communications-email.md](communications-email.md)).
+- Piece 3 Batch D PA-07/PA-08: Super Admin workspace search/filters (Controls, Email domains, Credits) and the per-workspace Email onboarding panel on Controls — deployed (`05c5c97`, 22 Dec); browser checks owed (see [communications-email.md](communications-email.md)).
 - UI-20 platform-admin clarity: tenant configuration with enabled/trial/readiness states, domain/logo integration, deep links, human-readable audit labels (UI review).
 - Not-built modules (Counseling G4/MH-12, Quality Management, DevOps & Ops) and module lifecycle hooks / usage telemetry (platform-admin review 29 Sep; LeadSquared checklist modules 14, 19, 20, 21).
 - Old Supabase-era admin pages `rate-limits`, `retention`, `usage` were UI stubs in July (00_ROADMAP phase 0) — current state unverified.

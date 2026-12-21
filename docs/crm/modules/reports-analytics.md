@@ -33,7 +33,7 @@ About 50 inbuilt reports (`inbuilt-reports.ts`), a custom report builder with dr
 - UI-18: several report subsections still use hand-built tables, independently managed library state and mixed currency/copy; retained library state; chart alternatives (R2-U20, R2-U12, UX-49) (UI review).
 - B05 record attribution touch exposure in the UI (parity).
 - Scheduled email reports not wired into `report-schedules-postgres.ts` (WP-M).
-- Piece 3 Batch D CA-19/RE-04: KPI tiles and a delivered-per-day chart on the campaign Analytics tab and Communications › Reports (`comm_campaign_overview`, `comm_campaign_daily`) — implemented locally, locally tested (not committed); browser check owed.
+- Piece 3 Batch D CA-19/RE-04: KPI tiles and a delivered-per-day chart on the campaign Analytics tab and Communications › Reports (`comm_campaign_overview`, `comm_campaign_daily`) — deployed (`05c5c97`, 22 Dec); browser checks owed; browser check owed.
 - BE-7 an "all time" report on a 500K-lead workspace can exhaust memory — wave 3 moved widgets to SQL; per-record reports still need a check at scale (audit §4.1; phase C scale item).
 - Phase A messaging minor M-3: reports still offer and group by "Score band" while model scoring is off (unverified).
 - H5 unused `ReportDefinition` table (remove or document) (round-2 §7.7).

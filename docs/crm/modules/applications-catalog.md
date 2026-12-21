@@ -4,7 +4,7 @@ Universities/institutions, programmes, courses, intakes, application stages and 
 
 ## What it is
 
-Sales › Applications: searchable, paginated application list; create from a lead (active university/programme and an open stage of that programme required; course, intake and a linked opportunity optional); application numbers from a tenant-wide counter; detail page with stage history, document checklist, eligibility summary and contact actions (click-to-call implemented locally 21 Dec). Catalogue (`catalog-postgres.ts`): universities, programmes, courses, stages, checklists, eligibility rules. Start application / Create case from lead and opportunity menus with contextual defaults (P-block).
+Sales › Applications: searchable, paginated application list; create from a lead (active university/programme and an open stage of that programme required; course, intake and a linked opportunity optional); application numbers from a tenant-wide counter; detail page with stage history, document checklist, eligibility summary and contact actions (click-to-call, deployed in `05c5c97` 22 Dec). Catalogue (`catalog-postgres.ts`): universities, programmes, courses, stages, checklists, eligibility rules. Start application / Create case from lead and opportunity menus with contextual defaults (P-block).
 
 ## How it works
 
@@ -28,7 +28,7 @@ Sales › Applications: searchable, paginated application list; create from a le
 |---|---|---|
 | Module 12 phases 1–6 (catalog schema 0100–0101, eligibility gate 0115) | deployed | Sep–Oct 2026 |
 | Contextual Start application / Create case; application back-links and contact actions; application mobile cards | deployed | `c606f5e` |
-| Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp; plain text when telephony is off) | implemented locally | not committed (21 Dec) |
+| Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp; plain text when telephony is off) | deployed (`05c5c97`, 22 Dec) | browser checks owed |
 
 ## Pending
 

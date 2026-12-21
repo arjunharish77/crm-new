@@ -24,7 +24,7 @@ The everyday CRM objects. Leads carry contact data, owner, status, source, custo
 - Input: searchable country dropdown + national number; invalid phones are refused everywhere (UI, APIs, forms, automations, custom Phone fields); imports reject the row and continue.
 - Parser: `src/lib/phone.ts` (libphonenumber-js/max on the server, lighter build in the browser); `phoneKey()` / `phoneParts()`; never reduce to the last ten digits. Regenerate the country table with `npx tsx scripts/generate-phone-countries.ts`.
 - Tokens `{{<record>.<field>[.<variant>]}}`, variants `.e164`, `.dashed`, `.digits`, `.national`, `.countryCode`, `.countryCodeDigits`, `.nationalDial`; bases `{{lead.phone}}`, `{{lead.<key>}}`, `{{opportunity.<key>}}`, `{{owner.phone}}`, `{{agent.phone}}`, `{{callerId}}`, `{{recipient}}`; old aliases kept (`@leadPhone`, `@AgentNumberWithoutCC`, `{{lead.phoneE164}}` …). Escaping is done by the shared renderer per context (URL, JSON, header, form, plain, HTML).
-- **Smarter phone import (implemented locally, 21 Dec):** `phoneForImport` reads a number that is invalid for the workspace country but valid with "+" (11+ digits) as international, with a preview warning ("N phone numbers read as international") and a row-report note; refused when dropping any one digit leaves a valid local number (protects mistyped Indian mobiles like `79876543210`).
+- **Smarter phone import (deployed in `05c5c97`, 22 Dec):** `phoneForImport` reads a number that is invalid for the workspace country but valid with "+" (11+ digits) as international, with a preview warning ("N phone numbers read as international") and a row-report note; refused when dropping any one digit leaves a valid local number (protects mistyped Indian mobiles like `79876543210`).
 
 ## Owner decisions
 
@@ -47,7 +47,7 @@ The everyday CRM objects. Leads carry contact data, owner, status, source, custo
 | Creator ownership; template-action enforcement on create/edit/delete | deployed | `sha-ae8d52b` (16 Dec) |
 | Change history as a table | deployed | `sha-bff205c` |
 | Loose dropdown match, "(not in the list)", Status dropdown in forms | deployed | `sha-ac99871` (21 Dec) |
-| Smarter phone import (`phoneForImport` + "+" fallback guard); phone fill from linked calls | implemented locally + locally tested | not committed |
+| Smarter phone import (`phoneForImport` + "+" fallback guard); phone fill from linked calls | deployed (`05c5c97`, 22 Dec) | browser checks owed |
 
 ## Pending
 

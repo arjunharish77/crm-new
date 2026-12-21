@@ -93,17 +93,17 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 
 | Area | Module doc | Overall status (22 Dec 2026) |
 |---|---|---|
-| Leads, opportunities, activities, tasks, lists, views, custom fields, statuses, contact flags, phone standard | [core-records.md](modules/core-records.md) | deployed; 21 Dec UI work implemented locally |
-| Roles, permission templates, field rules, record scope, ownership | [access-permissions.md](modules/access-permissions.md) | deployed (`ae8d52b`); permission-aware buttons implemented locally |
-| Telephony (click-to-call, hidden numbers, dispositions, call centre, recordings, MCUBE/custom, Plivo, popup) | [telephony.md](modules/telephony.md) | deployed (`ac99871`); Applications click-to-call implemented locally |
+| Leads, opportunities, activities, tasks, lists, views, custom fields, statuses, contact flags, phone standard | [core-records.md](modules/core-records.md) | deployed (21 Dec UI work in `05c5c97`) |
+| Roles, permission templates, field rules, record scope, ownership | [access-permissions.md](modules/access-permissions.md) | deployed; permission-aware buttons in `05c5c97` (22 Dec) |
+| Telephony (click-to-call, hidden numbers, dispositions, call centre, recordings, MCUBE/custom, Plivo, popup) | [telephony.md](modules/telephony.md) | deployed; phone fill from linked calls and Applications click-to-call in `05c5c97` (22 Dec) |
 | Voice bot | [voice-bot.md](modules/voice-bot.md) | deployed 28 Oct; **on hold** (prod test call "Invalid URL") |
-| Communications service and email | [communications-email.md](modules/communications-email.md) | deployed; Unnati Vidya live on SES; Piece 3 Batch C/D + migration 0207 implemented locally, not committed |
+| Communications service and email | [communications-email.md](modules/communications-email.md) | deployed; Unnati Vidya live on SES; Piece 3 Batch C/D + migration 0207 in `05c5c97` (22 Dec) |
 | Marketing (legacy campaigns, journeys, frequency limits, cost/ROI) | [marketing.md](modules/marketing.md) | deployed |
 | Automations | [automations.md](modules/automations.md) | deployed |
 | Applications and catalogue | [applications-catalog.md](modules/applications-catalog.md) | deployed (phase 1–6); admissions suite planned (phase E) |
 | Service desk | [service-desk.md](modules/service-desk.md) | deployed |
 | Reports and analytics | [reports-analytics.md](modules/reports-analytics.md) | deployed |
-| Import/export | [data-import-export.md](modules/data-import-export.md) | deployed; smarter phone import implemented locally |
+| Import/export | [data-import-export.md](modules/data-import-export.md) | deployed; smarter phone import in `05c5c97` (22 Dec) |
 | Integrations and API | [integrations-api.md](modules/integrations-api.md) | deployed |
 | Platform admin, tenants, modules | [platform-admin.md](modules/platform-admin.md) | deployed |
 | Security and secrets | [security-secrets.md](modules/security-secrets.md) | deployed (G5 steps 1–5; step 6 due 15 Jan 2027) |
@@ -114,8 +114,8 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 
 ## Status overview
 
-- **Production:** CRM `sha-ac99871` (21 Dec 2026), Communications `sha-f0458a2`, migrations through 0206.
-- **Working tree (implemented locally, not committed, 21–22 Dec):** permission-aware buttons (`useRecordAccess`, `useCanCreateAnyType`), phone fill from linked calls, Applications click-to-call, smarter phone import (`phoneForImport`) + review fixes, MF-02 frequency-limit wording, X-06 Settings sub-headings; **in progress (main session):** Piece 3 Batch C leftovers + Batch D, migration 0207 (template rename).
+- **Production:** CRM `sha-05c5c97` (22 Dec 2026), Communications `sha-f0458a2`, migrations through 0207.
+- **Working tree:** clean after the 22 Dec release (`05c5c97`); the 21–22 Dec batch, Piece 3 Batch C/D and migration 0207 are deployed; owner browser checks owed.
 - **Program phases** (from the product readiness audit, 3 Dec 2026): A stop-ship — **done and deployed** (13 Dec); B operate safely — backups and restricted login done, the rest on hold; C first segment — partly done through Communications and branding; D usability, E admissions suite, F scale and foundations, G SMB and delighters — planned. After launch: Razorpay billing, the ML fix, the voice bot. Details: [BACKLOG.md](BACKLOG.md).
 - **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; P4–P6 (WhatsApp, hardening) planned.
 

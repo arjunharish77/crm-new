@@ -26,7 +26,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 
 ## 2. P1 — In progress and ready to finish
 
-### Uncommitted work (implemented locally, not committed)
+### Uncommitted work (deployed in `05c5c97` (22 Dec))
 - Permission-aware buttons (`useRecordAccess`, `useCanCreateAnyType`) + review fixes — [access-permissions](modules/access-permissions.md) (P2 ledger 21 Dec).
 - Phone fill from linked calls (`linkCallLogToLead`), Applications page click-to-call — [telephony](modules/telephony.md) (P2 ledger 21 Dec).
 - Smarter phone import (`phoneForImport` + "+" fallback guard) — [data-import-export](modules/data-import-export.md), [core-records](modules/core-records.md) (P2 ledger 21 Dec).
@@ -141,7 +141,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 | Better Stack monitor and heartbeats configured | `.env.backup` keys set (owner) |
 | AI-1/AI-2 closed by phase A caps and decision 20 | code read of `ai-assistant.ts` send path |
 | ~~UI-06 U10 lead bottom-bar `tel:` anchor~~ settled 22 Dec: the bar calls `handleClickToCall` (no `tel:`); `tests/hidden-phone-calling.test.ts` forbids `tel:` on the lead pages | — |
-| Hidden-number popup → new lead gets the call's number (21 Dec linked-call fill, implemented locally) | live test with a hidden-phone user after deploy |
+| Hidden-number popup → new lead gets the call's number (21 Dec linked-call fill, deployed in `05c5c97`) | live test with a hidden-phone user after deploy |
 
 ## 7. Website (summary; details in [UNNATIVIDYA.md](../unnatividya/UNNATIVIDYA.md#pending))
 

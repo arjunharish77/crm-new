@@ -9,7 +9,7 @@
 
 ## How it works
 
-- Imports run in the worker in the workspace's context (P3M-F1 fix: with RLS enforced the worker used to run without context); invalid phones fail the row with a reason; contact-flag columns only add restrictions (`false` never clears a flag); **smarter phone import** (implemented locally, 21 Dec): numbers invalid for the workspace country but valid with "+" are read as international with a warning and row-report note, refused when one dropped digit gives a valid local number.
+- Imports run in the worker in the workspace's context (P3M-F1 fix: with RLS enforced the worker used to run without context); invalid phones fail the row with a reason; contact-flag columns only add restrictions (`false` never clears a flag); **smarter phone import** (deployed in `05c5c97`, 22 Dec): numbers invalid for the workspace country but valid with "+" are read as international with a warning and row-report note, refused when one dropped digit gives a valid local number.
 - Template actions apply: import per lead or row type (preview, queue, worker rows; refusal text in the row report); export refused for leads without the Export action; denied types left out of opportunity/activity files (16 Dec).
 - Large previews use `apiFetch`'s 30 s timeout (Try again on failure).
 
@@ -29,7 +29,7 @@
 | Row report (0203), worker tenant context fix | deployed | `sha-7eafaae` |
 | Import wizard | deployed | `sha-1a09c6a` (16 Dec) |
 | Template-action checks on import/export | deployed | `sha-ae8d52b` |
-| Smarter phone import + review fix | implemented locally | not committed |
+| Smarter phone import + review fix | deployed (`05c5c97`, 22 Dec) | browser checks owed |
 
 ## Pending
 
