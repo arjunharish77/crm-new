@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import { z } from "zod";
 import { execute, queryOne, queryOneAsSystem, executeAsSystem, query } from "@/lib/db/query";
-import { VOICE_BOT_AI_OPTIONS, type FixedStep, type VoiceBotConfig } from "@/lib/voice-bot-config";
+import { VOICE_BOT_AI_OPTIONS, type FixedStep, type VoiceBotConfig, type VoiceBotStt } from "@/lib/voice-bot-config";
+import { callStartLanguage } from "@/lib/voice-bot-language";
 import { renderPlaceholders } from "@/lib/voice-bot-placeholders";
 import { loadVoiceBotForSession, resolveCallerDetails } from "@/lib/server/voice-bots";
 import { voiceBotPublicUrl, voiceBotServiceConfig, voiceBotServiceHealthy } from "@/lib/server/voice-bot-service";
@@ -19,7 +20,7 @@ import { requireTenantId } from "@/lib/server/tenant-guard";
 // conversation, including the provider keys, which are never stored with the session. When the
 // conversation ends, the service reports the transcript, turn timings, fields and events.
 
-type TenantUser = { id: string; tenantId: string | null; role?: any; permissionTemplates?: any; isTenantAdmin?: boolean; isPlatformAdmin?: boolean };
+type TenantUser = { id: string; tenantId: string | null; name?: string | null; role?: any; permissionTemplates?: any; isTenantAdmin?: boolean; isPlatformAdmin?: boolean };
 type Language = "hi" | "en";
 type SampleRate = 8000 | 16000 | 24000;
 
@@ -39,6 +40,7 @@ export function cannedLines(language: Language, gender: "female" | "male") {
             problem: "माफ़ कीजिए, कुछ तकनीकी दिक्कत आ गई है। हमारी टीम आपको जल्द ही कॉल करेगी। धन्यवाद!",
             transfer: `एक पल रुकिए, मैं आपको हमारी टीम से जोड़ ${ing} हूँ।`,
             noOneFree: "माफ़ कीजिए, अभी हमारी टीम में कोई उपलब्ध नहीं है। हम आपको जल्द ही कॉल करेंगे। धन्यवाद!",
+            repeat: `माफ़ कीजिए, मैं ठीक से सुन नहीं ${gender === "female" ? "पाई" : "पाया"}। क्या आप दोबारा बोल सकते हैं?`,
         };
     }
     return {
@@ -49,6 +51,7 @@ export function cannedLines(language: Language, gender: "female" | "male") {
         problem: "Sorry, something went wrong on our side. Our team will call you back soon. Thank you!",
         transfer: "One moment please, I'm connecting you to our team.",
         noOneFree: "Sorry, nobody from our team is free right now. We'll call you back soon. Thank you!",
+        repeat: "Sorry, I didn't catch that. Could you say it again?",
     };
 }
 
@@ -96,6 +99,8 @@ export type SessionSnapshot = {
     voices: { hi: { provider: "google" | "azure"; voice: string }; en: { provider: "google" | "azure"; voice: string } };
     voiceProvider: "google" | "azure"; voicePaid: boolean; voiceGender: "female" | "male";
     ai: ReturnType<typeof chooseAi>;
+    // How the bot hears the caller (decision 36). The service falls back to Whisper when Sarvam fails.
+    stt: VoiceBotStt;
     persona: string; goal: string; rules: string; endRule: string;
     openingLine: string; closingLine: string;
     fixedSteps: { before: FixedStep[]; after: FixedStep[] };
@@ -120,7 +125,8 @@ async function prepareSession(actor: TenantUser, botId: string, target: SessionT
     const config = bot.config;
     if (!voiceBotServiceConfig().configured) throw new Error("VOICE_BOT_SERVICE_NOT_SET_UP");
     if (!(await voiceBotServiceHealthy())) throw new Error("VOICE_BOT_SERVICE_DOWN");
-    if (!(await providerKey(tenantId, "groq"))) throw new Error("VOICE_BOT_TEST_NEEDS_GROQ");
+    const [groqKey, sarvamKey] = await Promise.all([providerKey(tenantId, "groq"), providerKey(tenantId, "sarvam")]);
+    if (config.stt === "sarvam" ? !sarvamKey : !groqKey) throw new Error(config.stt === "sarvam" ? "VOICE_BOT_TEST_NEEDS_SARVAM" : "VOICE_BOT_TEST_NEEDS_GROQ");
     if (!config.openingLine.trim()) throw new Error("VOICE_BOT_TEST_NEEDS_OPENING");
     for (const language of config.languages) if (!config.voices[language]?.voice) throw new Error("VOICE_BOT_TEST_NEEDS_VOICES");
 
@@ -132,16 +138,28 @@ async function prepareSession(actor: TenantUser, botId: string, target: SessionT
     if (choice.paid) await alertPaidVoiceOnce(tenantId);
 
     const { values, record } = await resolveCallerDetails(actor, config, target);
+    // A test with no lead (Call my phone, the browser test) rings the tester: their own name fills
+    // the lead's name, so the greeting doesn't fall back to "speaking with there".
+    if (!record.leadId && !record.opportunityId) {
+        const tester = (actor.name ?? (await queryOneAsSystem<{ name: string | null }>(`select name from "User" where id = $1`, [actor.id]))?.name ?? "").trim();
+        const allowed = new Set<string>(config.callerDetails);
+        if (tester && allowed.has("lead.name") && !values["lead.name"]) values["lead.name"] = tester;
+        if (tester && allowed.has("lead.firstName") && !values["lead.firstName"]) values["lead.firstName"] = tester.split(/\s+/)[0];
+    }
     const gender = voiceGender(config.voices.hi.provider, config.voices.hi.voice || choice.voices.hi.voice);
     const lines = { hi: cannedLines("hi", gender), en: cannedLines("en", gender) };
+    const openingLine = renderPlaceholders(config.openingLine, values);
+    const ai = chooseAi(config, { configured: !!claude, capReached });
+    if (ai.primary.provider === "groq" && !groqKey) throw new Error("VOICE_BOT_TEST_NEEDS_AI_KEY");
     const snapshot: SessionSnapshot = {
         botId: bot.id, botName: bot.name, kind: options.kind, sampleRate: options.sampleRate,
-        languages: config.languages, startLanguage: config.languages.includes(config.startLanguage) ? config.startLanguage : config.languages[0],
+        // The call starts in the language its opening line is written in (when the bot speaks it).
+        languages: config.languages, startLanguage: callStartLanguage(openingLine, config.languages, config.startLanguage),
         voices: choice.voices, voiceProvider: choice.provider, voicePaid: choice.paid, voiceGender: gender,
-        ai: chooseAi(config, { configured: !!claude, capReached }),
+        ai, stt: config.stt,
         persona: renderPlaceholders(config.persona, values), goal: renderPlaceholders(config.goal, values), rules: renderPlaceholders(config.rules, values),
         endRule: renderPlaceholders(config.endRule, values),
-        openingLine: renderPlaceholders(config.openingLine, values), closingLine: renderPlaceholders(config.closingLine, values),
+        openingLine, closingLine: renderPlaceholders(config.closingLine, values),
         fixedSteps: { before: config.fixedSteps.before.map((step) => renderStep(step, values)), after: config.fixedSteps.after.map((step) => renderStep(step, values)) },
         transfer: { enabled: config.transfer.enabled, rule: renderPlaceholders(config.transfer.rule, values) },
         fields: fields.map((field) => ({ key: field.key, label: field.label, type: field.type, options: field.options, question: field.question, mustAsk: field.mustAsk, confirm: field.confirm })),
@@ -152,14 +170,16 @@ async function prepareSession(actor: TenantUser, botId: string, target: SessionT
 
     // Lines said the same way every time are recorded now, so the bot starts speaking at once.
     const toRecord: Array<{ id: string; language: Language; text: string }> = [{ id: "opening", language: snapshot.startLanguage, text: snapshot.openingLine }];
-    if (snapshot.closingLine.trim()) toRecord.push({ id: "closing", language: snapshot.startLanguage, text: snapshot.closingLine });
+    // Each fixed line is recorded in the voice of the language it's written in.
+    const lineLanguage = (text: string) => callStartLanguage(text, snapshot.languages, snapshot.startLanguage);
+    if (snapshot.closingLine.trim()) toRecord.push({ id: "closing", language: lineLanguage(snapshot.closingLine), text: snapshot.closingLine });
     for (const language of snapshot.languages) {
         const own = lines[language];
         own.fillers.forEach((text, index) => toRecord.push({ id: `filler.${language}.${index}`, language, text }));
-        for (const name of ["checkIn", "silenceGoodbye", "timeUp", "problem", "transfer", "noOneFree"] as const) toRecord.push({ id: `${name}.${language}`, language, text: own[name] });
+        for (const name of ["checkIn", "silenceGoodbye", "timeUp", "problem", "transfer", "noOneFree", "repeat"] as const) toRecord.push({ id: `${name}.${language}`, language, text: own[name] });
     }
     for (const step of [...snapshot.fixedSteps.before, ...snapshot.fixedSteps.after]) {
-        if (step.text.trim()) toRecord.push({ id: `step.${step.id}`, language: snapshot.startLanguage, text: step.text });
+        if (step.text.trim()) toRecord.push({ id: `step.${step.id}`, language: lineLanguage(step.text), text: step.text });
     }
     try {
         // Cold caches require remote synthesis. Keep a small concurrency limit so starting a
@@ -260,8 +280,9 @@ export async function claimVoiceBotSession(token: string) {
     if (!claimed) return null;
     const tenantId = String(row.tenantId);
     const snapshot = row.snapshot as Omit<SessionSnapshot, "audio"> & { audioLines: Record<string, string> };
-    const [groq, claude, google, azure, region, capReached] = await Promise.all([
+    const [groq, claude, google, azure, region, capReached, sarvam] = await Promise.all([
         providerKey(tenantId, "groq"), providerKey(tenantId, "claude"), providerKey(tenantId, "google"), providerKey(tenantId, "azure"), azureRegion(tenantId), claudeCapReached(tenantId),
+        providerKey(tenantId, "sarvam"),
     ]);
     const audio: Record<string, string> = {};
     for (const [id, path] of Object.entries(snapshot.audioLines ?? {})) {
@@ -292,6 +313,7 @@ export async function claimVoiceBotSession(token: string) {
             google: snapshot.voiceProvider === "google" ? google : null,
             azure: snapshot.voiceProvider === "azure" ? azure : null,
             azureRegion: snapshot.voiceProvider === "azure" ? region : null,
+            sarvam: snapshot.stt === "sarvam" ? sarvam : null,
         },
     };
 }
@@ -304,7 +326,7 @@ async function activeSession(sessionId: string) {
 }
 
 const usageSchema = z.object({
-    provider: z.enum(["groq", "claude", "google", "azure"]),
+    provider: z.enum(["groq", "claude", "google", "azure", "sarvam"]),
     model: z.string().max(80).optional(),
     kind: z.enum(["chat", "stt", "tts"]).optional(),
     inputTokens: z.number().int().min(0).max(5_000_000).default(0),

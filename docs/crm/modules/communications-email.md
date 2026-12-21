@@ -90,8 +90,8 @@ The "Unnatify CRM — Communications platform" specification (approved Dec 2026,
 | Provisioner (A2 + managed policy), A1 topic policy, A3 tenant send user; Retry setup for FAILED domains | deployed | `sha-f9d9b59` (15 Dec) |
 | unnatividya.com VERIFIED, config sets READY, M4 checklist "Ready to send 7/7", M5 tenant send on, M6 canary → SES (15 Dec 23:39) | production accepted (first email headers checked by owner) | 15 Dec |
 | Piece 1 External push URL sealed + masked; Piece 2 Send email composer (+ DB e2e `comm-composer-email-e2e` in CI); Piece 3 Batches A+B (codes in words, shared OptionSelect/RowActionsMenu/FormSkeleton, stale copy, AI assistant load bug) and Batch C (builder approval bar, Insert field menu, three-pane layout, unsaved guard, versions dialog, list toolbar); Integrations follow-up IN-06…IN-12 | deployed | `sha-1a09c6a` (16 Dec); rewrap done after release |
-| MF-02 wording, X-06 Settings sub-headings | deployed (`05c5c97`, 22 Dec) | browser checks owed |
-| Piece 3 Batch C leftovers + Batch D (+ CA-20, DO-04 from the Batch A/B report), migration 0207 template rename | deployed (`05c5c97`, 22 Dec); browser checks owed, 21–22 Dec | — |
+| MF-02 wording, X-06 Settings sub-headings | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
+| Piece 3 Batch C leftovers + Batch D (+ CA-20, DO-04 from the Batch A/B report), migration 0207 template rename | production accepted (`05c5c97`, 22 Dec), 21–22 Dec | — |
 
 ## Pending
 
@@ -111,7 +111,7 @@ See [../BACKLOG.md](../BACKLOG.md) for priorities. Every item, with its source:
 - `my-first-configuration-set` (unused) may be deleted later (P1 ledger).
 - Optional: rotate the `comm-send` key after the 15 Dec laptop hidden-prompt incident (coordinator: not needed) (P1 ledger).
 
-**Deployed in `05c5c97` (22 Dec 2026; built 21–22 Dec); owner browser checks owed**
+**Production accepted in `05c5c97` (22 Dec 2026; owner browser checks passed)**
 - Batch C leftovers: TB-22 real rename (migration 0207: the version guard allows a pure name change only; `renameTemplate` renames every version, one audit row; Rename… in the list and builder); TB-15/16 shared ColorPicker (custom hex field) and Checkbox/DropdownMenu instead of native inputs; TB-25 column blocks use the canvas rows (`BlockRowList`, drag/move/duplicate/delete); TB-19 composer unsaved-changes guard; the builder's approval/blocker/link-decision words moved to `src/lib/communication-copy/template-copy.ts` (also used by the Settings approval card and the composer).
 - Batch D: SU-05/X-04 `EmailSetupStrip` (admins: "Email isn't ready yet: N of M steps left"; next-step links Domains → Senders → Routing → Templates → Campaigns); CA-12 dialog after submit (owner choice: schedule / send now / later, or "sent for approval"); CA-13 subject from the template; CA-14 "Check recipients and cost" saves first; CA-15 ready-to-submit checklist, optional sections collapsed; CA-16 no-conditions warning + confirm; CA-17 email preview on the campaign page; CA-18 approve/reject disabled for creator/submitter/version author; CA-19/RE-04 `comm_campaign_overview` + `comm_campaign_daily` datasets and `CampaignOverview` (4 tiles + delivered-per-day chart, colours validated); CA-20 campaign list search + status filters; DO-04 domain list first; MR-01/02 routing test result inline + record picker; MP-01 each preferences form saves its own fields; MF-01 no-marketing dates in the workspace time zone (owner choice); MF-02 wording; IN-01 structured SMTP/HTTP connector fields (JSON under Advanced); IN-02 designed templates edited/approved only in Communications (server 409 `TEMPLATE_DESIGNED_IN_BUILDER`, fixes plain versions being added to designed templates); IN-09 webhook layout; PA-07 workspace search/filters (Controls, Email domains, Credits); PA-08 `EmailOnboardingPanel` on Controls; X-06 Settings › Messaging sub-headings.
 - Not done by choice: moving Email setup first in the Communications nav (audit "consider"); IN-04 "See all" link (judged misleading by Batch A/B). Not checked in a browser yet: the trend chart and the new screens (owner browser check owed).
@@ -164,6 +164,7 @@ See [../BACKLOG.md](../BACKLOG.md) for priorities. Every item, with its source:
 - SMS/voice channels are not in the Communications spec scope ("No SMS/voice build"); the round-2 multi-provider Channels plan covers them (see [marketing.md](marketing.md)).
 
 ## Known issues / risks
+- **Independent review, 22 Dec 2026 — all six fixed locally the same day (not yet released; CRM first, then the comm image):** (1) SES events lost to the DLQ after a ~10-minute Postgres/SNS-certificate outage, no backoff and no redrive runbook; (2) one workspace's SES configuration/pause error latches the whole tenant sender (and the platform adapter latches the same way) until restart, alert = log line; (3) transient CRM/S3 failures hold the lease and burn the 5-attempt budget → FAILED without a send; minor: stuck SENDING workspace rows keep credits reserved, `/messages/bulk` no de-duplication, no final payload size check. Details in LEDGER 22 Dec.
 
 - Complaint/unsubscribe risk on the shared SES account from Q4 + Q7 + Q11 + Q14 (no approvals, tracking on, unlimited resends, no frequency cap); reputation is observe-only.
 - At 50,000/day the 30 % per-workspace warm-up share caps a workspace at 15,000/day until the quota increase lands.

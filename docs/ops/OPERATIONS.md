@@ -9,6 +9,49 @@ How production runs: the VPS, the deploy procedure, backups and restore tests, A
 - Services and networks: see [../crm/CRM.md](../crm/CRM.md) (Containers). Caddy shows a static maintenance page when web is down; public `/api/internal/*` is 404.
 - Cron (`/etc/cron.d/unnatify-crm`, root, times in UTC): nightly backup `30 21 * * *` (03:00 IST) and weekly restore test `0 23 * * 6` (Sunday 04:30 IST); logs `/var/log/unnatify-backup.log`, `/var/log/unnatify-restore-test.log` (logrotate weekly ×8). Website crons: scheduled-article publishing every 5 minutes (`deploy/vps/scripts/publish-scheduled-articles.sh`), weekly source check Monday 04:00 UTC (`weekly-unnatividya-source-check.sh`).
 
+### 1.1 Baseline measurement (B2-1, owner, read-only)
+
+Run before changing limits, and again after a busy day. Paste the output (it has no secrets) for the ledger.
+
+```sh
+cd /opt/unnatify-crm
+free -m; nproc; df -h /; swapon --show
+sudo docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}'
+sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env exec -T postgres psql -X -U crm_admin -d crm -At -c "show max_connections" -c "show shared_buffers" -c "select count(*) from pg_stat_activity" -c "select pg_size_pretty(pg_database_size(current_database()))"
+printf 'AUTH %s\nINFO memory\n' "$(sudo grep '^REDIS_PASSWORD=' deploy/vps/.env | tail -1 | cut -d= -f2-)" | sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env exec -T redis redis-cli | grep -E '^(used_memory_human|used_memory_peak_human|maxmemory_human):'
+sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env exec -T postgres postgres --version
+sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env exec -T redis redis-server --version
+sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env exec -T caddy caddy version
+timedatectl | grep -E 'synchronized|NTP'
+```
+
+### 1.2 Applying the limits and tuning (B2-2, owner, after the release that contains them)
+
+`deploy.sh` restarts only web and worker. The other services pick up their new limits when recreated (the Communications containers, which already had limits, get log rotation at their next `deploy-communications.sh`); PostgreSQL and Redis restart once (a short outage, seconds): do it outside the 02:30–04:00 IST backup window, at a quiet time.
+
+```sh
+cd /opt/unnatify-crm
+# pull the pinned images first: a tag that doesn't exist fails here, before anything restarts
+sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env pull postgres redis caddy
+sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env up -d --no-build
+sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env ps
+sudo docker inspect --format '{{.Name}} {{.HostConfig.Memory}}' $(sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env ps -q)
+sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env exec -T postgres psql -X -U crm_admin -d crm -At -c "show shared_buffers" -c "show max_connections"
+curl -fsS https://app.unnatify.com/api/health
+```
+
+### 1.3 Swap and clock sync (host, owner, once)
+
+The 22 Dec baseline showed the clock already synchronised (NTP active), so only the swap lines are needed; install chrony only if `timedatectl` ever shows `synchronized: no`.
+
+```sh
+sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-unnatify-swap.conf && sudo sysctl -p /etc/sysctl.d/99-unnatify-swap.conf
+sudo apt-get install -y chrony && sudo systemctl enable --now chrony
+swapon --show; timedatectl | grep synchronized
+```
+
 ## 2. Deploying the CRM (owner, one step at a time)
 
 Images are built **on the VPS** (owner never publishes to GHCR; CI publishes only when `PUBLISH_IMAGE=true`, which is off). Never deploy in the **02:30–04:00 IST** backup window. Run inside tmux, in bash, from `/opt/unnatify-crm`.
@@ -85,6 +128,7 @@ Account **433464105528**, region **ap-south-1**, CLI profile **`unnatify-product
 - **Workspace email routing:** Platform admin › Email routing (LEGACY / SES_CANARY / SES / BLOCKED; Unnati Vidya rollback allowed until 29 Dec 2026 23:39 IST).
 - **Custom domains:** `TENANT_CUSTOM_DOMAINS_ENABLED=false` + recreate web.
 - **Voice bots:** module off by default; disable per workspace.
+- **Voice-bot container release:** `deploy.sh` does **not** rebuild the voice-bot service (its Compose entry has no image tag). After a release that changes `voice-bot/`, rebuild and restart it on its own, outside 02:30–04:00 IST: `sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env build voice-bot` then `sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env up -d --no-deps voice-bot`, then check `ps voice-bot` shows healthy. Calls in progress drop when it restarts. Rollback: put the previous release back in the checkout (the owner's usual git step) and run the same two commands. The voice-bot `/health` is internal only; the public `/voice-bot/health` 404 is expected.
 - **Model scoring:** `MODEL_SCORING_ENABLED` unset (off).
 
 ## 7. Monitoring
@@ -93,7 +137,9 @@ Account **433464105528**, region **ap-south-1**, CLI profile **`unnatify-product
 - Sentry (hosted) for web and worker (user id only).
 - Platform admin: Module Health, Email health (heartbeats, queue ages, quota headroom, quarantine/DLQ jobs, stuck UNKNOWN/manual-decision counts, credit reconciliation, per-tenant route and reputation).
 - AWS CloudWatch alarms for SES bounce/complaint rates, queue age and DLQs → email.
-- Not built (phase B B3): ops metrics, ops check, Sentry scrub review, access-log shipping, external uptime monitor with heartbeats (Better Stack, decision D3; alerts to the owner + one technical contact by email and phone push, D4), breach runbook; automatic restart of unhealthy web/worker after 3 failed checks; Postgres tuning and container memory limits for web/worker/postgres (B2-1 baseline, B2-2; only the comm containers have limits today); 4 GB swap with `vm.swappiness=10`, `chrony`.
+- **Ops check and alerts (B3-0/1/2, built 22 Dec 2026, not yet installed):** `deploy/vps/scripts/ops-check.sh` every 5 minutes from root cron; one heartbeat to Better Stack (D3) with short reasons on failure; restarts `web`/`worker` once after 3 unhealthy checks (never postgres, redis, caddy or the comm containers); app numbers from `scripts/ops/ops-metrics.ts --check` in the worker container. Owner setup, install, proof and the meaning of every reason: [runbooks/MONITORING.md](../runbooks/MONITORING.md).
+- **Container limits and PostgreSQL tuning (B2-2, built 22 Dec 2026, not yet released):** every service in `docker-compose.yml` rotates logs (10 MB × 5) and has a memory limit; PostgreSQL `mem_limit` 5g (no swap, `oom_score_adj -500`) with tuned flags (`shared_buffers=1536MB`, `max_connections=150`, …); Redis `--maxmemory 512mb --maxmemory-policy noeviction`; web/worker 2g with `NODE_OPTIONS=--max-old-space-size=1536`. Adjusted to the 22 Dec B2-1 baseline (website 1536m, voice bot 2g, PostgreSQL reservation 2g); images pinned to PostgreSQL 16.14, Redis 7.4.9 (both Redis services), Caddy 2.11.4. Applying them restarts PostgreSQL and Redis once (a short outage): see §1.2.
+- Still not built (phase B B3): Sentry scrubbing and alert rules (B3-3), Caddy access logs with 180-day shipping (B3-4), breach runbook (B3-5).
 
 ## 8. Third-party setup still to provide (from the archived setup guide)
 
@@ -101,7 +147,7 @@ Items the owner provides when the related work starts (step-by-step instructions
 - Messaging Channels: India DLT registration (SMS), SMS provider test accounts (MSG91, Gupshup, Twilio, Exotel, Kaleyra), Meta WhatsApp Cloud API app or BSP accounts.
 - Payment gateways (Razorpay, Cashfree, PayU, Stripe, Juspay) test accounts.
 - Platform OAuth apps for connectors (Google, Microsoft 365, Meta, LinkedIn, Google Ads, Slack, Teams/Chat, Zoom/Calendly, accounting, e-signature, storage/SSO, automation platforms) and workspace test accounts (lead sources, telephony, KYC, data quality, BI, education systems, DigiLocker).
-- Voice bots: a CRM-only Groq account, Google Cloud Text-to-Speech project with a ₹1 budget alert, Azure Speech F0, Plivo India KYC and a normal-series number; keys entered in the CRM (never in chat).
+- Voice bots: a CRM-only Groq account, Google Cloud Text-to-Speech project with a ₹1 budget alert, Azure Speech F0, Plivo India KYC and a normal-series number, and (decision 36, 22 Dec 2026) a Sarvam account with an API subscription key for bots set to hear callers with Sarvam; keys entered in the CRM (never in chat).
 - Website: Search Console / Bing ownership, production Groq key, ZeptoMail.
 
 ## Older sources

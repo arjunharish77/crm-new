@@ -80,7 +80,7 @@ async def _run(monkeypatch, clip: bytes):
     segments: list[float] = []
     monkeypatch.setattr(main_module, "crm", CrmClient(f"http://127.0.0.1:{crm_port}", SECRET))
     monkeypatch.setattr(bot_module, "make_llms", fake_llms)
-    monkeypatch.setattr(bot_module, "GroqWhisperSTT", lambda **kwargs: FakeSTT(["मुझे MBA प्रोग्राम के बारे में जानना है"], segments))
+    monkeypatch.setattr(bot_module, "make_stt", lambda *args, **kwargs: FakeSTT(["मुझे MBA प्रोग्राम के बारे में जानना है"], segments))
     monkeypatch.setattr(bot_module, "make_tts", lambda bot, keys, language, rate: FakeTTS(sample_rate=rate))
 
     server = uvicorn.Server(uvicorn.Config(main_module.app, host="127.0.0.1", port=0, log_level="warning", ws="websockets-sansio"))

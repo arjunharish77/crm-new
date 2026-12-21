@@ -35,11 +35,15 @@ function unwrap<T>(result: CrmCallResult<T>): T {
  * usable (COMM_TENANT_SEND_ENABLED=true and the tenant credential file readable). Otherwise the CRM
  * never hands this sender a tenant claim.
  */
+export const CLAIM_TIMEOUT_MS = 10_000;
+
 export function createCrmOperations(client: CrmClient, options: { includeTenant?: () => boolean } = {}): CrmOperations {
   const operations: CrmOperations = {
     async claim({ workload, batchSize }) {
       const includeTenant = options.includeTenant?.() === true;
-      const data = unwrap(await client.call("claim", { contractVersion: COMM_CONTRACT_VERSION, workload, batchSize, ...(includeTenant ? { includeTenant: true } : {}) }, ClaimResponse));
+      // Review fix (22 Dec 2026, finding 3): a claim commits leases on the CRM side; giving up after 2.5 s while the
+      // CRM still commits would leave claimed rows this sender doesn't know (5-minute lease, one attempt spent each).
+      const data = unwrap(await client.call("claim", { contractVersion: COMM_CONTRACT_VERSION, workload, batchSize, ...(includeTenant ? { includeTenant: true } : {}) }, ClaimResponse, { timeoutMs: CLAIM_TIMEOUT_MS }));
       return data.claims;
     },
     async eligibility({ claimId, generation }) {

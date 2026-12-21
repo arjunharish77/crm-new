@@ -432,6 +432,14 @@ function CampaignDialog({
                     </div>
                 </div>
 
+                {botDialled ? (
+                    // Decision 37 (22 Dec 2026): a bot-dialled campaign retries with the bot's own rules
+                    // (inside its calling hours, voicemail counted as unanswered); the campaign's are for people.
+                    <p className="text-sm text-muted-foreground" data-testid="campaign-bot-retries">
+                        Uses {voiceBots.find((option) => option.id === voiceBotId)?.name ?? "the bot"}&apos;s retry rules.{" "}
+                        {voiceBotId ? <Link href={`/dashboard/voice-bots/${voiceBotId}?tab=calling`} className="font-medium text-primary hover:underline">Change them in the bot</Link> : null}
+                    </p>
+                ) : (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <div className="space-y-1.5">
                         <Label>Max Attempts</Label>
@@ -442,6 +450,7 @@ function CampaignDialog({
                         <Input type="number" min={1} value={retryDelayMinutes} onChange={(e) => setRetryDelayMinutes(e.target.value)} />
                     </div>
                 </div>
+                )}
                 </>) : null}
             </div>
         </StandardDialog>

@@ -115,7 +115,7 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 ## Status overview
 
 - **Production:** CRM `sha-05c5c97` (22 Dec 2026), Communications `sha-f0458a2`, migrations through 0207.
-- **Working tree:** clean after the 22 Dec release (`05c5c97`); the 21–22 Dec batch, Piece 3 Batch C/D and migration 0207 are deployed; owner browser checks owed.
+- **Working tree:** clean after the 22 Dec release (`05c5c97`); the 21–22 Dec batch, Piece 3 Batch C/D and migration 0207 are deployed and production accepted (22 Dec).
 - **Program phases** (from the product readiness audit, 3 Dec 2026): A stop-ship — **done and deployed** (13 Dec); B operate safely — backups and restricted login done, the rest on hold; C first segment — partly done through Communications and branding; D usability, E admissions suite, F scale and foundations, G SMB and delighters — planned. After launch: Razorpay billing, the ML fix, the voice bot. Details: [BACKLOG.md](BACKLOG.md).
 - **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; P4–P6 (WhatsApp, hardening) planned.
 

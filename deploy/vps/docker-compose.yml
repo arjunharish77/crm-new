@@ -1,7 +1,76 @@
+# Phase B B2-2 (built 22 Dec 2026; OPS-7): every service rotates its logs (10 MB x 5 files) and has a
+# memory limit, so one runaway process (an export, ML, the voice bot) can't OOM-kill PostgreSQL or fill
+# the disk. Limits CONTAIN a runaway process; reservations (well under the host's 15 GiB) are what is
+# expected. Starting values from the phase B plan, adjusted to the B2-1 baseline of 22 Dec 2026 (website
+# 660 MB -> 1536m limit; voice bot 887 MB -> 2g; PostgreSQL reservation 2g for a 425 MB database). Record
+# later changes and their reason in docs/LEDGER.md. Third-party images are pinned to the versions running
+# on 22 Dec (PostgreSQL 16.14, Redis 7.4.9, Caddy 2.11.4). A 4 GB host swap file with
+# vm.swappiness=10 is the cushion against a hard OOM (docs/ops/OPERATIONS.md; not set here).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.14-alpine
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 5g
+    mem_reservation: 2g
+    cpus: 2.0
+    memswap_limit: 5g
+    oom_score_adj: -500
+    shm_size: 512m
+    # B2-2 starting values. A change needs a PostgreSQL restart (a short outage): schedule it.
+    # log_parameter_max_length=0 keeps bind values (emails, phones) out of the slow-query log.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1536MB
+      - -c
+      - effective_cache_size=4GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - max_connections=150
+      - -c
+      - superuser_reserved_connections=3
+      - -c
+      - wal_buffers=16MB
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - min_wal_size=512MB
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - max_worker_processes=4
+      - -c
+      - max_parallel_workers=2
+      - -c
+      - max_parallel_workers_per_gather=1
+      - -c
+      - idle_in_transaction_session_timeout=300s
+      - -c
+      - log_min_duration_statement=1000
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_lock_waits=on
+      - -c
+      - log_temp_files=0
+      - -c
+      - autovacuum_vacuum_scale_factor=0.05
+      - -c
+      - autovacuum_analyze_scale_factor=0.02
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -18,9 +87,14 @@ services:
       - data-pg
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.9-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    logging: *default-logging
+    mem_limit: 768m
+    mem_reservation: 256m
+    cpus: 0.5
+    oom_score_adj: -300
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis-data:/data
     healthcheck:
@@ -47,10 +121,15 @@ services:
       args:
         APP_URL: https://${APP_DOMAIN}
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 2g
+    mem_reservation: 768m
+    cpus: 1.5
     env_file:
       - .env
     environment:
       PORT: 3000
+      NODE_OPTIONS: --max-old-space-size=1536
       HOSTNAME: 0.0.0.0
       APP_URL: https://${APP_DOMAIN}
       VOICE_BOT_SERVICE_URL: http://voice-bot:8765
@@ -96,10 +175,15 @@ services:
       args:
         APP_URL: https://${APP_DOMAIN}
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 2g
+    mem_reservation: 768m
+    cpus: 1.5
     env_file:
       - .env
     environment:
       APP_URL: https://${APP_DOMAIN}
+      NODE_OPTIONS: --max-old-space-size=1536
       VOICE_BOT_SERVICE_URL: http://voice-bot:8765
       # G5 secret files: the same as web.
       SECRET_KEYRING_FILE: ${CRM_SECRET_KEYRING_HOST_FILE:+/run/secrets/crm_secret_keyring}
@@ -137,6 +221,10 @@ services:
       context: ../../ml-service
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 2560m
+    mem_reservation: 1g
+    cpus: 1.0
     # F19 fix (WP06): this used to be `env_file: [.env]`, handing this Python service the
     # full CRM secret set -- JWT_SECRET, every cron/webhook signing secret, REDIS_URL/
     # REDIS_PASSWORD, POSTGRES_*, UNNATIVIDYA_* secrets, etc. -- none of which
@@ -178,6 +266,10 @@ services:
       context: ../../voice-bot
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 2g
+    mem_reservation: 256m
+    cpus: 1.0
     environment:
       VOICE_BOT_SERVICE_SECRET: ${VOICE_BOT_SERVICE_SECRET:-}
       CRM_INTERNAL_URL: http://web:3000
@@ -204,6 +296,10 @@ services:
         INDEXNOW_ENABLED: ${INDEXNOW_ENABLED}
         INDEXNOW_KEY: ${INDEXNOW_KEY}
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 1536m
+    mem_reservation: 512m
+    cpus: 0.5
     # F19 fix (WP06): narrowed from `env_file: [.env]` the same way as ml-service above.
     # Confirmed by grepping every process.env.* read under apps/unnatividya/src: this app
     # only ever reads NODE_ENV, NEXT_PUBLIC_UNNATIVIDYA_SITE_URL, UNNATIVIDYA_DATABASE_URL,
@@ -252,6 +348,10 @@ services:
       context: ../..
       dockerfile: apps/unnatividya/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 512m
+    mem_reservation: 128m
+    cpus: 0.5
     profiles:
       - unnatividya-crm-sync
     # F19 fix (WP06): narrowed from `env_file: [.env]`. Confirmed by grepping
@@ -275,8 +375,12 @@ services:
       # fronted by Caddy, and doesn't touch Redis or the ML service.
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.4-alpine
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 256m
+    mem_reservation: 64m
+    cpus: 0.5
     # F19 fix (WP06): narrowed from `env_file: [.env]`. The Caddyfile
     # (deploy/vps/caddy/Caddyfile) only interpolates these four domain/ACME vars
     # (`{$APP_DOMAIN}`, `{$API_DOMAIN}`, `{$UNNATIVIDYA_DOMAIN}`, `{$ACME_EMAIL}`) --
@@ -314,6 +418,9 @@ services:
   # It runs as root (with no capabilities) because the staging folders are root-only (0700/0600).
   backup:
     image: ${CRM_IMAGE:-unnatify-crm}:${CRM_VERSION:-local}
+    logging: *default-logging
+    mem_limit: 1g
+    cpus: 1.0
     profiles: ["ops"]
     env_file:
       - path: .env.backup
@@ -334,6 +441,9 @@ services:
   # owner login (crm_owner); before that it may be absent and .env's value is used.
   migrate:
     image: ${CRM_IMAGE:-unnatify-crm}:${CRM_VERSION:-local}
+    logging: *default-logging
+    mem_limit: 1g
+    cpus: 1.0
     profiles: ["ops"]
     env_file:
       - .env
@@ -363,6 +473,7 @@ services:
       target: communications
     profiles: ["comm"]
     restart: unless-stopped
+    logging: *default-logging
     init: true
     user: "10010:10010"
     read_only: true
@@ -421,6 +532,7 @@ services:
       target: communications
     profiles: ["comm"]
     restart: unless-stopped
+    logging: *default-logging
     init: true
     user: "10010:10010"
     read_only: true
@@ -477,6 +589,7 @@ services:
       target: communications
     profiles: ["comm"]
     restart: unless-stopped
+    logging: *default-logging
     init: true
     user: "10010:10010"
     read_only: true
@@ -518,9 +631,10 @@ services:
   # redis-server on stdin (`redis-server -`), so it never appears in the command line, `docker
   # inspect` or a file on disk; a missing/empty password file stops the container (fail closed).
   comm-redis:
-    image: redis:7-alpine
+    image: redis:7.4.9-alpine
     profiles: ["comm"]
     restart: unless-stopped
+    logging: *default-logging
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |

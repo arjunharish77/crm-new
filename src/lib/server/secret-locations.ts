@@ -124,7 +124,7 @@ export const SECRET_LOCATIONS: readonly SecretLocation[] = [
   { location: "marketplace_app_secret", purpose: "marketplace.signing_secret", table: "TenantAppSecret", columns: ["signingSecret", "previousSigningSecret"], shape: { kind: "scalar" }, idColumn: "id", tenantColumn: "tenantId", reveal: "once" },
   {
     location: "voice_provider", purpose: "voice_provider.key", table: "VoiceProviderSettings", columns: ["config"],
-    shape: { kind: "json-field", fields: ["groqKey", "claudeKey", "googleKey", "azureKey"] }, idColumn: "tenantId", tenantColumn: "tenantId", reveal: "hint",
+    shape: { kind: "json-field", fields: ["groqKey", "claudeKey", "googleKey", "azureKey", "sarvamKey"] }, idColumn: "tenantId", tenantColumn: "tenantId", reveal: "hint",
   },
   { location: "ai_provider", purpose: "ai_provider.secret_config", table: "AiProviderSettings", columns: ["secretConfig"], shape: { kind: "json-object-values" }, idColumn: "tenantId", tenantColumn: "tenantId", reveal: "never" },
   { location: "user_mfa", purpose: "user.mfa_secret", table: "User", columns: ["mfaSecret"], shape: { kind: "scalar" }, idColumn: "id", tenantColumn: "tenantId", platformWhenNull: true, reveal: "never" },

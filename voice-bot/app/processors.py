@@ -278,7 +278,8 @@ class TurnObserver(BaseObserver):
                         "cacheWriteTokens": int(getattr(tokens, "cache_creation_input_tokens", 0) or 0),
                     })
                 elif isinstance(item, STTUsageMetricsData):
-                    self._on_usage({"provider": "groq", "kind": "stt", "audioSeconds": float(item.value.audio_seconds or 0), "requests": 1})
+                    provider = "sarvam" if "sarvam" in name else "groq"
+                    self._on_usage({"provider": provider, "kind": "stt", "audioSeconds": float(item.value.audio_seconds or 0), "requests": 1})
                 elif isinstance(item, TTSUsageMetricsData):
                     provider = "azure" if "azure" in name else "google"
                     self._on_usage({"provider": provider, "kind": "tts", "characters": int(item.value or 0), "requests": 1})

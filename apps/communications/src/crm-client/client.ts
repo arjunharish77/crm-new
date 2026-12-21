@@ -51,11 +51,14 @@ export type CrmClientOptions = Readonly<{
 }>;
 
 export type CrmClient = Readonly<{
-  call<T>(operation: string, body: unknown, responseSchema: z.ZodType<T>, options?: { requestId?: string }): Promise<CrmCallResult<T>>;
+  call<T>(operation: string, body: unknown, responseSchema: z.ZodType<T>, options?: { requestId?: string; timeoutMs?: number }): Promise<CrmCallResult<T>>;
 }>;
 
 const OPERATION = /^[a-z0-9-]{1,64}(\/[a-z0-9-]{1,64}){0,3}$/;
-const MAX_REPLY_BYTES = 1024 * 1024;
+// Review fix (22 Dec 2026, finding 6): 4 MiB. A designed email near the template limits (512 KB HTML, 256 KB text)
+// plus filled variables, tracked links and JSON escaping can pass 1 MiB; the CRM also refuses an over-large
+// rendered email when the message is created (comm-send-intent), so this is only the transport ceiling.
+const MAX_REPLY_BYTES = 4 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 2_500;
 
 // The wrapper's codes (NOT_FOUND, INVALID_REQUEST, ...) and the operations' own refusals
@@ -71,7 +74,7 @@ export function createCrmClient(options: CrmClientOptions): CrmClient {
   const newRequestId = options.requestId ?? (() => `comm-${crypto.randomUUID()}`);
 
   return Object.freeze({
-    async call<T>(operation: string, body: unknown, responseSchema: z.ZodType<T>, callOptions: { requestId?: string } = {}): Promise<CrmCallResult<T>> {
+    async call<T>(operation: string, body: unknown, responseSchema: z.ZodType<T>, callOptions: { requestId?: string; timeoutMs?: number } = {}): Promise<CrmCallResult<T>> {
       if (!OPERATION.test(operation)) return { ok: false, code: "CRM_REQUEST_INVALID" };
       const keys = options.keys();
       if (!keys) return { ok: false, code: "CRM_KEYS_UNAVAILABLE" };
@@ -104,7 +107,7 @@ export function createCrmClient(options: CrmClientOptions): CrmClient {
           },
           body: text,
           redirect: "error",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(callOptions.timeoutMs ?? timeoutMs),
         });
       } catch (error) {
         const name = (error as { name?: string })?.name;

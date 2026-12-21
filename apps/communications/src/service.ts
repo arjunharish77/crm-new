@@ -295,6 +295,17 @@ export async function startService(
           if (info.ok) void dbHeartbeat?.write();
         },
         track: work => shutdown.track(work),
+        // Review fix (22 Dec 2026, finding 1): after a database failure intake stops receiving until this answers.
+        probe: pool
+          ? async () => {
+              try {
+                await pool.query("select 1");
+                return true;
+              } catch {
+                return false;
+              }
+            }
+          : undefined,
       });
       checks.push({
         name: "events_intake",
@@ -357,6 +368,8 @@ export async function startService(
       serviceEnabled: config.serviceEnabled,
       draining: shutdown.isDraining(),
       contractVersion: config.contractVersion,
+      // Review fix (22 Dec 2026, finding 2): workspaces paused on their own (the host check alerts on > 0).
+      ...(tenantSes ? { tenantPauses: tenantSes.tenantPauses() } : {}),
     }),
     log,
   });

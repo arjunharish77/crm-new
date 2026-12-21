@@ -35,7 +35,7 @@ Each user has a role (module levels per module: none / view / edit / full, plus 
 | Field-permission enforcement + own/team/all scope across list/detail/export (audit WP04), HttpOnly cookie sessions + SSE reauth (WP05), RLS policy parity on all tenant tables (WP07, enforcement off) | deployed | Sep–Oct 2026 |
 | Phase A A1 (auth, 2FA, IP allowlist, secrets at rest), A6 (admin-only settings sweep), tenant-admin roles (0150) | deployed | `c606f5e` (13 Dec) |
 | Permissions enforcement and creator ownership; template actions enforced; search/owner/notes fixes; linked-lead masking fix | deployed | `sha-ae8d52b` / `sha-efd80e7` (16 Dec) |
-| Permission-aware buttons (`useRecordAccess`, `useCanCreateAnyType`) + review fixes (Kanban drag guard, owner rule both scopes, Disposition not tied to Activities rights) | deployed (`05c5c97`, 22 Dec) | browser checks owed |
+| Permission-aware buttons (`useRecordAccess`, `useCanCreateAnyType`) + review fixes (Kanban drag guard, owner rule both scopes, Disposition not tied to Activities rights) | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 
 ## Pending
 
@@ -48,7 +48,7 @@ Each user has a role (module levels per module: none / view / edit / full, plus 
 - Platform admins' 2FA enrolment on production (owner; phase-a HANDOFF, still listed as owed).
 - Background jobs rebuild the user without the MFA gate (phase A parked minor) (phase-a HANDOFF §6).
 - Database row-level security enforcement (`ENFORCE_TENANT_RLS=true`, `crm_app` without BYPASSRLS) only after a full staging test (phase F; S5; D5). Known blockers: MfaBackupCode queries relying on bypass, F2 email column, `processDueAutomationJobs` context, linked-record names (phase A M5, since fixed), export downloads don't re-check access (messaging M-16, unverified).
-- Cross-module task permission scoping for partner users and case/applicant contexts (LeadSquared checklist Tasks; unverified).
+- Cross-module task permission scoping for partner users and case/applicant contexts (old checklist #31; verified 22 Dec 2026: not applicable until applicant/counselling contexts exist). Permission review centre (#120) and automated RBAC matrix test (#213) — [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 - Browser checks: IP allowlist page, 2FA enrol (owner).
 
 ## Known issues / risks

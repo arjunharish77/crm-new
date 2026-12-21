@@ -26,7 +26,7 @@ Legacy Marketing campaigns (email, SMS, WhatsApp through the workspace's connect
 | Phase A A4: nodemailer SMTP with TLS, unsubscribe, provider webhook tokens (0158), campaign per-recipient unique step (0159), quiet hours, suspension cut-offs (0160) | deployed | `c606f5e` |
 | B16/B17 campaign save scope/atomicity, system-originated messages | deployed | `c606f5e` |
 | P3-05 legacy approval change; legacy email launch refused when the new engine is on | deployed | `sha-7eafaae` |
-| MF-02 wording | deployed (`05c5c97`, 22 Dec) | browser checks owed |
+| MF-02 wording | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 
 ## Pending
 
@@ -34,11 +34,11 @@ Legacy Marketing campaigns (email, SMS, WhatsApp through the workspace's connect
 - MH-1 WhatsApp Business API two-way (template sync, send from lead/automations/journeys/campaigns, replies on timeline, 24-hour window, STOP opt-outs, receipts) (phase C).
 - MH-2 SMS with DLT ids (MSG91/Gupshup/Kaleyra) (phase C).
 - BE-6 a big campaign delays everyone's messages on the legacy path (≈ 50 messages/min platform-wide, first come first served); BE-14 large journeys never finish enrolling (fixed by batching? verify); BE-37 hot monthly message counter (audit §4.1, phase C/F).
-- Phase A messaging minors (unverified): M-1 five unparseable stored phones stop an SMS/WhatsApp campaign for good; M-7 marketing exclusion windows compare against the UTC date — fixed by MF-01 (workspace time zone; deployed (`05c5c97`, 22 Dec); browser checks owed, 21 Dec); messaging I-7, I-8 "not done by design" (FIX-B).
+- Phase A messaging minors (unverified): M-1 five unparseable stored phones stop an SMS/WhatsApp campaign for good; M-7 marketing exclusion windows compare against the UTC date — fixed by MF-01 (workspace time zone; production accepted (`05c5c97`, 22 Dec), 21 Dec); messaging I-7, I-8 "not done by design" (FIX-B).
 - Legacy MarketingPreference topic semantics still need mapping to Communications purposes (B06 parity) (UI review).
 - Return on spend measured to enrolment with "applied/enrolled" sent back to Google and Meta; publisher quality scorecard; student referral programme on points/payouts; per-rep email sequences (audit §7.3).
 - UI: Marketing campaigns list search, actions, raw values (R2-U7) — superseded for email by WP-3O; legacy page remains.
-- LeadSquared checklist Module 8 (journeys/attribution) items: see [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md).
+- Old checklist (verified 22 Dec 2026): Module 8 had no unticked items; campaign centre and preflight done (#243, #247); influenced-opportunity analytics (#248), localisation/spam score (#246), WhatsApp/SMS depth (#244 = MH-1/MH-2) left — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md).
 
 ## Known issues / risks
 

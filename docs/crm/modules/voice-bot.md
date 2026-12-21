@@ -1,6 +1,6 @@
 # Voice bot
 
-**Status: on hold since 30 Nov 2026** (owner switched to the website, then Communications). Deployed to production on 28 Oct 2026; module `VOICE_BOT` off by default for every workspace and never offered at launch (audit decision 9). Open production bug: browser **Test call** and **Call my phone** fail with Sentry "TypeError Invalid URL" on `POST /api/voice-bots/[id]/test-call`; calls show BLOCKED NOT_READY.
+**Status: resumed 22 Dec 2026** (owner: "do voice bot, evaluate and make it better. it's not working properly at all"). Deployed to production on 28 Oct 2026; module `VOICE_BOT` off by default for every workspace and not offered at launch (audit decision 9). The 22 Dec reliability fixes and Sarvam speech-to-text are **implemented locally, locally tested** (not committed). The old "Invalid URL" bug is closed (see below).
 
 ## What it is
 
@@ -60,7 +60,19 @@ CRM ⇄ service: signed internal API (`x-voice-bot-signature`, HMAC-SHA256, 1-mi
 33. When Google and Azure free amounts are used up, keep Google at the paid rate and alert admins (Piper dropped: CC BY-NC-SA Hindi voices; Kokoro Hindi graded C).
 34. An unknown inbound caller gets a new lead (source "Voice bot (inbound)", owner by assignment rules).
 35. "Owner then bot" uses the bot's calling hours as working hours; outside them the bot answers at once.
+36. (22 Dec 2026) Fix the silences and slow replies (phase 1 below) **and** add Sarvam speech-to-text, with a per-bot choice in the UI of how the bot hears callers: Groq Whisper (free) or Sarvam (paid per minute). The owner enters the Sarvam key in Voice bots › Providers.
+37. (22 Dec 2026, the four wave-F choices reviewed) Bot-dialled call campaigns use the bot's retry rules; the campaign form says so ("Uses <bot>'s retry rules", link to the bot's Calling tab) instead of showing its own retry fields.
+38. One live bot per enquiry source: going live, or saving a live bot, with a source another live bot already calls (trimmed, case ignored) is refused, naming that bot; a draft shows it in its go-live list.
+39. The "Call with voice bot" automation step keeps waiting 1–14 days, default 3, then continues with "no result".
+40. Bot-dialled campaigns keep feeding the bot's queue 20 at a time.
 - Audit decision 9 (3 Dec 2026): voice bot parked; phase A switches the module off by default; phase A decision 24: Voice bots hidden on the Modules page unless the workspace has bots.
+
+## 22 Dec 2026 evaluation (production evidence, read-only)
+
+- **Setup is healthy:** `APP_URL` valid in web, worker and voice-bot; the three share one service secret; the service answers `/health`; the container was built 28 Oct 12:08 UTC and includes the 28 Oct fixes (`7e80237`, `d12a943`). The three "Invalid URL" BLOCKED calls were all on 27 Oct, before `7e80237`; the 28 Oct 12:24 UTC phone test connected and ran 47 s. **"Invalid URL" closed.**
+- **The 28 Oct phone call:** the bot greeted "Hello, am I speaking with there?" (the `{{…|there}}` fallback, no lead) in English with the Hindi voice; Whisper misheard the owner ("I think this is a good one", "Tick, tick, tick"); the model saved Interest = "Interested" and Program = "?" before speaking; the first reply came 7.4 s after the owner finished; after the owner talked over it at 13.9 s the bot **never spoke again** (six more utterances, silence, hang-up at 47 s), with no "AI switched" event.
+- **Root cause (reproduced locally against a stand-in server):** the free Groq tier allows about 8,000 tokens a minute and each reply sends about 2,400 (≈ 3 replies a minute; the first turn used 3 requests in seconds); Whisper allows 20 requests a minute. When Groq refuses (429), the OpenAI/Groq SDK retries silently twice, honouring Retry-After (up to 2 minutes each), and Pipecat's 4-second limit only applies when `retry_on_timeout` is on (it was off). So no error surfaced, the switch to Claude never happened, and the caller heard nothing. The old setup was still waiting silently after 8 s on a single refused request; the fixed one fails in under 2 s and switches.
+- Side findings: field-saving round-trips before speaking (7.4 s), "?" accepted as a text answer, empty-name greeting, an English opening recorded with the Hindi voice. Container logs from October had rotated away, so the evidence is the call record, the usage meters and the library code.
 
 ## Done
 
@@ -69,25 +81,27 @@ CRM ⇄ service: signed internal API (`x-voice-bot-signature`, HMAC-SHA256, 1-mi
 | Waves A–F and G part 1 (migrations 0141–0147), service, knowledge, queue, triggers, dashboard, report "Voice Bot Performance", CI job | deployed | 28 Oct 2026 (`2677b0d`…`d2310e2`); Caddy recreated; Claude tool_choice fix (Claude 5.5 refuses a forced tool: use auto + instruction) |
 | B20 knowledge indexing tenant-scoped and serialised | deployed | `c606f5e` |
 | Module off by default (A5-9), hidden on Modules page unless bots exist | deployed | `c606f5e` |
+| **22 Dec 2026 fixes (decision 36):** providers fail fast (no SDK retries; 3.5 s first-reply limit for Groq and Claude; 6 s per Whisper request); a failed reply is answered again by the other AI, or after a short "one moment", and three failures in one reply end the call politely with a callback (`problem` line); every failure recorded on the call (`ai_error`, `stt_error`, `stt_switched` events); speech that couldn't be transcribed makes the bot ask the caller to repeat (new `repeat` line, at most every 6 s); one Whisper request per utterance (no second "Urdu" pass); speak first, save after (`set_field` doesn't send the AI round again when the reply already has words; the prompt asks for reply + save in one response); placeholder answers ("?", "unknown", "N/A") never saved; a test with no lead greets the tester by name; the call starts in the language the opening line is written in, and each fixed line is recorded in its own language's voice (CRM copy of the service's `detect()`, `src/lib/voice-bot-language.ts`), with a note in the builder; **Sarvam speech-to-text** (`saaras:v4`, codemix, our own turn detection) as a per-bot choice in Basics › Hearing callers, with Whisper as its in-call fallback when a Groq key is saved; Sarvam key in Providers (sealed; Test sends a quarter-second of silence) and its own usage meter `sarvam-stt`; go-live checks and test-call errors per choice (`VOICE_BOT_TEST_NEEDS_SARVAM`, `VOICE_BOT_TEST_NEEDS_AI_KEY`). Service dependency `sarvamai==0.1.28` (no other pin changed) | implemented locally, locally tested | — |
 
 ## Pending
 
-- **Voice bot on hold: prod test call "Invalid URL"** — diagnose `APP_URL` / `voiceBotPublicUrl` / `publicPlivoBaseUrl` on the server (owner removed a duplicate invalid `APP_URL` line in Dec; not re-tested) (memory voice-bot-decisions; audit §10 Q8).
-- Production checks before enabling: `APP_URL` valid in web, worker and voice-bot; new code deployed (the voice-bot container was a 5-week-old server build on 3 Dec); service healthy; public `/voice-bot/health` returns 404 (check the Caddy route); no "Invalid URL" in 72 h (audit Q8; phase A §7).
+- **Release the 22 Dec fixes** (owner commits): CRM first (`deploy.sh`), then rebuild the voice-bot container (`deploy.sh` doesn't; [OPERATIONS](../../ops/OPERATIONS.md) §6). Then: Sarvam key in Voice bots › Providers → Test; bot › Basics › Hearing callers = Sarvam; **Call my phone** and a browser Test call, in both languages, talking over the bot and leaving a long pause. Look for `ai_error` / `stt_error` events in the call record.
+- ~~Prod test call "Invalid URL"~~ closed 22 Dec (all three on 27 Oct, before `7e80237`; `APP_URL` valid everywhere). ~~Public `/voice-bot/health` 404~~ expected: the service serves `/health` internally only; the call paths `/voice-bot/test/…` and `/voice-bot/plivo/…` route correctly.
+- Groq's free chat tier is too small for live conversation (≈ 3 replies a minute): keep Claude Haiku as the bots' AI (both production bots are set to it) with Groq as the fallback, or move Groq to its paid tier.
 - Wave G part 2: the live test list on the owner's Plivo account (providers Connected; browser test call; Call my phone incl. barge-in, knowledge, silence, "don't call me" from a spare phone; answer times; hand-over to owner and team incl. ring-out; a lead call with mapping; unanswered and voicemail retries; inbound Bot and Owner-then-bot; Results and report) — needs the owner's provider keys entered in the CRM (VOICE_BOT_SETUP §10).
 - No screen yet to remove a number from a bot's stop list (VOICE_BOT_SETUP §10).
 - The owner made their own edits to `dashboard-panel.tsx`, `voice-bot-stats.ts`, `call-with-voice-bot.tsx` and the dashboard smoke test — read them before resuming (memory, 30 Nov).
 - VB-2 compliance: quiet hours computed in UTC, no NCPR/DND scrub, no required AI or recording notice, no minors gate (audit §6); DPDP notice expected from 13 May 2027.
 - VB-3 no service-wide call cap (50 workspaces × 2 calls could overload one container); VB-5 knowledge processing runs in the same process as live calls (audit §4.1).
 - Real-provider timing measurements in Hindi/English/Hinglish (wave C note).
-- Choices made without asking (reported): bot campaigns use the bot's retries; when several bots choose a source the first by name calls; automation wait 1–14 days (default 3); campaigns feed 20 calls at a time — owner 22 Dec: review these four when the voice bot resumes.
-- `voice-bot-knowledge-smoke`'s unknown-site assertion never matches the guard's wording (phase A final-gate carry) — fix the mapping or the assertion.
-- Paid upgrade path (recommended, not decided): Groq paid tier; Sarvam speech-to-text (₹0.49/min); Sarvam Bulbul V4 Flash voice.
+- ~~Choices made without asking~~ reviewed 22 Dec (decisions 37–40); 37 and 38 built (implemented locally, locally tested: campaign form note; `enquirySourceConflict` in `voice-bots.ts`, triggers smoke +4 checks).
+- ~~`voice-bot-knowledge-smoke`'s unknown-site assertion~~ the smoke passed on 22 Dec (throwaway PostgreSQL 16).
+- Paid upgrade path: Sarvam speech-to-text **built 22 Dec** (decision 36; price quoted in Oct ≈ ₹0.49/min, check Sarvam's current price before switching bots); still open: Groq paid tier; Sarvam Bulbul V4 Flash voice.
 - Good-to-haves: WhatsApp/website chatbot reusing the knowledge base; speed-to-lead autopilot and missed-call number (audit §7.3).
 
 ## Known issues / risks
 
-- Free-tier ceilings: about 2 calls at a time and 25–40 a day. Groq free limits (checked 26 Oct): chat models 30 RPM, 1K RPD, 8K TPM, 200K TPD per model; Whisper 20 RPM, 2K RPD, 28.8K audio-seconds/day.
+- Free-tier ceilings: about 2 calls at a time and 25–40 a day; within one call, the free Groq chat tier allows only about 3 replies a minute (22 Dec evaluation). Groq free limits (checked 26 Oct): chat models 30 RPM, 1K RPD, 8K TPM, 200K TPD per model; Whisper 20 RPM, 2K RPD, 28.8K audio-seconds/day.
 - Hindi recognition on 8 kHz phone audio isn't perfect (bot repeats back critical answers).
 - `isModuleEnabledForTenant` reads through RLS and says "on" in the worker or Plivo callbacks; use `voiceBotsOnFor` there.
 

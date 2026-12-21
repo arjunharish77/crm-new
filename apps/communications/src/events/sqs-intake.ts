@@ -21,6 +21,16 @@ import { authenticateSnsBody, type EnvelopeExpectations } from "./sns-envelope";
 // redrives it to `unnatify-ses-events-dlq` (the DLQ alarm fires). Nothing from a message body is
 // logged: only stable codes, SQS/SNS message ids and counts. A malformed message never stops the
 // loop. Messages still processing after 60 s get their visibility extended.
+//
+// Review fix (22 Dec 2026, finding 1): a dependency outage must not walk every event into the DLQ. When a
+// message is retained because the comm database (INBOX_INSERT_FAILED, DIAGNOSTIC_RECORD_FAILED) or the SNS
+// signing certificate (SNS_CERT_UNAVAILABLE) is unavailable, the poll reports not-ok and the loop HOLDS:
+//   - database: no ReceiveMessage at all until `probe()` (select 1 on the comm pool) answers; messages stay
+//     in the queue (SQS keeps them for days) and their receive count doesn't grow;
+//   - certificate (nothing to probe): a growing wait (up to 5 minutes) before the next batch, so each
+//     message is received at most once per wait instead of every 120 s.
+// While holding, onPoll reports not-ok (readiness: EVENTS_INTAKE_RECEIVE_FAILED). Replaying the DLQ after a
+// longer outage: docs/runbooks/COMM_SES_EVENTS_DLQ.md (the inbox de-duplicates, so a replay is safe).
 
 export type SqsMessage = Readonly<{
   messageId: string;
@@ -59,7 +69,15 @@ export type MessageOutcome =
   | Readonly<{ action: "deleted"; reason: "infrastructure_notice" | "subscription_message"; deleteFailed: boolean }>
   | Readonly<{ action: "retained"; stage: RetainStage; code: string }>;
 
-export type PollInfo = Readonly<{ at: Date; ok: boolean; received: number; deleted: number; retained: number }>;
+export type PollInfo = Readonly<{ at: Date; ok: boolean; received: number; deleted: number; retained: number; dependency?: DependencyHold }>;
+
+/** Why intake is holding: the comm database or the SNS signing certificate was unavailable. */
+export type DependencyHold = "database" | "certificate";
+const DEPENDENCY_CODES: Readonly<Record<string, DependencyHold>> = {
+  INBOX_INSERT_FAILED: "database",
+  DIAGNOSTIC_RECORD_FAILED: "database",
+  SNS_CERT_UNAVAILABLE: "certificate",
+};
 
 export type SqsIntakeOptions = Readonly<{
   /** Long-poll wait (SQS maximum 20). */
@@ -77,6 +95,10 @@ export type SqsIntakeOptions = Readonly<{
   errorBackoffMaxMs?: number;
   /** For logs only: the queue's maxReceiveCount before the DLQ. */
   dlqAfterReceives?: number;
+  /** Dependency hold (review fix 22 Dec 2026): waits between database probes, and the certificate wait. */
+  holdMinMs?: number;
+  probeMaxMs?: number;
+  certificateHoldMaxMs?: number;
 }>;
 
 export type SqsIntake = {
@@ -102,6 +124,8 @@ export function createSqsIntake(deps: {
   onPoll?: (info: PollInfo) => void;
   /** Shutdown tracking for a received batch (shutdown.track). */
   track?: <T>(work: Promise<T>) => Promise<T>;
+  /** True when the comm database answers (select 1). Without it a database hold waits like a certificate hold. */
+  probe?: () => Promise<boolean>;
   now?: () => Date;
   options?: SqsIntakeOptions;
 }): SqsIntake {
@@ -115,6 +139,9 @@ export function createSqsIntake(deps: {
   const backoffMin = opts.errorBackoffMinMs ?? 1_000;
   const backoffMax = opts.errorBackoffMaxMs ?? 30_000;
   const dlqAfterReceives = opts.dlqAfterReceives ?? 5;
+  const holdMin = opts.holdMinMs ?? 2_000;
+  const probeMax = opts.probeMaxMs ?? 60_000;
+  const certificateHoldMax = opts.certificateHoldMaxMs ?? 300_000;
   const now = deps.now ?? (() => new Date());
   const track = deps.track ?? (<T>(work: Promise<T>) => work);
   const expectations: EnvelopeExpectations = {
@@ -268,7 +295,10 @@ export function createSqsIntake(deps: {
     // A received batch is always finished, even when stop() arrives meanwhile (drain).
     const outcomes = await track(Promise.all(messages.map(withVisibility)));
     const deleted = outcomes.filter(outcome => outcome.action === "deleted").length;
-    return report({ at: now(), ok: true, received: messages.length, deleted, retained: messages.length - deleted });
+    const holds = outcomes.map(outcome => (outcome.action === "retained" ? DEPENDENCY_CODES[outcome.code] : undefined)).filter((hold): hold is DependencyHold => !!hold);
+    // The database wins: it has a probe, so intake can stop receiving entirely until it is back.
+    const dependency: DependencyHold | undefined = holds.includes("database") ? "database" : holds[0];
+    return report({ at: now(), ok: !dependency, received: messages.length, deleted, retained: messages.length - deleted, ...(dependency ? { dependency } : {}) });
   };
 
   const report = (info: PollInfo): PollInfo => {
@@ -295,18 +325,57 @@ export function createSqsIntake(deps: {
       };
     });
 
+  /**
+   * Holds intake after a dependency failure (review fix, finding 1). Database: probe with growing waits and
+   * receive nothing until it answers. Certificate (or no probe): one growing wait before the next batch.
+   */
+  const holdForDependency = async (dependency: DependencyHold, certificateHolds: number): Promise<void> => {
+    if (dependency === "database" && deps.probe) {
+      log.warn("sqs_intake_paused", { dependency, note: "no messages are received until the comm database answers; they stay in the queue" });
+      let attempt = 0;
+      while (!stopping) {
+        const delay = Math.min(probeMax, holdMin * 2 ** Math.min(attempt, 10));
+        await sleep(delay);
+        if (stopping) return;
+        attempt += 1;
+        let up = false;
+        try {
+          up = await deps.probe();
+        } catch {
+          up = false;
+        }
+        if (up) {
+          log.info("sqs_intake_resumed", { dependency, probes: attempt });
+          return;
+        }
+        report({ at: now(), ok: false, received: 0, deleted: 0, retained: 0, dependency });
+      }
+      return;
+    }
+    const delay = Math.min(certificateHoldMax, holdMin * 2 ** Math.min(Math.max(certificateHolds - 1, 0), 10));
+    log.warn("sqs_intake_paused", { dependency, waitMs: delay, note: "waiting before the next batch so retained messages aren't received every visibility timeout" });
+    await sleep(delay);
+  };
+
   const start = async (): Promise<void> => {
     if (running) throw new Error("SQS_INTAKE_ALREADY_RUNNING");
     running = true;
     stopping = false;
     log.info("sqs_intake_started", { topicArn: settings.topicArn, waitTimeSeconds, maxMessages });
     let failures = 0;
+    let certificateHolds = 0;
     try {
       while (!stopping) {
         const info = await pollOnce();
         if (stopping) break;
+        if (info.dependency) {
+          await holdForDependency(info.dependency, (certificateHolds += info.dependency === "certificate" ? 1 : 0));
+          failures = 0;
+          continue;
+        }
         if (info.ok) {
           failures = 0;
+          if (info.received > 0) certificateHolds = 0;
           continue;
         }
         failures += 1;

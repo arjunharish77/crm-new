@@ -83,18 +83,46 @@ export async function getVoiceBot(user: TenantUser, id: string) {
 }
 
 // Things that must be in place before a bot can go live. Shown in the builder; going live is refused until it's empty.
+// Decision 38 (22 Dec 2026): a lead source can belong to one live bot only, so which bot calls a new
+// enquiry is never decided by a hidden rule. The first source of `config` another live bot already
+// calls on new enquiries, with that bot's name, or null. Matching is the dispatcher's (trimmed,
+// case-insensitive).
+export async function enquirySourceConflict(tenantId: string, botId: string, config: VoiceBotConfig) {
+    if (!config.enquiryCalls.enabled || !config.enquiryCalls.sources.length) return null;
+    const wanted = config.enquiryCalls.sources.map((source) => source.trim().toLowerCase()).filter(Boolean);
+    if (!wanted.length) return null;
+    const row = await queryOne<{ name: string; source: string }>(
+        `select b.name, item as source from "VoiceBot" b, jsonb_array_elements_text(coalesce(b.config -> 'enquiryCalls' -> 'sources', '[]'::jsonb)) as item
+         where b."tenantId" = $1 and b.id <> $2 and b.status = 'LIVE' and b."archivedAt" is null
+           and coalesce((b.config -> 'enquiryCalls' ->> 'enabled')::boolean, false) and lower(trim(item)) = any($3::text[])
+         order by lower(b.name) limit 1`,
+        [tenantId, botId, wanted],
+    );
+    return row ? { source: row.source.trim(), botName: row.name } : null;
+}
+
+function sourceTakenError(conflict: { source: string; botName: string }) {
+    const error = new Error("VOICE_BOT_SOURCE_TAKEN") as Error & { detail?: { source: string; botName: string } };
+    error.detail = conflict;
+    return error;
+}
+
 async function goLiveIssues(tenantId: string, bot: VoiceBotRow, _fieldCount: number) {
     const issues: Array<{ tab: string; message: string }> = [];
     const config = bot.config;
+    const conflict = await enquirySourceConflict(tenantId, bot.id, config);
+    if (conflict) issues.push({ tab: "calling", message: `"${conflict.source}" is already called on new enquiries by the live bot "${conflict.botName}". A source can belong to one live bot only.` });
     if (!config.openingLine.trim()) issues.push({ tab: "conversation", message: "Write the opening line." });
     if (!config.goal.trim()) issues.push({ tab: "conversation", message: "Describe the bot's goal." });
     for (const language of config.languages) {
         if (!config.voices[language]?.voice) issues.push({ tab: "basics", message: `Choose the ${language === "hi" ? "Hindi" : "English"} voice.` });
     }
     const ai = VOICE_BOT_AI_OPTIONS.find((option) => option.value === config.ai);
-    const [groq, claude, google, azure] = await Promise.all([providerKey(tenantId, "groq"), providerKey(tenantId, "claude"), providerKey(tenantId, "google"), providerKey(tenantId, "azure")]);
-    if (!groq) issues.push({ tab: "providers", message: "Add a Groq key (speech-to-text) in Providers." });
+    const [groq, claude, google, azure, sarvam] = await Promise.all([providerKey(tenantId, "groq"), providerKey(tenantId, "claude"), providerKey(tenantId, "google"), providerKey(tenantId, "azure"), providerKey(tenantId, "sarvam")]);
+    if (config.stt === "sarvam" && !sarvam) issues.push({ tab: "providers", message: "Add a Sarvam key in Providers, or set Hearing callers to Groq Whisper (Basics tab)." });
+    if (config.stt !== "sarvam" && !groq) issues.push({ tab: "providers", message: "Add a Groq key (speech-to-text) in Providers." });
     if (ai?.provider === "claude" && !claude) issues.push({ tab: "providers", message: "Add a Claude key in Providers, or choose a Groq model." });
+    if (ai?.provider === "groq" && !groq) issues.push({ tab: "providers", message: "Add a Groq key in Providers, or choose a Claude model." });
     const voiceProviders = new Set(config.languages.map((language) => config.voices[language]?.provider ?? "google"));
     if (voiceProviders.has("google") && !google) issues.push({ tab: "providers", message: "Add a Google Text-to-Speech key in Providers." });
     if (voiceProviders.has("azure") && (!azure || !(await azureRegion(tenantId)))) issues.push({ tab: "providers", message: "Add an Azure Speech key and region in Providers." });
@@ -177,8 +205,15 @@ export async function updateVoiceBot(user: TenantUser, id: string, input: { name
         status = input.status;
         if (status === "LIVE") {
             const issues = await goLiveIssues(tenantId, { ...bot, config }, 0);
+            const conflict = await enquirySourceConflict(tenantId, bot.id, config);
+            if (conflict) throw sourceTakenError(conflict);
             if (issues.length) throw new Error("VOICE_BOT_NOT_READY");
         }
+    }
+    // A live bot's enquiry sources can't be changed into another live bot's (decision 38).
+    if (status === "LIVE" && input.status === undefined && input.config !== undefined) {
+        const conflict = await enquirySourceConflict(tenantId, bot.id, config);
+        if (conflict) throw sourceTakenError(conflict);
     }
     const row = await queryOne<any>(
         `update "VoiceBot" set name = $3, config = $4, status = $5, "updatedBy" = $6, "updatedAt" = now() where "tenantId" = $1 and id = $2 returning ${BOT_COLUMNS}`,

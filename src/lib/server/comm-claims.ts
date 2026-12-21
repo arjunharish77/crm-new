@@ -417,7 +417,10 @@ async function tenantPayload(tx: Queryable, row: TenantRow, attempts: CommAttemp
   try {
     snapshot = await readSentSnapshotForDispatch({ tenantId: row.tenantId, messageRef: row.id });
   } catch (error) {
-    if (error instanceof SnapshotError) return commFailure("PAYLOAD_NOT_AVAILABLE");
+    // Review fix (22 Dec 2026, finding 3): S3 (or its credentials) briefly unavailable is temporary: let it fail as
+    // a server error, so the sender hands the claim back without spending an attempt. A missing, tampered or
+    // undecryptable snapshot stays PAYLOAD_NOT_AVAILABLE (it won't get better by waiting).
+    if (error instanceof SnapshotError && error.code !== "SNAPSHOT_STORAGE_FAILED") return commFailure("PAYLOAD_NOT_AVAILABLE");
     throw error;
   }
   if (snapshot.snapshotId !== row.snapshotId || snapshot.sha256 !== row.contentSha256) return commFailure("PAYLOAD_NOT_AVAILABLE");

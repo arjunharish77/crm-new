@@ -12,9 +12,9 @@ export async function PUT(request: Request) {
     return voiceBotRoute(request, "manage", async (user) => {
         const body = await readJson(request);
         return NextResponse.json(await saveVoiceProviderSettings(user.tenantId, user.id, {
-            groqKey: body.groqKey, claudeKey: body.claudeKey, googleKey: body.googleKey, azureKey: body.azureKey,
+            groqKey: body.groqKey, claudeKey: body.claudeKey, googleKey: body.googleKey, azureKey: body.azureKey, sarvamKey: body.sarvamKey,
             azureRegion: body.azureRegion, claudeMonthlyCapUsd: body.claudeMonthlyCapUsd,
-            remove: Array.isArray(body.remove) ? body.remove.filter((item: unknown) => ["groq", "claude", "google", "azure"].includes(String(item))) : undefined,
+            remove: Array.isArray(body.remove) ? body.remove.filter((item: unknown) => ["groq", "claude", "google", "azure", "sarvam"].includes(String(item))) : undefined,
         }, user), { headers: { "Cache-Control": "no-store" } });
     });
 }

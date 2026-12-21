@@ -1085,7 +1085,8 @@ async function callChainEnded(tenantId: string, callId: string, result: { status
 }
 
 // New enquiries (plan §5): a lead from one of a live bot's chosen sources is called within about a
-// minute, before other queued calls (priority 1). One bot per lead: the first by name.
+// minute, before other queued calls (priority 1). One bot per lead: a source belongs to one live bot
+// (decision 38, enforced on save); the name order only settles bots saved before that rule.
 export async function queueEnquiryVoiceBotCall(tenantId: string, lead: { id: string; source?: unknown }) {
     const source = typeof lead.source === "string" ? lead.source.trim().toLowerCase() : "";
     if (!source || source === "voice bot (inbound)") return null;

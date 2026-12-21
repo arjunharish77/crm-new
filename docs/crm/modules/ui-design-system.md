@@ -43,7 +43,7 @@ Five task groups plus Settings (round-1 decision 27): My work (Dashboard, Tasks,
 | Contextual prefill P1–P14, phase A A8 truthful forms UI | deployed | `c606f5e` |
 | Communications UI (WP-3O), Piece 3 Batches A/B/C, Integrations IN-06…IN-12 | deployed | `sha-7eafaae`, `sha-1a09c6a` |
 | Branding UI, Workspace profile reflow (UI-01–UI-03) | deployed | `sha-7eafaae` |
-| X-06 Settings sub-headings, MF-02 wording, permission-aware buttons | deployed (`05c5c97`, 22 Dec) | browser checks owed |
+| X-06 Settings sub-headings, MF-02 wording, permission-aware buttons | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 
 ## Pending
 

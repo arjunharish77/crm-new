@@ -398,3 +398,40 @@ describe("normalizeOutcome", () => {
     expect(normalizeOutcome({ outcome: "UNKNOWN_ACCEPTANCE", networkCallMade: true }).errorCode).toBe("UNKNOWN_ACCEPTANCE");
   });
 });
+
+describe("review fix 22 Dec 2026 (finding 3): temporary CRM or storage problems hand the claim back", () => {
+  it("eligibility unavailable (CRM restarting, timeout, 5xx) → released with SENDER_PAUSED; no attempt spent", async () => {
+    const e = env();
+    const claim = await e.claimOne();
+    e.crm.eligibility = async () => { throw new CrmOperationError("CRM_UNAVAILABLE", { retryable: true, status: 503 }); };
+    expect(await processClaim({ claim, claimedAt: Date.now() }, e.deps)).toEqual({ status: "SKIPPED", reason: "ELIGIBILITY_UNAVAILABLE:CRM_UNAVAILABLE" });
+    expect(e.crm.releases).toEqual([{ claimId: claim.claimId, generation: claim.generation, reason: "SENDER_PAUSED" }]);
+    expect(e.attempts.attempts).toHaveLength(0);
+  });
+
+  it("payload unavailable for a temporary reason (e.g. the snapshot store) → released", async () => {
+    const e = env();
+    const claim = await e.claimOne();
+    e.crm.payload = async () => { throw new CrmOperationError("CRM_TIMEOUT", { retryable: true }); };
+    expect(await processClaim({ claim, claimedAt: Date.now() }, e.deps)).toMatchObject({ status: "SKIPPED", reason: "PAYLOAD_UNAVAILABLE:CRM_TIMEOUT" });
+    expect(e.crm.releases.map(r => r.reason)).toEqual(["SENDER_PAUSED"]);
+    expect(e.sender.calls).toHaveLength(0);
+  });
+
+  it("a refusal (the fence: CLAIM_SUPERSEDED) is never released", async () => {
+    const e = env();
+    const claim = await e.claimOne();
+    e.crm.eligibility = async () => { throw new CrmOperationError("CLAIM_SUPERSEDED", { retryable: false, status: 409 }); };
+    await processClaim({ claim, claimedAt: Date.now() }, e.deps);
+    expect(e.crm.releases).toEqual([]);
+  });
+
+  it("the comm database can't be read for the open-attempt check → released (no attempt can exist yet)", async () => {
+    const e = env();
+    const claim = await e.claimOne();
+    e.attempts.findByClaim = async () => { throw new Error("connection terminated"); };
+    expect(await processClaim({ claim, claimedAt: Date.now() }, e.deps)).toEqual({ status: "SKIPPED", reason: "ATTEMPT_LOOKUP_FAILED" });
+    expect(e.crm.releases.map(r => r.reason)).toEqual(["SENDER_PAUSED"]);
+  });
+});
+

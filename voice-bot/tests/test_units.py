@@ -288,3 +288,99 @@ def test_usage_is_sent_per_provider_kind_and_model():
     assert by_kind[("groq", "chat")] == {"provider": "groq", "kind": "chat", "model": "openai/gpt-oss-20b", "inputTokens": 150, "outputTokens": 30, "requests": 2}
     assert by_kind[("groq", "stt")] == {"provider": "groq", "kind": "stt", "audioSeconds": 2.35, "requests": 1}
     assert by_kind[("google", "tts")]["characters"] == 40
+
+
+# ---- Failing fast, speaking first (review 22 Dec 2026) -----------------------------------------
+def test_placeholder_answers_are_never_saved():
+    for junk in ["?", " ? ", "-", "...", "unknown", "N/A", "none"]:
+        assert normalize_field_value({"type": "TEXT"}, junk)[0] is None, junk
+    assert normalize_field_value({"type": "TEXT"}, "MBA") == ("MBA", None)
+    assert normalize_field_value({"type": "TEXTAREA"}, "Wants a weekend batch.")[0] == "Wants a weekend batch."
+
+
+def test_set_field_doesnt_make_the_caller_wait_when_the_reply_already_has_words():
+    convo = conversation()
+    convo.set_reply_words(True)
+    spoken = Params(arguments={"key": "intake", "value": "july"})
+    asyncio.run(convo._tool_set_field(spoken))
+    assert spoken.result["saved"] is True and spoken.properties.run_llm is False
+    convo.set_reply_words(False)
+    silent = Params(arguments={"key": "intake", "value": "january"})
+    asyncio.run(convo._tool_set_field(silent))
+    assert silent.properties.run_llm is True  # nothing was said yet, so the AI must speak now
+
+
+def test_a_failed_ai_turn_is_answered_again_then_handed_to_the_team():
+    convo = conversation()
+    assert asyncio.run(convo.ai_failed("rate_limited", True)) is True
+    assert convo.mouth.said == []  # the other AI answers; nothing extra is said
+    assert asyncio.run(convo.ai_failed("timeout", False)) is True
+    assert convo.mouth.said[-1][1] == "filler.hi.0"  # "one moment" while it tries again
+    assert asyncio.run(convo.ai_failed("rate_limited", False)) is False
+    assert convo.mouth.ended and convo.outcome == "callback"
+    assert convo.mouth.said[-1] == ("दिक्कत।", "problem.hi")
+    reasons = [(event["detail"]["reason"], event["detail"]["switched"]) for event in convo.events if event["type"] == "ai_error"]
+    assert reasons == [("rate_limited", True), ("timeout", False), ("rate_limited", False)]
+
+
+def test_ai_failures_count_per_turn():
+    convo = conversation()
+    asyncio.run(convo.ai_failed("timeout", True))
+    asyncio.run(convo.ai_failed("timeout", True))
+    convo.reply_done()
+    assert asyncio.run(convo.ai_failed("timeout", True)) is True
+    assert not convo.mouth.ended
+
+
+def test_unheard_speech_asks_the_caller_to_repeat_once_in_a_while():
+    lines = bot()["lines"]
+    lines["hi"]["repeat"] = "फिर से बोलिए?"
+    convo = conversation(lines=lines)
+    asyncio.run(convo.stt_failed("rate_limited"))
+    asyncio.run(convo.stt_failed("rate_limited"))  # straight after: not asked twice
+    assert convo.mouth.said == [("फिर से बोलिए?", "repeat.hi")]
+    assert [event["detail"]["reason"] for event in convo.events if event["type"] == "stt_error"] == ["rate_limited", "rate_limited"]
+
+
+def test_sessions_without_a_repeat_line_use_the_check_in():
+    convo = conversation()  # snapshots made before 22 Dec 2026 have no "repeat" line
+    asyncio.run(convo.stt_failed("timeout"))
+    assert convo.mouth.said == [("हैलो?", "checkIn.hi")]
+
+
+def test_speech_to_text_usage_is_counted_for_the_right_provider():
+    from pipecat.frames.frames import MetricsFrame
+    from pipecat.metrics.metrics import STTUsageMetricsData, STTUsage
+    from pipecat.observers.base_observer import FramePushed
+    from pipecat.processors.frame_processor import FrameDirection
+
+    from app.processors import TurnObserver
+
+    usage: list[dict] = []
+    observer = TurnObserver(conversation(), usage.append)
+
+    async def push(processor_name: str):
+        frame = MetricsFrame(data=[STTUsageMetricsData(processor=processor_name, value=STTUsage(audio_seconds=2.0))])
+        await observer.on_push_frame(FramePushed(source=None, destination=None, frame=frame, direction=FrameDirection.DOWNSTREAM, timestamp=0))
+
+    asyncio.run(push("SarvamRealtimeSTTService#0"))
+    asyncio.run(push("GroqWhisperSTT#0"))
+    assert [item["provider"] for item in usage] == ["sarvam", "groq"]
+
+
+def test_speech_to_text_follows_the_bots_choice():
+    from pipecat.pipeline.service_switcher import ServiceSwitcher
+
+    from app.services import GroqWhisperSTT, make_stt
+
+    def build(stt, keys):
+        return make_stt({"stt": stt}, keys, prompt=None, current_language=lambda: "hi", on_failure=None)
+
+    assert isinstance(build("groq-whisper", {"groq": "g", "sarvam": "s"}), GroqWhisperSTT)
+    switcher = build("sarvam", {"groq": "g", "sarvam": "s"})
+    assert isinstance(switcher, ServiceSwitcher)  # Sarvam first, Whisper if Sarvam fails
+    assert [type(service).__name__ for service in switcher.services] == ["SarvamRealtimeSTTService", "GroqWhisperSTT"]
+    assert type(build("sarvam", {"sarvam": "s"})).__name__ == "SarvamRealtimeSTTService"
+    assert isinstance(build("sarvam", {"groq": "g"}), GroqWhisperSTT)  # no Sarvam key: Whisper
+    with pytest.raises(RuntimeError):
+        build("groq-whisper", {})

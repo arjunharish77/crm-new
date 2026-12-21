@@ -2,10 +2,10 @@
 
 Holds the CRM voice bots' conversations. Built on [Pipecat](https://github.com/pipecat-ai/pipecat) 1.12. Status, decisions and pending work: `docs/crm/modules/voice-bot.md` (the old plan and setup guide are archived; see `docs/ARCHIVE_MAP.md`).
 
-**Status (22 Dec 2026): on hold.** Deployed 28 Oct 2026; the module is off for every workspace. Open production bug: Test call / Call my phone fail with "Invalid URL".
+**Status (22 Dec 2026): resumed.** Deployed 28 Oct 2026; the module is off for every workspace. "Invalid URL" is closed (27 Oct, before the 28 Oct fix). The 22 Dec fixes (providers fail fast instead of waiting silently on Groq's free limits, failure events, "please repeat", Sarvam speech-to-text as a per-bot choice with Whisper as fallback) are implemented locally; `deploy.sh` doesn't rebuild this container (see `docs/ops/OPERATIONS.md` §6).
 
 ```
-caller audio → Silero VAD + Smart Turn v3 (on this server) → Groq Whisper
+caller audio → Silero VAD + Smart Turn v3 (on this server) → Groq Whisper or Sarvam (per bot; Whisper is the fallback)
             → Groq gpt-oss or Claude (instant failover) → Google Chirp 3 HD or Azure voice → caller
 ```
 

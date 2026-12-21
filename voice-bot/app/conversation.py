@@ -31,6 +31,12 @@ OUTCOMES = ["interested", "not_interested", "callback", "transferred", "wrong_nu
 HUNG_UP = "hung_up"
 YES = {"yes", "y", "true", "haan", "haanji", "han", "ji", "ha", "sure", "ok", "okay", "हाँ", "हां", "जी"}
 NO = {"no", "n", "false", "nahi", "nahin", "nai", "na", "नहीं", "ना"}
+# Answers that aren't answers: never saved as a field value (the 28 Oct test call saved "?").
+NOT_AN_ANSWER = {"unknown", "n/a", "na", "none", "null", "nil", "not provided", "not specified", "not sure", "pata nahi"}
+# After this many failed attempts at one reply, the bot apologises and the team calls back.
+MAX_AI_FAILURES_PER_TURN = 3
+# The caller is asked to repeat at most this often when speech-to-text fails.
+REPEAT_ASK_GAP_SECONDS = 6.0
 
 
 def _norm(text: str) -> str:
@@ -88,6 +94,8 @@ def normalize_field_value(field: dict[str, Any], value: Any) -> tuple[Any, str |
         except ValueError:
             return None, "Give the date as YYYY-MM-DD."
     text = str(value).strip()
+    if not re.search(r"[\wऀ-ॿ]", text) or _norm(text) in {_norm(item) for item in NOT_AN_ANSWER}:
+        return None, "That isn't an answer the caller gave. Save only what they clearly said."
     return text[: 2000 if kind == "TEXTAREA" else 500], None
 
 
@@ -118,6 +126,7 @@ class Conversation:
         self.silence_count = 0
         self.filler_rotation = FillerRotation()
         self.ai_label: str | None = None
+        self.stt_label: str | None = None
         self.context: LLMContext | None = None
         self.mouth: "Mouth | None" = None
         self.classify_llm = None  # set by the bot: an LLM for one-off answers (fixed steps)
@@ -131,6 +140,11 @@ class Conversation:
         self.script_steps: list[dict[str, Any]] = []
         self.script_index = 0
         self.script_waiting = False
+        # Failing fast (review 22 Dec 2026): failed attempts at the current reply, whether the reply
+        # being generated already has spoken words, and when the caller was last asked to repeat.
+        self.ai_failures_this_turn = 0
+        self.reply_has_words = False
+        self._last_repeat_ask = -1e9
 
     # ---- Record keeping ------------------------------------------------------------------------
     def at(self) -> float:
@@ -173,9 +187,53 @@ class Conversation:
         return self.bot["lines"][self.language.current][name]
 
     async def say_line(self, name: str):
-        """A built-in line (check-in, time up, ...) in the current language."""
+        """A built-in line (check-in, time up, ...) in the current language. A line a session made
+        before it existed falls back to the check-in."""
         language = self.language.current
-        await self.mouth.say(self.bot["lines"][language][name], audio_id=f"{name}.{language}", language=language)
+        lines = self.bot["lines"][language]
+        if name not in lines:
+            name = "checkIn"
+        await self.mouth.say(lines[name], audio_id=f"{name}.{language}", language=language)
+
+    async def say_holding(self):
+        """A short "one moment" (the last filler) while a reply is tried again."""
+        language = self.language.current
+        fillers = self.bot["lines"][language]["fillers"]
+        if fillers:
+            index = len(fillers) - 1
+            await self.mouth.play_recorded(f"filler.{language}.{index}", fillers[index], language, record=False)
+
+    # ---- Provider failures (review 22 Dec 2026) -----------------------------------------------
+    def set_reply_words(self, has_words: bool):
+        self.reply_has_words = has_words
+
+    def reply_done(self):
+        self.ai_failures_this_turn = 0
+
+    async def ai_failed(self, reason: str, switched: bool) -> bool:
+        """The AI couldn't give this reply (refused, too slow, failed). True when the turn should be
+        answered again: by the other AI when it switched, otherwise after a short "one moment".
+        After three failures in one turn the bot apologises and the team calls back."""
+        self.ai_failures_this_turn += 1
+        await self.add_event("ai_error", reason=reason, switched=switched)
+        if self.ending:
+            return False
+        if self.ai_failures_this_turn >= MAX_AI_FAILURES_PER_TURN:
+            await self.finish("callback", say_closing=False, line="problem")
+            return False
+        if not switched:
+            await self.say_holding()
+        return True
+
+    async def stt_failed(self, reason: str):
+        """What the caller said couldn't be turned into text: ask them to say it again (not more
+        often than every few seconds), rather than staying silent."""
+        await self.add_event("stt_error", reason=reason)
+        now = time.monotonic()
+        if self.ending or now - self._last_repeat_ask < REPEAT_ASK_GAP_SECONDS:
+            return
+        self._last_repeat_ask = now
+        await self.say_line("repeat")
 
     async def say_filler(self):
         language = self.language.current
@@ -395,7 +453,9 @@ class Conversation:
             return
         self.fields[key] = value
         await self.add_event("field_saved", key=key, label=field["label"], value=value)
-        await params.result_callback({"saved": True, "value": value}, properties=FunctionCallResultProperties(run_llm=True))
+        # Speak first, save after: when the reply already said something, saving doesn't send the
+        # AI round again (each extra round is dead air for the caller; 7 s on the 28 Oct call).
+        await params.result_callback({"saved": True, "value": value}, properties=FunctionCallResultProperties(run_llm=not self.reply_has_words))
 
     async def _tool_search_knowledge(self, params: FunctionCallParams):
         question = str(params.arguments.get("question") or "")[:300]

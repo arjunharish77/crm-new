@@ -18,7 +18,7 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | Release history and new entries | [LEDGER.md](LEDGER.md) |
 | Product, architecture, containers, modules, status | [crm/CRM.md](crm/CRM.md) |
 | Everything pending, by priority | [crm/BACKLOG.md](crm/BACKLOG.md) |
-| Old September checklist items (unverified) | [crm/LEGACY_GAP_CHECKLIST_OPEN.md](crm/LEGACY_GAP_CHECKLIST_OPEN.md) |
+| Old September checklist items (verified against the code 22 Dec 2026) | [crm/LEGACY_GAP_CHECKLIST_OPEN.md](crm/LEGACY_GAP_CHECKLIST_OPEN.md) |
 | VPS, deploys, backups, AWS, env files, emergency switches | [ops/OPERATIONS.md](ops/OPERATIONS.md) |
 | Step-by-step runbooks (kept in place) | [runbooks/BACKUP_AND_RESTORE.md](runbooks/BACKUP_AND_RESTORE.md), [runbooks/REBUILD_ON_NEW_HOST.md](runbooks/REBUILD_ON_NEW_HOST.md), [runbooks/RESTRICTED_LOGIN_RELEASE.md](runbooks/RESTRICTED_LOGIN_RELEASE.md), [runbooks/SECRET_KEYS.md](runbooks/SECRET_KEYS.md) |
 | Unnati Vidya website | [unnatividya/UNNATIVIDYA.md](unnatividya/UNNATIVIDYA.md) |

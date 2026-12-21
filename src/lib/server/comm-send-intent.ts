@@ -127,6 +127,11 @@ export const SEND_INTENT_STATUS = {
   RECIPIENT_INVALID: 422,
   // Review I-2: a recipient that names a record must be that record's own email (an opportunity: its lead's).
   RECIPIENT_RECORD_MISMATCH: 422,
+  // Review fix (22 Dec 2026, finding 5): the same address twice in one request (e.g. two duplicate leads).
+  DUPLICATE_RECIPIENT: 422,
+  // Review fix (22 Dec 2026, finding 6): the rendered email (subject, HTML, text, variables and tracked links filled
+  // in) is over SEND_INTENT_RENDERED_MAX_BYTES; it would fail every send, so it is refused when created.
+  MESSAGE_TOO_LARGE: 422,
   SUPPRESSED: 422,
   // Owner decision 14 Dec 2026: the lead's Do not Email flag (or the person's unsubscribe) refuses every email.
   DO_NOT_EMAIL: 422,
@@ -167,6 +172,12 @@ export class SendIntentError extends Error {
 }
 
 export type RecipientRefusal = { index: number; code: SendIntentCode };
+
+/** Review fix (22 Dec 2026, finding 6): the largest rendered email accepted (subject + HTML + text, UTF-8 bytes). */
+export const SEND_INTENT_RENDERED_MAX_BYTES = 1_500_000;
+export function renderedEmailBytes(rendered: { subject: string; html?: string | null; text?: string | null }): number {
+  return Buffer.byteLength(rendered.subject ?? "", "utf8") + Buffer.byteLength(rendered.html ?? "", "utf8") + Buffer.byteLength(rendered.text ?? "", "utf8");
+}
 
 // ---------------------------------------------------------------------------------------------
 // Input
@@ -732,10 +743,20 @@ export async function createSendIntent(
     const tenantName = (await tx.query<{ name: string | null }>(`select name from "Tenant" where id = $1`, [tenantId])).rows[0]?.name ?? null;
     const refused: RecipientRefusal[] = [];
     const prepared: Prepared[] = [];
+    // Review fix (22 Dec 2026, finding 5): one email per address per request. The first occurrence is kept;
+    // a repeat (case, IDN and surrounding spaces normalised) is refused as DUPLICATE_RECIPIENT, so nobody gets
+    // two identical emails and no second credit is reserved. Campaign audiences already de-duplicate.
+    const seenAddresses = new Set<string>();
     for (let index = 0; index < input.recipients.length; index += 1) {
       const recipient = input.recipients[index];
       const record = recipient.record ?? null;
       const facts = recordFacts[index];
+      const addressKey = normalizeRecipientForHash(recipient.to)?.hash ?? null;
+      if (addressKey && seenAddresses.has(addressKey)) {
+        refused.push({ index, code: "DUPLICATE_RECIPIENT" });
+        continue;
+      }
+      if (addressKey) seenAddresses.add(addressKey);
       // Review I-2: the record must be the recipient's own (before eligibility, so the record's flags are the person's).
       if (record && !recipientMatchesRecordEmail(recipient.to, facts.lead)) {
         refused.push({ index, code: "RECIPIENT_RECORD_MISMATCH" });
@@ -769,6 +790,10 @@ export async function createSendIntent(
         throw new SendIntentError("LINKS_UNAVAILABLE");
       }
       const rendered = render(content, variableValues(content.variables, facts, tenantName, actor), links, marketing, input.category, postalAddress, campaignLinks, clickTracking);
+      if (renderedEmailBytes(rendered) > SEND_INTENT_RENDERED_MAX_BYTES) {
+        refused.push({ index, code: "MESSAGE_TOO_LARGE" });
+        continue;
+      }
       prepared.push({
         index, messageRef, key: keyFor(entryPoint, input, index), hash: requestHash(entryPoint, input, index), to, record, basis: eligibility.basis,
         snapshot: {

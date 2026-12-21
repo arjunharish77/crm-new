@@ -134,6 +134,19 @@ async function main() {
             enquiryCalls: { enabled: true, sources: ["Website"] },
         } });
         await q(`update "VoiceBot" set status = 'LIVE' where id = $1`, [bot.id]);
+
+        // ---- Decision 38 (22 Dec 2026): a source belongs to one live bot -----------------------------------
+        const rival = await createVoiceBot(owner, { name: "A rival bot" }); // sorts before the first bot by name
+        await updateVoiceBot(owner, rival.id, { config: { enquiryCalls: { enabled: true, sources: [" WEBSITE "] } } });
+        check(true, "a draft may list a source a live bot has");
+        await rejects(() => updateVoiceBot(owner, rival.id, { status: "LIVE" }), "VOICE_BOT_SOURCE_TAKEN", "going live with a live bot's source is refused (case and spaces ignored)");
+        await updateVoiceBot(owner, rival.id, { config: { enquiryCalls: { enabled: true, sources: ["Brochure"] } } });
+        await q(`update "VoiceBot" set status = 'LIVE' where id = $1`, [rival.id]);
+        await rejects(() => updateVoiceBot(owner, rival.id, { config: { enquiryCalls: { enabled: true, sources: ["Brochure", "website"] } } }), "VOICE_BOT_SOURCE_TAKEN", "a live bot can't take another live bot's source");
+        await updateVoiceBot(owner, bot.id, { config: { enquiryCalls: { enabled: true, sources: ["Website"] } } });
+        check(true, "a live bot can still save its own sources");
+        await q(`update "VoiceBot" set status = 'PAUSED' where id = $1`, [rival.id]);
+
         const cancelWaiting = () => q(`update "VoiceBotCall" set status = 'CANCELLED' where "tenantId" = $1 and status in ('QUEUED', 'DIALING', 'IN_PROGRESS')`, [tenantId]);
 
         // ---- New enquiries ------------------------------------------------------------------------------

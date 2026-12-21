@@ -28,7 +28,7 @@ Sales › Applications: searchable, paginated application list; create from a le
 |---|---|---|
 | Module 12 phases 1–6 (catalog schema 0100–0101, eligibility gate 0115) | deployed | Sep–Oct 2026 |
 | Contextual Start application / Create case; application back-links and contact actions; application mobile cards | deployed | `c606f5e` |
-| Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp; plain text when telephony is off) | deployed (`05c5c97`, 22 Dec) | browser checks owed |
+| Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp; plain text when telephony is off) | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 
 ## Pending
 
@@ -40,7 +40,7 @@ Sales › Applications: searchable, paginated application list; create from a le
 - Application record sharing not implemented (phase 1).
 - UI-08 Applications tab on leads; UI-15 consistent record/list patterns; full role/state/document journey verification (UI review).
 - Search by application number (UX-13) (UI-07).
-- LeadSquared checklist Module 12 (14 open items) and Module 14 Learning & Counselling (20 open): see [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md).
+- Old checklist (verified 22 Dec 2026): Module 12 — 8 partly done, 6 missing (offers, fee milestones, application triggers/actions/reports, import/export); Module 14 Counselling — not built (4 partial bases) — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md), gaps in [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 
 ## Known issues / risks
 

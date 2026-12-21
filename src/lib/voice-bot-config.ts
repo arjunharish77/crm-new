@@ -11,6 +11,16 @@ export const VOICE_BOT_AI_OPTIONS = [
 ] as const;
 export type VoiceBotAi = (typeof VOICE_BOT_AI_OPTIONS)[number]["value"];
 
+// How the bot hears the caller (decision 36, 22 Dec 2026). Whisper is free but mishears Indian
+// phone audio and hits Groq's free limits; Sarvam is paid per minute, built for Indian languages
+// and Hindi-English mixing, and streams, so replies start sooner. A Sarvam bot falls back to
+// Whisper during a call when Sarvam fails and a Groq key is saved.
+export const VOICE_BOT_STT_OPTIONS = [
+    { value: "groq-whisper", label: "Groq Whisper", provider: "groq", description: "Free. Can mishear phone audio and Hindi-English mixing; limited by Groq's free tier." },
+    { value: "sarvam", label: "Sarvam", provider: "sarvam", description: "Paid per minute. Built for Indian phone calls and Hindi-English mixing; faster replies." },
+] as const;
+export type VoiceBotStt = (typeof VOICE_BOT_STT_OPTIONS)[number]["value"];
+
 export const VOICE_BOT_LANGUAGES = [
     { value: "hi", label: "Hindi" },
     { value: "en", label: "English" },
@@ -71,6 +81,7 @@ export const voiceBotConfigSchema = z.object({
     startLanguage: z.enum(["hi", "en"]).default("hi"),
     voices: z.object({ hi: voiceChoice.default({ provider: "google", voice: "" }), en: voiceChoice.default({ provider: "google", voice: "" }) }).default({ hi: { provider: "google", voice: "" }, en: { provider: "google", voice: "" } }),
     ai: z.enum(["groq-20b", "groq-120b", "claude-haiku", "claude-sonnet"]).default("claude-haiku"),
+    stt: z.enum(["groq-whisper", "sarvam"]).default("groq-whisper"),
     persona: text(4000),
     goal: text(2000),
     rules: text(6000),

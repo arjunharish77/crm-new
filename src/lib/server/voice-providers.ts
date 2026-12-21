@@ -4,16 +4,18 @@ import { executeAsSystem, queryAsSystem, queryOne, queryOneAsSystem, execute } f
 import { encryptSecretAtRest, readStoredSecret, type SecretContext } from "@/lib/server/secret-encryption";
 import { credentialRef } from "@/lib/server/secret-locations";
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
+import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { redactText } from "@/lib/log-redaction";
 
-// AI and voice providers for voice bots (voice bot plan §3, §3a; decisions 7, 22, 27–30). Keys
+// AI, speech and voice providers for voice bots (voice bot plan §3, §3a; decisions 7, 22, 27–30, 36). Keys
 // are entered in Voice bots › Providers and stored encrypted; they never go back to
 // the browser. Claude spend is counted per month against a cap the workspace sets (decision 29).
 
-export type VoiceProvider = "groq" | "claude" | "google" | "azure";
-export const VOICE_PROVIDERS: VoiceProvider[] = ["groq", "claude", "google", "azure"];
+export type VoiceProvider = "groq" | "claude" | "google" | "azure" | "sarvam";
+export const VOICE_PROVIDERS: VoiceProvider[] = ["groq", "claude", "google", "azure", "sarvam"];
 
 type StoredConfig = {
+    sarvamKey?: string | null;
     groqKey?: string | null;
     claudeKey?: string | null;
     googleKey?: string | null;
@@ -23,6 +25,7 @@ type StoredConfig = {
 };
 
 export type ProviderSettingsInput = {
+    sarvamKey?: string | null;
     groqKey?: string | null;
     claudeKey?: string | null;
     googleKey?: string | null;
@@ -35,7 +38,7 @@ export type ProviderSettingsInput = {
 export const CLAUDE_ALERT_LEVELS = [50, 80, 95, 100] as const;
 export const DEFAULT_CLAUDE_CAP_USD = 160;
 
-const KEY_FIELDS: Record<VoiceProvider, keyof StoredConfig> = { groq: "groqKey", claude: "claudeKey", google: "googleKey", azure: "azureKey" };
+const KEY_FIELDS: Record<VoiceProvider, keyof StoredConfig> = { groq: "groqKey", claude: "claudeKey", google: "googleKey", azure: "azureKey", sarvam: "sarvamKey" };
 
 // G5: keys are sealed for their workspace (AAD); the settings row is keyed by workspace.
 function voiceKeyContext(tenantId: string): SecretContext {
@@ -120,6 +123,7 @@ export async function getVoiceProviderSettings(tenantId: string, viewer?: KeyHin
         },
         google: { configured: !!config.googleKey, keyHint: hints.google ?? null },
         azure: { configured: !!config.azureKey, keyHint: hints.azure ?? null, region: config.azureRegion ?? "" },
+        sarvam: { configured: !!config.sarvamKey, keyHint: hints.sarvam ?? null },
         updatedAt,
     };
 }
@@ -189,6 +193,18 @@ export async function testVoiceProvider(tenantId: string, provider: VoiceProvide
             const needed = ["claude-haiku-5-5", "claude-sonnet-5-5"].filter((model) => !models.some((id) => id.startsWith(model)));
             return { ok: true, message: needed.length ? `Connected, but ${needed.join(" and ")} isn't available on this account.` : "Connected. Claude Haiku 5.5 and Sonnet 5.5 are available." };
         }
+        if (provider === "sarvam") {
+            // Sarvam has no free account endpoint: a quarter of a second of silence is transcribed
+            // (a tiny fraction of a paisa). 200 means the key works.
+            const form = new FormData();
+            form.append("file", new Blob([new Uint8Array(silentWav(0.25))], { type: "audio/wav" }), "check.wav");
+            form.append("model", "saaras:v3");
+            const response = await safeOutboundFetch(SARVAM_STT_URL, { method: "POST", headers: { "api-subscription-key": key }, body: form }, { timeoutMs: 10000 });
+            if (response.status === 401 || response.status === 403) return { ok: false, message: `Sarvam refused the key (${response.status}).` };
+            if (response.status === 429) return { ok: false, message: "Sarvam accepted the key but is rate limiting this account right now (429)." };
+            if (!response.ok) return { ok: false, message: `Sarvam answered ${response.status}. Check the key and the account's credits.` };
+            return { ok: true, message: "Connected. Sarvam speech-to-text is available." };
+        }
         if (provider === "google") {
             const result = await fetchJson("https://texttospeech.googleapis.com/v1/voices?languageCode=hi-IN", { headers: { "x-goog-api-key": key } });
             if (!result.ok) return { ok: false, message: `Google refused the key (${result.status}). Check that the Text-to-Speech API is enabled for it.` };
@@ -203,6 +219,19 @@ export async function testVoiceProvider(tenantId: string, provider: VoiceProvide
     } catch (error) {
         return { ok: false, message: error instanceof Error && error.name === "TimeoutError" ? "The provider didn't answer in time." : "The provider couldn't be reached." };
     }
+}
+
+const SARVAM_STT_URL = "https://api.sarvam.ai/speech-to-text";
+
+// A mono 16 kHz WAV of silence, for checking a speech-to-text key without speech.
+export function silentWav(seconds: number) {
+    const samples = Math.round(16000 * seconds);
+    const wav = Buffer.alloc(44 + samples * 2);
+    wav.write("RIFF", 0); wav.writeUInt32LE(36 + samples * 2, 4); wav.write("WAVE", 8);
+    wav.write("fmt ", 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+    wav.write("data", 36); wav.writeUInt32LE(samples * 2, 40);
+    return wav;
 }
 
 // ---- Voices --------------------------------------------------------------------------------------
@@ -425,6 +454,7 @@ export const USAGE_ALERT_PERCENT = 80;
 export function usageMeter(provider: VoiceProvider, input: { kind?: string | null; model?: string | null; audioSeconds?: number }) {
     if (provider === "claude") return "claude";
     if (provider === "google" || provider === "azure") return `${provider}-tts`;
+    if (provider === "sarvam") return "sarvam-stt"; // paid per minute; no free limit to track
     if (input.kind === "stt" || (!input.kind && Number(input.audioSeconds ?? 0) > 0)) return "groq-whisper";
     return `groq-chat:${(input.model || "openai/gpt-oss-20b").slice(0, 60)}`;
 }
@@ -466,7 +496,7 @@ export async function usageMeters(tenantId: string) {
     return { day, month: currentMonth(), meters: meters.sort((a, b) => a.meter.localeCompare(b.meter)) };
 }
 
-const METER_NAMES: Record<string, string> = { "groq-whisper": "Groq Whisper (hearing callers)", "google-tts": "Google voice", "azure-tts": "Azure voice" };
+const METER_NAMES: Record<string, string> = { "groq-whisper": "Groq Whisper (hearing callers)", "sarvam-stt": "Sarvam (hearing callers)", "google-tts": "Google voice", "azure-tts": "Azure voice" };
 export function meterName(meter: string) {
     return METER_NAMES[meter] ?? (meter.startsWith("groq-chat:") ? `Groq ${meter.slice("groq-chat:".length).replace(/^openai\//, "")}` : meter);
 }

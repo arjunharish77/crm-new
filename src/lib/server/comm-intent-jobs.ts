@@ -113,7 +113,7 @@ export async function expireCommIntents(options: CommJobOptions = {}): Promise<C
     // Review M-3: tenant rows expire whatever COMM_TENANT_DISPATCH_ENABLED says. Intents are accepted (and
     // credits reserved) while dispatch is still off (dark deploy, rollout); every intent row carries an
     // expiresAt, so its RESERVED credits are released here at expiry instead of staying locked. Expiry
-    // never sends and never touches a claimed (SENDING) row.
+    // never sends; a claimed (SENDING) row is settled only after its lease AND expiry have passed (below).
     // Discovery of ids only; each change in its own exact-tenant transaction.
     const due = await queryAsSystem<{ id: string; tenantId: string }>(
       `select id, "tenantId" from "CommunicationOutbox"
@@ -128,6 +128,26 @@ export async function expireCommIntents(options: CommJobOptions = {}): Promise<C
         return !!await writeRow(tx, row, { status: "EXPIRED", clearLease: true, errorCode: unknown ? "UNKNOWN_ACCEPTANCE_EXPIRED" : "EXPIRED", ...(unknown ? { needsManualDecision: true } : {}) });
       });
       if (done) result.tenantExpired += 1;
+    }
+    // Review fix (22 Dec 2026, finding 4): a tenant row left SENDING after its lease ran out (the sender stopped,
+    // dispatch was switched off) and past its expiry is settled like a platform row (expireStaleRow): provider
+    // acceptance wins, a recorded result is applied, an open attempt expires flagged for a manual decision,
+    // otherwise EXPIRED. Its credits are settled by writeRow, so they don't stay RESERVED for ever.
+    const roomLeft = limit - due.length;
+    if (roomLeft > 0) {
+      const stale = await queryAsSystem<{ id: string; tenantId: string }>(
+        `select id, "tenantId" from "CommunicationOutbox"
+         where dispatcher = 'COMM_SERVICE' and status = 'SENDING'
+           and "leaseExpiresAt" <= coalesce($1::timestamptz, clock_timestamp())
+           and "expiresAt" <= coalesce($1::timestamptz, clock_timestamp())
+         order by "expiresAt", id limit $2`, [now, roomLeft]);
+      for (const candidate of stale) {
+        const done = await withTenantWorkerTransaction(candidate.tenantId, async tx => {
+          const row = await lockTenantRow(tx, candidate.id, candidate.tenantId, { skipLocked: true });
+          return row ? expireStaleRow(tx, row) : false;
+        });
+        if (done) result.tenantExpired += 1;
+      }
     }
   }
   return result;

@@ -47,7 +47,7 @@ The everyday CRM objects. Leads carry contact data, owner, status, source, custo
 | Creator ownership; template-action enforcement on create/edit/delete | deployed | `sha-ae8d52b` (16 Dec) |
 | Change history as a table | deployed | `sha-bff205c` |
 | Loose dropdown match, "(not in the list)", Status dropdown in forms | deployed | `sha-ac99871` (21 Dec) |
-| Smarter phone import (`phoneForImport` + "+" fallback guard); phone fill from linked calls | deployed (`05c5c97`, 22 Dec) | browser checks owed |
+| Smarter phone import (`phoneForImport` + "+" fallback guard); phone fill from linked calls | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 
 ## Pending
 
@@ -62,7 +62,7 @@ The everyday CRM objects. Leads carry contact data, owner, status, source, custo
 - Two to-do systems (activity follow-ups and tasks) both on My day (UX-18).
 - Dedupe merge can store a non-E.164 phone with null parts (phase A messaging M-8, unverified); lead create scores the raw input phone (M-4, unverified).
 - Phone: no AI summaries etc. — see telephony. Hindi interface, multi-currency, custom objects (audit §7.2 P2) — planned later.
-- LeadSquared checklist open items for these modules (Tasks, Views, Forms placement, CRM objects): see [LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md) (unverified since Sep 2026).
+- Old checklist (verified 22 Dec 2026): opportunity stage governance (#232), lead status transition rules (#226), custom-field lifecycle (#212), activities calendar/edit history (#234, #235), approval-task type (#238), task-productivity report (#239) — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md), gaps in [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 
 ## Known issues / risks
 

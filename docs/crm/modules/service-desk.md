@@ -31,7 +31,7 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 - `caseRequesterPhone`'s bare catch swallows DB errors inside a transaction (messaging M-15, unverified).
 - Search by case number (UX-13) (UI-07).
 - Public help centre (G11) — later.
-- LeadSquared Module 19 Quality Management and Supervisor Coaching (19 open, module not built) — see [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md).
+- Old checklist Module 19 Quality Management and Supervisor Coaching (19 items; verified 22 Dec 2026: module not built, needs an owner go-ahead) — see [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md).
 
 ## Known issues / risks
 

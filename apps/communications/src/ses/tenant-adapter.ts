@@ -9,7 +9,7 @@ import { CommConfigError } from "../errors";
 import type { Logger } from "../log";
 import type { SecretFs } from "../secrets";
 import { DEFAULT_CALL_DEADLINE_MS, SES_TAG_SAFE, type SesApi, type SesSendEmailInput, type SesSendResult } from "./adapter";
-import { classifySesError, sesFailure, SES_CONFIGURATION_HOLD_SECONDS, sesPausedHoldSeconds, type SesAlert, type SesFailure } from "./errors";
+import { classifySesError, sesFailure, SES_CONFIGURATION_HOLD_SECONDS, sesPausedHoldSeconds, type SesAlert, type SesFailure, CONFIGURATION_RELATCH_WINDOW_MS, configurationRetryWaitMs } from "./errors";
 import { DEFAULT_ACCOUNT_MAX_AGE_MS, evaluateSendGuard, type GuardRefusal, type SesAccountSnapshot } from "./guard";
 import { createSesSdkClients } from "./sdk-client";
 import { assertSesSettings, normalizeAddress, SES_PRODUCTION_REGION, type SesSettings } from "./settings";
@@ -83,9 +83,24 @@ export type TenantSesSendRequest = Readonly<{
 export type TenantSesAdapter = Readonly<{
   send(request: TenantSesSendRequest): Promise<SesSendResult>;
   verifyIdentity(): Promise<{ ok: true } | { ok: false; failure: SesFailure }>;
+  /** The whole tenant sender's pause (credentials, account, region); null when sending. */
   pausedReason(): string | null;
   resume(): void;
+  /** Workspaces paused on their own (review fix 22 Dec 2026): how many SES tenants are held right now. */
+  tenantPauses(): number;
 }>;
+
+// Review fix (22 Dec 2026, finding 2): one workspace's SES configuration problem must not stop every
+// workspace. These codes are about ONE workspace's SES resources (its SES tenant, configuration set or
+// MAIL FROM domain), so they pause only that SES tenant; its messages are held (SES_TENANT_PAUSED, a CRM
+// hold code: no attempt budget spent) and everyone else keeps sending. An account-pause code while the
+// account's own GetAccount still says SendingEnabled is treated the same way (one paused SES tenant).
+// Every configuration pause, whole-sender or per workspace, is retried by itself after a wait (5 min,
+// doubling to 60 min while it keeps failing): one message probes, so a transient credential read during
+// key rotation heals without a restart. Account pauses keep the account-pause watch (pause-watch.ts).
+export const SES_TENANT_SCOPED_PAUSE_CODES: ReadonlySet<string> = new Set(["SES_RESOURCE_NOT_FOUND", "SES_MAIL_FROM_NOT_VERIFIED", "SES_TENANT_CONFIGURATION"]);
+const RELATCH_WINDOW_MS = CONFIGURATION_RELATCH_WINDOW_MS;
+const retryWait = configurationRetryWaitMs;
 
 // The credential binding: only APIs built by createTenantSesApi (from the tenant key file) are accepted.
 const TENANT_APIS = new WeakSet<object>();
@@ -159,6 +174,11 @@ export function createTenantSesAdapter(options: {
   const accountMaxAgeMs = options.accountMaxAgeMs ?? DEFAULT_ACCOUNT_MAX_AGE_MS;
   const onAlert = options.onAlert ?? ((alert: SesAlert) => log.error("ses_alert", { alert: alert.code, errorCode: alert.errorCode, scope: "TENANT" }));
   let paused: string | null = null;
+  /** When a configuration pause of the whole sender is retried (Infinity for account pauses: the watch resumes them). */
+  let pausedUntil = Number.POSITIVE_INFINITY;
+  let senderStrikes = 0;
+  let lastSenderRetryAt = Number.NEGATIVE_INFINITY;
+  const tenantLatches = new Map<string, { code: string; until: number; strikes: number }>();
   let identityVerified = false;
 
   const raise = (alert: SesAlert | null) => {
@@ -169,10 +189,39 @@ export function createTenantSesAdapter(options: {
       log.error("ses_alert_hook_failed", { alert: alert.code });
     }
   };
-  const latch = (failure: SesFailure) => {
+  const latch = (failure: SesFailure, sesTenantName?: string) => {
     if (!failure.pauseSending) return;
+    const accountSendingEnabled = options.account?.()?.sendingEnabled === true;
+    const workspaceOnly = !!sesTenantName
+      && (SES_TENANT_SCOPED_PAUSE_CODES.has(failure.errorCode) || (failure.failureClass === "ACCOUNT_PAUSED" && accountSendingEnabled));
+    if (workspaceOnly) {
+      const previous = tenantLatches.get(sesTenantName!);
+      const strikes = previous && now() - previous.until < RELATCH_WINDOW_MS ? previous.strikes + 1 : 0;
+      const until = now() + retryWait(strikes);
+      tenantLatches.set(sesTenantName!, { code: failure.errorCode, until, strikes });
+      log.error("ses_tenant_workspace_paused", { errorCode: failure.errorCode, sesTenant: sesTenantName, retryInMs: until - now(), strikes });
+      return;
+    }
     if (paused === null) log.error("ses_tenant_sender_paused", { errorCode: failure.errorCode });
     paused = failure.errorCode;
+    if (failure.failureClass === "CONFIGURATION") {
+      senderStrikes = now() - lastSenderRetryAt < RELATCH_WINDOW_MS ? senderStrikes + 1 : 0;
+      pausedUntil = now() + retryWait(senderStrikes);
+    } else {
+      pausedUntil = Number.POSITIVE_INFINITY;
+    }
+  };
+
+  /** The whole sender's pause, after retrying a configuration pause whose wait has passed. */
+  const currentPause = (): string | null => {
+    if (paused !== null && now() >= pausedUntil) {
+      log.warn("ses_tenant_sender_auto_retry", { previous: paused, strikes: senderStrikes });
+      paused = null;
+      pausedUntil = Number.POSITIVE_INFINITY;
+      identityVerified = false;
+      lastSenderRetryAt = now();
+    }
+    return paused;
   };
 
   async function withDeadline<T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -244,7 +293,8 @@ export function createTenantSesAdapter(options: {
   async function send(request: TenantSesSendRequest): Promise<SesSendResult> {
     // 1-2. Dark switches first: nothing about the request matters while tenant sending is off.
     if (!tenant.enabled) return refusal("GUARD", "TRANSIENT", "TENANT_SEND_DISABLED", { retryAfterSeconds: SES_CONFIGURATION_HOLD_SECONDS, pauseSending: true });
-    if (paused !== null) return refusal("PAUSED", "TRANSIENT", "SES_SENDER_PAUSED", { retryAfterSeconds: sesPausedHoldSeconds(paused), pauseSending: true });
+    const senderPause = currentPause();
+    if (senderPause !== null) return refusal("PAUSED", "TRANSIENT", "SES_SENDER_PAUSED", { retryAfterSeconds: sesPausedHoldSeconds(senderPause), pauseSending: true });
     if (settings.mode === "off") return refusal("GUARD", "TRANSIENT", "SES_SEND_MODE_OFF", { guardReason: "SES_SEND_MODE_OFF", retryAfterSeconds: 300, pauseSending: true });
 
     // 3. Scope.
@@ -258,6 +308,11 @@ export function createTenantSesAdapter(options: {
     }
     if (binding.sesTenantName !== sesTenantNameFor(binding.tenantOpaqueId) || isPlatformSesName(binding.sesTenantName)) {
       return refusal("INVALID_REQUEST", "REJECTED", "TENANT_BINDING_INVALID");
+    }
+    // Review fix (finding 2): this workspace alone is paused; hold its message until the retry time.
+    const workspacePause = tenantLatches.get(binding.sesTenantName);
+    if (workspacePause && now() < workspacePause.until) {
+      return refusal("PAUSED", "TRANSIENT", "SES_TENANT_PAUSED", { retryAfterSeconds: Math.max(30, Math.ceil((workspacePause.until - now()) / 1000)) });
     }
 
     // 6. The workspace's own configuration set for this workload.
@@ -380,12 +435,14 @@ export function createTenantSesAdapter(options: {
       output = await withDeadline(signal => api.sendEmail(input, { abortSignal: signal }));
     } catch (error) {
       const failure = classifySesError(error);
-      latch(failure);
+      latch(failure, binding.sesTenantName);
       raise(failure.alert);
       log.warn("ses_send_failed", { intentRef: request.intentRef, attemptId: request.attemptId, configurationSet, failureClass: failure.failureClass, errorCode: failure.errorCode, scope: "TENANT" });
       return fromFailure(failure, true, configurationSet);
     }
     const messageId = output?.MessageId;
+    // SES took the request: this workspace's own pause (if it had one) is over.
+    tenantLatches.delete(binding.sesTenantName);
     if (typeof messageId !== "string" || !messageId || messageId.length > 256) {
       return fromFailure(sesFailure("UNKNOWN_ACCEPTANCE", "SES_ACCEPTED_WITHOUT_MESSAGE_ID"), true, configurationSet);
     }
@@ -406,11 +463,16 @@ export function createTenantSesAdapter(options: {
   return Object.freeze({
     send,
     verifyIdentity,
-    pausedReason: () => paused,
+    pausedReason: () => currentPause(),
     resume: () => {
       if (paused !== null) log.warn("ses_tenant_sender_resumed", { previous: paused });
       paused = null;
+      pausedUntil = Number.POSITIVE_INFINITY;
       identityVerified = false;
+    },
+    tenantPauses: () => {
+      for (const [name, latchState] of tenantLatches) if (now() >= latchState.until + RELATCH_WINDOW_MS) tenantLatches.delete(name);
+      return [...tenantLatches.values()].filter(latchState => now() < latchState.until).length;
     },
   });
 }

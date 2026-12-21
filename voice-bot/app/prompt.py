@@ -70,7 +70,10 @@ def build_system_prompt(bot: dict[str, Any], reply_language: str) -> str:
         "- If the caller is busy, offer a callback time. If they don't want calls from the bot, apologise, call stop_bot_calls, then end_call.\n"
         "- If the caller is not the person you expected, or it's a wrong number, apologise and end_call with outcome wrong_number."
     )
-    sections.append("What to find out (save each answer with set_field as soon as you have it):\n" + _fields(bot.get("fields", [])))
+    sections.append(
+        "What to find out. When the caller answers, reply to them and call set_field in that same response, so they never wait in silence. "
+        "Save only what the caller clearly said, never a guess or a placeholder:\n" + _fields(bot.get("fields", []))
+    )
     if transfer.get("enabled"):
         rule = (transfer.get("rule") or "").strip() or "the caller is interested and ready to talk to a counsellor"
         sections.append(f"Handing over to a person: call transfer_to_person when {rule}, or whenever the caller asks for a person. Don't say goodbye first; a short hold message is played for you.")

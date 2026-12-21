@@ -30,6 +30,7 @@ export type ProviderSettings = {
     claude: { configured: boolean; keyHint: string | null; monthlyCapUsd: number; spentThisMonthUsd: number; month: string; alertLevels: number[] };
     google: { configured: boolean; keyHint: string | null };
     azure: { configured: boolean; keyHint: string | null; region: string };
+    sarvam: { configured: boolean; keyHint: string | null };
     updatedAt: string | null;
 };
 

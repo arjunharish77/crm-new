@@ -70,6 +70,17 @@ export const SES_CONFIGURATION_HOLD_SECONDS = 300;
 export const SES_ACCOUNT_PAUSE_HOLD_SECONDS = 20;
 /** The account-level pause codes (latch reasons the sender may clear itself on SendingEnabled = true). */
 export const SES_ACCOUNT_PAUSE_CODES: ReadonlySet<string> = new Set(["SES_SENDING_PAUSED", "SES_ACCOUNT_SUSPENDED"]);
+/**
+ * Review fix (22 Dec 2026, finding 2): a CONFIGURATION pause is retried by itself after this wait (5 min,
+ * doubling while it keeps failing, at most 60 min); one message probes. Used by both SES adapters.
+ */
+export const CONFIGURATION_RETRY_MIN_MS = 5 * 60_000;
+export const CONFIGURATION_RETRY_MAX_MS = 60 * 60_000;
+/** A pause set again within this long after its retry counts as "still failing" (the wait doubles). */
+export const CONFIGURATION_RELATCH_WINDOW_MS = 60 * 60_000;
+export function configurationRetryWaitMs(strikes: number): number {
+  return Math.min(CONFIGURATION_RETRY_MAX_MS, CONFIGURATION_RETRY_MIN_MS * 2 ** Math.min(Math.max(strikes, 0), 10));
+}
 export function isSesAccountPauseCode(code: string | null | undefined): boolean {
   return typeof code === "string" && SES_ACCOUNT_PAUSE_CODES.has(code);
 }

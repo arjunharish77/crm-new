@@ -178,7 +178,7 @@ async def run_call(speech_clips, monkeypatch, *, fail_first: bool):
 
     monkeypatch.setattr(main_module, "crm", CrmClient(f"http://127.0.0.1:{crm_port}", SECRET))
     monkeypatch.setattr(bot_module, "make_llms", fake_llms)
-    monkeypatch.setattr(bot_module, "GroqWhisperSTT", lambda **kwargs: FakeSTT([text for _, _, text in UTTERANCES], segments))
+    monkeypatch.setattr(bot_module, "make_stt", lambda *args, **kwargs: FakeSTT([text for _, _, text in UTTERANCES], segments))
     monkeypatch.setattr(bot_module, "make_tts", lambda bot, keys, language, rate: FakeTTS(sample_rate=rate))
 
     server = uvicorn.Server(uvicorn.Config(main_module.app, host="127.0.0.1", port=0, log_level="warning", ws="websockets"))
@@ -273,6 +273,8 @@ def test_switches_to_the_other_ai_when_one_fails(speech_clips, monkeypatch):
     received, messages, _, replies, llms = asyncio.run(run_call(speech_clips, monkeypatch, fail_first=True))
     events = [event["type"] for event in received["ends"][0]["events"]]
     assert "ai_switched" in events
+    errors = [event["detail"] for event in received["ends"][0]["events"] if event["type"] == "ai_error"]
+    assert errors and errors[0]["switched"] is True  # the failure is on the call record
     assert llms["fallback"].calls >= 1
     bot_lines = [entry["text"] for entry in received["ends"][0]["transcript"] if entry["role"] == "bot"]
     assert "जी, MBA के बारे में बताती हूँ।" in bot_lines  # the failed turn was still answered

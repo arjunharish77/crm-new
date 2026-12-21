@@ -29,7 +29,7 @@
 | Row report (0203), worker tenant context fix | deployed | `sha-7eafaae` |
 | Import wizard | deployed | `sha-1a09c6a` (16 Dec) |
 | Template-action checks on import/export | deployed | `sha-ae8d52b` |
-| Smarter phone import + review fix | deployed (`05c5c97`, 22 Dec) | browser checks owed |
+| Smarter phone import + review fix | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 
 ## Pending
 
@@ -39,7 +39,7 @@
 - BE-30 exports stop at 25,000 rows without saying so; BE-29 imports with no size cap / stuck "Queued" if the queue push fails (partly fixed by leases — verify) (audit §4.2).
 - Export downloads don't re-check access after rights are removed (messaging M-16; unverified).
 - A failed export leaves its written file unreferenced; privacy erase deletes files before rows (phase-b ledger, parked).
-- Import rollback/cancel and approval for destructive imports: 7 of 8 import-governance sub-items covered in Sep (LeadSquared checklist; unverified).
+- Import rollback/cancel and approval for destructive imports (old checklist #33/#273, verified 22 Dec 2026: still open); bulk field update with preview and undo (#275); unified request history (#270) — [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 - UI-14: make imports and "Your exports" easy to find (UX-3 export history in the account menu) (UI review).
 
 ## Known issues / risks

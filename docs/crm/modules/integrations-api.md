@@ -53,7 +53,7 @@ Public API v1 and API keys, SCIM, webhooks (outbound subscriptions and inbound),
 - Old push-history rows hold raw URLs (owner's call on cleanup) (Piece 1).
 - Form submission operations (review queue, approval before record creation, correction/resubmit) — LeadSquared checklist, not built; dynamic field components (lookup search, dependent dropdowns, file upload, computed fields) (checklist "Forms and CRM Placement").
 - MH-17 partner lead registration (G6) and partner performance (see [rewards.md](rewards.md)).
-- LeadSquared Module 9 (14 open) and Module 16 (6 open) items: see [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md).
+- Old checklist (verified 22 Dec 2026): Module 9 — 3 done (dedupe centre, backup runbook, tests), 11 partly done; Module 16 — event bus done, quotas/permission diff/uninstall scan left; MCP server (Module 22) not built — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md), gaps in [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 
 ## Known issues / risks
 

@@ -14,6 +14,7 @@ const ADAPTER_DECIDED_HOLDS = [
   "SES_ACCESS_DENIED", // unnamed 403
   "SES_SEND_MODE_OFF",
   "SES_SENDER_PAUSED",
+  "SES_TENANT_PAUSED", // review fix 22 Dec 2026: one workspace paused on its own
   // Review M-4: CRM/service settings mismatches and guard refusals of SES-routed recipients.
   ...SES_SETTINGS_MISMATCH_HOLD_CODES,
   ...SES_GUARD_HOLD_REASONS,

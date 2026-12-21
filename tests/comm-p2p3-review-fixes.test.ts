@@ -13,6 +13,7 @@ const db = vi.hoisted(() => ({
   attempts: [] as Record<string, unknown>[],
   reservationState: "HELD" as string | null,
   due: [] as Array<{ id: string; tenantId: string }>,
+  staleDue: [] as Array<{ id: string; tenantId: string }>,
 }));
 
 function respond(pool: string, sql: string, params: unknown[] = []) {
@@ -32,6 +33,7 @@ function respond(pool: string, sql: string, params: unknown[] = []) {
   if (sql.includes(`from "CommunicationCreditReservation" where "tenantId" = $1 and "intentRef" = $2`)) return { rows: db.reservationState ? [{ state: db.reservationState }] : [] };
   if (sql.includes(`update "PlatformMessageIntent" i`)) return { rows: [] };
   if (sql.includes(`from "PlatformMessageIntent"`) && sql.includes(`status = 'SENDING'`)) return { rows: [] };
+  if (sql.includes(`select id, "tenantId" from "CommunicationOutbox"`) && sql.includes(`status = 'SENDING'`) && sql.includes(`"leaseExpiresAt" <=`)) return { rows: db.staleDue };
   if (sql.includes(`select id, "tenantId" from "CommunicationOutbox"`) && sql.includes(`"expiresAt" <=`)) return { rows: db.due };
   throw new Error(`unexpected SQL (${pool}): ${sql.slice(0, 90)}`);
 }
@@ -98,6 +100,7 @@ beforeEach(() => {
   db.attempts = [];
   db.reservationState = "HELD";
   db.due = [];
+  db.staleDue = [];
   for (const fn of Object.values(credits)) fn.mockClear();
 });
 afterEach(() => {
@@ -195,6 +198,26 @@ describe("M-3: tenant rows expire even while COMM_TENANT_DISPATCH_ENABLED is off
     const result = await expireCommIntents({ settings: readCommOperationSettings({}), limit: 10 });
     expect(result.tenantExpired).toBe(1);
     expect(credits.releaseCredits).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("review fix 22 Dec 2026 (finding 4): tenant rows stuck SENDING expire too", () => {
+  it("a lease-expired SENDING tenant row past its expiry, with no attempt, is EXPIRED and its credits released", async () => {
+    db.staleDue = [{ id: "o1", tenantId: "t1" }];
+    db.tenantRow = tenantRow({ status: "SENDING", creditReservationId: "res_00000001", leaseExpiresAt: new Date(DB_NOW.getTime() - 60_000), expiresAt: new Date(DB_NOW.getTime() - 1000) });
+    db.reservationState = "RESERVED";
+    db.attempts = [];
+    const result = await expireCommIntents({ settings: readCommOperationSettings({}), limit: 10 });
+    expect(result.tenantExpired).toBe(1);
+    expect(credits.releaseCredits).toHaveBeenCalledTimes(1);
+    const update = db.calls.find(call => call.sql.startsWith(`update "CommunicationOutbox"`));
+    expect(update?.params[0]).toBe("EXPIRED");
+  });
+
+  it("the stale query asks for SENDING rows whose lease AND expiry have passed (source)", () => {
+    const source = readFileSync(join(__dirname, "../src/lib/server/comm-intent-jobs.ts"), "utf8");
+    expect(source).toMatch(/status = 'SENDING'\s+and "leaseExpiresAt" <= coalesce\(\$1::timestamptz, clock_timestamp\(\)\)\s+and "expiresAt" <= coalesce/);
+    expect(source).toContain("return row ? expireStaleRow(tx, row) : false;");
   });
 });
 

@@ -14,16 +14,17 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ProviderSettings } from "./types";
 
-type Provider = "groq" | "claude" | "google" | "azure";
-type Draft = { groqKey: string; claudeKey: string; googleKey: string; azureKey: string; azureRegion: string; claudeMonthlyCapUsd: string; remove: Provider[] };
+type Provider = "groq" | "sarvam" | "claude" | "google" | "azure";
+type Draft = { groqKey: string; sarvamKey: string; claudeKey: string; googleKey: string; azureKey: string; azureRegion: string; claudeMonthlyCapUsd: string; remove: Provider[] };
 
 const emptyDraft = (settings: ProviderSettings): Draft => ({
-    groqKey: "", claudeKey: "", googleKey: "", azureKey: "", azureRegion: settings.azure.region ?? "",
+    groqKey: "", sarvamKey: "", claudeKey: "", googleKey: "", azureKey: "", azureRegion: settings.azure.region ?? "",
     claudeMonthlyCapUsd: String(settings.claude.monthlyCapUsd), remove: [],
 });
 
 const PROVIDERS: Array<{ key: Provider; title: string; description: string; field: keyof Draft; placeholder: string; help: string }> = [
-    { key: "groq", title: "Groq", field: "groqKey", placeholder: "gsk_…", description: "Turns callers' speech into text (Whisper), and can run the conversation. Use a free Groq account just for the CRM.", help: "From console.groq.com › API keys." },
+    { key: "groq", title: "Groq", field: "groqKey", placeholder: "gsk_…", description: "Turns callers' speech into text (Whisper, free), and can run the conversation. Use a free Groq account just for the CRM. Also the backup for Sarvam.", help: "From console.groq.com › API keys." },
+    { key: "sarvam", title: "Sarvam speech-to-text", field: "sarvamKey", placeholder: "Sarvam API subscription key", description: "Paid, per minute: hears Indian phone audio and Hindi-English mixing far better than Whisper, and replies start sooner. Used by bots set to Sarvam (Basics tab).", help: "From dashboard.sarvam.ai › API keys. Testing sends a quarter-second of silence." },
     { key: "claude", title: "Claude (Anthropic)", field: "claudeKey", placeholder: "sk-ant-…", description: "Runs the conversation for bots set to Claude, writes call summaries and fields, drafts bots and reviews calls.", help: "From console.anthropic.com › API keys." },
     { key: "google", title: "Google Text-to-Speech", field: "googleKey", placeholder: "AIza…", description: "The bot's voice: Chirp 3 HD Indian Hindi and English voices, free up to the monthly allowance.", help: "A Google Cloud API key with the Text-to-Speech API enabled." },
     { key: "azure", title: "Azure Speech", field: "azureKey", placeholder: "Key 1 from the Speech resource", description: "Backup voice when Google's free allowance runs out (decision 7).", help: "From the Azure portal › your Speech resource › Keys and endpoint." },

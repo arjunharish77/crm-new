@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 import { Search } from "lucide-react";
-import { VOICE_BOT_AI_OPTIONS, type VoiceBotConfig } from "@/lib/voice-bot-config";
+import { VOICE_BOT_AI_OPTIONS, VOICE_BOT_STT_OPTIONS, type VoiceBotConfig } from "@/lib/voice-bot-config";
+import { callStartLanguage } from "@/lib/voice-bot-language";
 import { Section } from "@/components/common/section";
 import { FormField } from "@/components/common/form-field";
 import { SelectField } from "./select-field";
@@ -31,6 +32,9 @@ type Props = {
 export function BasicsPanel({ name, onNameChange, nameError, config, update, providers, catalog, opportunityTypes }: Props) {
     const claudeAvailable = !!providers?.claude.configured && (providers.claude.spentThisMonthUsd < providers.claude.monthlyCapUsd);
     const groqAvailable = !!providers?.groq.configured;
+    const sarvamAvailable = !!providers?.sarvam?.configured;
+    // The call starts in the language the opening line is written in (decision 36 review).
+    const writtenStart = callStartLanguage(config.openingLine, config.languages, config.startLanguage);
     const toggleLanguage = (language: "hi" | "en", checked: boolean) => {
         const languages = checked ? [...new Set([...config.languages, language])] : config.languages.filter((item) => item !== language);
         if (!languages.length) return;
@@ -65,6 +69,24 @@ export function BasicsPanel({ name, onNameChange, nameError, config, update, pro
                 </RadioGroup>
             </Section>
 
+            <Section layout="split" id="basics-hearing" title="Hearing callers" description="How the bot turns what the caller says into text. If Sarvam fails during a call and a Groq key is saved, Whisper takes over.">
+                <RadioGroup value={config.stt} onValueChange={(stt) => update({ stt: stt as VoiceBotConfig["stt"] })} aria-label="Speech-to-text for callers" className="grid gap-2 sm:grid-cols-2">
+                    {VOICE_BOT_STT_OPTIONS.map((option) => {
+                        const unavailable = option.provider === "sarvam" ? !sarvamAvailable : !groqAvailable;
+                        return (
+                            <Label key={option.value} htmlFor={`stt-${option.value}`} className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 font-normal has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5">
+                                <RadioGroupItem id={`stt-${option.value}`} value={option.value} className="mt-0.5" />
+                                <span className="min-w-0 space-y-0.5">
+                                    <span className="block text-sm font-medium">{option.label}</span>
+                                    <span className="block text-xs text-muted-foreground">{option.description}</span>
+                                    {unavailable ? <span className="block text-xs text-status-warning-foreground">{option.provider === "sarvam" ? "Add a Sarvam key in Providers." : "Add a Groq key in Providers."}</span> : null}
+                                </span>
+                            </Label>
+                        );
+                    })}
+                </RadioGroup>
+            </Section>
+
             <Section layout="split" id="basics-languages" title="Languages and voices" description="The bot replies in the caller's language and switches when they do, including Hinglish (decision 16).">
                 <fieldset className="space-y-2">
                     <legend className="text-sm font-medium">Languages</legend>
@@ -82,6 +104,11 @@ export function BasicsPanel({ name, onNameChange, nameError, config, update, pro
                                 <SelectItem value="hi">Hindi</SelectItem>
                                 <SelectItem value="en">English</SelectItem>
                             </SelectField>
+                ) : null}
+                {config.languages.length > 1 && writtenStart !== config.startLanguage ? (
+                    <p role="status" className="text-xs text-status-warning-foreground">
+                        The opening line is written in {writtenStart === "hi" ? "Hindi" : "English"}, so calls start in {writtenStart === "hi" ? "Hindi" : "English"}, with that voice.
+                    </p>
                 ) : null}
                 {config.languages.map((language) => (
                     <VoiceSelect key={language} language={language} value={config.voices[language]} providers={{ google: !!providers?.google.configured, azure: !!providers?.azure.configured && !!providers.azure.region }}

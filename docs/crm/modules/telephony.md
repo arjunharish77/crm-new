@@ -42,14 +42,14 @@ Workspaces connect one phone provider under **Settings › Integrations › Phon
 | Dispositions rebuild (0206) | deployed | `sha-ae8d52b` (16 Dec); UNext shows Disposition button and Call Disposition activities |
 | Dialler recordings through the CRM; one-line call summary; change history as a table | deployed | `sha-bff205c` (16 Dec) |
 | Review fixes: outcome rules before insert, date-time answers in agent time, mapping as system action, masked note edits keep numbers, call history keeps people's edits, "can't be called back" only with a callLogId | deployed | `sha-ac99871` (21 Dec) |
-| Phone fill from linked calls; Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp); Disposition no longer hidden by Activities rights | deployed (`05c5c97`, 22 Dec) | browser checks owed |
+| Phone fill from linked calls; Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp); Disposition no longer hidden by Activities rights | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 | MCube ↔ CRM integration API document (Claude Docs) for UNext | written 13 Dec | outside the repo |
 
 ## Pending
 
 - Owner browser checks: click-to-call confirmation, hidden numbers, phone settings screen, the T19 block in Call updates, inbound popup at 390 px light/dark, masked headers survive save/test call, rotate shows the secret once, Reveal writes an audit row, non-admins get 403 (phase-a HANDOFF; G5 telephony report; P2 ledger 16 Dec).
 - Recording fetch not yet tried against a real MCube recording link (P2 ledger 16 Dec).
-- Creating a lead from a hidden-number popup: the popup links the call after creating the lead, and `linkCallLogToLead` fills an empty lead phone from the call (SYSTEM action) — deployed (`05c5c97`, 22 Dec); browser checks owed 21 Dec; a live check with a hidden-number user is owed after deploy.
+- Creating a lead from a hidden-number popup: the popup links the call after creating the lead, and `linkCallLogToLead` fills an empty lead phone from the call (SYSTEM action) — production accepted (`05c5c97`, 22 Dec) 21 Dec; a live check with a hidden-number user is owed after deploy.
 - Exports/reports rely on existing field masking for hidden numbers (P2 ledger 16 Dec).
 - Custom diallers store only `httpStatus` on the call log, not the reply body — product note, owner offered, not decided (P1 ledger 15 Dec).
 - Telephony review parked minors: M4 (UX only), M7 (correlation; guide advises echoing `{{call.id}}`), M14 (signed endpoint trusts body `leadId`, tenant-signed), M15 (guide wording), M16 (extra smoke coverage); T10: no admin notification on final outcome-push failure (phase-a ledger 13 Dec).

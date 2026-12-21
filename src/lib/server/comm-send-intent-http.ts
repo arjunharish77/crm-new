@@ -15,6 +15,8 @@ const MESSAGES: Partial<Record<SendIntentCode, string>> = {
   CONFIGURATION_SET_NOT_READY: "Sending for this workspace isn't ready yet.",
   SUPPRESSED: "This address can't receive email from this workspace.",
   DO_NOT_EMAIL: "This person is marked Do not Email.",
+  DUPLICATE_RECIPIENT: "This address is already in the list; it gets the email once.",
+  MESSAGE_TOO_LARGE: "This email is too large to send once filled in (about 1.5 MB at most). Shorten the content or remove some images and links.",
   CONSENT_REQUIRED: "This person hasn't agreed to receive this kind of email.",
   OPTED_OUT: "This person opted out of this kind of email.",
   INSUFFICIENT_CREDITS: "Not enough email credits.",

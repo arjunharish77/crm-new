@@ -12,7 +12,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 
 | When | Item | Module | Source |
 |---|---|---|---|
-| **before 29 Dec 2026 23:39 IST** | Unnati Vidya SES check before the legacy rollback window ends (bounces/complaints, delivery, DMARC reports); after that the route can't return to LEGACY | [communications-email](modules/communications-email.md) | P2 ledger 15 Dec |
+| **before 29 Dec 2026 23:39 IST** | Unnati Vidya SES check before the legacy rollback window ends (bounces/complaints, delivery, DMARC reports); after that the route can't return to LEGACY. **Part A done 22 Dec:** only 1 email sent on SES since 16 Dec (delivered, no bounces/complaints) — too small a sample; parts B (SES account/reputation), C (Super Admin pages), D (DMARC) still owed | [communications-email](modules/communications-email.md) | P2 ledger 15 Dec |
 | on/after 30 Dec 2026 | SMTP rollback path (P1 Q7: kept 14 days after the 16 Dec SES cutover). **Owner 22 Dec: decide after the Unnati Vidya SES check** (due before 29 Dec 23:39): if SES is healthy, prepare the SMTP removal for approval on/after 30 Dec; nothing changes until then | [communications-email](modules/communications-email.md) | P1 ledger Q7; owner 22 Dec |
 | **on/after 15 Jan 2027** | **Retire legacyV1 (G5 step 6):** remove legacyV1 from the keyring, `CRM_SECRET_KEY_RETIRED_IDS=legacyv1` for 31 days, `secrets-keycheck.ts retire legacyv1`; then drop the separate "master key" password-manager entry | [security-secrets](modules/security-secrets.md) | P1 ledger 15 Dec; SECRET_KEYS.md |
 | **early March 2027** (reminder 3 Mar) | **Rotate the Communications AWS keys:** `comm-send`, `comm-events` due 13 Mar 2027; provisioner, tenant sender due 15 Mar 2027 | [communications-email](modules/communications-email.md) | P1 ledger, G-8 |
@@ -21,7 +21,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 | when UNext is ready | **UNext crm.u-next.com waiting on their DNS** (CNAME → app.unnatify.com, DNS only; TXT `_unnatify-verification.crm.u-next.com`), then Verify DNS & HTTPS and run the live acceptance list | [branding-domains](modules/branding-domains.md) | P2 ledger 16 Dec |
 | when the owner is ready | **UNext email onboarding** in the browser (Email domains on → add onlinemanipal.com + smu.onlinemanipal.com → their 10 DNS records + DMARC → sender, postal address, price, credits, feature keys → canary → SES) | [communications-email](modules/communications-email.md) | P2 ledger 16 Dec |
 | 13 May 2027 | DPDP core obligations apply (notice, consent, age/parental consent, request tracker, breach register) — see phase B B4 below | [security-secrets](modules/security-secrets.md) | audit §3.4 |
-| next session on the voice bot | **Voice bot on hold: prod test call "Invalid URL"** (Sentry TypeError on `POST /api/voice-bots/[id]/test-call`, calls BLOCKED NOT_READY) | [voice-bot](modules/voice-bot.md) | memory voice-bot-decisions |
+| after the owner commits | **Voice bot resumed 22 Dec (decision 36):** release the reliability fixes + Sarvam speech-to-text (CRM via `deploy.sh`, then rebuild the voice-bot container; OPERATIONS §6), add the Sarvam key, set the bot to Sarvam, phone + browser test calls. "Invalid URL" closed (27 Oct, before `7e80237`) | [voice-bot](modules/voice-bot.md) | LEDGER 22 Dec |
 | when convenient | **Reseed the Demo Tenant** (0206 deleted its 800 seeded manual call/email activities, unlinked 200 tasks) | [platform-admin](modules/platform-admin.md) | P2 ledger 16 Dec |
 
 ## 2. P1 — In progress and ready to finish
@@ -31,7 +31,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 - Phone fill from linked calls (`linkCallLogToLead`), Applications page click-to-call — [telephony](modules/telephony.md) (P2 ledger 21 Dec).
 - Smarter phone import (`phoneForImport` + "+" fallback guard) — [data-import-export](modules/data-import-export.md), [core-records](modules/core-records.md) (P2 ledger 21 Dec).
 - MF-02 frequency-limit wording; X-06 Settings › Messaging sub-headings — [communications-email](modules/communications-email.md) (P2 ledger 21 Dec).
-- Piece 3 **Batch C leftovers** + **Batch D** (incl. CA-20, DO-04), **migration 0207** template rename, IN-02 designed-template guard — [communications-email](modules/communications-email.md) (LEDGER 22 Dec). Owed before release: owner browser check of the new screens (composer dialog/checklist, overview chart, setup strip, routing test, preferences forms, SMTP fields, onboarding panel).
+- Piece 3 **Batch C leftovers** + **Batch D** (incl. CA-20, DO-04), **migration 0207** template rename, IN-02 designed-template guard — [communications-email](modules/communications-email.md) (LEDGER 22 Dec). Owner browser checks passed 22 Dec (production accepted).
 
 ### Owner actions and checks
 - Browser checks owed: Send email composer, import wizard, External push, template builder, click-to-call confirmation, hidden numbers, preference page, Email setup, Email health, timeline modal, platform email console, invitation and forced-change flows, WP-3O 14-step checklist, phase A screens (contextual Create forms, call chip, IP allowlist page, 2FA enrol, Activity/History tabs, phone settings, T19 block), G5 telephony checks (masked headers, Reveal audit), branding on a real device — [ui-design-system](modules/ui-design-system.md), [communications-email](modules/communications-email.md), [telephony](modules/telephony.md) (P2 ledger 16 Dec; phase-a HANDOFF; G5 telephony report).
@@ -50,7 +50,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 ## 3. P2 — Before more customers (launch line, phase B rest, phase C)
 
 ### Communications hardening — [communications-email](modules/communications-email.md)
-- Independent review of `apps/communications/**`, WP-12A, the P1 console, the simulator script, WP-3O pages, WP-3P fixes, final-gate fixes and Retry setup (P1/P2/P3 handoffs; recommended).
+- **Independent review done 22 Dec** (see LEDGER): 3 important findings — SES events lost to the DLQ after a ~10-min Postgres/SNS outage (+ no redrive runbook); one workspace's SES configuration error pauses all workspaces (and platform mail) until restart; transient CRM/S3 failures burn the attempt budget → FAILED without a send — and 3 minor (stuck SENDING workspace rows keep credits reserved; bulk endpoint doesn't de-duplicate; no final payload size check). **All six fixed 22 Dec (implemented locally, locally tested, not committed)** — release CRM first, then the Communications image (deploy-communications.sh) — [communications-email](modules/communications-email.md).
 - G-10 service alerts beyond log lines (`comm.service_alert` + CRM job, "before go-live"); G-4 SHA256-only SNS verifier; G-11 auth-reserve read-back; G-17 separate comm DB roles (decide); keyed HMAC recipient hashes (owner, later) (P1 runbook gaps).
 - Group 4 capacity: measured limits for comm containers and `comm_service`; measure the F6 runtime-role check on the VPS (P0 handoff; P3-22).
 - Reputation enforcement (`COMM_REPUTATION_ENFORCE`) stays observe until the owner switches it; risk from Q4+Q7+Q11+Q14 (P3-01).
@@ -60,8 +60,8 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 - Drop unused 0177 tag index; real SES shapes for `GetConfigurationSet` (P1 review; WP-F).
 
 ### Phase B rest (operate safely) — [security-secrets](modules/security-secrets.md), [OPERATIONS](../ops/OPERATIONS.md)
-- B2-1 busy-hours baseline; B2-2 memory limits and Postgres tuning for web/worker/postgres, 4 GB swap, chrony (OPS-7) (phase B plan).
-- B3 alerting and uptime: Better Stack monitor and heartbeats (D3/D4), ops metrics, ops check, Sentry scrub, access logs, auto-restart of unhealthy web/worker, B3-5 breach runbook (phase B plan; audit #29).
+- **B2-2 built 22 Dec (implemented locally, locally tested):** log rotation + memory limits on every service, PostgreSQL tuning (no swap, OOM-protected), Redis 512 MB noeviction, Node heap for web/worker. B2-1 baseline taken 22 Dec (16 GB, 4 CPU, no swap, disk 41%; website 660 MB → limit 1536m; voice bot 887 MB → 2g); images pinned (PostgreSQL 16.14, Redis 7.4.9, Caddy 2.11.4). **Owed:** release + apply ([OPERATIONS §1.2](../ops/OPERATIONS.md), restarts PostgreSQL/Redis once) and the 4 GB swap (§1.3; clock already synced, chrony not needed) (phase B plan).
+- **B3-0/1/2 built 22 Dec (implemented locally, locally tested):** `ops-check.sh` 5-minute host check + Better Stack heartbeat (D3/D4), `ops-metrics.ts --check`, restart of web/worker after 3 unhealthy checks. **Owed:** release, then the owner's Better Stack setup, `.env.ops`, cron and alert proof ([runbooks/MONITORING.md](../runbooks/MONITORING.md)). Still to build: B3-3 Sentry scrub + alert rules, B3-4 access logs + 180-day shipping, B3-5 breach runbook (phase B plan; audit #29).
 - B4 legal and privacy: facts sheet, legal pages (terms, privacy, DPA; D6/D7), privacy settings, form notice + consent with evidence (D8), age gate (D9 = C), call-recording notice (D10), erasure finder + engine (ADM-15/LEGAL-6/BE-25), retire the website-visit tracker (D11; `src/app/api/tracking/page-visit` still exists), unsubscribe-all incl. PHONE; MH-9 DPDP pack (phase B plan; audit §3.4, §7.1).
 - Timed rebuild rehearsal (skipped by owner; RTO unmeasured) — optional (phase-b ledger).
 - Uploaded files are not malware-scanned (raise at every release review); app-files lifecycle rules; `SECRET_REJECT_PLAINTEXT` (optional) (P0 group 5).
@@ -112,24 +112,70 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 ### After launch (owner decisions)
 - Razorpay subscription billing (decision 3) — [platform-admin](modules/platform-admin.md).
 - **The ML fix (ML-1…ML-13, ML01–ML21), then switch model scoring back on** (decision 6); AI-1…AI-7 — [ai-ml](modules/ai-ml.md).
-- **The voice bot** (on hold): fix "Invalid URL", rebuild/redeploy the container, fix `/voice-bot/health` 404, wave G part 2 live test list, stop-list removal screen, VB-2 compliance (UTC quiet hours, NCPR/DND scrub, AI/recording notice, minors), VB-3 call cap, VB-5 knowledge processing isolation, confirm the four choices made without asking — [voice-bot](modules/voice-bot.md).
+- **The voice bot** (resumed 22 Dec; silences/slowness fixed locally, Sarvam added): wave G part 2 live test list, stop-list removal screen, VB-2 compliance (UTC quiet hours, NCPR/DND scrub, AI/recording notice, minors), VB-3 call cap, VB-5 knowledge processing isolation — [voice-bot](modules/voice-bot.md). (The four wave-F choices were reviewed 22 Dec: decisions 37–40.)
+
+### LeadSquared checklist gaps (verified 22 Dec 2026)
+
+The 301 unticked items of the old checklist were checked against the code on 22 Dec 2026: 29 done, 156 partly done, 100 missing, 2 obsolete, 1 declined, 13 rubric. The verdict for each item, with evidence, is in [LEGACY_GAP_CHECKLIST_OPEN.md](LEGACY_GAP_CHECKLIST_OPEN.md). `#n` = item number there. Gaps already listed elsewhere in this backlog (MH-x, UI-xx, B4, phase F) are named here, not repeated.
+
+**Whole modules not built — each needs an owner go-ahead and a plan before any work**
+- Counselling operations (#80–#99; partial bases: task playbooks, call-script objections, reassignment history, document checklist) = G4/MH-12, phase E — [applications-catalog](modules/applications-catalog.md).
+- Quality management and supervisor coaching (#129–#147) — [service-desk](modules/service-desk.md).
+- MCP server for AI agents (#180–#198) — [integrations-api](modules/integrations-api.md).
+- Partner Portal 2.0 rest (#60, #63, #65–#68, #72, #76–#78: onboarding/KYC, deal registration = MH-17, tiers, content hub, co-marketing, preferences, partner triggers, partner API, channel reports) — [rewards](modules/rewards.md).
+
+**Rewards and payouts** — [rewards](modules/rewards.md)
+- Payout risk controls: duplicate-payout detection, cycle lock, recalculation preview, approver ≠ creator (#23, #256); reconciliation workflow (#24); clawbacks and rule simulation (#254, #257); dispute analytics (#258).
+- Gamification economy, analytics and governance (#25, #251, #252), seasons/missions (#249), team/partner-org competitions (#253).
+- Partner: branch/finance contacts (#61), finance/referral-only role templates (#62), field-level sharing (#64), partner Views/scorecards (#73), document expiry/verification (#74), lead-ownership disputes (#71).
+
+**Applications** (most = phase E MH-4/5/7/14) — [applications-catalog](modules/applications-catalog.md)
+- Offers (#50), fee milestones (#51), application triggers/actions/reports (#54–#56), import/export (#58), granular permissions (#57), detail-page payments and communications (#52), conversion flow and Applications tab on leads (#53, UI-08), eligibility and stage gates (#48, #49).
+
+**Forms** — [integrations-api](modules/integrations-api.md)
+- Submission review queue / approval before record creation (#30); submission→version link and per-version embed (#26); field analytics beyond drop-off (#241). Dynamic fields, signed context, file limits, consent = MH-6 and B4-4 above (#27, #29, #240, #242).
+
+**Platform, entitlements and admin** — [platform-admin](modules/platform-admin.md)
+- Module-aware workers, seeders, report/export datasets, demo data, retention, packaging and contract tests (#170, #173–#176, #178, #179); module usage telemetry (#171); per-module set-up checklist (#177); tenant wizard limits/connectors (#168).
+- Settings change management (#262) and dependency map (#263); scored tenant readiness (#264); one readiness/health dashboard (#19, #260); sandbox/live separation (#40, #281 = PA-7/H3).
+
+**Security and compliance** — [security-secrets](modules/security-secrets.md), [access-permissions](modules/access-permissions.md)
+- Permission review centre / effective permissions (#120); automated RBAC matrix test (#20, #213) and isolation tests per route family (#214); login-failure and export-activity dashboards (#38, #121); retention purge approval and exceptions (#122); field classification (#125); field-level encryption (#124, decide if needed). SSO (#39, #119) = MH-13; erasure engine (#123) = B4.
+
+**Core records and data** — [core-records](modules/core-records.md), [data-import-export](modules/data-import-export.md)
+- Opportunity stage governance: required-before-stage rules, lost reasons, stage SLA (#232); lead status transition rules / required fields by status (#226); custom-field lifecycle (#212); activities calendar mode and edit history (#234, #235); approval-task type (#238); task-productivity report (#239).
+- Import rollback/cancel and approval (#33, #273); bulk field update with preview and undo (#275); data-quality rule engine (#35, #227); lineage view (#276); unified request history (#270).
+
+**Automations, reports, connectors** — [automations](modules/automations.md), [reports-analytics](modules/reports-analytics.md), [integrations-api](modules/integrations-api.md)
+- Sub-automations and re-enrolment rules (#284); destructive-action approval (#287).
+- Report joins/drill-down (#288); dashboard-level filters (#289); report gallery favourites/preview (#290); formula versioning (#292); per-widget budgets (#294).
+- Marketplace: tenant quotas (#114), permission diff on upgrade (#115), uninstall dependency scan (#116); connector OAuth/sync engine (#32, connector framework above); telephony credential-expiry alerts (#280); general event replay (#282); API reference (#269 = G7/MH-20).
+
+**Telephony** — [telephony](modules/telephony.md)
+- Click-to-call from Views row actions and global search (#102, verify first); callbacks in the Tasks calendar (#107); telephony automation actions (assign to queue, escalate) (#109); recording notice (#110 = B4-7).
+
+**DevOps** — [OPERATIONS](../ops/OPERATIONS.md)
+- Migration lint for duplicate numbers and destructive SQL (#149); staging environment (#151); release notes/env diff automation (#152, #167); queue pause/resume (#160); latency/slow-query monitoring (#157); user-flow synthetic checks (#158); maintained browser suite (#165); central log search (#159); demo scenario map and demo health check (#219, #223).
+
+**Foundations (phase F code quality)** — [CRM](CRM.md)
+- Shared lookup resolver (#14, #204), condition metadata service (#16), sensitive-action registry (#17), job registry with module keys (#18), consolidated manifests (#199), bounded-service folders (#200), CRUD event contract (#201), list/detail API contracts (#202, #203), policy and mutation helpers (#205, #206), state-machine constraints (#208), resilience tests (#272), performance budgets (#271, UI-22).
 
 ## 5. P4 — Housekeeping and old parked minors (verify before acting)
 
 - Phase A data/automations minors: M1 (0160 not re-run safe), M3, M4, M5, M6, M7, `escalate_case` self-wait — [automations](modules/automations.md) (FIX-A; final-review).
 - Phase A messaging/phone minors M-1 … M-17 (except M-14, gone): SMS/WA campaign stopped by unparseable phones, scores in AI context and reports while scoring off, raw-phone scoring on create, 500 vs 403 on self-learning routes, AI spend gaps, UTC exclusion windows, dedupe merge non-E.164, `{{phone}}` throw on review-flagged leads, unindexed inbound phone lookups, tenant-wide popup context, disposition ids from the request, plain-text connector webhook token, dead code, export downloads without access re-check, demo seed using real mobile ranges; I-7/I-8 not done by design; security M5 utm cap — [telephony](modules/telephony.md), [marketing](modules/marketing.md), [ai-ml](modules/ai-ml.md), [security-secrets](modules/security-secrets.md) (final-review/messaging-phone.md; FIX-B).
 - Phase A UI minor M8 create-opportunity-dialog re-fetch; telephony parked M4, M7, M14, M15, M16; T10 no admin notice on final push failure — [telephony](modules/telephony.md), [ui-design-system](modules/ui-design-system.md).
-- Final-gate carries: `form-submit-side-effects-smoke` stale admin fixture; `voice-bot-knowledge-smoke` unknown-site assertion — [voice-bot](modules/voice-bot.md) (phase-a HANDOFF §2).
+- Final-gate carry: `form-submit-side-effects-smoke` stale admin fixture (phase-a HANDOFF §2). (`voice-bot-knowledge-smoke` passed on 22 Dec.)
 - Background jobs rebuild the user without the MFA gate (phase-a HANDOFF §6) — [access-permissions](modules/access-permissions.md).
 - Privacy erase deletes files before rows; failed export leaves an unreferenced file (phase-b ledger) — [data-import-export](modules/data-import-export.md).
 - Custom diallers store only `httpStatus` (owner not decided) — [telephony](modules/telephony.md).
 - Piece 4 wizard limits (30 s preview, newest-50 status, no dup-rule preview, header actions crowded) — [data-import-export](modules/data-import-export.md).
 - Piece 2 limits (designed TRANSACTIONAL templates, legacy plain text, unfilled custom fields in simple templates); Piece 1 masking by parameter name — [communications-email](modules/communications-email.md).
 - `scripts/ui-auth-provisioning-smoke.cjs` broken at its reset-password step; 51 `ui-*.cjs` browser smokes not run in recent gates — [ui-design-system](modules/ui-design-system.md).
-- Old admin pages `rate-limits`, `retention`, `usage` (UI stubs in July) — verify current state — [platform-admin](modules/platform-admin.md).
-- Pin the Caddy image version (phase A deploy checklist) — [OPERATIONS](../ops/OPERATIONS.md).
+- ~~Old admin pages `rate-limits`, `retention`, `usage` (UI stubs in July)~~ settled 22 Dec: they read real API routes; browser look owed — [platform-admin](modules/platform-admin.md).
+- ~~Pin the Caddy image version~~ done in B2-2 (`caddy:2.11.4-alpine`, implemented locally, 22 Dec) — [OPERATIONS](../ops/OPERATIONS.md).
 - Commercial pricing sheet (outer workspace) is Supabase-era: refresh before use — [CRM](CRM.md).
-- The 301 unticked items of the old LeadSquared checklist — [LEGACY_GAP_CHECKLIST_OPEN.md](LEGACY_GAP_CHECKLIST_OPEN.md).
+- Old LeadSquared checklist: verified 22 Dec 2026; gaps moved to P3 "LeadSquared checklist gaps" above. Small follow-ups from it: a real-file browser check of a partner invoice PDF on S3 (#21); confirm click-to-call from Views rows/global search (#102).
 
 ## 6. Unverified claims to settle
 

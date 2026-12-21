@@ -133,7 +133,7 @@ describe("compose: comm-redis", () => {
   const script = redis.command.join("\n");
 
   it("is a separate Redis with AOF, maxmemory and noeviction, password from its own file", () => {
-    expect(redis.image).toBe("redis:7-alpine");
+    expect(redis.image).toBe("redis:7.4.9-alpine"); // pinned 22 Dec 2026 (phase B B2-2)
     expect(script).toContain("--maxmemory-policy noeviction");
     expect(script).toMatch(/--maxmemory \d+mb/);
     expect(script).toContain("--appendonly yes");

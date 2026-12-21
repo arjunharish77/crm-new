@@ -1,388 +1,439 @@
-# Open items from the old LeadSquared gap checklist
+# Old LeadSquared gap checklist — verified status
 
-Generated on 22 Dec 2026 from the archived `LEADSQUARED_GAP_CHECKLIST.md` (the September 2026 "source of truth" checklist: 350 items ticked, **301 unticked**). Each unticked item is listed below, shortened to its first sentences. **Status of every item: unverified** — none was re-checked against the code after September 2026, and many were later covered by round-1/round-2 UI work, phase A, Communications P0–P3 or the Dec reviews. To settle an item, read the full text in `docs-archive/crm-repo/root/LEADSQUARED_GAP_CHECKLIST.md`, check the code, then either move it into [BACKLOG.md](BACKLOG.md) under its module or mark it done here. The 11 "Enterprise Completion Standard" lines are a per-module rubric, not tasks.
+The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, **301 unticked**) was the old source of truth. On **22 Dec 2026** every unticked item was checked against the code (routes, pages, server modules, migrations, tests, CI and deploy scripts) and the current module docs. Each item now has a verdict. Real gaps are in [BACKLOG.md](BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026), grouped by module. Full item text: `docs-archive/crm-repo/root/LEADSQUARED_GAP_CHECKLIST.md`.
 
-| Section | Open |
-|---|---|
-| Enterprise Completion Standard | 11 |
-| Phase 0 — Foundation | 8 |
-| Gamification & Payouts | 6 |
-| Forms and CRM Placement | 5 |
-| Priority Module 1 — Tasks | 1 |
-| Priority Module 9 — Data Platform, Integrations, and Governance | 14 |
-| Priority Module 12 — Product Catalog and Enrollment/Application Management | 14 |
-| Priority Module 13 — Partner Portal 2.0 and Channel Management | 20 |
-| Priority Module 14 — Learning and Counseling Operations | 20 |
-| Priority Module 15 — Telephony and Call Center Operations Upgrade | 13 |
-| Priority Module 16 — Marketplace and App Ecosystem | 6 |
-| Priority Module 18 — Security, Compliance, and Enterprise Admin | 10 |
-| Priority Module 19 — Quality Management and Supervisor Coaching | 19 |
-| Priority Module 20 — Testing, Release Management, and DevOps Operations | 20 |
-| Priority Module 21 — Tenant Module Entitlements and Modular Platform | 12 |
-| Priority Module 22 — MCP Server: AI Agent Interface | 19 |
-| Enterprise Upgrade Audit — Existing Functionality Depth | 84 |
-| Automations | 5 |
-| Reporting, Dashboards, and Governance | 7 |
-| Navigation, UI, and Design Quality | 7 |
-| **Total** | **301** |
+**How far to trust a verdict:** these are code-reading verdicts (does the route, page, table or test exist and cover the item?). They are not browser or production acceptance. "Done" means built in the code, deployed with the releases up to `05c5c97` unless a note says *local*. Anything marked *unverified* inside a note needs a closer look before you build on it.
+
+| Verdict | Meaning | Count |
+|---|---|---|
+| Done | Built; nothing needed from this item | 29 |
+| Partly done | Some of it built; the note says what is left | 156 |
+| Missing | Not built | 100 |
+| Obsolete | No longer applies (Supabase era) | 2 |
+| Declined | Declined earlier on purpose | 1 |
+| Rubric | Per-module acceptance rubric, not a task | 13 |
+| **Total** | | **301** |
+
+| Section | Done | Partly | Missing | Other |
+|---|---|---|---|---|
+| Enterprise Completion Standard | 0 | 0 | 0 | 11 |
+| Phase 0 — Foundation | 0 | 8 | 0 | 0 |
+| Gamification & Payouts | 0 | 3 | 1 | 2 |
+| Forms and CRM Placement | 1 | 3 | 1 | 0 |
+| Priority Module 1 — Tasks | 0 | 0 | 1 | 0 |
+| Priority Module 9 — Data Platform, Integrations, and Governance | 3 | 11 | 0 | 0 |
+| Priority Module 12 — Product Catalog and Enrollment/Application Management | 0 | 8 | 6 | 0 |
+| Priority Module 13 — Partner Portal 2.0 and Channel Management | 1 | 9 | 10 | 0 |
+| Priority Module 14 — Learning and Counseling Operations | 0 | 4 | 16 | 0 |
+| Priority Module 15 — Telephony and Call Center Operations Upgrade | 8 | 5 | 0 | 0 |
+| Priority Module 16 — Marketplace and App Ecosystem | 1 | 4 | 0 | 1 |
+| Priority Module 18 — Security, Compliance, and Enterprise Admin | 2 | 7 | 1 | 0 |
+| Priority Module 19 — Quality Management and Supervisor Coaching | 0 | 0 | 19 | 0 |
+| Priority Module 20 — Testing, Release Management, and DevOps Operations | 6 | 13 | 1 | 0 |
+| Priority Module 21 — Tenant Module Entitlements and Modular Platform | 1 | 3 | 8 | 0 |
+| Priority Module 22 — MCP Server: AI Agent Interface | 0 | 0 | 19 | 0 |
+| Enterprise Upgrade Audit — Existing Functionality Depth | 5 | 60 | 17 | 2 |
+| Automations | 1 | 4 | 0 | 0 |
+| Reporting, Dashboards, and Governance | 0 | 7 | 0 | 0 |
+| Navigation, UI, and Design Quality | 0 | 7 | 0 | 0 |
 
 ## Enterprise Completion Standard
 
-- [ ] Module can be enabled/disabled per tenant and respects module dependencies, role permissions, field permissions, tenant scope, and partner/applicant/external-user scope.
-- [ ] Module has a focused workspace UI with list/search/filter, create/edit/detail flows, bulk actions where relevant, exports where relevant, friendly names instead of raw ids, responsive behavior, and no cluttered everything-on-one-page layout.
-- [ ] Module has admin settings for lifecycle/status values, templates, ownership/assignment, required fields, notifications, automation eligibility, export policy, retention policy, and audit visibility.
-- [ ] Module uses dynamic dropdown-backed selectors for all picklist/lookup/condition fields, including multi-select where a field can naturally hold or compare multiple values.
-- [ ] Module supports Views, advanced filters, reports, dashboards, exports, automations, audit logs, notifications, and worker jobs where relevant.
-- [ ] Module has clear state machines for irreversible or sensitive transitions, with server-side guards, idempotency, audit logs, and approval/step-up controls where needed.
-- [ ] Module handles empty, loading, error, permission-denied, disabled-module, stale-data, and background-processing states in UI without console-only failures.
-- [ ] Module has API coverage for GET/POST/PATCH/DELETE including auth negative cases, RBAC, tenant isolation, validation errors, idempotency, and structured user-friendly error responses.
-- [ ] Module has performance controls: pagination, indexes for common filters/sorts, worker offload for expensive operations, request cancellation/debounce in UI, and no N+1 query patterns.
-- [ ] Module has seed/demo fixtures that look meaningful for a live sales/admissions demo and that can be regenerated idempotently per tenant.
-- [ ] Module has documentation/runbook notes for setup, env vars/connectors, worker dependencies, migrations, backup/restore implications, and production verification.
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 1 | Module can be enabled/disabled per tenant and respects module dependencies, role permissions, field permissions,… | Rubric | Per-module acceptance rubric; use when a module is reviewed |
+| 2 | Module has a focused workspace UI with list/search/filter, create/edit/detail flows, bulk actions where relevant,… | Rubric | Rubric |
+| 3 | Module has admin settings for lifecycle/status values, templates, ownership/assignment, required fields,… | Rubric | Rubric |
+| 4 | Module uses dynamic dropdown-backed selectors for all picklist/lookup/condition fields, including multi-select where… | Rubric | Rubric |
+| 5 | Module supports Views, advanced filters, reports, dashboards, exports, automations, audit logs, notifications, and… | Rubric | Rubric |
+| 6 | Module has clear state machines for irreversible or sensitive transitions, with server-side guards, idempotency,… | Rubric | Rubric |
+| 7 | Module handles empty, loading, error, permission-denied, disabled-module, stale-data, and background-processing… | Rubric | Rubric |
+| 8 | Module has API coverage for GET/POST/PATCH/DELETE including auth negative cases, RBAC, tenant isolation, validation… | Rubric | Rubric |
+| 9 | Module has performance controls | Rubric | Rubric |
+| 10 | Module has seed/demo fixtures that look meaningful for a live sales/admissions demo and that can be regenerated… | Rubric | Rubric |
+| 11 | Module has documentation/runbook notes for setup, env vars/connectors, worker dependencies, migrations,… | Rubric | Rubric |
 
 ## Phase 0 — Foundation
 
-- [ ] Add a canonical module registry in code and database so sidebar items, API guards, workers, settings, seeders, reports, views, automations, and exports all read module availability from the same source. …
-- [ ] Add tenant bootstrap checklist: create tenant, choose modules, create platform/admin users, seed roles/teams/sales groups, seed module defaults, run migrations, verify health, and generate demo credentials. Not built …
-- [ ] Add shared lookup/value-label resolver used by UI, exports, reports, audit logs, notifications, filters, automations, and workers so raw ids never leak into user-facing surfaces. Not built as a single shared service …
-- [ ] Add shared tenant formatting service for timezone, date/time, currency, number formatting, fiscal year, and locale; all UI and exports must use it instead of browser/system defaults. …
-- [ ] Add global condition metadata service for fields/operators/values across modules, with dynamic picklist values, lookup search, multi-select semantics, permission filtering, and module entitlement filtering. Not built as one service …
-- [ ] Add shared action permission registry for sensitive actions: payout/payment transitions, export/download, model promotion, automation publish, campaign launch, partner suspension, tenant suspension, and impersonation. Not built as a registry …
-- [ ] Add central background-job registry: job name, required module, queue, concurrency, retry policy, idempotency key, visibility in request history/job history, and worker health status. …
-- [ ] Add a production readiness dashboard combining migrations, schema freshness, API smoke status, worker queues, Redis, Postgres, ML service, connectors, storage, and recent failed jobs. …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 12 | Add a canonical module registry in code and database so sidebar items, API guards, workers, settings, seeders,… | Partly done | Module catalogue + `TenantModuleEntitlement`, `module-access.ts`, Platform admin › Modules/Module bundles drive nav and API guards. Workers, seeders and report/export datasets don't read it (#170, #174, #175) |
+| 13 | Add tenant bootstrap checklist | Partly done | Create-tenant dialog with module choice; onboarding readiness (`api/onboarding/readiness`). No migrate/verify-health/demo-credential steps |
+| 14 | Add shared lookup/value-label resolver used by UI, exports, reports, audit logs, notifications, filters,… | Partly done | Friendly names done surface by surface (UI rounds); no single shared resolver service. Same as #204 |
+| 15 | Add shared tenant formatting service for timezone, date/time, currency, number formatting, fiscal year, and locale | Partly done | `getDisplaySettings` + MF-01 workspace time zone (`05c5c97`). Fiscal-year setting not found |
+| 16 | Add global condition metadata service for fields/operators/values across modules, with dynamic picklist values,… | Partly done | Field/operator metadata (`getSmartViewFields`, `FilterColumnEntry`) shared by Views and filters; automations/forms not on one service |
+| 17 | Add shared action permission registry for sensitive actions | Partly done | Privileged action requests (`api/privileged-action-requests`, Platform admin › Privileged actions), step-up for some actions; not one registry covering payouts, model promotion, campaign launch |
+| 18 | Add central background-job registry | Partly done | `job-queue.ts` job definitions, Platform admin › Jobs + dead letters; jobs don't declare a required module (#175) |
+| 19 | Add a production readiness dashboard combining migrations, schema freshness, API smoke status, worker queues, Redis,… | Partly done | Separate pages: Schema status, Module health, Jobs, `/api/health`, Communications health; no single readiness dashboard |
 
 ## Gamification & Payouts
 
-- [ ] Full RBAC lockdown across all ~103 existing API routes — only new routes plus a targeted set of the most sensitive existing ones (roles, permission-templates, users, settings, automations-v2) got `requireInternalUser`; a full sweep is separate follow-up work. …
-- [ ] End-to-end verification of PDF generation against a real Supabase Storage bucket — the pure numbering/tax-split logic is unit-tested and the full flow is build-verified, but not run against live Storage infrastructure. Requires real Supabase credentials this environment doesn't have; …
-- [ ] Migrations `0001`–`0007` in `migrations/` have not been applied to the real database — run them manually in the Supabase SQL Editor, then re-export `SCHEMA.md`. This is a production/staging deployment action outside this local dev environment; not attempted here.
-- [ ] Add payout operational risk controls: duplicate payout detection, payout-cycle lock, recalculation preview, maker-checker approval, payment reference uniqueness, bank/tax detail readiness checks, and exception queue.
-- [ ] Add payout reconciliation workflow: finance upload/import, match payouts to payment references, mark partially paid, failed payment retry, payment reversal, partner notification, and reconciliation audit report.
-- [ ] Add gamification economy controls: point liability dashboard, reward stock/availability, expiry rules, manual adjustment approval, suspicious point velocity alerts, season reset, and reward fulfillment SLA.
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 20 | Full RBAC lockdown across all ~103 existing API routes — only new routes plus a targeted set of the most sensitive… | Partly done | Phase A permission work + `tests/admin-only-routes.test.ts`; no automated every-route RBAC check (#213) |
+| 21 | End-to-end verification of PDF generation against a real Supabase Storage bucket — the pure numbering/tax-split… | Obsolete | Supabase Storage is gone; invoice PDFs are rendered by `invoice-pdf.tsx` and stored in app files (S3). A real-file browser check of a partner invoice is the only follow-up |
+| 22 | Migrations `0001`–`0007` in `migrations/` have not been applied to the real database — run them manually in the… | Obsolete | Supabase era; migrations now run through `deploy.sh` on the VPS (0001–0207 applied) |
+| 23 | Add payout operational risk controls | Partly done | Approve, hold, release-hold, mark-paid (payment reference), adjustments, statements exist (`api/payouts/[id]/*`). Not found: duplicate-payout detection, cycle lock, recalculation preview, approver ≠ creator |
+| 24 | Add payout reconciliation workflow | Missing | No payout reconciliation (finance upload, matching, partial/failed/reversed payments) |
+| 25 | Add gamification economy controls | Partly done | Reward redemptions exist (`api/gamification-redemptions`). No point-liability view, stock, expiry, adjustment approval or suspicious-pattern checks |
 
 ## Forms and CRM Placement
 
-- [ ] Add form version lifecycle: draft, published, archived, cloned, rollback, publish notes, version-specific embed snippets, and submission-to-version lineage. Not built -- a `Form` has a single live `config`, edited in place; …
-- [ ] Add enterprise form security: spam/bot protection, rate limiting, allowed origins for embeds, signed hidden context, webhook signature support, file upload restrictions, and consent capture audit. Not built …
-- [ ] Add multi-step form builder with conditional sections/tabs, progress indicators, save-and-resume tokens, partial submission retention, and abandonment analytics. …
-- [ ] Add dynamic field components: lookup search, dependent dropdowns, multi-select picklists, catalog/course selectors, date/time in tenant timezone, file upload, computed fields, and validation messages. …
-- [ ] Add form submission operations: review queue, duplicate matching, approval before record creation for sensitive forms, correction workflow, resubmit, reject, and audit trail. Not built -- confirmed no review-queue/approval-gate code anywhere in the forms submission path; …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 26 | Add form version lifecycle | Partly done | Draft, publish, versions, restore (`api/forms/[id]/{draft,publish,versions,restore}`). Not found: submission→version link, per-version embed snippet, publish notes |
+| 27 | Add enterprise form security | Partly done | Honeypot, rate limit and origin check in `forms-postgres.ts`. Missing: signed hidden context, file-upload limits, consent evidence (MH-6, B4-4) |
+| 28 | Add multi-step form builder with conditional sections/tabs, progress indicators, save-and-resume tokens, partial… | Done | Conditional sections/tabs, save-and-resume (`api/public/forms/[identifier]/progress`), Form drop-off report |
+| 29 | Add dynamic field components | Partly done | Basic field types incl. file/hidden; no lookup search, dependent dropdowns or catalogue pickers (MH-6) |
+| 30 | Add form submission operations | Missing | No submission review queue / approval before record creation / correction-resubmit |
 
 ## Priority Module 1 — Tasks
 
-- [ ] **Forward-looking, not yet applicable** (moved here from the former "### Tasks" Enterprise-Upgrade-Audit subsection, which was otherwise superseded by this module's own work above): add cross-module task permission/visibility scoping for partner users and case/applicant/counseling contexts once thos …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 31 | Forward-looking, not yet applicable (moved here from the former "### Tasks" Enterprise-Upgrade-Audit subsection,… | Missing | Not applicable until applicant/counselling contexts exist (phase E) |
 
 ## Priority Module 9 — Data Platform, Integrations, and Governance
 
-- [ ] Add OAuth/app connector registry: connector catalog, tenant installs, encrypted secrets, test connection, health status, sync status, error history, field mapping, and admin-only access controls. …
-- [ ] Add import governance: reusable import templates, staged validation, duplicate strategy, rollback/cancel, partial-failure report, approval for destructive imports, import history, and worker-backed processing. …
-- [ ] Add dedupe and merge center for leads, opportunities, partners, users, and accounts if added later: match rules, fuzzy matching, survivorship rules, manual review queue, merge audit, and unmerge strategy where feasible. **All 6 named capabilities real for Leads and Opportunities; …
-- [ ] Add data quality rule engine: required fields by stage/status, invalid values, stale records, missing owner, duplicate contact data, invalid UTM combinations, SLA anomalies, and scheduled data-quality scorecards. …
-- [ ] Add consent and privacy governance: retention policies, field masking, right-to-delete/export flows, channel consent history, lawful-basis metadata, suppression retention, and admin privacy audit. **6 of 7 sub-items real; …
-- [ ] Add backup and restore runbook plus admin visibility: Postgres backups, object/file storage backups, restore rehearsal checklist, point-in-time restore assumptions, and backup freshness dashboard. Not built …
-- [ ] Add audit and compliance dashboards: privileged actions, login failures, permission changes, export/download activity, payout/payment actions, webhook failures, connector secret changes, and impersonation history. …
-- [ ] Add SSO and enterprise identity backlog: SAML/OIDC SSO, SCIM user provisioning, enforced MFA policy, session timeout, device/session list, domain verification, and just-in-time role/team mapping. Not built …
-- [ ] Add tenant environment controls: sandbox tenant cloning, seed/test data labeling, production-change approvals, maintenance banner, feature flags per tenant, and safe migration readiness checks. **4 of 6 sub-items real (2 newly built, 2 already-existing and confirmed); …
-- [ ] Add data catalog: searchable module/field catalog, custom-field ownership, picklist value lifecycle, field usage impact, reports/views/automations referencing a field, and safe deprecation flow. Not built …
-- [ ] Add observability dashboard: API latency/error rates, slow queries, worker queue depth, failed jobs, retry counts, cache health, storage failures, and tenant-level usage trends. Not built as its own dashboard …
-- [ ] Add security hardening tasks: full RBAC route audit, CSRF/session checks for mutating APIs, tenant-isolation tests for every route family, secret redaction in logs, and structured error responses without leaking internals. …
-- [ ] Add performance hardening tasks: pagination on every list endpoint, consistent count strategy, query indexes for common filters, N+1 query audit, large export streaming, and background job offloading for expensive work. …
-- [ ] Add tests for API key scopes, webhook signature failures, connector secret redaction, import/export governance, dedupe merge audit, retention deletes, tenant isolation, and worker retry/dead-letter behavior. **Already substantially covered, just not as one named consolidated suite** …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 32 | Add OAuth/app connector registry | Partly done | Marketplace apps: installs, encrypted secrets, diagnostics, usage, health overview. No OAuth or sync engine v2 (connector framework, round-2 wave 5) |
+| 33 | Add import governance | Partly done | Import wizard (Piece 4): staged validation, duplicate strategy, partial-failure report. Rollback/cancel and approval for destructive imports open |
+| 34 | Add dedupe and merge center for leads, opportunities, partners, users, and accounts if added later | Done | Dedupe centre: rules, scan, matches, merge, unmerge, audits (`api/dedupe/*`, Settings › Data › Duplicates). Per-field merge choices in the UI = UI-10 |
+| 35 | Add data quality rule engine | Partly done | Data-quality and data-quality-history reports; no rule engine (required fields by stage, stale/invalid rules) |
+| 36 | Add consent and privacy governance | Partly done | Retention policies + enforcement, privacy requests (`api/governance/gdpr`), consent history, masking. Lawful-basis metadata and the B4 consent/erasure work open |
+| 37 | Add backup and restore runbook plus admin visibility | Done | `docs/runbooks/BACKUP_AND_RESTORE.md`, nightly + offsite backup, weekly restore test, heartbeats (Better Stack set-up owed). No in-app freshness view (heartbeat replaces it) |
+| 38 | Add audit and compliance dashboards | Partly done | Security › Audit log (review, comments, legal hold), Platform audit logs, Privileged actions, Impersonation review. No login-failure / export-activity dashboard |
+| 39 | Add SSO and enterprise identity backlog | Partly done | SCIM v2, MFA + trusted devices, session list/revoke, security policies. SAML/OIDC and domain verification missing (MH-13) |
+| 40 | Add tenant environment controls | Partly done | Maintenance banner, module/feature gates, suspend tenant. Sandbox cloning + seed labelling missing (PA-7/H3) |
+| 41 | Add data catalog | Partly done | Settings › Analytics › Data catalog. Field usage impact and safe deprecation = #212 |
+| 42 | Add observability dashboard | Partly done | Jobs, Module health, Rate limits, Usage pages; host checks in `ops-check.sh` (local). No API latency / slow-query view |
+| 43 | Add security hardening tasks | Partly done | Origin check in `src/proxy.ts`, secret redaction, phase A review. No automated RBAC/isolation suites (#213, #214) |
+| 44 | Add performance hardening tasks | Partly done | Lists paginated; N+1 audit, count strategy, index review open (phase F BE-20) |
+| 45 | Add tests for API key scopes, webhook signature failures, connector secret redaction, import/export governance,… | Done | Covered by existing suites (old note: "substantially covered, not one named suite") |
 
 ## Priority Module 12 — Product Catalog and Enrollment/Application Management
 
-- [ ] Add course/specialization dropdowns on lead, opportunity, application, forms, imports, reports, views, automations, scoring, and marketing audiences using dynamic catalog values instead of static text fields.
-- [ ] Add UTM and acquisition metadata as first-class fields for lead and opportunity/application context: campaign, medium, source, term, content, landing page, referrer, ad group, keyword, and click id.
-- [ ] Add eligibility rule builder: education level, marks/percentage, entrance exam, location, nationality, work experience, documents, course prerequisites, and custom field conditions. …
-- [ ] Add application stage workflow: stage entry/exit criteria, SLA targets, required activities/tasks/documents, payment milestones, approval gates, and automatic next-stage suggestions. …
-- [ ] Add offer/admission workflow: offer letter generation, conditional offer, acceptance, rejection, deferral, withdrawal, cancellation, refund state, and audit trail.
-- [ ] Add payment/fee milestone tracking: application fee, admission fee, semester fee, scholarship adjustment, due dates, payment status, receipt metadata, and integration-ready payment references.
-- [ ] Add application detail page with applicant summary, course/program context, stage timeline, documents, payments, communications, tasks, activities, scoring, partner attribution, and audit history.
-- [ ] Add lead/opportunity conversion into application records, preserving source attribution, owner, partner, activities, tasks, communications, score history, and duplicate checks.
-- [ ] Add application-aware automations: application created, stage changed, document uploaded/rejected/verified, fee due, fee paid, offer issued, offer accepted, enrolled, deferred, withdrawn, and cancelled.
-- [ ] Add application actions to automations: create/update application, change stage, assign reviewer, request document, send offer, send fee reminder, create task, add note, update payment milestone, and enroll student.
-- [ ] Add application-aware reports and dashboards: applications by university/course/intake/stage/source/partner, document pendency, fee collection, conversion funnel, stage aging, offer acceptance, enrollment yield, and partner/source ROI.
-- [ ] Add permission model: who can manage catalog, edit applications, verify documents, change stage, issue offers, edit fees, mark payments, export application data, and view sensitive applicant fields.
-- [ ] Add import/export support for catalog, applications, documents metadata, payment milestones, and stage history with validation reports and rollback where feasible.
-- [ ] Add tests for catalog value filtering, application number uniqueness, stage workflow rules, eligibility checks, document checklist state, payment milestone transitions, permissions, reports, and automation triggers/actions.
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 46 | Add course/specialization dropdowns on lead, opportunity, application, forms, imports, reports, views, automations,… | Partly done | Catalogue programmes/entities and course pickers in leads/opportunities/applications; not in every builder (UNext MUJ Course dropdown open) |
+| 47 | Add UTM and acquisition metadata as first-class fields for lead and opportunity/application context | Partly done | UTM fields + tracking script; gclid/fbclid capture on forms open (MH-6) |
+| 48 | Add eligibility rule builder | Partly done | Eligibility check per application (`api/applications/[id]/eligibility`); location, nationality, work experience, prerequisites open |
+| 49 | Add application stage workflow | Partly done | Stage + workflow routes; prerequisites, fee/approval gates, SLA processing open |
+| 50 | Add offer/admission workflow | Missing | Offer workflow: schema only (migration 0101); MH-14 phase E |
+| 51 | Add payment/fee milestone tracking | Missing | Fee milestones: schema only (0101); MH-5 phase E |
+| 52 | Add application detail page with applicant summary, course/program context, stage timeline, documents, payments,… | Partly done | Application detail page with stage, documents, reminders; payments and communications panels missing |
+| 53 | Add lead/opportunity conversion into application records, preserving source attribution, owner, partner, activities,… | Partly done | Applications link to lead/opportunity; Applications tab on leads (UI-08) and a carry-over conversion flow not built |
+| 54 | Add application-aware automations | Missing | Application triggers in automations (MH-7) |
+| 55 | Add application actions to automations | Missing | Application actions in automations (MH-7) |
+| 56 | Add application-aware reports and dashboards | Missing | No application reports (admissions funnel, MH-7) |
+| 57 | Add permission model | Partly done | `assertApplicationAccess` record access; no granular verify/offer/fee permissions |
+| 58 | Add import/export support for catalog, applications, documents metadata, payment milestones, and stage history with… | Missing | No import/export for applications, documents or milestones |
+| 59 | Add tests for catalog value filtering, application number uniqueness, stage workflow rules, eligibility checks,… | Partly done | Application tests exist for stages/documents; offers/fees untested (not built) |
 
 ## Priority Module 13 — Partner Portal 2.0 and Channel Management
 
-- [ ] Add partner onboarding workflow: invite, application, KYC/document collection, approval, contract acceptance, activation, suspension, reactivation, and audit history.
-- [ ] Add partner organization console: parent/child hierarchy, multiple logins, login roles, team members, branch/location metadata, contact ownership, finance contact, and operational owner.
-- [ ] Add partner role/permission templates: primary partner admin, partner manager, partner member, partner finance, referral-only user, and read-only auditor with granular module access.
-- [ ] Add deal/lead registration: partner submits lead/opportunity, duplicate check, approval/rejection, conflict resolution, validity window, protected ownership, and registration audit trail.
-- [ ] Add lead/opportunity sharing model: share with partner, stop share, field-level visibility, activity/task visibility, document visibility, communication permissions, and share expiry.
-- [ ] Add partner assignment and routing integration: distribution rules can route by partner tier, territory, course specialization, capacity, performance, availability, and prior ownership.
-- [ ] Add partner tiering and certification: tier levels, qualification criteria, training completion, certification expiry, performance requirements, and automatic tier review.
-- [ ] Add partner training/content hub: documents, videos, course collateral, policy files, campaign kits, searchable resources, role-scoped visibility, and acceptance tracking for mandatory content.
-- [ ] Add co-marketing tools: partner-specific campaign links, UTM templates, landing-page/form attribution, approved campaign assets, campaign request workflow, and partner source ROI tracking.
-- [ ] Add partner performance dashboard: registrations, accepted/rejected leads, conversions, applications, enrollments, revenue, payout due/paid/held, SLA adherence, activity volume, and rank/tier movement.
-- [ ] Add partner payout portal enhancements: org-level payout aggregation across logins, invoice status, hold/release reason visibility, payout cycle timeline, tax/KYC readiness, downloadable statements, and dispute workflow.
-- [ ] Add partner dispute workflow: dispute lead ownership, commission amount, payout hold, rejection, duplicate conflict, or application attribution; include comments, evidence attachments, assignment, resolution, and audit log.
-- [ ] Add partner communication preferences: allowed channels, notification subscriptions, payout alerts, lead assignment alerts, SLA reminders, campaign updates, and digest frequency.
-- [ ] Add partner-specific Views and reports: partner-visible record views, filtered dashboards, export governance, partner scorecards, channel source reports, and payout/commission reports without exposing other partners.
-- [ ] Add partner document/KYC management: GST/PAN/tax IDs where relevant, bank details, signed agreements, certificates, expiry reminders, verification status, and restricted download permissions.
-- [ ] Add partner portal admin settings: onboarding stages, required documents, partner tiers, deal registration rules, protection window, duplicate/conflict rules, visibility templates, and payout access targeting.
-- [ ] Add partner automation triggers/actions: partner invited, approved, suspended, document expired, lead registered, registration approved/rejected, payout held/released, dispute opened/resolved, tier changed, and certification expired.
-- [ ] Add partner APIs/webhooks for secure external submission: partner API keys, scoped forms, webhook signature checks, duplicate protection, registration status callback, and rate limits.
-- [ ] Add channel governance reports: partner activity gaps, stale partner leads, partner SLA breaches, disputed attribution, payout anomalies, fraud/duplicate patterns, and compliance/document expiry.
-- [ ] Add tests for partner hierarchy scope, multi-login payout aggregation, visibility targeting, deal registration conflict rules, sharing permissions, payout disputes, KYC restrictions, partner exports, and tenant isolation.
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 60 | Add partner onboarding workflow | Missing | Partner invites exist (Add partner login); no onboarding/KYC/contract workflow |
+| 61 | Add partner organization console | Partly done | Partner organisations with multiple logins and a partner dashboard; no branch/location or finance contacts |
+| 62 | Add partner role/permission templates | Partly done | Partner primary/member roles + permission templates; no finance/referral-only/auditor templates |
+| 63 | Add deal/lead registration | Missing | No deal/lead registration (MH-17) |
+| 64 | Add lead/opportunity sharing model | Partly done | Record sharing on opportunities (`canManageSharing`); field/activity/document-level partner visibility not built |
+| 65 | Add partner assignment and routing integration | Missing | Distribution rules don't route by partner tier/territory |
+| 66 | Add partner tiering and certification | Missing | No partner tiers or certification |
+| 67 | Add partner training/content hub | Missing | No partner content hub |
+| 68 | Add co-marketing tools | Missing | No co-marketing tools |
+| 69 | Add partner performance dashboard | Partly done | Per-partner dashboard (`api/partners/[id]/dashboard`); registrations/SLA metrics missing |
+| 70 | Add partner payout portal enhancements | Done | Partner self-service payouts, invoices, statements, invoice template, org payout projection (`api/partners/me/*`) |
+| 71 | Add partner dispute workflow | Partly done | Payout disputes (`api/payout-disputes`, `api/payouts/[id]/disputes`); lead-ownership/attribution disputes missing |
+| 72 | Add partner communication preferences | Missing | No partner communication preferences |
+| 73 | Add partner-specific Views and reports | Partly done | Commission/payout summary report; no partner-visible Views or scorecards |
+| 74 | Add partner document/KYC management | Partly done | Partner change requests carry bank/tax details; no document expiry/verification |
+| 75 | Add partner portal admin settings | Partly done | Partner payout settings only; onboarding stages, tiers, registration rules missing |
+| 76 | Add partner automation triggers/actions | Missing | No partner automation triggers/actions |
+| 77 | Add partner APIs/webhooks for secure external submission | Missing | No partner API/registration endpoint |
+| 78 | Add channel governance reports | Missing | No channel governance reports |
+| 79 | Add tests for partner hierarchy scope, multi-login payout aggregation, visibility targeting, deal registration… | Partly done | Tests cover partner access/payout aggregation; rest depends on unbuilt features |
 
 ## Priority Module 14 — Learning and Counseling Operations
 
-- [ ] Add student profile schema with tenant isolation: `StudentProfile`, `StudentEducationHistory`, `StudentExamScore`, `StudentPreference`, `StudentConstraint`, `CounselingSession`, `CounselingOutcome`, `CounselingPlaybook`, and `CounselingRecommendation`.
-- [ ] Add counselor workspace with assigned leads/applications, today follow-ups, overdue counseling tasks, hot prospects, application readiness, course-fit recommendations, and recently engaged students.
-- [ ] Add student profile enrichment UI: education background, marks/grades, entrance exams, budget, preferred campus/course/intake, location, language, parent/guardian details, constraints, objections, and notes.
-- [ ] Add counseling session workflow: schedule session, log call/meeting/video/WhatsApp counseling, capture agenda, discussion notes, objections, recommended courses, next steps, sentiment/readiness, and follow-up task creation.
-- [ ] Add counseling playbooks for admissions stages: new enquiry, qualification, course guidance, application started, documents pending, fee discussion, offer issued, offer accepted, not interested, and reactivation.
-- [ ] Add course recommendation rules using product catalog, eligibility rules, predictive score, preferred campus/intake, budget, historical conversion patterns, and counselor-selected overrides.
-- [ ] Add application readiness checklist: eligibility pending, documents pending, application fee pending, admission fee pending, parent approval pending, offer pending, counselor follow-up due, and stale engagement warnings.
-- [ ] Add objection and reason tracking: fee concern, course mismatch, location, timing/intake, family approval, competitor, documents, eligibility, loan/finance, no response, and custom tenant-defined reasons.
-- [ ] Add counselor handoff workflow: transfer lead/application to another counselor, reason, handoff notes, pending tasks, previous session summary, acceptance acknowledgement, and audit log.
-- [ ] Add parent/guardian communication tracking: contact details, consent, preferred channel, communication history, meeting participation, objection notes, and approval status.
-- [ ] Add counseling-aware automations: session scheduled/completed/missed, readiness changed, objection captured, recommendation accepted/rejected, handoff requested/accepted, and follow-up overdue.
-- [ ] Add counseling automation actions: create counseling task, schedule session, send recommendation, send document checklist, send fee reminder, update readiness, assign counselor, and escalate stale/high-value records.
-- [ ] Add counseling outputs to lead/opportunity/application detail pages: student profile, latest counseling summary, readiness state, recommended courses, objections, next follow-up, and session history.
-- [ ] Add counseling fields to Views, reports, dashboards, exports, filters, smart conditions, distribution rules, marketing audiences, and predictive/next-best-action inputs.
-- [ ] Add counselor productivity dashboards: sessions completed, follow-ups due/overdue, conversion influenced, applications started, applications completed, fee conversions, average response time, and outcome by counselor/team/source.
-- [ ] Add counseling quality analytics: playbook adherence, missed follow-ups, stale high-intent students, objection resolution rate, recommendation acceptance rate, application readiness aging, and counselor-to-enrollment funnel.
-- [ ] Add permissions: who can view/edit student profile, log counseling notes, view parent details, override recommendations, reassign counselor, export counseling data, and view team dashboards.
-- [ ] Add data governance: sensitive education/parent fields masking, counseling-note audit, retention controls, export approval for sensitive student profile fields, and tenant-isolation tests.
-- [ ] Add imports for student profiles, education history, exam scores, preferences, and counseling outcomes with validation, duplicate matching, and rollback where feasible.
-- [ ] Add tests for profile permissions, course recommendation eligibility, readiness checklist status, counseling session audit, handoff flow, automation triggers/actions, reporting aggregates, and export masking.
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 80 | Add student profile schema with tenant isolation | Missing | Counselling module not built (G4/MH-12, phase E) |
+| 81 | Add counselor workspace with assigned leads/applications, today follow-ups, overdue counseling tasks, hot prospects,… | Missing | Not built |
+| 82 | Add student profile enrichment UI | Missing | Not built |
+| 83 | Add counseling session workflow | Missing | Not built |
+| 84 | Add counseling playbooks for admissions stages | Partly done | Generic task playbooks (Settings › Automation › Task playbooks); no admissions-stage counselling playbooks |
+| 85 | Add course recommendation rules using product catalog, eligibility rules, predictive score, preferred campus/intake,… | Missing | Not built |
+| 86 | Add application readiness checklist | Partly done | Application document checklist exists; no counselling readiness checklist |
+| 87 | Add objection and reason tracking | Partly done | Objection handling in call scripts; no objection/reason tracking on records |
+| 88 | Add counselor handoff workflow | Partly done | Reassignment with history exists; no counselling hand-off notes/acceptance |
+| 89 | Add parent/guardian communication tracking | Missing | No parent/guardian model (UX-73/74, UI-23 needs product/privacy decisions) |
+| 90 | Add counseling-aware automations | Missing | Not built |
+| 91 | Add counseling automation actions | Missing | Not built |
+| 92 | Add counseling outputs to lead/opportunity/application detail pages | Missing | Not built |
+| 93 | Add counseling fields to Views, reports, dashboards, exports, filters, smart conditions, distribution rules,… | Missing | Not built |
+| 94 | Add counselor productivity dashboards | Missing | Not built |
+| 95 | Add counseling quality analytics | Missing | Not built |
+| 96 | Add permissions | Missing | Not built |
+| 97 | Add data governance | Missing | Not built |
+| 98 | Add imports for student profiles, education history, exam scores, preferences, and counseling outcomes with… | Missing | Not built |
+| 99 | Add tests for profile permissions, course recommendation eligibility, readiness checklist status, counseling session… | Missing | Not built |
 
 ## Priority Module 15 — Telephony and Call Center Operations Upgrade
 
-- [ ] Add telephony provider management: provider catalog, encrypted credentials, test connection, webhook secret/signature validation, number/DID mapping, agent extension mapping, and provider health status. …
-- [ ] Add call center workspace: live calls, missed calls, callbacks due, agent availability, queue backlog, assigned leads/opportunities, recent dispositions, and supervisor monitoring view. …
-- [ ] Add click-to-call from lead, opportunity, task, activity, view row actions, and global search, with permission checks and call attempt audit logs. **2 of 6 surfaces built (Lead, Opportunity); …
-- [ ] Add automatic activity/task creation from call outcomes, including missed-call follow-up, no-answer retry, callback scheduled, interested, not interested, application discussion, fee discussion, and escalation. …
-- [ ] Add call queues and routing: inbound queue, missed-call queue, callback queue, campaign call queue, priority queue, partner queue, and SLA-based queue ordering. …
-- [ ] Add call campaigns: audience from Views/Lists/reports/manual selection, call script, disposition set, retry policy, callback policy, agent assignment, progress tracking, and campaign outcome analytics. **7 of 8 named sub-items built -- the last open item in this module …
-- [ ] Add IVR/webhook event ingestion: call started, ringing, answered, completed, missed, voicemail, recording available, transfer, hold, conference, failed, and provider retry/dedupe handling. …
-- [ ] Add callback scheduler integration with Tasks calendar, reminders, notification center, queue prioritization, and automations. Not built as a dedicated concept …
-- [ ] Add telephony automations: call missed, call answered, call completed, disposition selected, callback overdue, recording available, no-answer threshold reached, and call campaign status changed. …
-- [ ] Add telephony automation actions: create callback task, assign to queue, send follow-up SMS/WhatsApp/email, update lead/opportunity status, escalate to manager, add to call campaign, and suppress calls for opted-out records. …
-- [ ] Add compliance and consent controls: calling consent, DND/suppression, quiet hours, country/region rules, recording consent, opt-out capture, and blocked-call explanation in UI. **DND/suppression, opt-out capture, quiet hours, and blocked-call explanation in UI — built this pass; …
-- [ ] Add reports and dashboards: call volume, answer rate, missed calls, callback SLA, disposition funnel, agent productivity, talk time, conversion by disposition, campaign performance, source/course call outcomes, and queue aging. …
-- [ ] Add tests for webhook signature validation, inbound caller matching, disposition mandatory fields, activity/task creation, queue routing, callback scheduling, recording permissions, consent blocking, automations, and tenant isolation. …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 100 | Add telephony provider management | Done | Settings › Integrations › Phone system: provider cards, encrypted credentials, test tab, signed call updates |
+| 101 | Add call center workspace | Done | Call centre workspace (`dashboard/call-center`, `api/call-center/workspace`), agent availability |
+| 102 | Add click-to-call from lead, opportunity, task, activity, view row actions, and global search, with permission… | Partly done | Lead, opportunity, lead list, tasks, applications have click-to-call; Views row actions and global search unverified |
+| 103 | Add automatic activity/task creation from call outcomes, including missed-call follow-up, no-answer retry, callback… | Done | Call outcomes create activities and callbacks (Settings › Calling › Outcomes; disposition activity) |
+| 104 | Add call queues and routing | Done | Call queues incl. inbound/missed/callback (`api/call-queues`, Compliance & queues tab) |
+| 105 | Add call campaigns | Partly done | Call campaigns with scripts, dispositions, retries, analytics (old note: 7 of 8 sub-items); power dialler open |
+| 106 | Add IVR/webhook event ingestion | Done | Call-update ingestion: statuses, recordings, transfers (`telephony-call-updates.ts`, `telephony-webhook.ts`) |
+| 107 | Add callback scheduler integration with Tasks calendar, reminders, notification center, queue prioritization, and… | Partly done | Callbacks scheduled from outcomes; not tied into the Tasks calendar/reminders as its own concept |
+| 108 | Add telephony automations | Done | `CALL_ANSWERED`, `CALL_COMPLETED`, `CALL_MISSED` events emitted (`telephony-webhook.ts`) |
+| 109 | Add telephony automation actions | Partly done | Generic automation actions apply; no telephony-specific actions (assign to queue, escalate) |
+| 110 | Add compliance and consent controls | Partly done | Consent, DND/suppression, quiet hours, blocked-call explanation built; recording notice open (B4-7, D10) |
+| 111 | Add reports and dashboards | Done | Telephony call performance and call-volume trend reports, campaign analytics |
+| 112 | Add tests for webhook signature validation, inbound caller matching, disposition mandatory fields, activity/task… | Done | Telephony test suites (signatures, caller matching, dispositions, hidden numbers) |
 
 ## Priority Module 16 — Marketplace and App Ecosystem
 
-- [ ] Add app event bus integration: app subscriptions for lead/opportunity/task/activity/application/case/partner/communication/payout/scoring events with retry, dedupe, dead-letter, and delivery logs. **All 4 named capabilities (retry, dedupe, dead-letter, delivery logs) real; …
-- [ ] Add app usage and limits: request counts, sync counts, webhook deliveries, communication sends, storage usage, error counts, latency, tenant quotas, and throttling visibility. …
-- [ ] Add marketplace security controls: vendor trust level, permission diff on upgrade, sensitive permission warnings, tenant allow/block list, platform-admin review, and install policy by role. **2 of 6 real …
-- [ ] Add app uninstall safeguards: dependency scan, automations/views/reports using app fields, webhook cleanup, secret deletion, retained logs policy, and confirmation for destructive removal. …
-- [ ] Add app-managed fields and objects: custom fields created by apps, ownership metadata, field usage tracking, rename/deprecation protections, and cleanup workflow. **Explicitly declined, not just unbuilt** …
-- [ ] Add tests for app install permissions, secret redaction, webhook signing, event delivery retries, uninstall safeguards, app-managed field cleanup, app automation nodes, usage limits, and tenant isolation. …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 113 | Add app event bus integration | Done | App events use the webhook event vocabulary (`marketplace-events.ts`, `api/v1/apps/automation-events`) |
+| 114 | Add app usage and limits | Partly done | Per-app usage (`api/marketplace/apps/[id]/usage`) and diagnostics; no tenant quotas |
+| 115 | Add marketplace security controls | Partly done | Trust level, suspected outages, pending-version review in Platform admin › Marketplace; no permission diff on upgrade |
+| 116 | Add app uninstall safeguards | Partly done | Uninstall exists; no dependency scan of views/reports/automations |
+| 117 | Add app-managed fields and objects | Declined | Explicitly declined earlier (old checklist note) |
+| 118 | Add tests for app install permissions, secret redaction, webhook signing, event delivery retries, uninstall… | Partly done | Marketplace install/secret/webhook tests exist; uninstall safeguards untested (not built) |
 
 ## Priority Module 18 — Security, Compliance, and Enterprise Admin
 
-- [ ] Add enterprise identity settings: SAML/OIDC SSO, domain verification, required SSO domains, just-in-time provisioning, SSO role/team mapping, login method restrictions, and break-glass admin controls. Not built -- same gap as Module 9's own SSO/enterprise-identity bullet; …
-- [ ] Add permission review center: role matrix, user effective permissions, permission diffs, stale privileged access, partner access review, field-level permission review, and scheduled certification workflow. Not built -- roles/permissions are configured directly per-role in the Roles settings page; …
-- [ ] Add compliance audit dashboards: login failures, permission changes, data exports/downloads, record deletes, payout actions, webhook failures, connector secret rotations, API key usage, and admin impersonation. …
-- [ ] Add data retention policies: module-specific retention, soft-delete lifecycle, purge approval, retention exceptions, legal hold, feature snapshot retention, communication event retention, and export file expiry. …
-- [ ] Add data subject/privacy workflows: search subject data, export subject package, redact/anonymize, delete request, consent history, suppression enforcement, approval chain, and audit evidence. …
-- [ ] Add encryption and key management backlog: application-level secret encryption, key rotation plan, envelope encryption support, field-level encryption candidates, and secret access audit. …
-- [ ] Add sensitive-field classification: PII, financial, education, identity, communication consent, partner tax/bank data, and custom field classification with masking/export rules. …
-- [ ] Add IP allowlist and network policy: tenant admin allowlist, API key allowlist, webhook allowlist where feasible, platform-admin bypass controls, and lockout safeguards. …
-- [ ] Add platform admin tenant controls: suspend/unsuspend tenant, lock login, maintenance banner, tenant health view, storage/worker/database usage, feature flags, and migration readiness without exposing tenant data unnecessarily. …
-- [ ] Add tests for tenant isolation, RBAC matrix, SSO/MFA policy behavior, session revocation, privileged action guards, impersonation restrictions, export/download permission checks, retention purge, and audit integrity. …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 119 | Add enterprise identity settings | Partly done | SCIM provisioning built; SSO, domain verification, JIT role mapping missing (MH-13) |
+| 120 | Add permission review center | Missing | No permission review centre / effective-permissions view |
+| 121 | Add compliance audit dashboards | Partly done | Same as #38 |
+| 122 | Add data retention policies | Partly done | Per-tenant retention policies, enforcement, legal hold; purge approval and exceptions missing |
+| 123 | Add data subject/privacy workflows | Partly done | Privacy requests with export download; erasure engine (ADM-15, B4) missing |
+| 124 | Add encryption and key management backlog | Partly done | Keyring, envelope encryption, rotation (G5) done; field-level encryption not built |
+| 125 | Add sensitive-field classification | Partly done | Sensitive export fields + export rules; no classification across all fields |
+| 126 | Add IP allowlist and network policy | Done | Security › Networks (sign-in IP allowlist), API-key allowlist; webhook allowlist not applicable |
+| 127 | Add platform admin tenant controls | Done | Suspend tenant, maintenance banner, usage, module health, impersonation review |
+| 128 | Add tests for tenant isolation, RBAC matrix, SSO/MFA policy behavior, session revocation, privileged action guards,… | Partly done | Tests for MFA, sessions, impersonation exist; RBAC matrix and full isolation suites missing (#213, #214) |
 
 ## Priority Module 19 — Quality Management and Supervisor Coaching
 
-- [ ] Add quality management schema with tenant isolation: `QualityScorecard`, `QualityScorecardSection`, `QualityScorecardQuestion`, `QualityReview`, `QualityReviewAnswer`, `QualityCalibrationSession`, `CoachingPlan`, `CoachingTask`, `PerformanceImprovementPlan`, and `QualityDispute`.
-- [ ] Add QA scorecard builder: weighted sections, question types, pass/fail rules, critical failure questions, comments, evidence links, scoring bands, role/module targeting, and versioned publishing.
-- [ ] Add review queue workspace for calls, activities, counseling sessions, cases, partner interactions, and communication threads with filters by user/team/sales group, source, outcome, date, score band, and risk flags.
-- [ ] Add automatic sampling rules: random sample, low-score/high-risk records, missed SLA, failed disposition, high-value opportunity, new user ramp-up, complaint/unsubscribe, and supervisor-defined sampling quota.
-- [ ] Add manual review flow: assign reviewer, open interaction context, listen/view transcript where available, score against scorecard, add comments, request correction, publish feedback, and audit review changes.
-- [ ] Add call/session playback and evidence handling: recording metadata, transcript attachment, timeline references, restricted playback permission, download audit, and review evidence retention policy.
-- [ ] Add calibration workflow: multiple reviewers score the same sample, compare variance, resolve disagreement, capture calibration notes, track reviewer consistency, and publish calibration outcomes.
-- [ ] Add coaching plan workflow: create plan from QA review, assign coach/manager, define goals, tasks, due dates, training links, check-ins, completion criteria, and progress status.
-- [ ] Add performance improvement plan workflow for repeated quality gaps: trigger conditions, approval, milestones, manager comments, employee acknowledgements, status tracking, and audit trail.
-- [ ] Add agent/counselor feedback experience: review summary, score breakdown, comments, examples, assigned coaching tasks, acknowledgement, dispute/appeal flow, and improvement history.
-- [ ] Add quality dispute workflow: user disputes a score, reviewer/manager response, evidence review, score adjustment, final decision, and immutable audit log.
-- [ ] Add quality analytics: average QA score, critical failure rate, trend by user/team/queue/source, scorecard section weakness, reviewer calibration variance, coaching completion, and conversion/SLA impact.
-- [ ] Add supervisor dashboards: team quality heatmap, coaching backlog, users needing review, recurring issues, scorecard drift, recent disputes, and quality-to-outcome correlation.
-- [ ] Add automation triggers/actions: QA review created/published, critical failure found, score below threshold, coaching plan assigned/completed, dispute opened/resolved, calibration variance high, and PIP started/completed.
-- [ ] Add quality signals to predictive scoring and next-best action: recurring objections, poor disposition quality, missed script steps, low QA trend, coaching completion, and quality-risk flags.
-- [ ] Add role permissions: manage scorecards, assign reviews, conduct reviews, view own reviews, view team reviews, edit published score, manage coaching plans, manage PIPs, playback/download recordings, and resolve disputes.
-- [ ] Add notifications: review assigned, feedback published, coaching task due, dispute response, calibration session due, critical failure escalation, and supervisor weekly quality digest.
-- [ ] Add export/report governance: restrict QA comments, sensitive recordings/transcripts, employee performance data, dispute details, and PIP exports behind privileged permissions/approvals.
-- [ ] Add tests for scorecard versioning, weighted score calculations, critical failure behavior, sampling rules, review permissions, dispute flow, coaching task creation, analytics aggregates, recording permission checks, and tenant isolation.
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 129 | Add quality management schema with tenant isolation | Missing | Quality management module not built |
+| 130 | Add QA scorecard builder | Missing | Not built |
+| 131 | Add review queue workspace for calls, activities, counseling sessions, cases, partner interactions, and… | Missing | Not built |
+| 132 | Add automatic sampling rules | Missing | Not built |
+| 133 | Add manual review flow | Missing | Not built |
+| 134 | Add call/session playback and evidence handling | Missing | Not built |
+| 135 | Add calibration workflow | Missing | Not built |
+| 136 | Add coaching plan workflow | Missing | Not built |
+| 137 | Add performance improvement plan workflow for repeated quality gaps | Missing | Not built |
+| 138 | Add agent/counselor feedback experience | Missing | Not built |
+| 139 | Add quality dispute workflow | Missing | Not built |
+| 140 | Add quality analytics | Missing | Not built |
+| 141 | Add supervisor dashboards | Missing | Not built |
+| 142 | Add automation triggers/actions | Missing | Not built |
+| 143 | Add quality signals to predictive scoring and next-best action | Missing | Not built |
+| 144 | Add role permissions | Missing | Not built |
+| 145 | Add notifications | Missing | Not built |
+| 146 | Add export/report governance | Missing | Not built |
+| 147 | Add tests for scorecard versioning, weighted score calculations, critical failure behavior, sampling rules, review… | Missing | Not built |
 
 ## Priority Module 20 — Testing, Release Management, and DevOps Operations
 
-- [ ] Add CI pipeline for every pull/merge: install, lint with zero warnings, `npx tsc --noEmit`, unit tests, API smoke tests, build, migration syntax checks, and artifact generation. Not built as an actual CI config (no `.github/workflows` or equivalent exists) …
-- [ ] Add migration safety checks: ordered migration validation, duplicate migration number detection, destructive SQL detection, schema drift check against `SCHEMA.md`, local apply test, rollback notes, and production approval gate. …
-- [ ] Add seeded data governance: deterministic local seed, demo tenant seed, reset-safe seed mode, large demo data generation, idempotency, fixture versioning, and clear labels for synthetic data. Not built as a governed system …
-- [ ] Add staging/demo environment workflow: separate database, separate Redis, separate file storage, isolated provider sandbox secrets, predictable demo credentials, and demo refresh runbook. Not built …
-- [ ] Add release checklist automation: pending migrations, env var diff, worker compatibility, database backup confirmation, smoke test results, build artifact hash, release notes, and rollback command preview. Not built as an automated checklist …
-- [ ] Add deployment pipeline for VPS: build image/artifact, transfer/deploy, run migrations, restart frontend/backend/worker/ml service, health checks, warmup, and post-deploy smoke test. Not built -- no deployment automation exists in this repo; …
-- [ ] Add rollback runbook and tooling: previous release artifact, DB migration rollback strategy, feature flag fallback, worker pause/drain, emergency maintenance banner, and restore decision tree. …
-- [ ] Add service health monitoring: frontend, backend/API, worker, Redis, Postgres, ML service, file storage, SMTP, WhatsApp, SMS, telephony, webhooks, and scheduled jobs. …
-- [ ] Add error tracking: server exceptions, client runtime errors, API failures, worker job failures, webhook failures, ML service failures, and release correlation. …
-- [ ] Add performance monitoring: API latency, slow queries, page load timing, bundle size, worker queue depth, export processing duration, report query duration, and database connection pool health. **Worker queue depth is real** (the connector-health dashboard's BullMQ `getJobCounts` check). …
-- [ ] Add uptime and synthetic checks: login, dashboard load, lead list, opportunity update, task create, export queue, worker export completion, report load, communication enqueue, and scoring service health. Not built -- no synthetic/canary check of any real user flow exists; …
-- [ ] Add log management: structured JSON logs, request ids, tenant/user context where safe, secret redaction, log retention, search/runbook examples, and separate app/worker/ml logs. Not built -- logging today is plain `console.error`/`console.log` calls (e.g. …
-- [ ] Add worker operations: queue dashboard, pause/resume queues, retry failed jobs, dead-letter inspection, concurrency config, graceful shutdown, stuck job detection, and scheduled job registry. …
-- [ ] Add database operations runbook: backup schedule, restore rehearsal, vacuum/analyze guidance, index review, connection limits, slow query review, storage growth, and data retention jobs. **Data retention jobs are real** (`retention.enforce`, Module 9). Everything else …
-- [ ] Add release approvals: owner approval, security approval for sensitive changes, migration approval, demo acceptance, production deploy approval, and audit trail. Not built …
-- [ ] Add feature flag system: tenant/user scoped flags, rollout percentage, kill switch, dependency checks, audit log, and safe default behavior when flag config is missing. …
-- [ ] Add environment/config validation: required env vars, secret length checks, production unsafe value detection, provider connector readiness, Redis/Postgres reachability, and ML service compatibility. …
-- [ ] Add browser verification suite: Playwright login, navigation, critical CRUD flows, automation builder, reports, exports, marketing, scoring, payouts, partner portal, and responsive viewport checks.
-- [ ] Add security/regression suite: auth negative cases, RBAC matrix, tenant isolation, CSRF/session behavior, webhook signature failures, export/download permissions, payout transition guards, and platform-admin flows.
-- [ ] Add release documentation templates: changelog, known risks, migrations applied, env var changes, manual verification, rollback plan, and customer/demo notes.
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 148 | Add CI pipeline for every pull/merge | Done | `.github/workflows/ci.yml`: lockfile, env check, tsc (CRM + comm), lint, tests, seed + isolation check, build, API regression smoke; `codeql.yml` |
+| 149 | Add migration safety checks | Partly done | `check-migrations-applied.js` (applied/checksum) + Platform admin › Schema status; no duplicate-number or destructive-SQL lint |
+| 150 | Add seeded data governance | Partly done | `demo:seed`/`demo:reset`, `ci-seed.ts`, `db-seed-local.js`; no fixture versioning/synthetic labels |
+| 151 | Add staging/demo environment workflow | Missing | No staging/demo environment |
+| 152 | Add release checklist automation | Partly done | `preflight-upgrade.sql`, deploy pre-checks, migration check; release notes/env diff not automated |
+| 153 | Add deployment pipeline for VPS | Done | `deploy/vps/scripts/deploy.sh` (build, migrate, restart, health) + `deploy-communications.sh` |
+| 154 | Add rollback runbook and tooling | Done | Image-tag rollback (`deploy.sh <previous sha>`), OPERATIONS runbook |
+| 155 | Add service health monitoring | Partly done | `/api/health`, comm `/readyz`, `ops-check.sh` (built locally, not installed); no provider monitors |
+| 156 | Add error tracking | Done | Sentry server + client (`instrumentation.ts`, `instrumentation-client.ts`, `api/monitoring`) |
+| 157 | Add performance monitoring | Partly done | Queue depth real; no latency/slow-query/page-timing monitoring |
+| 158 | Add uptime and synthetic checks | Partly done | Better Stack keyword check planned (MONITORING.md, owner set-up owed); no user-flow synthetic checks |
+| 159 | Add log management | Partly done | Log rotation (B2-2, local), some structured logs, request id in `proxy.ts`; no central log search |
+| 160 | Add worker operations | Partly done | Dead-letter page, retry failed, graceful SIGTERM; no pause/resume queue control |
+| 161 | Add database operations runbook | Partly done | OPERATIONS §1.1–1.3, backup/restore runbook, retention jobs; vacuum/index review guidance thin |
+| 162 | Add release approvals | Done | By process: owner approval rules in WORKING_RULES + LEDGER entries (no tooling needed) |
+| 163 | Add feature flag system | Partly done | Per-tenant module/feature gates (`assertFeatureEnabled`, comm gates); no user scope or rollout % |
+| 164 | Add environment/config validation | Done | `settings-check.ts` at start-up, `secret-key-check.ts`, CI `env:check` |
+| 165 | Add browser verification suite | Partly done | 51 `ui-*.cjs` browser smokes exist but aren't run in gates; no maintained Playwright suite |
+| 166 | Add security/regression suite | Partly done | Auth negative, isolation (comm P0), webhook signature tests exist; no RBAC matrix (#213) |
+| 167 | Add release documentation templates | Partly done | LEDGER entries carry deploy notes; no release template |
 
 ## Priority Module 21 — Tenant Module Entitlements and Modular Platform
 
-- [ ] Add tenant creation wizard with module selection, default bundle templates, dependency warnings, user/partner limits, storage/export limits, enabled channels, default personas, and seeded-demo toggle. **Not built** — tenant creation (`create-tenant-dialog.tsx`) was not touched. …
-- [ ] Add frontend navigation gating: sidebar, global create, command palette, settings tabs, dashboard widgets, automations nodes, reports datasets, filters, and smart view modules. …
-- [ ] Add module-aware migrations and seeders. **Not built** — no seed data of any kind is conditioned on module entitlement in this pass.
-- [ ] Add module usage telemetry. **Not built.**
-- [ ] Add module billing/readiness metadata: plan tier, trial end, usage limit, soft/hard limit block. **Not built** — `TRIAL` exists as a selectable status with no trial-end-date, limits, or enforcement behind it beyond "counts as enabled." **Partial 2026-09-29:** trials now have an end date (required wh …
-- [ ] Add module-aware demo tenant generation. **Not built.**
-- [ ] Add module-aware exports/imports/reports/views: disabled-module datasets/fields must not appear in builders/filters/exports/analytics. **Not built** for this new system (Payouts already has this from earlier work via `isSmartViewModuleEnabled`, unrelated to this catalog).
-- [ ] Add module-aware worker registry: every recurring processor declares required module keys, can be paused per tenant, records skipped jobs without noisy retries. …
-- [ ] Add module packaging rules: each module declares routes, nav items, settings sections, permissions, custom fields, automations, reports, dashboard widgets, worker jobs, seeders, and cleanup hooks in one discoverable manifest. …
-- [ ] Add module setup checklist framework. **Not built.**
-- [ ] Add module data retention defaults and overrides for disabled modules. **Not built** — disabling a module in this pass never touches its data at all (preserve-by-default, but not a deliberate configurable choice).
-- [ ] Add module contract tests requiring every module to expose permission metadata, route guards, seed defaults, API smoke paths, and disabled-module behavior before it can be marked enterprise-ready. **Not built** — no such contract-enforcement mechanism exists; …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 168 | Add tenant creation wizard with module selection, default bundle templates, dependency warnings, user/partner… | Partly done | Create-tenant dialog with modules + module bundles; limits and connector choices missing |
+| 169 | Add frontend navigation gating | Done | Navigation gating on module access (`useModuleEnabled` and friends) |
+| 170 | Add module-aware migrations and seeders | Missing | Seeders not module-aware |
+| 171 | Add module usage telemetry | Missing | No module usage telemetry |
+| 172 | Add module billing/readiness metadata | Partly done | Trial end date (Sep 2026); plan tier, limits, enforcement missing (PA-1/PA-3) |
+| 173 | Add module-aware demo tenant generation | Missing | Demo generation not module-aware |
+| 174 | Add module-aware exports/imports/reports/views | Missing | Report/export/view builders don't hide disabled-module datasets (Payouts only) |
+| 175 | Add module-aware worker registry | Missing | Recurring jobs don't declare module keys |
+| 176 | Add module packaging rules | Missing | No module packaging contract |
+| 177 | Add module setup checklist framework | Partly done | Workspace onboarding readiness exists; no per-module set-up checklist |
+| 178 | Add module data retention defaults and overrides for disabled modules | Missing | No retention rule for disabled modules (data kept) |
+| 179 | Add module contract tests requiring every module to expose permission metadata, route guards, seed defaults, API… | Missing | No module contract tests |
 
 ## Priority Module 22 — MCP Server: AI Agent Interface
 
-- [ ] Add the MCP protocol transport layer at `src/app/api/mcp/*`, implementing the current MCP spec's Streamable HTTP transport (JSON-RPC 2.0 over HTTPS, no persistent socket required — fits Next.js API routes) with correct capability negotiation (`initialize`/`initialized` handshake advertising exactly …
-- [ ] Add the `McpConnection` table and its migration: `id, tenantId, connectionType (USER_DELEGATED / APP_CONNECTOR), name, secretHash, ownerUserId (for USER_DELEGATED), scopeOverride (jsonb, optional narrowing), recordAccess/ownerUserId/fieldPermissions (for APP_CONNECTOR, reusing the exact TenantAppIns …
-- [ ] Add `USER_DELEGATED` personal tokens: a staff member generates a token from a new `/dashboard/settings/mcp` page (matching the existing ApiKey settings-page UX pattern) — the agent acts as that user by default (their real role/OWN-TEAM-ALL scope/field permissions apply automatically), with an option …
-- [ ] Add `APP_CONNECTOR` registered connectors: a tenant admin registers a named connector (id + secret shown once, matching `MarketplaceApp`/`TenantAppSecret`'s existing rotation-with-grace-window convention) with its own `recordAccess`/`ownerUserId`/`fieldPermissions` (reusing WP04's mechanism directly …
-- [ ] Add the write-policy enforcement point: a single shared `assertAgentWriteAllowed(connection, module, action)` check called at the top of every write tool's handler (mirroring how `assertModuleEnabled`/`assertFeatureEnabled` are already layered onto existing mutations elsewhere in this codebase) — de …
-- [ ] Add the module-contract-driven tool generator: each existing domain module (Leads, Opportunities, Tasks, Activities, Cases, Telephony, Marketing Journeys, Predictive Scoring, Marketplace, Gamification & Payouts, Product Catalog/Admissions, Partner Portal, Automations, Distribution, Forms, Reports/Da …
-- [ ] Generate correct MCP tool JSON Schemas from each module's existing filter-column/field metadata (`FilterColumnEntry`, `fieldPermissionMap`) rather than hand-writing a second, driftable schema per tool — so a tool's declared input shape can never silently diverge from what the underlying function act …
-- [ ] Add list-tool pagination following MCP's cursor convention (not a raw page/limit pair) for every generated `list_<entity>` tool, backed by this codebase's existing pagination (extended to genuine keyset pagination where a list already supports it, offset-based otherwise as an honest interim).
-- [ ] Add the knowledge-layer Resources: `crm://modules` (every module's purpose + its available tools, generated from the module registry, not hand-maintained prose that can go stale), `crm://schema/<entity>` (fields, types, and meanings per entity, generated from the same filter-column/field-permission …
-- [ ] Add a live-record Resource template (`crm://lead/<id>`, `crm://opportunity/<id>`, etc.) so an agent can be handed a direct, permission-checked link to one record instead of only ever discovering it via a list tool.
-- [ ] Add guided Prompts for common agentic workflows: "triage my overdue leads," "summarize this opportunity's full history," "draft a follow-up for a stalled deal," "find leads matching X and Y" — each pre-assembling the right sequence of tool calls so an agent doesn't rediscover the pattern from scratc …
-- [ ] Add distinct audit attribution: every MCP tool call writes to the existing `AuditLog`/outbox pipeline with a connection-type actor marker (`MCP_USER_DELEGATED:<userId>` / `MCP_APP_CONNECTOR:<connectionId>`) so "what did an AI agent actually do, and as whom" is always separately visible from ordinary …
-- [ ] Add MCP-specific rate limiting reusing the existing atomic Redis `MULTI`+`EXPIRE NX` primitive (`rate-limit.ts`), keyed per connection (both `USER_DELEGATED` and `APP_CONNECTOR`), with its own capacity-derived budget separate from the human-session/API-key/marketplace-app budgets so a runaway agent …
-- [ ] Add platform-admin oversight: list every `McpConnection` across all tenants, force-revoke any connection, and a platform-wide kill switch (a single flag that rejects all MCP protocol requests immediately, for incident response) independent of any one tenant's or connection's own status.
-- [ ] Add client configurability so this is genuinely plug-and-play in a coding agent's own UI/CLI, not just a spec-compliant endpoint nobody can easily reach: the token-creation step in `/dashboard/settings/mcp` (and the connector-registration step in its platform/tenant-admin equivalent) generates ready …
-- [ ] Add a documented, versioned base URL convention per tenant (e.g. `https://<host>/api/mcp/<tenant-slug>` or an equivalent tenant-scoped path) so a generated client config never silently points at the wrong tenant, plus a discovery/`initialize`-time response that clearly states the connected tenant's …
-- [ ] Add a thin, npm-installable stdio bridge CLI (e.g. `npx @crm/mcp-bridge --token=<token>`) for MCP clients that don't yet support the remote Streamable HTTP transport — translates local stdio JSON-RPC to an authenticated call against the same `/api/mcp/*` HTTP endpoint, so no client is left unable to …
-- [ ] Add tests: protocol-level (capability negotiation, JSON-RPC error shapes, pagination cursors), auth (`USER_DELEGATED` scope-narrowing never expands real permissions, `APP_CONNECTOR` write-policy denial, revoked-token rejection, cross-tenant isolation identical to the rest of the app), and per-genera …
-- [ ] Suggested build order (even though the design above covers every module up front): (1) the protocol layer, `McpConnection` schema, and write-policy engine in isolation; …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 180 | Add the MCP protocol transport layer at `src/app/api/mcp/*`, implementing the current MCP spec's Streamable HTTP… | Missing | MCP server not built |
+| 181 | Add the `McpConnection` table and its migration | Missing | Not built |
+| 182 | Add `USER_DELEGATED` personal tokens | Missing | Not built |
+| 183 | Add `APP_CONNECTOR` registered connectors | Missing | Not built |
+| 184 | Add the write-policy enforcement point | Missing | Not built |
+| 185 | Add the module-contract-driven tool generator | Missing | Not built |
+| 186 | Generate correct MCP tool JSON Schemas from each module's existing filter-column/field metadata… | Missing | Not built |
+| 187 | Add list-tool pagination following MCP's cursor convention (not a raw page/limit pair) for every generated… | Missing | Not built |
+| 188 | Add the knowledge-layer Resources | Missing | Not built |
+| 189 | Add a live-record Resource template (`crm://lead/<id>`, `crm://opportunity/<id>`, etc.) so an agent can be handed a… | Missing | Not built |
+| 190 | Add guided Prompts for common agentic workflows | Missing | Not built |
+| 191 | Add distinct audit attribution | Missing | Not built |
+| 192 | Add MCP-specific rate limiting reusing the existing atomic Redis `MULTI`+`EXPIRE NX` primitive (`rate-limit.ts`),… | Missing | Not built |
+| 193 | Add platform-admin oversight | Missing | Not built |
+| 194 | Add client configurability so this is genuinely plug-and-play in a coding agent's own UI/CLI, not just a… | Missing | Not built |
+| 195 | Add a documented, versioned base URL convention per tenant (e.g | Missing | Not built |
+| 196 | Add a thin, npm-installable stdio bridge CLI (e.g | Missing | Not built |
+| 197 | Add tests | Missing | Not built |
+| 198 | Suggested build order (even though the design above covers every module up front) | Missing | Build order for the MCP module (design note) |
 
 ## Enterprise Upgrade Audit — Existing Functionality Depth
 
-- [ ] Consolidate module manifests, route definitions, sidebar metadata, permission keys, worker job declarations, report datasets, export datasets, and setting sections so each module is discoverable and independently gateable.
-- [ ] Introduce bounded-service folders for load-bearing domains (`leads`, `opportunities`, `tasks`, `views`, `automations`, `reports`, `marketing`, `partners`, `payouts`, `gamification`, `scoring`) with clear server/client/shared boundaries.
-- [ ] Create a shared domain-event contract for create/update/delete/status-change events, including event id, tenant id, actor id, module, record reference, friendly label, changed fields, idempotency key, and emitted worker jobs.
-- [ ] Standardize all list APIs on one pagination/filter/sort contract: page, page size, total, selected ids, filters, search, sort, visible columns, export context, and server-side count semantics.
-- [ ] Standardize all detail APIs on one include/expand pattern so detail pages do not create N+1 fetch storms for owner/stage/type/custom fields/tasks/activities/audit/scoring/communications.
-- [ ] Add a shared lookup hydration layer that resolves users, teams, sales groups, roles, partners, partner orgs, stages, opportunity types, activity types, lists, views, campaigns, courses, applications, and payouts.
-- [ ] Add data-access policy helpers that combine tenant, role, team/sales-group hierarchy, partner organization hierarchy, module entitlement, field permissions, and record sharing in one reusable check.
-- [ ] Add a mutation transaction helper with audit log, domain event emission, idempotency, notification enqueue, and worker job enqueue as a consistent post-commit pattern.
-- [ ] Normalize naming and relationship conventions for all new tables: `tenantId`, `createdAt`, `updatedAt`, `createdBy`, status enums/checks, FK indexes, tenant indexes, audit references, and soft-delete/archive strategy.
-- [ ] Add database-level constraints for state machines where feasible, especially payout, invoice, application, campaign, journey, case, scoring model, and module entitlement transitions.
-- [ ] Add missing indexes for common dashboard/report/filter paths: owner, status, stage, type, source, campaign, due date, created date, updated date, tenant+module, tenant+record, and tenant+status.
-- [ ] Add schema drift protection between migrations, `SCHEMA.md`, local Postgres, VPS Postgres, and production snapshots.
-- [ ] Add data migration/backfill checklist for every schema change: default values, existing tenant data, old records, demo data, rollback safety, and verification query.
-- [ ] Add custom-field lifecycle governance: create, rename label, deprecate, archive, delete blocked by usage, picklist value merge, dependency tracking, and reporting/automation/view impact scan.
-- [ ] Build an automated RBAC matrix test generator that checks every route/action against Admin, Manager, Rep, Partner primary, Partner member, Finance, Platform Admin, and unauthenticated users.
-- [ ] Add tenant-isolation regression tests for every route family, including list counts, detail fetches, exports, downloads, worker-created records, webhook-created records, and report rollups.
-- [ ] Add sensitive-field masking policy for phone, email, parent details, education data, tax/bank details, payout details, recordings/transcripts, notes, and scoring feature snapshots.
-- [ ] Add export/download approval rules for sensitive fields and high-volume exports, with request history, approver comments, expiry, and download audit.
-- [ ] Add destructive/sensitive action approvals with maker-checker where needed: payout paid, payout held/released, invoice generated, campaign launched, automation published, tenant suspended, model promoted, data purge, and permission changes.
-- [ ] Add external-user security model for partner/applicant/public-form contexts, so external users never rely on internal role assumptions.
-- [ ] Add a demo scenario map: admissions lead journey, partner lead journey, counselor follow-up, application progression, campaign nurture, scoring improvement, payout cycle, gamification rewards, report/dashboard drill-down, and admin configuration.
-- [ ] Add seeded demo personas: platform admin, tenant admin, manager, counselor/rep, partner primary, partner member, finance user, marketing user, QA supervisor, and support/service user where modules are enabled.
-- [ ] Add realistic data distributions: sources/campaigns/UTMs, universities/courses/intakes, lead statuses, opportunity stages, application states, activities, tasks, communication events, payouts, points, cases, and scoring bands.
-- [ ] Add demo reset tooling that can rebuild one tenant without corrupting other tenants, preserving selected credentials and module entitlements.
-- [ ] Add demo health check that verifies dashboard widgets, reports, exports, views, automations, scoring, worker jobs, partner payouts, and marketing campaigns have enough data to show meaningful output.
-- [ ] Upgrade lead list UX with enterprise advanced filters, saved filter chips, column personalization, inline edit, bulk actions, export selected/full view, pagination consistency, and no raw ids in visible cells.
-- [ ] Add lead detail command surface: quick create task/activity/opportunity/application, next-best action, score explanation, timeline filters, communications, audit, related partner, source attribution, and ownership history.
-- [ ] Add lead lifecycle configuration: tenant-defined statuses, status transition rules, required fields by status, duplicate policies, merge/unmerge, owner assignment policy, SLA rules, and stale-lead handling.
-- [ ] Add lead data quality checks for missing contact fields, invalid phone/email, duplicate contacts, missing source/UTM, stale untouched records, missing owner, and impossible state transitions.
-- [ ] Add lead permission hardening: field-level visibility/editing, export-sensitive-fields approval, partner-visible fields, team/sales-group scoping, and tenant-isolation tests for every lead action.
-- [ ] Remove generic pipeline dependency where redundant and standardize on Opportunity Types with type-specific stages, fields, course/catalog values, stage rules, permissions, reports, and automations.
-- [ ] Upgrade opportunity list/kanban/table with reliable drag/drop stage changes, pagination, filters, bulk actions, export selected/full view, score columns, stage aging, and friendly stage/type names.
-- [ ] Add opportunity detail enterprise shell: type/stage timeline, application/course context, tasks, activities, communications, score panel, partner attribution, payout impact, audit, and stage history.
-- [ ] Add stage governance: required fields/tasks/documents before stage movement, blocked transition explanations, approval gates, SLA timers, lost reasons, reopen rules, and full audit logs.
-- [ ] Add opportunity tests for type/stage transitions, drag/drop API behavior, permission-scoped stage updates, reporting counts, automation triggers, and no raw id display.
-- [ ] Upgrade activities workspace with pagination, calendar/timeline modes, dynamic activity type filters, outcome filters, SLA filters, bulk actions, export selected/full view, and related record friendly names.
-- [ ] Add activity detail drawer/page with edit history, related lead/opportunity/task/application/case, call/communication metadata, attachments, notes, SLA status, and automation events.
-- [ ] Add configurable activity types/outcomes with required fields, icons, SLA settings, role visibility, channel mapping, and tenant-specific picklist values.
-- [ ] Add activity capture quality improvements: duplicate prevention, timezone-correct due/completed timestamps, system vs user activity separation, and consistent audit trail.
-- [ ] Add a distinct approval-task type and checklist-style sub-task completion as its own generic multi-item concept (dependency/blocking between whole tasks exists per Module 1's own dependency/checklist work and Module 11's Service Desk cross-reference, but not a generic per-task multi-item checklist).
-- [ ] Add a dedicated task-productivity report: overdue aging, completion rate, reassignment rate, source module, owner/team workload, missed reminders, and task-to-conversion impact as one rollup (narrower and differently-shaped than the existing Task SLA Performance report, which covers SLA breach/met c …
-- [ ] Complete dynamic dropdowns from CRM/catalog values, multi-select picklists, calculations, validations, hidden fields, prefill, and progressive profiling (section/tab-level conditional rules and draft/resume are already real, see "Forms and CRM Placement" above).
-- [ ] Add the remaining form analytics sub-items not covered by the now-real "Form Drop-off Analytics" report: field abandonment, submission source, conversion to lead/application, error rate, device/browser, and campaign attribution.
-- [ ] Add form governance: publish/version workflow, rollback, duplicate handling, spam protection, consent capture, webhook/API submission security, and permission-scoped placement.
-- [ ] Upgrade campaign UX from basic composer to enterprise campaign center with audience preview, suppression explanation, approvals, test variants, throttling visibility, delivery health, analytics, and rollback/pause controls.
-- [ ] Add provider configuration depth for Email/WhatsApp/SMS: sandbox/live mode, sender verification, DLT/template IDs, WhatsApp template status, bounce/complaint handling, and connector health.
-- [ ] Add communication consent/fatigue controls everywhere messages can be sent, including automation nodes, campaigns, lead/opportunity detail, telephony follow-ups, and bulk actions.
-- [ ] Add content governance: template folders, approval workflow, token validation, localization variants, brand guardrails, spam-score checks where available, and rollback to previous template version.
-- [ ] Add campaign operations safety: preflight checklist, audience overlap warning, consent/suppression preview, quiet-hour preview, estimated cost, provider quota warning, and approval before launch.
-- [ ] Add campaign postmortem analytics: deliverability, engagement, conversions, influenced applications/opportunities, unsubscribe/bounce impact, source/partner attribution, and next-best follow-up recommendations.
-- [ ] Upgrade gamification from rule list to advanced program designer: seasons, missions, challenges, streaks, levels, badges, teams, cohorts, leaderboards, reward catalog, approvals, anti-gaming rules, and participant targeting.
-- [ ] Add dynamic dropdown-backed rule builder for all gamification conditions and reward values, including users, teams, sales groups, partner orgs, activity types, stages, courses, sources, and score bands.
-- [ ] Add gamification analytics: points issued/redeemed/reversed, rule effectiveness, suspicious awards, leaderboard movement, reward liability, participant engagement, and conversion impact.
-- [ ] Add gamification governance: program owner, season lock, retroactive recalculation policy, manual adjustment approval, reward budget, participant eligibility history, and anti-gaming incident review.
-- [ ] Add team and partner-org competition modes with fair normalization by headcount, active days, eligible record volume, and role/territory differences.
-- [ ] Upgrade payout configuration with rule simulation, partner org aggregation preview, tiered commissions, clawbacks, hold/release workflow, dispute handling, credit notes, tax settings, invoice lifecycle, and finance approvals.
-- [ ] Add dynamic dropdown-backed commission/payout condition builder for all applicable lead/opportunity/application/partner/source/course/stage fields, with multi-select picklists and safe value validation.
-- [ ] Add payout reliability: irreversible transition guards, idempotent payout generation, locked cycle recalculation protection, audit/export/download checks, and worker-backed statement/invoice generation.
-- [ ] Add commission rule governance: draft/publish, effective date, expiry date, priority conflict detection, simulation against historical conversions, approval workflow, and rule version lineage.
-- [ ] Add payout dispute and exception analytics: dispute volume, aging, reason category, partner org, finance owner, payout cycle, resolution amount, and repeated anomaly detection.
-- [ ] Replace broad settings pages with module-specific settings workspaces, searchable admin sections, setup checklists, permission-aware tabs, change audit, and dependency/module entitlement indicators.
-- [ ] Add admin health panels for modules, connectors, workers, migrations, seed/demo state, storage, Redis, Postgres, ML service, and failed jobs.
-- [ ] Add platform-admin tenant lifecycle improvements: tenant create wizard, module selection, suspend/unsuspend, impersonation governance, tenant usage, migration readiness, and demo reset.
-- [ ] Add settings change management: draft changes for sensitive settings, approval, scheduled activation, rollback, impacted-module preview, and audit diff.
-- [ ] Add settings search and dependency map so admins can find which setting controls a field/action/report/automation node and what modules depend on it.
-- [ ] Add tenant readiness scoring: setup completeness, connector health, missing roles, missing templates, missing defaults, failed jobs, unapplied migrations, and demo/production readiness.
-- [ ] Add full API action verification for GET/POST/PATCH/DELETE across every route family, including negative auth/RBAC/tenant tests and structured user-friendly errors.
-- [ ] Move all expensive actions to workers: exports, report rollups, campaign sends, scoring retraining/recompute, automation due/wait processing, SLA timers, reminders, notifications, telephony post-processing, and analytics rollups.
-- [ ] Add performance audits for N+1 queries, missing pagination, missing indexes, overfetching, client-side heavy joins, bundle size, repeated Fast Refresh triggers, and slow dashboard/report endpoints.
-- [ ] Add reliability safeguards: idempotency for mutating actions, retry/dead-letter handling, concurrency locks, transaction boundaries for payout/stage/approval flows, and graceful degradation when external services fail.
-- [ ] Add API contract documentation generated from route metadata: method, auth, module entitlement, permission key, request schema, response schema, errors, rate limits, and example payload.
-- [ ] Add worker request-history model for long-running user-visible actions: export, import, report refresh, score recompute, campaign launch, automation bulk enrollment, payout generation, and invoice generation.
-- [ ] Add production performance budgets: max page load, max list API latency, max dashboard widget latency, max report preview time, max worker queue age, and max export generation time by record count.
-- [ ] Add resilience tests for Postgres unavailable, Redis unavailable, ML service unavailable, provider connector failing, storage unavailable, and worker crash/retry behavior.
-- [ ] Add a unified import center with templates, validation staging, duplicate strategy, approval, worker processing, progress, partial-failure downloads, rollback, and import-to-automation trigger controls.
-- [ ] Add a unified export framework available from each module's current list/view/filter context, with selected rows vs all filtered records, columns, format, approval, request history, expiry, and download audit.
-- [ ] Add data correction tools: bulk field update with preview, duplicate merge, owner reassignment, status/stage correction, source/UTM cleanup, and undo/rollback where feasible.
-- [ ] Add data lineage visibility: source of record creation/update, import job, form, API key, webhook, automation, campaign, partner submission, and manual user action.
-- [ ] Add data operation tests for large imports, large exports, selected vs filtered counts, tenant timezone/currency formatting, idempotent retries, rollback, and permission-denied downloads.
-- [ ] Add connector readiness checklist for SMTP, WhatsApp, SMS, telephony, storage, ML service, webhooks, and future marketplace apps.
-- [ ] Add connector test consoles with safe sample payloads, secret redaction, response diagnostics, last successful request, failure reason, and retry advice.
-- [ ] Add connector-specific monitoring alerts for expired credentials, webhook signature failures, provider rate limits, delivery failures, stale syncs, queue backlog, and repeated retries.
-- [ ] Add sandbox/live mode separation for every external provider, including separate credentials, test sends, fake payment/call/message events where applicable, and clear UI badges.
-- [ ] Add external event idempotency and replay tooling: dedupe keys, replay by event id, dead-letter repair, payload audit, and safe reprocessing permissions.
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 199 | Consolidate module manifests, route definitions, sidebar metadata, permission keys, worker job declarations, report… | Partly done | Module catalogue exists; manifests/routes/jobs/datasets not consolidated into it |
+| 200 | Introduce bounded-service folders for load-bearing domains (`leads`, `opportunities`, `tasks`, `views`,… | Missing | No bounded-service folders (phase F code quality) |
+| 201 | Create a shared domain-event contract for create/update/delete/status-change events, including event id, tenant id,… | Partly done | `DomainEventOutbox` for some events; no common CRUD event contract |
+| 202 | Standardize all list APIs on one pagination/filter/sort contract | Partly done | Lists paginate; no single list contract |
+| 203 | Standardize all detail APIs on one include/expand pattern so detail pages do not create N+1 fetch storms for… | Missing | No include/expand pattern on detail APIs |
+| 204 | Add a shared lookup hydration layer that resolves users, teams, sales groups, roles, partners, partner orgs, stages,… | Partly done | Same as #14 |
+| 205 | Add data-access policy helpers that combine tenant, role, team/sales-group hierarchy, partner organization… | Partly done | Record-access helpers (`useRecordAccess`, partner access); not one combined policy helper |
+| 206 | Add a mutation transaction helper with audit log, domain event emission, idempotency, notification enqueue, and… | Partly done | Tenant transactions + audit writes; not one standard helper |
+| 207 | Normalize naming and relationship conventions for all new tables | Rubric | Naming convention; apply in review |
+| 208 | Add database-level constraints for state machines where feasible, especially payout, invoice, application, campaign,… | Partly done | Check constraints on several status columns; not on every state machine |
+| 209 | Add missing indexes for common dashboard/report/filter paths | Partly done | Index review = BE-20 (phase F) |
+| 210 | Add schema drift protection between migrations, `SCHEMA.md`, local Postgres, VPS Postgres, and production snapshots | Partly done | `check-migrations-applied.js` + Schema status page; no SCHEMA.md/snapshot comparison |
+| 211 | Add data migration/backfill checklist for every schema change | Rubric | Process rule for schema changes; apply in review |
+| 212 | Add custom-field lifecycle governance | Missing | No custom-field lifecycle (deprecate/archive/usage-blocked delete) |
+| 213 | Build an automated RBAC matrix test generator that checks every route/action against Admin, Manager, Rep, Partner… | Missing | No RBAC matrix test generator |
+| 214 | Add tenant-isolation regression tests for every route family, including list counts, detail fetches, exports,… | Partly done | Communications isolation check in CI; not every route family |
+| 215 | Add sensitive-field masking policy for phone, email, parent details, education data, tax/bank details, payout… | Partly done | Phone masking/hidden numbers, sensitive export fields; education/parent fields n/a yet |
+| 216 | Add export/download approval rules for sensitive fields and high-volume exports, with request history, approver… | Partly done | Export requests can need approval (`approveExportRequest`, Security › Export rules); expiry/comments unverified |
+| 217 | Add destructive/sensitive action approvals with maker-checker where needed | Partly done | Maker-checker for privileged actions and campaign approvals; payouts/invoices not |
+| 218 | Add external-user security model for partner/applicant/public-form contexts, so external users never rely on… | Partly done | Partner access is separate from internal roles; applicants not yet |
+| 219 | Add a demo scenario map | Missing | No demo scenario map |
+| 220 | Add seeded demo personas | Partly done | Demo seed has personas; not the full list (finance, QA, marketing) |
+| 221 | Add realistic data distributions | Partly done | Demo data distributions exist; Demo Tenant needs reseed (0206) |
+| 222 | Add demo reset tooling that can rebuild one tenant without corrupting other tenants, preserving selected credentials… | Done | `demo:reset` rebuilds one tenant |
+| 223 | Add demo health check that verifies dashboard widgets, reports, exports, views, automations, scoring, worker jobs,… | Missing | No demo health check |
+| 224 | Upgrade lead list UX with enterprise advanced filters, saved filter chips, column personalization, inline edit, bulk… | Partly done | Advanced filters, columns, bulk, export; list context kept in URL = UI-04 |
+| 225 | Add lead detail command surface | Partly done | Quick create + feed; command surface = UI-08/UI-09/UI-16 |
+| 226 | Add lead lifecycle configuration | Partly done | Lead statuses + duplicate rules + merge/unmerge; transition rules/required fields by status missing |
+| 227 | Add lead data quality checks for missing contact fields, invalid phone/email, duplicate contacts, missing… | Partly done | Data-quality reports; no per-record checks |
+| 228 | Add lead permission hardening | Partly done | Field permissions, export approval, partner scope; review with #215 |
+| 229 | Remove generic pipeline dependency where redundant and standardize on Opportunity Types with type-specific stages,… | Partly done | Opportunity types with stages; `api/pipelines` still exists |
+| 230 | Upgrade opportunity list/kanban/table with reliable drag/drop stage changes, pagination, filters, bulk actions,… | Partly done | Kanban, filters, bulk, export; touch/keyboard Kanban = UI-12 |
+| 231 | Add opportunity detail enterprise shell | Partly done | Detail shell exists; application/score panels partial |
+| 232 | Add stage governance | Missing | No required-before-stage rules, lost reasons or stage SLA |
+| 233 | Add opportunity tests for type/stage transitions, drag/drop API behavior, permission-scoped stage updates, reporting… | Partly done | Opportunity tests exist; drag/drop and stage-rule tests depend on #232 |
+| 234 | Upgrade activities workspace with pagination, calendar/timeline modes, dynamic activity type filters, outcome… | Partly done | Activities list with filters; calendar/timeline modes missing |
+| 235 | Add activity detail drawer/page with edit history, related lead/opportunity/task/application/case,… | Partly done | Activity detail in feed; no edit history drawer |
+| 236 | Add configurable activity types/outcomes with required fields, icons, SLA settings, role visibility, channel… | Partly done | Activity types configurable; required fields/SLA per type unverified |
+| 237 | Add activity capture quality improvements | Partly done | System vs user activity separated (0206); duplicate prevention unverified |
+| 238 | Add a distinct approval-task type and checklist-style sub-task completion as its own generic multi-item concept… | Partly done | Task checklists (`api/tasks/[id]/checklist`), dependencies, queues; no approval-task type |
+| 239 | Add a dedicated task-productivity report | Missing | No task-productivity report |
+| 240 | Complete dynamic dropdowns from CRM/catalog values, multi-select picklists, calculations, validations, hidden… | Partly done | Conditional rules + resume real; dynamic CRM dropdowns, calculations, prefill = MH-6 |
+| 241 | Add the remaining form analytics sub-items not covered by the now-real "Form Drop-off Analytics" report | Missing | Field abandonment, source, device, conversion analytics missing |
+| 242 | Add form governance | Partly done | Versions, honeypot, rate limit; consent capture + webhook security open (MH-6, B4-4) |
+| 243 | Upgrade campaign UX from basic composer to enterprise campaign center with audience preview, suppression… | Done | Communications P3 campaigns: audience preview, suppression, approvals, throttling, split tests |
+| 244 | Add provider configuration depth for Email/WhatsApp/SMS | Partly done | Email depth done (SES domains, senders, health); WhatsApp/SMS DLT = MH-1/MH-2 |
+| 245 | Add communication consent/fatigue controls everywhere messages can be sent, including automation nodes, campaigns,… | Partly done | Frequency limits + fatigue caps on Communications; telephony/automation-node coverage unverified |
+| 246 | Add content governance | Partly done | Template folders, approval, versions, token checks; localisation and spam score missing |
+| 247 | Add campaign operations safety | Done | Campaign preflight, suppression/quiet-hour preview, credit estimate (Communications P3) |
+| 248 | Add campaign postmortem analytics | Partly done | Campaign KPIs and daily chart; influenced opportunities/applications missing |
+| 249 | Upgrade gamification from rule list to advanced program designer | Partly done | Rules, badges, leaderboard; seasons/missions/streaks missing |
+| 250 | Add dynamic dropdown-backed rule builder for all gamification conditions and reward values, including users, teams,… | Partly done | Rule builder exists; dynamic dropdowns for every condition unverified |
+| 251 | Add gamification analytics | Missing | No gamification analytics |
+| 252 | Add gamification governance | Missing | No gamification governance |
+| 253 | Add team and partner-org competition modes with fair normalization by headcount, active days, eligible record… | Missing | No team/partner-org competition modes |
+| 254 | Upgrade payout configuration with rule simulation, partner org aggregation preview, tiered commissions, clawbacks,… | Partly done | Commission rules, payout cycles, hold/release, disputes; simulation and clawbacks missing |
+| 255 | Add dynamic dropdown-backed commission/payout condition builder for all applicable… | Partly done | Commission condition builder exists; full field coverage unverified |
+| 256 | Add payout reliability | Partly done | Transition routes exist; locked-cycle protection and idempotency unverified (#23) |
+| 257 | Add commission rule governance | Partly done | Rule priority/effective dates in `commission.ts`; draft/publish, simulation, approval missing |
+| 258 | Add payout dispute and exception analytics | Missing | No dispute analytics |
+| 259 | Replace broad settings pages with module-specific settings workspaces, searchable admin sections, setup checklists,… | Partly done | Settings grouped by area with search; per-module set-up checklists and change audit partial |
+| 260 | Add admin health panels for modules, connectors, workers, migrations, seed/demo state, storage, Redis, Postgres, ML… | Partly done | Module health, Jobs, Schema status, Integrations health; not one admin panel |
+| 261 | Add platform-admin tenant lifecycle improvements | Partly done | Wizard + modules, suspend, impersonation review, usage; off-boarding missing (BE-26/PA-2) |
+| 262 | Add settings change management | Missing | No draft/approve/schedule for settings changes |
+| 263 | Add settings search and dependency map so admins can find which setting controls a field/action/report/automation… | Partly done | Settings search done; dependency map missing |
+| 264 | Add tenant readiness scoring | Partly done | Onboarding readiness check; no scored readiness |
+| 265 | Add full API action verification for GET/POST/PATCH/DELETE across every route family, including negative… | Partly done | Many route tests; not every family |
+| 266 | Move all expensive actions to workers | Done | Exports, report rollups, campaign sends, automation due/wait, imports run in workers |
+| 267 | Add performance audits for N+1 queries, missing pagination, missing indexes, overfetching, client-side heavy joins,… | Partly done | UI-22 / phase F |
+| 268 | Add reliability safeguards | Partly done | Idempotency keys, leases, dead letters in key paths; not uniform |
+| 269 | Add API contract documentation generated from route metadata | Missing | No API reference (G7/MH-20) |
+| 270 | Add worker request-history model for long-running user-visible actions | Partly done | Export jobs, import jobs, transfer recovery; no unified request history |
+| 271 | Add production performance budgets | Missing | No performance budgets (UI-22) |
+| 272 | Add resilience tests for Postgres unavailable, Redis unavailable, ML service unavailable, provider connector… | Partly done | Communications service has DB/certificate outage holds (22 Dec); CRM-wide resilience tests missing |
+| 273 | Add a unified import center with templates, validation staging, duplicate strategy, approval, worker processing,… | Partly done | Import wizard (Piece 4); approval and rollback open (#33) |
+| 274 | Add a unified export framework available from each module's current list/view/filter context, with selected rows vs… | Done | Queue export button on lists; selected vs filtered rows |
+| 275 | Add data correction tools | Partly done | Merge/unmerge, reassignment; bulk field update with preview and undo missing |
+| 276 | Add data lineage visibility | Partly done | Record history API (`api/governance/history`), feed sources; no lineage view |
+| 277 | Add data operation tests for large imports, large exports, selected vs filtered counts, tenant timezone/currency… | Partly done | Import/export tests exist; large-volume tests missing |
+| 278 | Add connector readiness checklist for SMTP, WhatsApp, SMS, telephony, storage, ML service, webhooks, and future… | Partly done | Integrations health section, Email setup strip; no checklist for every connector |
+| 279 | Add connector test consoles with safe sample payloads, secret redaction, response diagnostics, last successful… | Partly done | Phone-system test tab, webhook sample payloads, marketplace diagnostics |
+| 280 | Add connector-specific monitoring alerts for expired credentials, webhook signature failures, provider rate limits,… | Partly done | Communications health/reputation alerts, platform alert outbox; telephony credential-expiry alerts missing |
+| 281 | Add sandbox/live mode separation for every external provider, including separate credentials, test sends, fake… | Missing | No sandbox/live mode (H3/PA-7) |
+| 282 | Add external event idempotency and replay tooling | Partly done | Marketplace replay, dead letters, idempotency keys; no general replay tool |
 
 ## Automations
 
-- [ ] Upgrade automation builder into a polished context-aware visual builder: node popup configuration, auto layout, no broken side panel, clean multi-if/else, branch labels, validation warnings, and read-only execution preview. …
-- [ ] Add enterprise execution controls: bulk enrollment, re-enrollment rules, dedupe, idempotency keys, sub-automations, transactional step groups, error branches, retry policy, pause/resume, and dry-run simulation. …
-- [ ] Add condition/value selector consistency: all dropdown/picklist/lookup fields support multi-select where valid, values are fetched dynamically, and unavailable values explain module/permission causes. Genuinely still open — not contradicted by anything delivered above.
-- [ ] Add automation performance analytics: enrollment count, success/failure, step latency, branch conversion, skipped reasons, downstream impact, and worker queue health. …
-- [ ] Add automation safety: module entitlement guards, role permissions, destructive action approval, loop/cycle detection, rate limits, audit logs, and tenant-isolation tests. …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 283 | Upgrade automation builder into a polished context-aware visual builder | Partly done | Automation v2 builder with versions/test/publish; runtime certification of five steps (U01) open |
+| 284 | Add enterprise execution controls | Partly done | Enrolment jobs, versions, idempotency; sub-automations and re-enrolment rules missing |
+| 285 | Add condition/value selector consistency | Partly done | Hard-coded statuses in builders (UX-46) |
+| 286 | Add automation performance analytics | Done | Automation performance report + executions view |
+| 287 | Add automation safety | Partly done | Module guards, permissions, test run (`automation-v2/[id]/test`); destructive-action approval missing |
 
 ## Reporting, Dashboards, and Governance
 
-- [ ] Upgrade custom report builder UI for complex joins, view/report sources, grouping, summaries, formulas, charts, filters, drill-down, scheduled delivery, and export governance without long-page clutter. …
-- [ ] Add dashboard builder depth: sections/tabs, dashboard-level filters, cross-filtering, widget permissions, refresh/freshness status, persona defaults, and per-user layouts. …
-- [ ] Add inbuilt report discoverability in UI: categorized gallery, descriptions, owner/persona scope, last updated, sample preview, favorite/pin, and open/drill/export actions. Still genuinely open — not addressed by Module 17 or elsewhere.
-- [ ] Add report reliability checks: correct counts for filtered/selected exports, tenant timezone formatting, no raw ids, query timeout handling, pagination, and large-report worker processing. …
-- [ ] Add metric definition governance: certified vs draft metrics, metric owner, formula versioning, data freshness, permitted dimensions, and deprecation warnings. …
-- [ ] Add report testing fixtures for every inbuilt report and all critical demo reports, including empty ranges, partial periods, duplicate records, missing owners, partner scoping, and disabled-module datasets. …
-- [ ] Add dashboard performance safeguards: widget timeout, fallback cached data, stale badge, refresh queue, per-widget query budget, and slow-widget admin diagnostics. …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 288 | Upgrade custom report builder UI for complex joins, view/report sources, grouping, summaries, formulas, charts,… | Partly done | Custom reports with versions, drafts, clone, schedules, calculated metrics; joins/drill-down missing |
+| 289 | Add dashboard builder depth | Partly done | Dashboard tabs, widgets, layouts; dashboard-level filters/cross-filtering missing |
+| 290 | Add inbuilt report discoverability in UI | Partly done | Inbuilt reports listed by category; favourites/preview/persona scope missing |
+| 291 | Add report reliability checks | Partly done | Reliability fixes across rounds; query timeout/stale handling unverified |
+| 292 | Add metric definition governance | Partly done | Metric draft/certified state (`metrics.ts`), report deprecation; formula versioning missing |
+| 293 | Add report testing fixtures for every inbuilt report and all critical demo reports, including empty ranges, partial… | Partly done | Report tests exist; not every inbuilt report |
+| 294 | Add dashboard performance safeguards | Partly done | Rollups, widget freshness; per-widget budgets missing |
 
 ## Navigation, UI, and Design Quality
 
-- [ ] Do a full UI pass for clutter, long-scroll pages, nested cards, inconsistent borders, mobile overflow, button/icon consistency, empty/error/loading states, and enterprise-density layouts. …
-- [ ] Ensure every visible lookup value renders a friendly name instead of a raw id across tables, cards, exports, filters, smart views, reports, audit logs, notifications, and detail pages. …
-- [ ] Standardize date/time and currency display from tenant settings across UI and exports, including tenant timezone conversion, `dd/MM/yyyy, hh:mm AM/PM`, and selected tenant currency. …
-- [ ] Add no-polling realtime UX where required: notifications, export status, worker job status, campaign delivery progress, task reminders, and automation execution status. …
-- [ ] Add cross-app design QA checklist: one table style, one page header style, one filter drawer pattern, one modal/drawer sizing pattern, one empty-state pattern, one bulk-action pattern, and one request-history pattern. …
-- [ ] Add mobile-first acceptance for every module page: no inaccessible horizontal controls, sticky primary actions where appropriate, readable cards for dense tables, and touch-friendly action menus. …
-- [ ] Add accessibility acceptance: focus trap, focus visible, keyboard navigation, screen-reader labels for icon buttons, color contrast, reduced motion, and semantic table/list status text. …
+| # | Item (shortened) | Verdict | Evidence / what is left |
+|---|---|---|---|
+| 295 | Do a full UI pass for clutter, long-scroll pages, nested cards, inconsistent borders, mobile overflow, button/icon… | Partly done | UI rounds 1–2 done; UI-04…UI-24 open |
+| 296 | Ensure every visible lookup value renders a friendly name instead of a raw id across tables, cards, exports,… | Partly done | UI-21 (no raw enums) open |
+| 297 | Standardize date/time and currency display from tenant settings across UI and exports, including tenant timezone… | Partly done | Workspace time zone (MF-01) done; workspace currency in reports = UI-18 |
+| 298 | Add no-polling realtime UX where required | Partly done | Notifications over SSE; job/export status still polls |
+| 299 | Add cross-app design QA checklist | Partly done | UI-24 acceptance |
+| 300 | Add mobile-first acceptance for every module page | Partly done | UI-06 / UI-12 |
+| 301 | Add accessibility acceptance | Partly done | UI-11 / UI-19 / UI-24 |

@@ -30,6 +30,8 @@ const MESSAGES: Record<string, string> = {
     VOICE_BOT_SERVICE_NOT_SET_UP: "The voice bot service isn't set up on the server yet. See VOICE_BOT_SETUP.md, section 7.",
     VOICE_BOT_SERVICE_DOWN: "The voice bot service isn't answering. Check that it's running on the server, then try again.",
     VOICE_BOT_TEST_NEEDS_GROQ: "Add a Groq key in Providers first: the bot needs it to hear you.",
+    VOICE_BOT_TEST_NEEDS_SARVAM: "Add a Sarvam key in Providers first: this bot hears callers with Sarvam (Basics tab).",
+    VOICE_BOT_TEST_NEEDS_AI_KEY: "Add a Groq or Claude key in Providers first: the bot needs one to talk.",
     VOICE_BOT_TEST_NEEDS_OPENING: "Write the opening line first (Conversation tab).",
     VOICE_BOT_TEST_NEEDS_VOICES: "Choose a voice for each language first (Basics tab).",
     VOICE_BOT_TEST_NEEDS_VOICE_KEY: "Add the Google or Azure key for the bot's voice in Providers first.",
@@ -80,6 +82,10 @@ export async function voiceBotRoute(request: Request, need: Exclude<VoiceBotAcce
         if (code === "VOICE_BOT_NOT_FOUND" || code === "VOICE_BOT_FIELD_NOT_FOUND") return notFound("Not found. It may have been archived.");
         if (code === "VOICE_BOT_KNOWLEDGE_NOT_FOUND" || code === "VOICE_BOT_CALL_NOT_FOUND") return notFound(MESSAGES[code]);
         if (code === "VOICE_BOT_CONFIG_INVALID" && (error as any).issues) return NextResponse.json({ code: "USER_MESSAGE", message: MESSAGES.VOICE_BOT_CONFIG_INVALID, issues: (error as any).issues }, { status: 400 });
+        if (code === "VOICE_BOT_SOURCE_TAKEN" && (error as any).detail) {
+            const { source, botName } = (error as any).detail as { source: string; botName: string };
+            return userMessage(`"${source}" is already called on new enquiries by the live bot "${botName}". A source can belong to one live bot only: remove it here or from that bot.`, 409);
+        }
         if (MESSAGES[code]) return userMessage(MESSAGES[code], code === "VOICE_BOT_NAME_TAKEN" ? 409 : 400);
         return serverError("The voice bot request failed", error);
     }

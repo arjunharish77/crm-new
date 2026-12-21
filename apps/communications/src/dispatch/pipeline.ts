@@ -77,6 +77,15 @@ export type ClaimJob = Readonly<{ claim: ClaimedWork; claimedAt: number }>;
 const RESULT_WRITE_DELAYS_MS = [0, 200, 800];
 
 /** Release reason for a limiter denial (WP-5 release contract). */
+
+/**
+ * Review fix (22 Dec 2026, finding 3): the release reason for "a dependency is briefly unavailable". SENDER_PAUSED
+ * re-queues after 30 s (2 s for sign-in mail), so a longer CRM or storage outage doesn't become a claim/release loop,
+ * and no attempt of the message is spent.
+ */
+const DEPENDENCY_RELEASE: CommReleaseReason = "SENDER_PAUSED";
+const retryableCrm = (error: unknown): boolean => error instanceof CrmOperationError && error.retryable;
+
 export function releaseReasonForBlock(reason: Extract<AcquireDecision, { kind: "blocked" }>["reason"]): CommReleaseReason {
   switch (reason) {
     case "QUOTA_EXHAUSTED":
@@ -142,7 +151,9 @@ export async function processClaim(job: ClaimJob, deps: PipelineDeps): Promise<P
     existing = await deps.attempts.findByClaim(claim.claimId, claim.generation);
   } catch (error) {
     log.warn("attempt_lookup_failed", { ...ref, err: error });
-    return skip("ATTEMPT_LOOKUP_FAILED");
+    // Review fix (22 Dec 2026, finding 3): no attempt exists yet, so handing the claim back is safe and spends no
+    // attempt; holding it would wait out the 5-minute lease and use up one of the message's 5 attempts.
+    return skipAndRelease("ATTEMPT_LOOKUP_FAILED", DEPENDENCY_RELEASE);
   }
   if (existing.length) {
     const recorded = existing.find(item => item.result);
@@ -167,7 +178,10 @@ export async function processClaim(job: ClaimJob, deps: PipelineDeps): Promise<P
     const eligible = await deps.crm.eligibility({ claimId: claim.claimId, generation: claim.generation });
     if (!eligible.ok) return skip(`INELIGIBLE:${eligible.errorCode}`);
   } catch (error) {
-    return skip(`ELIGIBILITY_UNAVAILABLE:${error instanceof CrmOperationError ? error.code : "ERROR"}`);
+    const reason = `ELIGIBILITY_UNAVAILABLE:${error instanceof CrmOperationError ? error.code : "ERROR"}`;
+    // A temporary CRM problem (network, timeout, 5xx, a restart during a deploy): hand the claim back. A refusal
+    // (e.g. CLAIM_SUPERSEDED, the fence) is not retryable and must keep its lease untouched.
+    return retryableCrm(error) ? skipAndRelease(reason, DEPENDENCY_RELEASE) : skip(reason);
   }
 
   // 4. Rate limiter.
@@ -188,7 +202,9 @@ export async function processClaim(job: ClaimJob, deps: PipelineDeps): Promise<P
     try {
       content = await deps.crm.payload({ claimId: claim.claimId, generation: claim.generation });
     } catch (error) {
-      return skip(`PAYLOAD_UNAVAILABLE:${error instanceof CrmOperationError ? error.code : "ERROR"}`);
+      const reason = `PAYLOAD_UNAVAILABLE:${error instanceof CrmOperationError ? error.code : "ERROR"}`;
+      // Same rule; the CRM refuses the release itself if the payload was already handed to this claim.
+      return retryableCrm(error) ? skipAndRelease(reason, DEPENDENCY_RELEASE) : skip(reason);
     }
   } else if (claim.content) {
     content = claim.content;

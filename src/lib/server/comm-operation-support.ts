@@ -252,6 +252,9 @@ export const COMM_HOLD_ERROR_CODES: ReadonlySet<string> = new Set([
   "SES_ACCOUNT_NOT_CONFIGURED", "SES_ACCOUNT_MISMATCH", "SES_REGION_MISMATCH", "SES_TENANT_CONFIGURATION", "SES_ACCESS_DENIED",
   "SES_AUTH_FAILED", "SES_CREDENTIALS_UNAVAILABLE", "SES_RESOURCE_NOT_FOUND", "SES_MAIL_FROM_NOT_VERIFIED", "SES_SENDING_PAUSED",
   "SES_ACCOUNT_SUSPENDED", "SES_SEND_MODE_OFF", "SES_SENDER_PAUSED", "SENDER_PAUSED",
+  // Review fix (22 Dec 2026, finding 2): ONE workspace's SES tenant is paused (its own configuration problem);
+  // its messages wait without spending the budget while every other workspace keeps sending.
+  "SES_TENANT_PAUSED",
   // WP-3P F11 (coordinator ruling 2026-12-14): SES throttling is a rate signal, not the message's
   // fault — it must not use up the attempt budget; still bounded by the intent's expiry.
   "SES_THROTTLED",

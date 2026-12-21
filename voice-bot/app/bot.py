@@ -1,8 +1,12 @@
 """One conversation, start to end: builds the pipeline from what the CRM handed over when the
 session was claimed, runs it, and reports back.
 
-    transport in → Whisper → LanguageFollower → user turns (VAD + Smart Turn v3) → ScriptGate
+    transport in → Whisper or Sarvam → LanguageFollower → user turns (VAD + Smart Turn v3) → ScriptGate
     → Groq/Claude switcher → Mouth → Google/Azure voice → transport out → assistant turns
+
+Every provider fails fast (services.py). A failed reply is answered again by the other AI, or
+after a short "one moment"; three failures in one reply end the call politely with a callback.
+Speech that couldn't be transcribed makes the bot ask the caller to repeat.
 """
 
 import asyncio
@@ -16,6 +20,7 @@ from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import LLMRunFrame, ManuallySwitchServiceFrame, OutputTransportMessageUrgentFrame
 from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.service_switcher import ServiceSwitcher
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
@@ -30,9 +35,12 @@ from .conversation import Conversation
 from .crm import CrmClient
 from .processors import LanguageFollower, Mouth, ScriptGate, TurnObserver
 from .prompt import build_system_prompt
-from .services import GroqWhisperSTT, make_llms, make_tts, voice_settings, whisper_prompt
+from .services import make_llms, make_stt, make_tts, voice_settings, whisper_prompt
 
 USAGE_FLUSH_SECONDS = 30
+# When the AI failed and there's no other AI to switch to, how long the bot waits after its
+# "one moment" before trying the reply again.
+RETRY_AFTER_SECONDS = 1.5
 VAD_STOP_SECONDS = 0.2
 # When Smart Turn thinks the caller hasn't finished, the longest it waits through silence before
 # answering anyway. Pipecat's default is 3 s, which is long dead air on a phone call; the bot can
@@ -119,7 +127,8 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
     llm, labels = make_llms(bot["ai"], keys, build_system_prompt(bot, conversation.language.current))
     conversation.ai_label = labels[llm.active_llm]
     conversation.classify_llm = llm
-    stt = GroqWhisperSTT(api_key=keys["groq"], prompt=whisper_prompt(bot), current_language=lambda: conversation.language.current)
+    stt = make_stt(bot, keys, prompt=whisper_prompt(bot), current_language=lambda: conversation.language.current, on_failure=conversation.stt_failed)
+    conversation.stt_label = "Sarvam" if bot.get("stt") == "sarvam" and keys.get("sarvam") else "Groq Whisper"
     tts = make_tts(bot, keys, conversation.language.current, output_rate)
 
     context = LLMContext(tools=conversation.tools())
@@ -172,8 +181,39 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
         by_cap = cap_switch["pending"]
         cap_switch["pending"] = False
         await conversation.add_event("ai_switched", to=conversation.ai_label, reason="budget" if by_cap else "error")
-        if not by_cap and not conversation.ending:
+
+    failure_tasks: set[asyncio.Task] = set()
+
+    def spawn(coroutine):
+        task = asyncio.create_task(coroutine)
+        failure_tasks.add(task)
+        task.add_done_callback(failure_tasks.discard)
+
+    async def answer_again(reason: str, switched: bool):
+        if not await conversation.ai_failed(reason, switched):
+            return
+        if not switched:
+            await asyncio.sleep(RETRY_AFTER_SECONDS)
+        if not conversation.ending:
             await worker.queue_frame(LLMRunFrame())  # the failed turn is answered again
+
+    async def on_ai_failure(reason: str, switched: bool):
+        # Not awaited inside the switcher: the "one moment" and the wait mustn't hold up frames.
+        spawn(answer_again(reason, switched))
+
+    llm.strategy.on_failure = on_ai_failure
+    for service in llm.llms:
+        service.reply_words_listener = conversation.set_reply_words
+
+    if isinstance(stt, ServiceSwitcher):
+        async def on_stt_failure(reason: str, switched: bool):
+            if switched:
+                conversation.stt_label = "Groq Whisper"
+                await conversation.add_event("stt_switched", to="Groq Whisper", reason=reason)
+            else:
+                await conversation.stt_failed(reason)
+
+        stt.strategy.on_failure = on_stt_failure
 
     for service in llm.llms:
         if isinstance(service, AnthropicLLMService):
@@ -184,7 +224,7 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
 
     @transport.event_handler("on_client_connected")
     async def on_connected(_transport, _client):
-        await conversation.add_event("connected", ai=conversation.ai_label, voice=bot["voices"][conversation.language.current]["voice"], paid_voice=bool(bot.get("voicePaid")))
+        await conversation.add_event("connected", ai=conversation.ai_label, stt=conversation.stt_label, voice=bot["voices"][conversation.language.current]["voice"], paid_voice=bool(bot.get("voicePaid")))
         await conversation.start()
 
     @transport.event_handler("on_client_disconnected")
@@ -199,7 +239,10 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
 
     @assistant_turns.event_handler("on_assistant_turn_stopped")
     async def on_bot_turn(_aggregator, message):
-        await conversation.add_transcript("bot", getattr(message, "content", "") or "", conversation.language.current, bool(getattr(message, "interrupted", False)))
+        content = getattr(message, "content", "") or ""
+        if content.strip():
+            conversation.reply_done()
+        await conversation.add_transcript("bot", content, conversation.language.current, bool(getattr(message, "interrupted", False)))
 
     @user_turns.event_handler("on_user_turn_idle")
     async def on_idle(_aggregator):
@@ -231,7 +274,7 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
         logger.exception(f"Conversation {conversation.session_id} failed")
         error_message = f"{type(error).__name__}: {error}"[:500]
     finally:
-        for task in background:
+        for task in [*background, *failure_tasks]:
             task.cancel()
         await usage.close()
         status = "FAILED" if error_message else "ENDED"

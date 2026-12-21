@@ -1,6 +1,6 @@
 import type { CommAttemptOutcome } from "../../../../packages/communication-contracts/src/index";
 import type { Logger } from "../log";
-import { classifySesError, SES_CONFIGURATION_HOLD_SECONDS, sesPausedHoldSeconds, sesFailure, type SesAlert, type SesFailure, type SesFailureClass } from "./errors";
+import { classifySesError, CONFIGURATION_RELATCH_WINDOW_MS, configurationRetryWaitMs, SES_CONFIGURATION_HOLD_SECONDS, sesPausedHoldSeconds, sesFailure, type SesAlert, type SesFailure, type SesFailureClass } from "./errors";
 import { DEFAULT_ACCOUNT_MAX_AGE_MS, evaluateSendGuard, type GuardRecipientKind, type GuardRefusal, type SesAccountSnapshot } from "./guard";
 import { assertSesSettings, normalizeAddress, SES_PRODUCTION_REGION, type SesSettings } from "./settings";
 
@@ -167,6 +167,11 @@ export function createSesAdapter(options: SesAdapterOptions): SesAdapter {
     ((alert: SesAlert) => log.error("ses_alert", { alert: alert.code, errorCode: alert.errorCode, providerErrorName: alert.providerErrorName }));
 
   let paused: string | null = null;
+  // Review fix (22 Dec 2026, finding 2): a CONFIGURATION pause (e.g. one bad read of the credential file during a
+  // key rotation) is retried by itself after a growing wait, so sign-in and reset mail don't stop until a restart.
+  let pausedUntil = Number.POSITIVE_INFINITY;
+  let strikes = 0;
+  let lastRetryAt = Number.NEGATIVE_INFINITY;
   let identityVerified = false;
   let account: SesAccountStatus | null = null;
 
@@ -183,6 +188,23 @@ export function createSesAdapter(options: SesAdapterOptions): SesAdapter {
     if (!failure.pauseSending) return;
     if (paused === null) log.error("ses_sender_paused", { errorCode: failure.errorCode });
     paused = failure.errorCode;
+    if (failure.failureClass === "CONFIGURATION") {
+      strikes = now() - lastRetryAt < CONFIGURATION_RELATCH_WINDOW_MS ? strikes + 1 : 0;
+      pausedUntil = now() + configurationRetryWaitMs(strikes);
+    } else {
+      pausedUntil = Number.POSITIVE_INFINITY; // account pause: the account-pause watch resumes it
+    }
+  };
+
+  const currentPause = (): string | null => {
+    if (paused !== null && now() >= pausedUntil) {
+      log.warn("ses_sender_auto_retry", { previous: paused, strikes });
+      paused = null;
+      pausedUntil = Number.POSITIVE_INFINITY;
+      identityVerified = false;
+      lastRetryAt = now();
+    }
+    return paused;
   };
 
   async function withDeadline<T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -280,7 +302,8 @@ export function createSesAdapter(options: SesAdapterOptions): SesAdapter {
   }
 
   async function send(request: SesSendRequest): Promise<SesSendResult> {
-    if (paused !== null) return refusal("PAUSED", "TRANSIENT", "SES_SENDER_PAUSED", { retryAfterSeconds: sesPausedHoldSeconds(paused), pauseSending: true });
+    const senderPause = currentPause();
+    if (senderPause !== null) return refusal("PAUSED", "TRANSIENT", "SES_SENDER_PAUSED", { retryAfterSeconds: sesPausedHoldSeconds(senderPause), pauseSending: true });
     if (settings.mode === "off") {
       return refusal("GUARD", "TRANSIENT", "SES_SEND_MODE_OFF", { guardReason: "SES_SEND_MODE_OFF", retryAfterSeconds: 300, pauseSending: true });
     }
@@ -436,10 +459,11 @@ export function createSesAdapter(options: SesAdapterOptions): SesAdapter {
     send,
     accountStatus,
     verifyIdentity,
-    pausedReason: () => paused,
+    pausedReason: () => currentPause(),
     resume: () => {
       if (paused !== null) log.warn("ses_sender_resumed", { previous: paused });
       paused = null;
+      pausedUntil = Number.POSITIVE_INFINITY;
       identityVerified = false;
     },
     lastAccountStatus: () => account,

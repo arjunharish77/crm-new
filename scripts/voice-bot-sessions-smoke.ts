@@ -194,6 +194,26 @@ async function main() {
         equal([azure.voicePaid, azureSnapshot.voiceProvider, azureSnapshot.voices.hi.voice], [false, "azure", "hi-IN-SwaraNeural"], "with an Azure key, the call moves to Azure's free amount, in a same-gender voice");
         check(azureCalls > 0, "and its lines are recorded with Azure");
 
+        // ---- Review 22 Dec 2026 (decision 36): tester's name, repeat line, speech choice, start language -------------
+        const noLead = await createTestSession(user, bot.id, {});
+        const noLeadRow = (await q(`select snapshot from "VoiceBotSession" where id = $1`, [noLead.sessionId])).rows[0];
+        equal(noLeadRow.snapshot.openingLine, "Namaste Priya!", "a test with no lead greets the tester by name, not the fallback");
+        check(!!noLeadRow.snapshot.audioLines["repeat.hi"] && !!noLeadRow.snapshot.audioLines["repeat.en"], "the please-repeat line is recorded in both languages");
+        equal(noLeadRow.snapshot.stt, "groq-whisper", "bots hear with Groq Whisper unless set otherwise");
+        await updateVoiceBot(user, bot.id, { config: { stt: "sarvam" } });
+        await rejects(() => createTestSession(user, bot.id, {}), "VOICE_BOT_TEST_NEEDS_SARVAM", "a Sarvam bot needs a Sarvam key");
+        await saveVoiceProviderSettings(tenantId, userId, { sarvamKey: "sarvam-smoke-key-0123456789" });
+        const sarvamSession = await createTestSession(user, bot.id, {});
+        const sarvamClaim = await claimVoiceBotSession(sarvamSession.url.split("/").pop()!);
+        equal([sarvamClaim!.bot.stt, sarvamClaim!.keys.sarvam, sarvamClaim!.keys.groq], ["sarvam", "sarvam-smoke-key-0123456789", "gsk_smoke_groq_key_123"], "a Sarvam bot gets the Sarvam key, and Groq's for the Whisper fallback");
+        const stored = (await q(`select config->>'sarvamKey' as key from "VoiceProviderSettings" where "tenantId" = $1`, [tenantId])).rows[0].key;
+        check(!!stored && !stored.includes("sarvam-smoke-key"), "the Sarvam key is stored sealed");
+        await updateVoiceBot(user, bot.id, { config: { stt: "groq-whisper", openingLine: "Hello {{lead.firstName|there}}, thank you for your enquiry about our programmes." } });
+        const english = await createTestSession(user, bot.id, {});
+        const englishRow = (await q(`select snapshot from "VoiceBotSession" where id = $1`, [english.sessionId])).rows[0];
+        equal(englishRow.snapshot.startLanguage, "en", "an English opening line starts the call in English, though Start language says Hindi");
+        await updateVoiceBot(user, bot.id, { config: { openingLine: "Namaste {{lead.firstName|ji}}!" } });
+
         // ---- Housekeeping ---------------------------------------------------------------------------------------------
         const stalePending = await createTestSession(user, bot.id, {});
         await q(`update "VoiceBotSession" set "expiresAt" = now() - interval '1 minute' where id = $1`, [stalePending.sessionId]);
