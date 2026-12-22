@@ -347,6 +347,22 @@ async function healthChecks(admin: Client, s: Seed) {
   const a = view.tenants.find(row => row.tenantId === s.A.tenantId);
   assert.ok(a, "A listed");
   assert.deepEqual([a!.route, a!.domains.verified, a!.domains.total, a!.configurationSetsReady, a!.queued, a!.unknownAcceptance, a!.needsManualDecision, a!.reputation?.state], ["LEGACY", 1, 1, 2, 1, 1, 1, "NORMAL"]);
+  // 22 Dec 2026: domain setup jobs count only when due. The next daily check, created 23 h ago for an hour
+  // from now, isn't waiting; an overdue job and a claim whose lease ran out are, aged from then.
+  const jobs = async () => (await health.getCommunicationsPlatformHealth()).queues.find(q => q.key === "provisioning")!;
+  await admin.query(`delete from "CommunicationProvisioningJob"`);
+  const jobId = `job_${hex}`;
+  await admin.query(`insert into "CommunicationProvisioningJob" (id, "tenantId", "domainId", kind, "nextRunAt", "idempotencyKey", "createdAt") values ($1, $2, $3, 'CHECK', now() + interval '1 hour', $4, now() - interval '23 hours')`, [jobId, s.A.tenantId, s.A.domainId, `health-${hex}`]);
+  assert.deepEqual([(await jobs()).count, (await jobs()).oldestAgeMs], [0, null], "a scheduled daily check isn't waiting");
+  await admin.query(`update "CommunicationProvisioningJob" set "nextRunAt" = now() - interval '40 minutes' where id = $1`, [jobId]);
+  const overdue = await jobs();
+  assert.equal(overdue.count, 1, "an overdue job is waiting");
+  assert.equal(Math.round(overdue.oldestAgeMs! / 60_000), 40, "aged from when it became due, not from its creation");
+  await admin.query(`update "CommunicationProvisioningJob" set state = 'CLAIMED', "claimId" = $2, "claimGeneration" = 1, "leaseExpiresAt" = now() - interval '10 minutes' where id = $1`, [jobId, randomBytes(18).toString("hex")]);
+  const abandoned = await jobs();
+  assert.deepEqual([abandoned.count, Math.round(abandoned.oldestAgeMs! / 60_000)], [1, 10], "a claim whose lease ran out is waiting again");
+  await admin.query(`delete from "CommunicationProvisioningJob" where id = $1`, [jobId]);
+  ok("Super Admin health: domain setup jobs count only when due (scheduled daily check 0; overdue 40 min; expired lease 10 min)");
   ok(`Super Admin health: readable=${before.service.readable} before the comm reader grant${appCanRead ? "" : " (null, not zero)"}, then heartbeat FRESH with queue ages; tenant queue 1 (age > 23 h); quota headroom 50,000; stuck 1/1; SQS DLQ N/A; A's route LEGACY, 1/1 domain, 2 sets READY`);
 }
 

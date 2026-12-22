@@ -124,6 +124,16 @@ describe("service", () => {
     expect(pg.statements.join("\n")).not.toMatch(/\b(recipient|subject|body|"error")\b/);
   });
 
+  // 22 Dec 2026: the next daily domain check is created a day ahead (nextRunAt in the future); counted by
+  // creation time it showed as "waiting, 23 h, Slow" although nothing was late.
+  it("domain setup jobs: only due ones count, aged from when they became due", async () => {
+    await getCommunicationsPlatformHealth();
+    const sql = pg.statements.find(s => s.includes('from "CommunicationProvisioningJob"'))!;
+    expect(sql).toContain(`state = 'PENDING' and "nextRunAt" <= now()`);
+    expect(sql).toContain(`state = 'CLAIMED' and "leaseExpiresAt" <= now()`);
+    expect(sql).not.toContain('"createdAt"');
+  });
+
   it("missing tables or no comm grant: not available (null), never zero", async () => {
     pg.commUsable = false;
     pg.missing = new Set(['public."PlatformMessageIntent"', 'public."CommunicationEventProjection"', 'public."CommunicationReputationSettings"', 'public."JobDeadLetter"', 'public."TenantEmailRouting"', 'public."CommunicationSendingState"']);

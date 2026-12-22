@@ -101,8 +101,11 @@ export async function getCommunicationsPlatformHealth() {
       `select count(*)::int as count, min(i."recordedAt") as oldest from comm.provider_event_inbox i
         where i."recordedAt" > now() - interval '24 hours' and not exists (select 1 from "CommunicationEventProjection" p where p."inboxId" = i.id)`,
       commUsable && has[REL.inbox] && has[REL.projection]);
+    // Due jobs only, as the provisioner claims them (comm-domain-provisioning.ts DUE): each daily domain
+    // check creates the next one a day ahead, which isn't waiting for anything.
     await queue("provisioning", "Domain setup jobs waiting",
-      `select count(*)::int as count, min("createdAt") as oldest from "CommunicationProvisioningJob" where state = 'PENDING'`, has[REL.provisioning]);
+      `select count(*)::int as count, min(case when state = 'PENDING' then "nextRunAt" else "leaseExpiresAt" end) as oldest from "CommunicationProvisioningJob"
+        where (state = 'PENDING' and "nextRunAt" <= now()) or (state = 'CLAIMED' and "leaseExpiresAt" <= now())`, has[REL.provisioning]);
 
     // 3. SES quota headroom (the WP-3K Super Admin setting; the live SES quota is not visible to the CRM).
     let quota: null | { configuredDailyQuota: number; accepted24h: number | null; headroom: number | null; usagePercent: number | null; accountPausedErrors1h: number | null; readable: boolean; mode: string } = null;
