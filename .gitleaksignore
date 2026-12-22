@@ -44,3 +44,5 @@ fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/communications-service/ses/tenant
 fb122b0f7b3479ccd95e393bff0e903661c8f54e:tests/log-redaction.test.ts:aws-access-token:21
 # Commit 11833f2: the P2 ledger note that quoted two of those made-up key ids (reworded since).
 11833f29c93748dac437780c78eccaf97f7d54e0:docs/communications-p2/LEDGER.md:aws-access-token:208
+# Commit e557fa0: the 22 Dec ledger entry that quoted the fake AWS key id of tenant-pause-scope.test.ts (reworded since).
+e557fa0c0b6b78a75835d7e37560c81d35765888:docs/LEDGER.md:aws-access-token:180
