@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fakeVps, type FakeVps } from "./helpers/shell-stubs";
 
@@ -111,5 +112,26 @@ describe("ops-check.sh (B3-2)", { timeout: 60_000 }, () => {
     const script = readFileSync(SCRIPT, "utf8");
     expect(script).not.toContain("docker.sock");
     expect(script.match(/dc restart (\w+)/g)).toEqual(["dc restart web", "dc restart worker"]);
+  });
+
+  it("never reads the terminal: a run started by hand behaves like cron (22 Dec 2026 fix)", () => {
+    // By hand, `timeout` puts each container command in the background and `docker compose exec`
+    // keeps stdin open, so reading the terminal froze every step until its 60-second limit. Here the
+    // script gets typed text on stdin; no container command may see it (the Redis check pipes its own).
+    const { vps } = setup();
+    vps.stub("docker", `
+if read -t 1 first; then printf 'STDIN:%s\\n' "\${first%% *}" >> "${vps.log}"; fi
+case "$*" in *" ps -a --format"*) printf '%s\\n' ${ALL.map((svc) => `"${svc} running healthy"`).join(" ")} ;; *"exec -T postgres psql"*) echo "12 150 0" ;; *"exec -T communications-"*) printf 'ready 0 ' ;; esac
+exit 0`);
+    const meminfo = join(vps.root, "meminfo");
+    writeFileSync(meminfo, "MemTotal: 16000000 kB\nMemAvailable: 4096000 kB\n");
+    const result = spawnSync("/bin/bash", [join(vps.vps, "scripts", "ops-check.sh")], {
+      env: { PATH: `${vps.bin}:/usr/bin:/bin`, HOME: vps.root, OPS_HEARTBEAT_URL: HB, OPS_MEMINFO_FILE: meminfo } as unknown as NodeJS.ProcessEnv,
+      encoding: "utf8", input: "typed at the terminal\nmore typing\n",
+    });
+    expect(result.status).toBe(0);
+    const seen = vps.calls().filter((line) => line.startsWith("STDIN:"));
+    expect(seen.every((line) => line === "STDIN:AUTH")).toBe(true);
+    expect(readFileSync(SCRIPT, "utf8")).toContain("exec </dev/null");
   });
 });

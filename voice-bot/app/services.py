@@ -37,6 +37,9 @@ FIRST_REPLY_TIMEOUT_SECONDS = 3.5
 # How long one Whisper transcription may take before the caller is asked to repeat.
 STT_TIMEOUT_SECONDS = 6.0
 SARVAM_MODEL = "saaras:v4"
+# Sarvam's realtime endpoint detects the language with "auto"; it refuses "unknown" (the batch API's
+# value, and Pipecat's default), which dropped every Sarvam session on the 22 Dec test call.
+SARVAM_LANGUAGE = "auto"
 
 FailureCallback = Callable[[str], Awaitable[None]]
 
@@ -141,7 +144,7 @@ def make_sarvam_stt(api_key: str):
     return SarvamRealtimeSTTService(
         api_key=api_key,
         endpointing="manual",
-        settings=SarvamRealtimeSTTService.Settings(model=SARVAM_MODEL, language_code="unknown", mode="codemix"),
+        settings=SarvamRealtimeSTTService.Settings(model=SARVAM_MODEL, language_code=SARVAM_LANGUAGE, mode="codemix"),
     )
 
 
@@ -207,7 +210,9 @@ def make_llm(option: dict[str, Any], keys: dict[str, Any], system_prompt: str):
         return FastClaudeLLM(
             api_key=keys["claude"],
             settings=FastClaudeLLM.Settings(
-                model=option["model"], system_instruction=system_prompt, enable_prompt_caching=True, max_tokens=REPLY_MAX_TOKENS, temperature=0.4,
+                # No temperature: Claude 5.5 models refuse it ("`temperature` is deprecated for this
+                # model", 400), which failed every Claude reply on the 22 Dec test call.
+                model=option["model"], system_instruction=system_prompt, enable_prompt_caching=True, max_tokens=REPLY_MAX_TOKENS,
             ),
         )
     if not keys.get("groq"):

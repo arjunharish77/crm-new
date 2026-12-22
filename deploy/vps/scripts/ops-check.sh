@@ -68,6 +68,12 @@ SERVICES="$(setting OPS_SERVICES "postgres redis web worker caddy communications
 MEMINFO_FILE="$(setting OPS_MEMINFO_FILE /proc/meminfo)"
 COMM_READY_SERVICES="$(setting OPS_COMM_READY_SERVICES "communications-sender communications-events communications-provisioner")"
 
+# Never read the terminal (22 Dec 2026): `timeout` runs each command in its own process group, and
+# `docker compose exec` keeps stdin open, so a run started by hand from a shell got stopped by the
+# terminal (SIGTTIN) at every container step until its 60-second limit. Cron has no terminal; a
+# manual run now behaves the same as cron.
+exec </dev/null
+
 mkdir -p "$STATE_DIR"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   # A previous run is still going (or died and left the lock): give it 10 minutes, then take over.

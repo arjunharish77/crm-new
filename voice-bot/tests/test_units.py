@@ -384,3 +384,25 @@ def test_speech_to_text_follows_the_bots_choice():
     assert isinstance(build("sarvam", {"groq": "g"}), GroqWhisperSTT)  # no Sarvam key: Whisper
     with pytest.raises(RuntimeError):
         build("groq-whisper", {})
+
+
+def test_claude_requests_carry_no_temperature():
+    # 22 Dec 2026 test call: Claude Haiku 5.5 answered every request with 400 "`temperature` is
+    # deprecated for this model", so every reply fell to Groq and its free limit.
+    from pipecat.services.anthropic.llm import _apply_sampling_settings
+
+    from app.services import make_llm
+
+    llm = make_llm({"provider": "claude", "model": "claude-haiku-5-5", "label": "Claude"}, {"claude": "k"}, "prompt")
+    params: dict = {}
+    _apply_sampling_settings(params, llm._settings)
+    assert "temperature" not in params.get("extra_body", {})
+
+
+def test_sarvam_asks_for_a_language_code_its_realtime_endpoint_accepts():
+    # Sarvam refused "unknown" ("Supported values: auto, hi-IN, en-IN, ...") on the 22 Dec test call.
+    from app.services import make_sarvam_stt
+
+    stt = make_sarvam_stt("key")
+    assert stt._settings.language_code in {"auto", "hi-IN", "en-IN"}
+    assert stt._settings.mode == "codemix"

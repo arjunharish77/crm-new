@@ -1,6 +1,6 @@
 # Monitoring and alerts (phase B B3-0, B3-1, B3-2)
 
-Built 22 Dec 2026. Owner decisions: **D3 = Better Stack (Uptime)**, **D4 = email to the owner and one named technical contact, plus phone-app push for "CRM down" and "Backup failed"** (13 Dec 2026).
+Built 22 Dec 2026; **installed and proven 22 Dec 2026** (Better Stack: App up and API up keyword monitors on `/api/health` with certificate expiry at 14 days, since the free plan has no separate SSL monitor type; heartbeats Ops check, Nightly backup, Weekly restore test; `.env.ops` and `.env.backup` set; cron `*/5` and logrotate in place; first scheduled run `ok` 06:55 UTC; missed-heartbeat and test alerts arrived by email and push). Owner decisions: **D3 = Better Stack (Uptime)**, **D4 = email to the owner and one named technical contact, plus phone-app push for "CRM down" and "Backup failed"** (13 Dec 2026).
 
 **Design:** the monitor delivers alerts, not the server. The server only pings heartbeat URLs, so if the server dies the heartbeats stop and Better Stack alerts on its own. No mail or WhatsApp credentials live on the VPS for alerts.
 
@@ -37,7 +37,8 @@ sudo nano deploy/vps/.env.ops          # set OPS_HEARTBEAT_URL=
 # backup and restore heartbeats (already supported by the backup scripts)
 sudo nano deploy/vps/.env.backup       # set BACKUP_HEARTBEAT_URL= and RESTORE_HEARTBEAT_URL=
 # first run by hand: Better Stack should show a green ping for "Ops check"
-sudo deploy/vps/scripts/ops-check.sh
+# (< /dev/null: the f99273c script otherwise stalls 60 s per container step when run from a terminal; fixed after f99273c)
+sudo deploy/vps/scripts/ops-check.sh < /dev/null
 sudo tail -n 5 /var/log/unnatify-ops-check.log 2>/dev/null || true
 ```
 

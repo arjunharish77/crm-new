@@ -21,7 +21,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 | when UNext is ready | **UNext crm.u-next.com waiting on their DNS** (CNAME → app.unnatify.com, DNS only; TXT `_unnatify-verification.crm.u-next.com`), then Verify DNS & HTTPS and run the live acceptance list | [branding-domains](modules/branding-domains.md) | P2 ledger 16 Dec |
 | when the owner is ready | **UNext email onboarding** in the browser (Email domains on → add onlinemanipal.com + smu.onlinemanipal.com → their 10 DNS records + DMARC → sender, postal address, price, credits, feature keys → canary → SES) | [communications-email](modules/communications-email.md) | P2 ledger 16 Dec |
 | 13 May 2027 | DPDP core obligations apply (notice, consent, age/parental consent, request tracker, breach register) — see phase B B4 below | [security-secrets](modules/security-secrets.md) | audit §3.4 |
-| after the owner commits | **Voice bot resumed 22 Dec (decision 36):** release the reliability fixes + Sarvam speech-to-text (CRM via `deploy.sh`, then rebuild the voice-bot container; OPERATIONS §6), add the Sarvam key, set the bot to Sarvam, phone + browser test calls. "Invalid URL" closed (27 Oct, before `7e80237`) | [voice-bot](modules/voice-bot.md) | LEDGER 22 Dec |
+| now | **Voice bot fixes deployed 22 Dec (`f99273c`, decision 36):** add the Sarvam key, set the bot to Sarvam, phone + browser test calls. "Invalid URL" closed (27 Oct, before `7e80237`) | [voice-bot](modules/voice-bot.md) | LEDGER 22 Dec |
 | when convenient | **Reseed the Demo Tenant** (0206 deleted its 800 seeded manual call/email activities, unlinked 200 tasks) | [platform-admin](modules/platform-admin.md) | P2 ledger 16 Dec |
 
 ## 2. P1 — In progress and ready to finish
@@ -60,8 +60,8 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 - Drop unused 0177 tag index; real SES shapes for `GetConfigurationSet` (P1 review; WP-F).
 
 ### Phase B rest (operate safely) — [security-secrets](modules/security-secrets.md), [OPERATIONS](../ops/OPERATIONS.md)
-- **B2-2 built 22 Dec (implemented locally, locally tested):** log rotation + memory limits on every service, PostgreSQL tuning (no swap, OOM-protected), Redis 512 MB noeviction, Node heap for web/worker. B2-1 baseline taken 22 Dec (16 GB, 4 CPU, no swap, disk 41%; website 660 MB → limit 1536m; voice bot 887 MB → 2g); images pinned (PostgreSQL 16.14, Redis 7.4.9, Caddy 2.11.4). **Owed:** release + apply ([OPERATIONS §1.2](../ops/OPERATIONS.md), restarts PostgreSQL/Redis once) and the 4 GB swap (§1.3; clock already synced, chrony not needed) (phase B plan).
-- **B3-0/1/2 built 22 Dec (implemented locally, locally tested):** `ops-check.sh` 5-minute host check + Better Stack heartbeat (D3/D4), `ops-metrics.ts --check`, restart of web/worker after 3 unhealthy checks. **Owed:** release, then the owner's Better Stack setup, `.env.ops`, cron and alert proof ([runbooks/MONITORING.md](../runbooks/MONITORING.md)). Still to build: B3-3 Sentry scrub + alert rules, B3-4 access logs + 180-day shipping, B3-5 breach runbook (phase B plan; audit #29).
+- **B2-2 deployed and applied 22 Dec (`f99273c`; swap 4 GB on):** log rotation + memory limits on every service, PostgreSQL tuning (no swap, OOM-protected), Redis 512 MB noeviction, Node heap for web/worker. B2-1 baseline taken 22 Dec (16 GB, 4 CPU, no swap, disk 41%; website 660 MB → limit 1536m; voice bot 887 MB → 2g); images pinned (PostgreSQL 16.14, Redis 7.4.9, Caddy 2.11.4). **Owed:** release + apply ([OPERATIONS §1.2](../ops/OPERATIONS.md), restarts PostgreSQL/Redis once) and the 4 GB swap (§1.3; clock already synced, chrony not needed) (phase B plan).
+- **B3-0/1/2 deployed and live 22 Dec (`f99273c`; Better Stack monitors + 3 heartbeats, `.env.ops`, 5-minute cron and log rotation installed; missed-heartbeat and test alerts proven by email and push):** `ops-check.sh` 5-minute host check + Better Stack heartbeat (D3/D4), `ops-metrics.ts --check`, restart of web/worker after 3 unhealthy checks. **Owed:** release, then the owner's Better Stack setup, `.env.ops`, cron and alert proof ([runbooks/MONITORING.md](../runbooks/MONITORING.md)). Still to build: B3-3 Sentry scrub + alert rules, B3-4 access logs + 180-day shipping, B3-5 breach runbook (phase B plan; audit #29).
 - B4 legal and privacy: facts sheet, legal pages (terms, privacy, DPA; D6/D7), privacy settings, form notice + consent with evidence (D8), age gate (D9 = C), call-recording notice (D10), erasure finder + engine (ADM-15/LEGAL-6/BE-25), retire the website-visit tracker (D11; `src/app/api/tracking/page-visit` still exists), unsubscribe-all incl. PHONE; MH-9 DPDP pack (phase B plan; audit §3.4, §7.1).
 - Timed rebuild rehearsal (skipped by owner; RTO unmeasured) — optional (phase-b ledger).
 - Uploaded files are not malware-scanned (raise at every release review); app-files lifecycle rules; `SECRET_REJECT_PLAINTEXT` (optional) (P0 group 5).
@@ -162,6 +162,7 @@ The 301 unticked items of the old checklist were checked against the code on 22 
 
 ## 5. P4 — Housekeeping and old parked minors (verify before acting)
 
+- AI Assistant (`ai-assistant.ts`) sends `temperature: 0.4` to the workspace's OpenAI-compatible endpoint; Claude 5.5 models refuse it. Drop it for Claude model names if a workspace ever configures Claude there (found 22 Dec in the voice-bot test) — [ai-ml](modules/ai-ml.md).
 - Phase A data/automations minors: M1 (0160 not re-run safe), M3, M4, M5, M6, M7, `escalate_case` self-wait — [automations](modules/automations.md) (FIX-A; final-review).
 - Phase A messaging/phone minors M-1 … M-17 (except M-14, gone): SMS/WA campaign stopped by unparseable phones, scores in AI context and reports while scoring off, raw-phone scoring on create, 500 vs 403 on self-learning routes, AI spend gaps, UTC exclusion windows, dedupe merge non-E.164, `{{phone}}` throw on review-flagged leads, unindexed inbound phone lookups, tenant-wide popup context, disposition ids from the request, plain-text connector webhook token, dead code, export downloads without access re-check, demo seed using real mobile ranges; I-7/I-8 not done by design; security M5 utm cap — [telephony](modules/telephony.md), [marketing](modules/marketing.md), [ai-ml](modules/ai-ml.md), [security-secrets](modules/security-secrets.md) (final-review/messaging-phone.md; FIX-B).
 - Phase A UI minor M8 create-opportunity-dialog re-fetch; telephony parked M4, M7, M14, M15, M16; T10 no admin notice on final push failure — [telephony](modules/telephony.md), [ui-design-system](modules/ui-design-system.md).
@@ -173,7 +174,7 @@ The 301 unticked items of the old checklist were checked against the code on 22 
 - Piece 2 limits (designed TRANSACTIONAL templates, legacy plain text, unfilled custom fields in simple templates); Piece 1 masking by parameter name — [communications-email](modules/communications-email.md).
 - `scripts/ui-auth-provisioning-smoke.cjs` broken at its reset-password step; 51 `ui-*.cjs` browser smokes not run in recent gates — [ui-design-system](modules/ui-design-system.md).
 - ~~Old admin pages `rate-limits`, `retention`, `usage` (UI stubs in July)~~ settled 22 Dec: they read real API routes; browser look owed — [platform-admin](modules/platform-admin.md).
-- ~~Pin the Caddy image version~~ done in B2-2 (`caddy:2.11.4-alpine`, implemented locally, 22 Dec) — [OPERATIONS](../ops/OPERATIONS.md).
+- ~~Pin the Caddy image version~~ done in B2-2 (`caddy:2.11.4-alpine`, deployed 22 Dec) — [OPERATIONS](../ops/OPERATIONS.md).
 - Commercial pricing sheet (outer workspace) is Supabase-era: refresh before use — [CRM](CRM.md).
 - Old LeadSquared checklist: verified 22 Dec 2026; gaps moved to P3 "LeadSquared checklist gaps" above. Small follow-ups from it: a real-file browser check of a partner invoice PDF on S3 (#21); confirm click-to-call from Views rows/global search (#102).
 
@@ -184,7 +185,7 @@ The 301 unticked items of the old checklist were checked against the code on 22 
 | `0373aa6` was deployed on 13 Dec as its own release | `deploy/vps/.deploy-history` on the VPS |
 | Sept 2026 VPS upgrade (`9c3b95f` → `80bb5bd`…) date | `.deploy-history` / owner |
 | Click tracking manual scanner check done | owner |
-| Better Stack monitor and heartbeats configured | `.env.backup` keys set (owner) |
+| ~~Better Stack monitor and heartbeats configured~~ settled 22 Dec: App up + API up (with certificate expiry), Ops check / Nightly backup / Weekly restore test heartbeats; alerts proven | — |
 | AI-1/AI-2 closed by phase A caps and decision 20 | code read of `ai-assistant.ts` send path |
 | ~~UI-06 U10 lead bottom-bar `tel:` anchor~~ settled 22 Dec: the bar calls `handleClickToCall` (no `tel:`); `tests/hidden-phone-calling.test.ts` forbids `tel:` on the lead pages | — |
 | Hidden-number popup → new lead gets the call's number (21 Dec linked-call fill, deployed in `05c5c97`) | live test with a hidden-phone user after deploy |
