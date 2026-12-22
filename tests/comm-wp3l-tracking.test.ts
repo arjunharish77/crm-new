@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { explicitSecretKeyring } from "@/lib/server/secret-keyring";
@@ -6,8 +7,9 @@ import {
   TRACKING_TOKEN_PURPOSE, buildClickTrackingHook, decodeClickToken, decodeOpenToken, mintClickToken, mintOpenToken, trackingMode,
 } from "@/lib/server/comm-tracking-token";
 import { catalogueEntriesFromTemplate, destinationMatchesCatalogue, redirectBaseOf, sanitizedUrl } from "@/lib/communication-analytics/link-catalogue";
-import { applyClickTracking } from "@/lib/communication-html/click-tracking";
+import { addOpenPixel, applyClickTracking } from "@/lib/communication-html/click-tracking";
 import { applyLinkPolicy } from "@/lib/communication-html/link-policy";
+import { trackMessageHtml } from "@/lib/communication-html/message-tracking";
 import { prepareEmailForDelivery } from "@/lib/communication-html/template-pipeline";
 import { renderBlockDocument } from "@/lib/communication-html/render";
 import { parseBlockDocument, type BlockDocument } from "@/lib/communication-templates/block-document";
@@ -201,5 +203,71 @@ describe("send-time rewrite through the delivery pipeline", () => {
     expect(applyClickTracking(`${html}<a href="https://b.example/y">B</a>`, plan, hook)).toMatchObject({ rewritten: 0, pixel: false });
     expect(applyClickTracking(html, plan, null)).toMatchObject({ html, rewritten: 0 });
     expect(applyClickTracking(html, plan, { clickUrl: () => null })).toMatchObject({ html, rewritten: 0 });
+  });
+});
+
+describe("tracking every workspace email to leads (22 Dec 2026: opens and clicks)", () => {
+  const url = "https://crm.example.test/t/o/o1.k0.abc";
+  const hook = {
+    clickUrl: (link: { id: string }, destination: string) => `https://crm.example.test/t/c/c1.k0.${link.id}.${encodeURIComponent(destination)}`,
+    openPixelUrl: () => url,
+  };
+  const html = '<html><body><p>Hi <a href="https://example.org/fees?x=1">fees</a>, <a href="mailto:a@b.example">mail</a>, <a href="{{system.unsubscribe_url}}">unsubscribe</a>, <a ses:no-track href="https://example.org/private">private</a></p></body></html>';
+
+  it("the pixel helper goes just before </body>, or at the end; nothing without a web URL", () => {
+    expect(addOpenPixel("<html><body><p>Hi</p></body></html>", url).html).toMatch(/<p>Hi<\/p><img src="https:\/\/crm\.example\.test\/t\/o\/o1\.k0\.abc" width="1" height="1" alt="" style="[^"]+" \/><\/body><\/html>$/);
+    expect(addOpenPixel("<p>Hi</p>", url).html).toMatch(/^<p>Hi<\/p><img /);
+    expect(addOpenPixel("<p>Hi</p>", null)).toEqual({ html: "<p>Hi</p>", pixel: false });
+    expect(addOpenPixel("<p>Hi</p>", "javascript:alert(1)")).toEqual({ html: "<p>Hi</p>", pixel: false });
+  });
+
+  it("business, transactional and marketing mail: web links redirected and catalogued; mailto, unsubscribe and author no-track left alone; pixel", () => {
+    for (const purpose of ["BUSINESS_COMMUNICATION", "TRANSACTIONAL", "MARKETING"]) {
+      const tracked = trackMessageHtml(html, { purpose, hook, tracking: { clicks: true, opens: true } });
+      expect(tracked.rewritten).toBe(1);
+      expect(tracked.pixel).toBe(true);
+      expect(tracked.html).toContain("https://crm.example.test/t/c/c1.k0.link-1.");
+      expect(tracked.html).not.toContain('href="https://example.org/fees?x=1"');
+      expect(tracked.html).toContain('href="mailto:a@b.example"');
+      expect(tracked.html).toContain('href="{{system.unsubscribe_url}}"');
+      expect(tracked.html).toContain('href="https://example.org/private"');
+      expect(tracked.html).not.toContain("utm_");
+      const tracked1 = tracked.catalogue.filter((entry) => entry.tracked);
+      expect(tracked1).toEqual([expect.objectContaining({ linkKey: "link-1", redirectBase: "https://example.org/fees", sanitizedUrl: expect.not.stringContaining("x=1") })]);
+      expect(tracked.catalogue.map((entry) => entry.decision)).toEqual(["TRACKED", "NON_WEB_SCHEME", "SYSTEM_LINK", "AUTHOR_NO_TRACK"]);
+    }
+  });
+
+  it("clicks only (COMM_CLICK_TRACKING=clicks): no pixel; nothing at all without a hook or with both off", () => {
+    const clicksOnly = trackMessageHtml(html, { purpose: "BUSINESS_COMMUNICATION", hook, tracking: { clicks: true, opens: false } });
+    expect([clicksOnly.rewritten, clicksOnly.pixel]).toEqual([1, false]);
+    expect(trackMessageHtml(html, { purpose: "BUSINESS_COMMUNICATION", hook: null, tracking: { clicks: true, opens: true } })).toEqual({ html, catalogue: [], rewritten: 0, pixel: false });
+    expect(trackMessageHtml(html, { purpose: "BUSINESS_COMMUNICATION", hook, tracking: { clicks: false, opens: false } })).toEqual({ html, catalogue: [], rewritten: 0, pixel: false });
+  });
+
+  it("a link the redirect couldn't accept is never rewritten (no dead link)", () => {
+    const long = `<a href="https://example.org/${"x".repeat(2100)}">long</a>`;
+    const tracked = trackMessageHtml(long, { purpose: "BUSINESS_COMMUNICATION", hook, tracking: { clicks: true, opens: false } });
+    expect(tracked.rewritten).toBe(0);
+    expect(tracked.catalogue).toEqual([]);
+  });
+
+  it("without trackAllPurposes, non-marketing mail is still never tracked by the policy", () => {
+    expect(applyLinkPolicy(html, { purpose: "BUSINESS_COMMUNICATION" }).plan.links.every((link) => link.decision === "NOT_MARKETING")).toBe(true);
+    expect(applyLinkPolicy(html, { purpose: "BUSINESS_COMMUNICATION", trackAllPurposes: true }).plan.links[0].decision).toBe("TRACKED");
+  });
+
+  it("the send path tracks every non-campaign workspace email (not one entry point); the redirect checks the email's own catalogue; reports use the flags", () => {
+    const intent = readFileSync("src/lib/server/comm-send-intent.ts", "utf8");
+    expect(intent).toContain("if (input.campaign) campaignTracking = marketing && content.pipeline ? hook : null;\n        else messageHook = hook;");
+    expect(intent).toContain("if (messageHook && rendered.html) {");
+    expect(intent).not.toMatch(/entryPoint === "INDIVIDUAL" && actor\.kind === "USER" && rendered\.html/);
+    const tracking = readFileSync("src/lib/server/comm-tracking.ts", "utf8");
+    expect(tracking).toContain('if (row.category !== "MARKETING" && !row.openTracking && !row.clickTracking) return null;');
+    expect(tracking).toContain('scope.scopeKind === "MESSAGE" ? await readCatalogue(tx, tenantId, scope)');
+    const rollups = readFileSync("src/lib/server/comm-analytics-rollups.ts", "utf8");
+    expect(rollups).toContain(`or coalesce((o.payload->>'clickTracking')::boolean, false)`);
+    expect(rollups).toContain(`or coalesce((o.payload->>'openTracking')::boolean, false)`);
+    expect(readFileSync("migrations/0208_comm_link_catalogue_message_scope.sql", "utf8")).toContain(`check ("scopeKind" in ('CAMPAIGN_VARIANT', 'TEMPLATE', 'MESSAGE'))`);
   });
 });

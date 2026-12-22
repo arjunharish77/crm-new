@@ -37,7 +37,11 @@ function stubDb(rows: { byId?: unknown; byProviderId?: unknown; byLegacy?: unkno
     if (text.includes('from "IntegrationSetting"')) return { config: {} };
     return null;
   });
-  db.query.mockImplementation(async () => rows.leads ?? []);
+  db.query.mockImplementation(async (text: string, params: unknown[] = []) => {
+    // userIdForAgentKey's active-user check (22 Dec 2026): every asked-for user is active here.
+    if (text.includes('from "User"') && text.includes("id::text = any($2::text[])")) return (params[1] as string[]).map((id) => ({ id }));
+    return rows.leads ?? [];
+  });
 }
 
 beforeEach(() => {
@@ -183,7 +187,8 @@ describe("signed endpoint", () => {
   });
   it("keeps an explicit leadId sent by the provider", async () => {
     await ingestSignedCallUpdate("tenant-1", { provider: "exotel", callId: "E2", direction: "INBOUND", fromNumber: "9876543210", status: "ringing", leadId: "lead-2" });
-    expect(db.query).not.toHaveBeenCalled();
+    // No lead search by phone (findSingleLeadByPhone); the lead-owner fallback's owner lookup may run (22 Dec 2026).
+    expect(db.query.mock.calls.some((call) => /limit 2(?!\d)/.test(String(call[0])))).toBe(false);
     expect(webhook.recordTelephonyCallEvent.mock.calls[0][1].leadId).toBe("lead-2");
   });
   it("matches an existing call by the old provider and call id pair", async () => {

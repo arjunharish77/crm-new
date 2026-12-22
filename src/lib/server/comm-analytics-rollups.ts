@@ -72,8 +72,13 @@ export async function snapshotMessageDimensions(tx: Queryable, tenantId: string,
             case when o."entityType" = 'LEAD' then o."entityId" when o."entityType" = 'OPPORTUNITY' then opp."leadId" end,
             coalesce(l."ownerId", opp."ownerId"), u."teamId"::text,
             (o.category = 'MARKETING' and $3 <> 'off' and coalesce(v.content->>'trackingMode', 'ON') <> 'OFF' and coalesce(t."editorType", 'plain') <> 'plain')
+              -- 22 Dec 2026: a non-campaign workspace email counts as click-tracked when its links were rewritten.
+              or coalesce((o.payload->>'clickTracking')::boolean, false)
               or exists (select 1 from "CommunicationTrackingEvent" e where e."tenantId" = o."tenantId" and e."messageId" = o.id and e.kind = 'CLICK'),
             (o.category = 'MARKETING' and $3 = 'on' and coalesce(v.content->>'trackingMode', 'ON') <> 'OFF' and coalesce(t."editorType", 'plain') <> 'plain')
+              -- 22 Dec 2026: a non-campaign workspace email counts as open-tracked when it carried the pixel (flag
+              -- set at send), so its open rate isn't inflated by counting only the emails that were opened.
+              or coalesce((o.payload->>'openTracking')::boolean, false)
               or exists (select 1 from "CommunicationTrackingEvent" e where e."tenantId" = o."tenantId" and e."messageId" = o.id and e.kind = 'OPEN'),
             $4
        from "CommunicationOutbox" o

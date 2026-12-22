@@ -37,6 +37,12 @@ export type LinkPolicyOptions = {
   tracking?: TrackingSetting;
   /** Campaign UTM defaults (MarketingCampaign."utmDefaults" / campaign version utmDefaults). */
   utm?: Record<string, unknown> | null;
+  /**
+   * Track web links whatever the purpose (owner decision 22 Dec 2026: every workspace email to leads;
+   * the send path sets it only for workspace mail, never for platform sign-in/system mail). UTM stays
+   * marketing-only; unsubscribe/preference, non-web and author no-track links are still never tracked.
+   */
+  trackAllPurposes?: boolean;
 };
 
 export type LinkKind = "web" | "mailto" | "tel" | "unsubscribe" | "preference" | "other";
@@ -60,6 +66,8 @@ export type PlannedLink = {
 export type LinkPlan = {
   purpose: string | null;
   marketing: boolean;
+  /** Links may be tracked: marketing, or trackAllPurposes (22 Dec 2026). */
+  trackable?: boolean;
   clickTracking: boolean;
   /** Open tracking (the SES pixel). Reported for WP-3I/3L; opens are estimates (Q7). */
   openTracking: boolean;
@@ -96,10 +104,11 @@ export function normalizeUtm(utm: Record<string, unknown> | null | undefined): U
 
 function trackingFor(options: LinkPolicyOptions) {
   const marketing = options.purpose === "MARKETING";
+  const trackable = marketing || options.trackAllPurposes === true;
   const setting = options.tracking;
-  const clicks = marketing && (setting === undefined || setting === null ? true : typeof setting === "boolean" ? setting : setting.clicks !== false);
-  const opens = marketing && (setting === undefined || setting === null ? true : typeof setting === "boolean" ? setting : setting.opens !== false);
-  return { marketing, clicks, opens };
+  const clicks = trackable && (setting === undefined || setting === null ? true : typeof setting === "boolean" ? setting : setting.clicks !== false);
+  const opens = trackable && (setting === undefined || setting === null ? true : typeof setting === "boolean" ? setting : setting.opens !== false);
+  return { marketing, trackable, clicks, opens };
 }
 
 const SYSTEM_UNSUBSCRIBE = /^\{\{\s*system\.unsubscribe_url\s*\}\}$/;
@@ -171,7 +180,7 @@ function labelFor(tokens: readonly HtmlToken[], openIndex: number): string {
  * applies, and the plan describing each link. Deterministic; untouched bytes stay as they were.
  */
 export function applyLinkPolicy(html: string, options: LinkPolicyOptions): { html: string; plan: LinkPlan } {
-  const { marketing, clicks, opens } = trackingFor(options);
+  const { marketing, trackable, clicks, opens } = trackingFor(options);
   const utm = marketing ? normalizeUtm(options.utm) : {};
   const tokens = scanHtml(String(html ?? ""));
   const links: PlannedLink[] = [];
@@ -183,7 +192,7 @@ export function applyLinkPolicy(html: string, options: LinkPolicyOptions): { htm
     const kind = classifyLink(href);
     const authorNoTrack = !!getAttribute(token, "ses:no-track");
     let decision: LinkDecision;
-    if (!marketing) decision = "NOT_MARKETING";
+    if (!trackable) decision = "NOT_MARKETING";
     else if (kind === "unsubscribe" || kind === "preference") decision = "SYSTEM_LINK";
     else if (kind !== "web") decision = "NON_WEB_SCHEME";
     else if (authorNoTrack) decision = "AUTHOR_NO_TRACK";
@@ -205,6 +214,7 @@ export function applyLinkPolicy(html: string, options: LinkPolicyOptions): { htm
     plan: {
       purpose: options.purpose ?? null,
       marketing,
+      trackable,
       clickTracking: clicks,
       openTracking: opens,
       clickRewrite: "PLAN_ONLY",

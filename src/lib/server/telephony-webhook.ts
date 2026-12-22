@@ -295,11 +295,15 @@ export async function fireRecordingAvailableAutomation(tenantId: string, callLog
   const entityId = callLog.leadId ? String(callLog.leadId) : callLog.opportunityId ? String(callLog.opportunityId) : null;
   if (!entityType || !entityId) return;
   const setting = await getTelephonySetting(tenantId);
-  const actor = await resolveCallEventActor(tenantId, setting?.config, { agentId: callLog.agentId });
+  // The call's agent is a CRM user already (22 Dec 2026); the provider-agent lookup is for raw keys.
+  const agentUser = callLog.agentId ? await queryOne<{ id: string; tenantId: string }>(`select id, "tenantId" from "User" where id::text = $1 and "tenantId" = $2`, [String(callLog.agentId), tenantId]) : null;
+  const actor = agentUser ?? (await resolveCallEventActor(tenantId, setting?.config, { agentId: callLog.agentId })).user;
   if (actor) await runAutomationsForEvent(actor, "RECORDING_AVAILABLE", entityType, entityId, callLog).catch(() => undefined);
 }
 
-async function resolveCallEventActor(tenantId: string, config: any, input: Record<string, unknown>) {
+// Who an unauthenticated provider event runs as. `known` is true only for a mapped agent: the oldest
+// user is a placeholder author (records need a real user), never the call's agent (22 Dec 2026).
+async function resolveCallEventActor(tenantId: string, config: any, input: Record<string, unknown>): Promise<{ user: { id: string; tenantId: string } | null; known: boolean }> {
   const mappings = Array.isArray(config?.userAgentMappings) ? config.userAgentMappings : [];
   const agentKey = input.agentId != null ? String(input.agentId) : input.agent != null ? String(input.agent) : null;
   if (agentKey) {
@@ -309,17 +313,18 @@ async function resolveCallEventActor(tenantId: string, config: any, input: Recor
         `select id, "tenantId" from "User" where id = $1 and "tenantId" = $2 limit 1`,
         [String(mapped.userId), tenantId],
       );
-      if (mappedUser) return mappedUser;
+      if (mappedUser) return { user: mappedUser, known: true };
     }
   }
   // Fallback, unchanged from before this pass: no real "system actor" concept exists in this
   // codebase (AuditLog.userId has a real FK to User, so a synthetic id would fail) -- the
   // oldest tenant user is a placeholder attribution, not a correct one. Documented, not fixed
   // here, since introducing a real per-tenant system-user concept is a larger, separate change.
-  return queryOne<{ id: string; tenantId: string }>(
+  const placeholder = await queryOne<{ id: string; tenantId: string }>(
     `select id, "tenantId" from "User" where "tenantId" = $1 order by "createdAt" asc limit 1`,
     [tenantId],
   );
+  return { user: placeholder, known: false };
 }
 
 // Idempotent against provider retries: a second event for the same (tenantId, provider,
@@ -337,8 +342,13 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
   for (const key of ["fromNumber", "toNumber"]) {
     if (typeof input[key] === "string" && input[key]) input[key] = phoneKey(input[key], await getPhoneInputCountry(tenantId, input[key])) ?? input[key];
   }
-  const actor = actorOverride ?? (await resolveCallEventActor(tenantId, setting?.config, input));
+  const resolvedActor = actorOverride ? { user: actorOverride, known: true } : await resolveCallEventActor(tenantId, setting?.config, input);
+  const actor = resolvedActor.user as TenantUser | null;
   if (!actor) throw new Error("NO_TENANT_USER");
+  // The call's agent: the given one, else a known actor (the person placing a click-to-call, a mapped
+  // agent). Never the placeholder author: an unknown agent stays empty (22 Dec 2026, UNext review).
+  const agentForNewRow = input.agentId ? String(input.agentId) : resolvedActor.known ? actor.id : null;
+
 
   const provider = input.provider ? String(input.provider) : "manual";
   const providerLabel = provider === "custom" ? String(setting?.config?.customProviderName || "Phone system") : provider;
@@ -353,6 +363,10 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
   );
   const status = existing && provider !== "manual" && TERMINAL_STATUSES.has(existing.status) && !TERMINAL_STATUSES.has(requestedStatus)
     ? existing.status : requestedStatus;
+  // When the call's attribution is known (agentSource: the dialler named the agent, or the lead-owner
+  // fallback), its activity belongs to that agent: the newly attributed one, else the one already on the call.
+  const attributionKnown = !!((input.metadata as any)?.agentSource || existing?.metadata?.agentSource);
+  const attributedAgent = attributionKnown ? (input.agentId ? String(input.agentId) : existing?.agentId ?? null) : null;
 
   const wasTerminalAlready = existing ? TERMINAL_STATUSES.has(existing.status) : false;
   const isTerminalNow = TERMINAL_STATUSES.has(status);
@@ -390,7 +404,7 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
         await applyActivitySystemChange({
           tenantId,
           activityId,
-          patch: { outcome: status === "completed" ? "SUCCESS" : status, notes },
+          patch: { outcome: status === "completed" ? "SUCCESS" : status, notes, ...(attributedAgent ? { createdBy: attributedAgent } : {}) },
           source: telephonySource(providerLabel, "update", callId),
         });
       } else {
@@ -474,7 +488,7 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
       status,
       input.duration == null ? null : Number(input.duration),
       input.recordingUrl ? String(input.recordingUrl) : null,
-      input.agentId ? String(input.agentId) : actor.id,
+      agentForNewRow,
       input.leadId ? String(input.leadId) : null,
       input.opportunityId ? String(input.opportunityId) : null,
       null,

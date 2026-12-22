@@ -74,8 +74,8 @@ export function destinationMatchesCatalogue(destination: string, catalogued: { r
 }
 
 /** The catalogue of one email body (template HTML, before variables), as the send path's link policy plans it. */
-export function catalogueEntriesFromTemplate(templateHtml: string, options: { purpose: string | null; tracking?: TrackingSetting; utm?: Record<string, unknown> | null }): CatalogueEntry[] {
-  const { plan } = applyLinkPolicy(templateHtml, { purpose: options.purpose, tracking: options.tracking, utm: options.utm });
+export function catalogueEntriesFromTemplate(templateHtml: string, options: { purpose: string | null; tracking?: TrackingSetting; utm?: Record<string, unknown> | null; trackAllPurposes?: boolean }): CatalogueEntry[] {
+  const { plan } = applyLinkPolicy(templateHtml, { purpose: options.purpose, tracking: options.tracking, utm: options.utm, trackAllPurposes: options.trackAllPurposes });
   return plan.links.map((link) => {
     const base = link.track ? redirectBaseOf(link.finalHref) : null;
     // A tracked link whose target can't be catalogued (a token in the host or path) is left untracked

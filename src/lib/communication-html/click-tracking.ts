@@ -42,7 +42,7 @@ function isWebUrl(value: string) {
 const PIXEL_STYLE = "display:block;width:1px;height:1px;border:0;margin:0;padding:0;overflow:hidden";
 
 export function applyClickTracking(html: string, plan: LinkPlan, hook: ClickTrackingHook | null | undefined): ClickTrackingResult {
-  if (!hook || !plan.marketing || (!plan.clickTracking && !plan.openTracking)) return { html, rewritten: 0, pixel: false };
+  if (!hook || !(plan.marketing || plan.trackable) || (!plan.clickTracking && !plan.openTracking)) return { html, rewritten: 0, pixel: false };
   const tokens = scanHtml(String(html ?? ""));
   let anchor = 0;
   let rewritten = 0;
@@ -64,14 +64,19 @@ export function applyClickTracking(html: string, plan: LinkPlan, hook: ClickTrac
   });
   // The plan and the HTML disagree (it was not made from this HTML): change nothing.
   if (anchor !== plan.links.length) return { html, rewritten: 0, pixel: false };
-  let result = out.map((token) => token.raw).join("");
-  let pixel = false;
   const src = plan.openTracking ? hook.openPixelUrl?.() ?? null : null;
-  if (src && isWebUrl(src)) {
-    const img = `<img src="${encodeAttribute(src)}" width="1" height="1" alt="" style="${PIXEL_STYLE}" />`;
-    const closeBody = result.search(/<\/body\s*>/i);
-    result = closeBody === -1 ? `${result}${img}` : `${result.slice(0, closeBody)}${img}${result.slice(closeBody)}`;
-    pixel = true;
-  }
-  return { html: result, rewritten, pixel };
+  const withPixel = addOpenPixel(out.map((token) => token.raw).join(""), src);
+  return { html: withPixel.html, rewritten, pixel: withPixel.pixel };
+}
+
+/**
+ * The open pixel (GET /t/o/<token>) placed just before </body>, or at the end. Campaign mail gets it from
+ * applyClickTracking; one-to-one mail a person sends from a record gets it on its own (22 Dec 2026,
+ * owner: opens tracked on every one-to-one email; links are not rewritten there). No URL: unchanged.
+ */
+export function addOpenPixel(html: string, src: string | null | undefined): { html: string; pixel: boolean } {
+  if (!src || !isWebUrl(src)) return { html, pixel: false };
+  const img = `<img src="${encodeAttribute(src)}" width="1" height="1" alt="" style="${PIXEL_STYLE}" />`;
+  const closeBody = html.search(/<\/body\s*>/i);
+  return { html: closeBody === -1 ? `${html}${img}` : `${html.slice(0, closeBody)}${img}${html.slice(closeBody)}`, pixel: true };
 }

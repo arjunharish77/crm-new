@@ -13,7 +13,7 @@ import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { openCallUpdateToken } from "@/lib/server/telephony-call-update-token";
-import { userIdForAgentKey } from "@/lib/server/telephony-agents";
+import { agentKeyFromPayload, leadOwnerForInboundCall, userIdForAgentKey } from "@/lib/server/telephony-agents";
 import { findSingleLeadByPhone } from "@/lib/server/telephony-lead-match";
 import { recordTelephonyCallEvent } from "@/lib/server/telephony-webhook";
 
@@ -132,7 +132,8 @@ export function normalizeCallUpdate(
     rawStatus,
     duration: parseDuration(read("duration")),
     recordingUrl: recordingUrl && recordingUrl.length <= 2000 && /^https?:\/\//i.test(recordingUrl) && URL.canParse(recordingUrl) ? recordingUrl : null,
-    agentKey: scalar(read("agentId")),
+    // The configured field, else the names diallers use (MCUBE: emp_phone); junk values are no agent.
+    agentKey: agentKeyFromPayload((field) => readPayloadField(payload, field), options.fieldMap.agentId),
     startedAt: parseTime(read("startedAt"), options.timeZone),
     endedAt: parseTime(read("endedAt"), options.timeZone),
   };
@@ -147,8 +148,35 @@ export type CallUpdateResult = {
   leadId: string | null; agentUserId: string | null; unmappedStatus: string | null; deduped: boolean;
 };
 
-type CallRow = { id: string; provider: string; callId: string; status: string };
-const ROW_COLUMNS = `id, provider, "callId", status`;
+type CallRow = {
+  id: string; provider: string; callId: string; status: string;
+  agentId: string | null; agentSource: string | null; direction: string | null; leadId: string | null; fromNumber: string | null;
+};
+const ROW_COLUMNS = `id, provider, "callId", status, "agentId"::text as "agentId", metadata->>'agentSource' as "agentSource", direction, "leadId"::text as "leadId", "fromNumber"`;
+
+export type CallAttribution = { userId: string | null; source: "dialler" | "lead-owner" | null };
+
+// Who a call update is attributed to (22 Dec 2026 review: UNext / MCUBE):
+// 1. the agent the dialler names (userIdForAgentKey: any number format, never guessed) — always wins;
+// 2. else, for an inbound call, the caller's lead owner (owner decision 22 Dec: the person the CRM's
+//    routing told the dialler to ring) — but never over an agent the dialler already named for this call;
+// 3. else nobody (never the workspace's oldest user, the old placeholder).
+export async function attributeCallUpdate(
+  tenantId: string,
+  config: Record<string, unknown>,
+  input: { agentKey: string | null; row: CallRow | null; direction: string | null; fromNumber: string | null; leadId: string | null; country?: CountryCode },
+): Promise<CallAttribution> {
+  if (input.agentKey) {
+    const named = await userIdForAgentKey(tenantId, config, input.agentKey, input.country);
+    if (named) return { userId: named, source: "dialler" };
+  }
+  const direction = input.direction ?? input.row?.direction ?? null;
+  if (direction !== "INBOUND") return { userId: null, source: null };
+  // A known agent stays: only an empty agent, or an earlier lead-owner guess, may be (re)filled.
+  if (input.row?.agentId && input.row.agentSource !== "lead-owner") return { userId: null, source: null };
+  const owner = await leadOwnerForInboundCall(tenantId, { fromNumber: input.fromNumber ?? input.row?.fromNumber ?? null, leadId: input.leadId ?? input.row?.leadId ?? null });
+  return owner ? { userId: owner, source: "lead-owner" } : { userId: null, source: null };
+}
 
 // Finds the call an update belongs to without changing anything: the echoed CRM call id, else
 // the provider call id, else the older (provider, call id) pair. Shared by the real ingest and
@@ -194,13 +222,14 @@ export async function ingestCallUpdate(
 ): Promise<CallUpdateResult> {
   const { row, matchedBy } = await findCallRowForUpdate(tenantId, update, options);
 
-  const agentUserId = update.agentKey ? await userIdForAgentKey(tenantId, options.config, update.agentKey) : null;
   const direction = update.direction ?? (row || update.crmCallId ? null : "INBOUND");
 
   let leadId = options.leadId ?? null;
   if (!row && !leadId && direction === "INBOUND" && update.fromNumber) {
     leadId = (await findSingleLeadByPhone(tenantId, update.fromNumber))?.id ?? null;
   }
+  const attribution = await attributeCallUpdate(tenantId, options.config, { agentKey: update.agentKey, row, direction, fromNumber: update.fromNumber, leadId });
+  const agentUserId = attribution.userId;
 
   const unmappedStatus = update.status ? null : update.rawStatus;
   const status = update.status ?? (row ? row.status : update.endedAt || update.duration ? "completed" : "ringing");
@@ -229,8 +258,12 @@ export async function ingestCallUpdate(
       lastUpdateAt: now,
       rawStatus: update.rawStatus,
       unmappedStatus,
-      agentKey: update.agentKey,
-      routedUserId: agentUserId,
+      ...(update.agentKey ? { agentKey: update.agentKey } : {}),
+      // Who the call is attributed to and why (dialler | lead-owner); kept from earlier updates when unset.
+      ...(agentUserId ? { agentSource: attribution.source } : {}),
+      // routedUserId is the popup's "the dialler named this agent" hint; a lead-owner guess leaves the
+      // popup to its own lead-owner rule (same person, labelled as such).
+      ...(attribution.source === "dialler" ? { routedUserId: agentUserId } : {}),
       ...(update.rawFromNumber ? { rawFrom: update.rawFromNumber } : {}),
       ...(update.rawToNumber ? { rawTo: update.rawToNumber } : {}),
     },
@@ -358,9 +391,10 @@ export async function simulateCallUpdate(
     timeZone,
   });
   const { row, matchedBy } = await findCallRowForUpdate(tenantId, normalized, {});
-  const agentUserId = normalized.agentKey ? await userIdForAgentKey(tenantId, options.config, normalized.agentKey) : null;
   const direction = normalized.direction ?? (row || normalized.crmCallId ? null : "INBOUND");
   const leadId = !row && direction === "INBOUND" && normalized.fromNumber ? (await findSingleLeadByPhone(tenantId, normalized.fromNumber))?.id ?? null : null;
+  // The same attribution a real update gets, so the Test tab can't disagree with it.
+  const agentUserId = (await attributeCallUpdate(tenantId, options.config, { agentKey: normalized.agentKey, row, direction, fromNumber: normalized.fromNumber, leadId, country })).userId;
   return {
     normalized,
     unmappedStatus: normalized.status ? null : normalized.rawStatus,

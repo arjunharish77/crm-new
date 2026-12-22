@@ -329,6 +329,45 @@ async function runMode(db: Client, mode: "false" | "true") {
   assert.equal(snap.compliance.unsubscribe, "NONE", tag("business email: no unsubscribe footer"));
   ok(tag("composer send on COMM_SERVICE: one INDIVIDUAL BUSINESS_COMMUNICATION outbox row by the person, credits RESERVED, sealed snapshot with sanitized HTML (formatting kept; no <script>, no handler, no javascript:) and the plain-text part"));
 
+  // 22 Dec 2026 (owner: opens and clicks on every workspace email to leads): with COMM_CLICK_TRACKING=on
+  // the composer email carries the open pixel and its web link goes through the click redirect, catalogued
+  // for this email (0208 scope MESSAGE); the outbox row says so; opening and clicking land on the message
+  // timeline; a tampered destination is refused. With tracking off (the send above) nothing changes.
+  assert.deepEqual(row.payload, {}, tag("tracking off: the row isn't marked tracked"));
+  assert.doesNotMatch(snap.html ?? "", /\/t\/[oc]\//, tag("tracking off: no pixel, no redirect"));
+  const trackingBefore = process.env.COMM_CLICK_TRACKING;
+  process.env.COMM_CLICK_TRACKING = "on";
+  try {
+    const trackedSend = await as(adminA, () => email.sendManualRecordEmail(adminA, composed(A, { subject: "Your visit, tracked" })));
+    const trackedRow = await outboxRow(refOf(trackedSend));
+    assert.deepEqual(trackedRow.payload, { openTracking: true, clickTracking: true, linkCatalogue: "MESSAGE" }, tag("tracking on: the row records opens, clicks and its own link catalogue"));
+    const trackedSnap = (await snapshots.readSentSnapshotForDispatch({ tenantId: A.tenantId, messageRef: trackedRow.id })).document;
+    const pixel = /<img src="https:\/\/crm\.example\.test\/t\/o\/([^"]+)" width="1" height="1"/.exec(trackedSnap.html ?? "");
+    assert.ok(pixel, tag("tracking on: the composer email carries the open pixel"));
+    const redirect = /<a [^>]*href="https:\/\/crm\.example\.test\/t\/c\/([^"]+)"/.exec(trackedSnap.html ?? "");
+    assert.ok(redirect && !(trackedSnap.html ?? "").includes('href="https://example.org/brochure"'), tag("tracking on: the web link goes through the click redirect"));
+    const catalogued = (await db.query(`select "linkKey", tracked, "redirectBase", "sanitizedUrl" from "CommunicationLinkCatalogue" where "tenantId" = $1 and "scopeKind" = 'MESSAGE' and "scopeId" = $2 order by "linkKey"`, [A.tenantId, trackedRow.id])).rows;
+    assert.ok(catalogued.some((entry: any) => entry.tracked && entry.redirectBase === "https://example.org/brochure"), tag("the link is catalogued for this email"));
+    const tracking = await import("../src/lib/server/comm-tracking");
+    const clicked = await tracking.recordClick(redirect![1], { method: "GET", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36", ip: "203.0.113.9" } as any);
+    assert.equal(clicked.outcome, "REDIRECT", tag("a click redirects"));
+    assert.equal((clicked as any).destination, "https://example.org/brochure", tag("to the link's real address"));
+    const tokens = await import("../src/lib/server/comm-tracking-token");
+    const decoded = tokens.decodeClickToken(redirect![1]);
+    assert.equal(decoded.status, "valid");
+    const forged = tokens.mintClickToken({ tenantId: A.tenantId, messageId: trackedRow.id, linkKey: (decoded as any).payload.linkKey, destination: "https://evil.example/steal" });
+    assert.equal((await tracking.recordClick(forged, { method: "GET", userAgent: "Mozilla/5.0 Chrome/130", ip: "203.0.113.9" } as any)).outcome, "NOT_FOUND", tag("a destination not in the email's catalogue is refused"));
+    const opened = await tracking.recordOpen(pixel![1], { method: "GET", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36", ip: "203.0.113.9" } as any);
+    assert.equal(opened.outcome, "RECORDED", tag("opening it records an open"));
+    const openRows = (await db.query(`select 1 from "CommunicationMessageEvent" where "tenantId" = $1 and "outboxId" = $2 and "eventType" = 'OPEN'`, [A.tenantId, trackedRow.id])).rows;
+    assert.equal(openRows.length, 1, tag("one OPEN row on the message timeline"));
+    const clickRows = (await db.query(`select 1 from "CommunicationMessageEvent" where "tenantId" = $1 and "outboxId" = $2 and "eventType" = 'CLICK'`, [A.tenantId, trackedRow.id])).rows;
+    assert.equal(clickRows.length, 1, tag("one CLICK row on the message timeline"));
+  } finally {
+    if (trackingBefore === undefined) delete process.env.COMM_CLICK_TRACKING; else process.env.COMM_CLICK_TRACKING = trackingBefore;
+  }
+  ok(tag("workspace email tracking: pixel and click redirect only with tracking on, links catalogued per email, row flagged for the reports, open and click on the message timeline, forged destination refused"));
+
   // The intent's own sanitizer: hostile composer HTML handed straight to createSendIntent (server option).
   const hostile = await as(adminA, () => intent.createSendIntent("INDIVIDUAL", { kind: "USER", user: adminA }, {
     category: "BUSINESS_COMMUNICATION", purposeKey: "business_updates", subject: "Raw", text: "Hi x",

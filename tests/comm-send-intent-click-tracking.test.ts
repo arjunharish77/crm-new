@@ -10,8 +10,10 @@ import { STANDARD_TEMPLATE_FIELDS } from "@/lib/communication-templates/fields";
 
 // P3 WP-3L wiring in the send intent (done during WP-3J at the coordinator's request; WP-3L-REPORT §10):
 // the message id is chosen before rendering and a click-tracking hook bound to it is passed to WP-3C's
-// prepareEmailForDelivery for MARKETING pipeline templates only. Inert unless COMM_CLICK_TRACKING is
-// `clicks` or `on`; never rewrites transactional mail or the unsubscribe / preference links.
+// prepareEmailForDelivery for campaign MARKETING pipeline templates. Since 22 Dec 2026 (owner: opens and
+// clicks on every workspace email to leads) every other workspace email is tracked after rendering
+// (message-tracking.ts, tests/comm-wp3l-tracking.test.ts). Inert unless COMM_CLICK_TRACKING is `clicks`
+// or `on`; the render step alone never rewrites transactional mail; unsubscribe / preference links never.
 
 const ring = explicitSecretKeyring({ current: "k202612", keys: { k202612: Buffer.alloc(32, 5) } });
 const links = { oneClickUrl: "https://crm.example.test/api/public/comm/unsubscribe/pt1.x", preferencePageUrl: "https://crm.example.test/preferences/pt1.x", headers: {} } as never;
@@ -67,9 +69,9 @@ describe("send intent click tracking (WP-3L hook, wired in comm-send-intent.ts)"
     expect(anchors(out.html).some(a => a.includes("https://example.org/courses"))).toBe(true);
   });
 
-  it("createSendIntent builds the hook for marketing pipeline templates only, bound to the message id chosen before rendering", () => {
+  it("createSendIntent binds the hook to the message id chosen before rendering: campaigns through their pipeline, every other workspace email tracked after rendering (22 Dec 2026)", () => {
     const code = readFileSync(join(__dirname, "../src/lib/server/comm-send-intent.ts"), "utf8");
-    expect(code).toMatch(/const messageRef = randomUUID\(\);[\s\S]{0,400}marketing && content\.pipeline \? buildClickTrackingHook\(\{ tenantId, messageId: messageRef, baseUrl: deps\.baseUrl\(\) \}\) : null/);
+    expect(code).toMatch(/const messageRef = randomUUID\(\);[\s\S]{0,1200}const hook = buildClickTrackingHook\(\{ tenantId, messageId: messageRef, baseUrl: deps\.baseUrl\(\) \}\);\s+if \(input\.campaign\) campaignTracking = marketing && content\.pipeline \? hook : null;\s+else messageHook = hook;/);
     expect(code.match(/const messageRef = randomUUID\(\)/g)).toHaveLength(1);
     expect(code.indexOf("const messageRef = randomUUID()")).toBeLessThan(code.indexOf("const rendered = render("));
   });

@@ -79,7 +79,9 @@ import { markTemplateVersionUsed } from "@/lib/server/communication-template-cat
 import { prepareEmailForDelivery, templateHtmlForDelivery } from "@/lib/communication-html/template-pipeline";
 import { sanitizeEmailHtml } from "@/lib/communication-html/sanitizer";
 import type { ClickTrackingHook } from "@/lib/communication-html/click-tracking";
-import { buildClickTrackingHook } from "@/lib/server/comm-tracking-token";
+import { trackMessageHtml } from "@/lib/communication-html/message-tracking";
+import type { CatalogueEntry } from "@/lib/communication-analytics/link-catalogue";
+import { buildClickTrackingHook, trackingMode } from "@/lib/server/comm-tracking-token";
 import { normalizeRecipientForHash } from "@/lib/server/comm-suppression";
 
 // ---------------------------------------------------------------------------------------------
@@ -568,7 +570,7 @@ function escapeHtml(value: string) {
 /** P3 WP-3F: the campaign version's link settings (undefined = WP-3C's defaults: Q7 tracking on for marketing, no UTM). */
 type CampaignLinkSettings = { tracking?: boolean; utm?: Record<string, string> } | null;
 
-function render(source: TemplateSource, values: Record<string, VariableValue>, links: PreferenceLinks | null, marketing: boolean, category: SendIntentCategory, postalAddress: string | null, campaignLinks: CampaignLinkSettings = null, clickTracking: ClickTrackingHook | null = null): Rendered {
+function render(source: TemplateSource, values: Record<string, VariableValue>, links: PreferenceLinks | null, marketing: boolean, category: SendIntentCategory, postalAddress: string | null, campaignLinks: CampaignLinkSettings = null, clickTracking: ClickTrackingHook | null = null, trackAllPurposes = false): Rendered {
   const system: Partial<Record<SystemPlaceholder, string>> = links ? { "system.unsubscribe_url": links.oneClickUrl, "system.preference_url": links.preferencePageUrl } : {};
   if (postalAddress) system["system.postal_address"] = postalAddress;
   try {
@@ -585,6 +587,8 @@ function render(source: TemplateSource, values: Record<string, VariableValue>, l
         // P3 WP-3L: bound to this tenant and message; null while COMM_CLICK_TRACKING is off. Only
         // MARKETING links the plan marked TRACKED are rewritten (never no-track / unsubscribe links).
         ...(clickTracking ? { clickTracking } : {}),
+        // 22 Dec 2026: workspace mail tracked after rendering keeps its web links unmarked here.
+        ...(trackAllPurposes ? { trackAllPurposes: true } : {}),
       });
       const subject = prepared.subject ?? "";
       if (!subject.trim() || !prepared.text.trim()) throw new SendIntentError("TEMPLATE_VARIABLE_INVALID");
@@ -643,6 +647,8 @@ type Prepared = {
   record: { entityType: "LEAD" | "OPPORTUNITY"; entityId: string } | null;
   basis: "OPT_OUT_BASIS" | "RECORDED_CONSENT" | "LAWFUL_BASIS";
   snapshot: SentSnapshotInput;
+  /** What this email tracks (22 Dec 2026), recorded on the outbox row; its links' catalogue (scope MESSAGE). */
+  tracking: { opens: boolean; clicks: boolean; catalogue: CatalogueEntry[] };
 };
 
 class RollbackIntent extends Error {
@@ -780,22 +786,36 @@ export async function createSendIntent(
       } catch {
         throw new SendIntentError("LINKS_UNAVAILABLE");
       }
-      // P3 WP-3L: the message id is chosen before rendering so the click-tracking hook (marketing
-      // pipeline templates only; inert unless COMM_CLICK_TRACKING is clicks/on) is bound to it.
+      // P3 WP-3L: the message id is chosen before rendering so the tracking hook is bound to it (inert
+      // while COMM_CLICK_TRACKING is off). Campaigns: the campaign pipeline rewrites their links against
+      // the campaign-variant catalogue, as before. Every other workspace email to leads (owner decisions
+      // 22 Dec 2026: one-to-one, automation/workflow, bulk, API) is tracked after rendering, against a
+      // catalogue of its own final HTML (scope MESSAGE, written with the outbox row below). Platform
+      // sign-in/system mail never goes through this function. A text-only email carries no tracking.
       const messageRef = randomUUID();
-      let clickTracking: ClickTrackingHook | null = null;
+      let campaignTracking: ClickTrackingHook | null = null;
+      let messageHook: ClickTrackingHook | null = null;
       try {
-        clickTracking = marketing && content.pipeline ? buildClickTrackingHook({ tenantId, messageId: messageRef, baseUrl: deps.baseUrl() }) : null;
+        const hook = buildClickTrackingHook({ tenantId, messageId: messageRef, baseUrl: deps.baseUrl() });
+        if (input.campaign) campaignTracking = marketing && content.pipeline ? hook : null;
+        else messageHook = hook;
       } catch {
         throw new SendIntentError("LINKS_UNAVAILABLE");
       }
-      const rendered = render(content, variableValues(content.variables, facts, tenantName, actor), links, marketing, input.category, postalAddress, campaignLinks, clickTracking);
+      const rendered = render(content, variableValues(content.variables, facts, tenantName, actor), links, marketing, input.category, postalAddress, campaignLinks, campaignTracking, !!messageHook);
+      let tracking: Prepared["tracking"] = { opens: false, clicks: false, catalogue: [] };
+      if (messageHook && rendered.html) {
+        const mode = trackingMode();
+        const tracked = trackMessageHtml(rendered.html, { purpose: input.category, hook: messageHook, tracking: { clicks: mode !== "off", opens: mode === "on" } });
+        rendered.html = tracked.html;
+        tracking = { opens: tracked.pixel, clicks: tracked.rewritten > 0, catalogue: tracked.catalogue };
+      }
       if (renderedEmailBytes(rendered) > SEND_INTENT_RENDERED_MAX_BYTES) {
         refused.push({ index, code: "MESSAGE_TOO_LARGE" });
         continue;
       }
       prepared.push({
-        index, messageRef, key: keyFor(entryPoint, input, index), hash: requestHash(entryPoint, input, index), to, record, basis: eligibility.basis,
+        index, messageRef, key: keyFor(entryPoint, input, index), hash: requestHash(entryPoint, input, index), to, record, basis: eligibility.basis, tracking,
         snapshot: {
           tenantId,
           messageRef,
@@ -896,7 +916,7 @@ export async function createSendIntent(
               "sourceType", "sourceId", "entityType", "entityId", "createdBy", dispatcher, "idempotencyKey", "requestHash", category, "expiresAt",
               "entryPoint", "actorKind", "snapshotId", "contentSha256", "sendingDomainId", "consentPurposeKey", "consentBasis", "creditReservationId",
               "campaignRunId", "campaignVariantKey", "routingRuleId", "routingRuleVersion", "routingReason", "notBefore")
-           values ($1, $2, 'EMAIL', $3, $4, $5, '', '', '{}'::jsonb, 'QUEUED', greatest(clock_timestamp(), coalesce($28::timestamptz, clock_timestamp())),
+           values ($1, $2, 'EMAIL', $3, $4, $5, '', '', $29::jsonb, 'QUEUED', greatest(clock_timestamp(), coalesce($28::timestamptz, clock_timestamp())),
               $6, $7, $8, $9, $10, 'COMM_SERVICE', $11, $12, $13, greatest(clock_timestamp(), coalesce($28::timestamptz, clock_timestamp())) + make_interval(secs => $14::int),
               $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::timestamptz)
            on conflict ("tenantId", "idempotencyKey") where "idempotencyKey" is not null do nothing
@@ -909,8 +929,22 @@ export async function createSendIntent(
             // P3 WP-3J: the routing decision (rule id + version when a rule chose the sender, and why).
             sender.routing.ruleId, sender.routing.ruleVersion, sender.routing.reason,
             // Review I-3: not before (database clock decides "now"; the expiry counts from the later of the two).
-            notBeforeMs === null ? null : new Date(notBeforeMs).toISOString()]);
+            notBeforeMs === null ? null : new Date(notBeforeMs).toISOString(),
+            // 22 Dec 2026: what the email tracks, so the reports and the click redirect know.
+            JSON.stringify(item.tracking.opens || item.tracking.clicks
+              ? { openTracking: item.tracking.opens, clickTracking: item.tracking.clicks, ...(item.tracking.catalogue.length ? { linkCatalogue: "MESSAGE" } : {}) }
+              : {})]);
         if (!inserted.rows[0]) throw new RollbackIntent("CONCURRENT_DUPLICATE");
+        // The email's own link catalogue (0208 scope MESSAGE): the only redirect targets its tokens may use.
+        for (const entry of item.tracking.catalogue) {
+          await tx.query(
+            `insert into "CommunicationLinkCatalogue"
+               (id, "tenantId", "scopeKind", "scopeId", "variantKey", "templateId", "linkKey", kind, label, "sanitizedUrl", "redirectBase", tracked, decision)
+             values ($1, $2, 'MESSAGE', $3, '-', $4, $5, $6, $7, $8, $9, $10, $11)
+             on conflict ("tenantId", "scopeKind", "scopeId", "variantKey", "linkKey") do nothing`,
+            [`lc_${randomUUID().replace(/-/g, "")}`, tenantId, item.messageRef, content.templateId ?? null, entry.linkKey, entry.kind,
+              entry.label, entry.sanitizedUrl, entry.redirectBase, entry.tracked, entry.decision]);
+        }
         messages.push({ index: item.index, messageRef: item.messageRef, duplicate: false });
       }
       if (content.templateId) await markTemplateVersionUsed(tx as TransactionClient, tenantId, content.templateId);

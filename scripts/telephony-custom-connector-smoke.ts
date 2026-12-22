@@ -83,7 +83,8 @@ async function main() {
         [id, tenantId, `connector.${id.slice(0, 8)}@smoke.invalid`, name, roleId, teamId]);
       return id;
     };
-    // The admin is created first: an update with no mapped agent is attributed to the oldest user.
+    // The admin is created first: the oldest user is the placeholder author of agent-less updates, never
+    // their agent (22 Dec 2026; scripts/telephony-mcube-agent-smoke.ts checks the attribution).
     const adminUser = { id: await person("Smoke admin", adminRole), tenantId, isTenantAdmin: true, role: { permissions: adminPermissions } } as any;
     const rep = { id: await person("Smoke rep", repRole, admissionsTeamId), tenantId, isTenantAdmin: false, role: { permissions: repPermissions } } as any;
     const ownerUserId = await person("Smoke owner", repRole);

@@ -151,6 +151,8 @@ export type DeliveryOptions = {
    * the plan marked TRACKED are ever rewritten; the pixel only when the plan tracks opens.
    */
   clickTracking?: ClickTrackingHook | null;
+  /** Leave every web link trackable whatever the purpose (link-policy trackAllPurposes, 22 Dec 2026). */
+  trackAllPurposes?: boolean;
 };
 
 export type PreparedEmail = {
@@ -167,7 +169,7 @@ export type PreparedEmail = {
 
 /** Steps 2 and 3: link policy, then variables (each value escaped for where it lands). Throws TemplateVariableError. */
 export function prepareEmailForDelivery(options: DeliveryOptions): PreparedEmail {
-  const { html: linked, plan } = applyLinkPolicy(options.templateHtml, { purpose: options.purpose, tracking: options.tracking, utm: options.utm });
+  const { html: linked, plan } = applyLinkPolicy(options.templateHtml, { purpose: options.purpose, tracking: options.tracking, utm: options.utm, trackAllPurposes: options.trackAllPurposes });
   const base = { variables: options.variables, values: options.values, mode: options.mode, system: options.system };
   const html = applyTemplateVariablesToHtml(linked, base);
   const text = renderTemplateVariables(options.textBody, { ...base, context: "text", allowSystem: true });

@@ -34,6 +34,8 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 - Piece 3 **Batch C leftovers** + **Batch D** (incl. CA-20, DO-04), **migration 0207** template rename, IN-02 designed-template guard — [communications-email](modules/communications-email.md) (LEDGER 22 Dec). Owner browser checks passed 22 Dec (production accepted).
 
 ### Owner actions and checks
+- **Call attribution fix (22 Dec, local):** release it, then run the old-calls report (LEDGER 22 Dec) and approve or refuse the one-off correction — [telephony](modules/telephony.md).
+- **Opens and clicks on every workspace email to leads (22 Dec, local, migration 0208)** — release with the next CRM deploy; then test with a real email (open + click) — [communications-email](modules/communications-email.md).
 - Browser checks owed: Send email composer, import wizard, External push, template builder, click-to-call confirmation, hidden numbers, preference page, Email setup, Email health, timeline modal, platform email console, invitation and forced-change flows, WP-3O 14-step checklist, phase A screens (contextual Create forms, call chip, IP allowlist page, 2FA enrol, Activity/History tabs, phone settings, T19 block), G5 telephony checks (masked headers, Reveal audit), branding on a real device — [ui-design-system](modules/ui-design-system.md), [communications-email](modules/communications-email.md), [telephony](modules/telephony.md) (P2 ledger 16 Dec; phase-a HANDOFF; G5 telephony report).
 - Platform admins' 2FA enrolment on production — [access-permissions](modules/access-permissions.md) (phase-a HANDOFF).
 - Create **`support@unnatify.com`** and set the three Reply-To settings, then record the test — [communications-email](modules/communications-email.md) (P1 A5/I4).

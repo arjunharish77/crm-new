@@ -1,7 +1,7 @@
-import { query } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { formatPhone, phoneKey, type CountryCode } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
+import { callerLeadOwner } from "@/lib/server/telephony-agents";
 import { authorizeSecretTelephonyUrl, parseCallUpdateRequest, readPayloadField, type SecretUrlRefusal } from "@/lib/server/telephony-call-updates";
 import { normalizeCallUpdateFieldMap, normalizeUserAgentMappings } from "@/lib/telephony-config";
 
@@ -39,27 +39,12 @@ const phoneIn = (value: string, format: "E164" | "DIGITS" | "NATIONAL", country:
   try { return formatPhone(value, format, country); } catch { return ""; }
 };
 
-type OwnerRow = { leadId: string; ownerId: string | null; ownerActive: boolean | null; ownerName: string | null; ownerPhone: string | null };
-
-// The owner every live lead with this number shares. Only the digits are compared, as the call
-// updates and the popup do. Leads without an owner are ignored when another lead has one.
+// The owner every live lead with this number shares (callerLeadOwner, shared with the attribution of
+// calls the dialler names no agent for, so the two can't disagree). Only the digits are compared, as
+// the call updates and the popup do. Leads without an owner are ignored when another lead has one.
 export async function routeCallerToLeadOwner(tenantId: string, config: Record<string, unknown>, callerE164: string, country: CountryCode): Promise<InboundRoutingAnswer> {
-  const digits = callerE164.replace(/\D/g, "");
-  const rows = await query<OwnerRow>(
-    `select l.id::text as "leadId", l."ownerId"::text as "ownerId",
-            (u.status = 'ACTIVE' and u."deletedAt" is null) as "ownerActive", u.name as "ownerName", u.phone as "ownerPhone"
-       from "Lead" l
-       left join "User" u on u.id::text = l."ownerId"::text and u."tenantId"::text = l."tenantId"::text
-      where l."tenantId" = $1 and l."deletedAt" is null and regexp_replace(coalesce(l.phone, ''), '\\D', '', 'g') = $2
-      order by l."updatedAt" desc
-      limit 20`,
-    [tenantId, digits],
-  );
-  if (!rows.length) return { found: false, reason: "LEAD_NOT_FOUND" };
-  const owned = rows.filter((row) => row.ownerId);
-  if (!owned.length) return { found: false, reason: "NO_OWNER" };
-  if (new Set(owned.map((row) => row.ownerId)).size > 1) return { found: false, reason: "MULTIPLE_OWNERS" };
-  const lead = owned[0];
+  const lead = await callerLeadOwner(tenantId, callerE164);
+  if (!lead.found) return lead;
   if (!lead.ownerActive) return { found: false, reason: "OWNER_INACTIVE" };
 
   // The owner's own phone: their Agents-table row, else their profile phone. Never the workspace's

@@ -607,7 +607,9 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
   return maskActivityForUser(user, hydrated);
 }
 
-const SYSTEM_CHANGE_COLUMNS = new Set(["outcome", "notes", "completedAt", "slaStatus"]);
+// createdBy (22 Dec 2026): a phone-system call's activity belongs to whoever the call is attributed to,
+// and follows when the dialler names a different agent (a forwarded call).
+const SYSTEM_CHANGE_COLUMNS = new Set(["outcome", "notes", "completedAt", "slaStatus", "createdBy"]);
 
 // A change the CRM makes to an activity on its own: a call's status from the phone system, a
 // recording note, a message's delivery status. Written like an edit in the app (locked row, an
@@ -618,7 +620,7 @@ export async function applyActivitySystemChange(
   input: {
     tenantId: string;
     activityId: string;
-    patch?: Partial<Record<"outcome" | "notes" | "completedAt" | "slaStatus", unknown>>;
+    patch?: Partial<Record<"outcome" | "notes" | "completedAt" | "slaStatus" | "createdBy", unknown>>;
     appendNote?: { text: string; unlessContains: string } | null;
     source: ChangeSource;
     actorId?: string | null;

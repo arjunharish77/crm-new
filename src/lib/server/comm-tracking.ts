@@ -51,25 +51,36 @@ type MessageFacts = {
   id: string; dispatcher: string; channel: string; category: string | null; templateId: string | null;
   campaignRunId: string | null; campaignVariantKey: string | null; acceptedAt: Date | null; createdAt: Date;
   entityType: string | null; entityId: string | null; versionId: string | null; campaignId: string | null; campaignName: string | null;
+  entryPoint: string | null;
+  /** 22 Dec 2026: what a non-campaign email tracks, and whether its links are catalogued per email. */
+  openTracking: boolean | null; clickTracking: boolean | null; linkCatalogue: string | null;
 };
 
 async function loadMessage(tx: Queryable, tenantId: string, messageId: string): Promise<MessageFacts | null> {
   const row = (await tx.query<MessageFacts>(
-    `select o.id, o.dispatcher, o.channel, o.category, o."templateId", o."campaignRunId", o."campaignVariantKey", o."acceptedAt", o."createdAt",
+    `select o.id, o.dispatcher, o.channel, o.category, o."entryPoint", o."templateId",
+            (o.payload->>'openTracking')::boolean as "openTracking", (o.payload->>'clickTracking')::boolean as "clickTracking", o.payload->>'linkCatalogue' as "linkCatalogue", o."campaignRunId", o."campaignVariantKey", o."acceptedAt", o."createdAt",
             o."entityType", o."entityId", r."versionId", r."campaignId", c.name as "campaignName"
        from "CommunicationOutbox" o
        left join "MarketingCampaignRun" r on r."tenantId" = o."tenantId" and r.id = o."campaignRunId"
        left join "MarketingCampaign" c on c."tenantId" = r."tenantId" and c.id = r."campaignId"
       where o."tenantId" = $1 and o.id = $2`,
     [tenantId, messageId])).rows[0];
-  if (!row || row.dispatcher !== "COMM_SERVICE" || row.channel !== "EMAIL" || row.category !== "MARKETING") return null;
+  // Marketing mail (campaigns, and marketing mail sent before 22 Dec 2026), and (22 Dec 2026) every
+  // workspace email that recorded tracking at send. Platform sign-in/system mail never carries a token.
+  if (!row || row.dispatcher !== "COMM_SERVICE" || row.channel !== "EMAIL") return null;
+  if (row.category !== "MARKETING" && !row.openTracking && !row.clickTracking) return null;
   return row;
 }
 
-type CatalogueScope = { scopeKind: "CAMPAIGN_VARIANT" | "TEMPLATE"; scopeId: string; variantKey: string; templateId: string; purpose: string; tracking?: boolean; utm?: Record<string, unknown> };
+type CatalogueScope = { scopeKind: "CAMPAIGN_VARIANT" | "TEMPLATE" | "MESSAGE"; scopeId: string; variantKey: string; templateId: string; purpose: string; tracking?: boolean; utm?: Record<string, unknown> };
 
 /** Where a message's links are catalogued: its campaign version + variant, or its template outside a campaign. */
 async function catalogueScopeFor(tx: Queryable, tenantId: string, message: MessageFacts): Promise<CatalogueScope | null> {
+  // 0208: a non-campaign email's links were catalogued from its own HTML at send (never rebuilt here).
+  if (message.linkCatalogue === "MESSAGE") {
+    return { scopeKind: "MESSAGE", scopeId: message.id, variantKey: "-", templateId: message.templateId ?? "", purpose: message.category ?? "" };
+  }
   if (message.campaignRunId && message.versionId) {
     const variantKey = message.campaignVariantKey ?? "A";
     const row = (await tx.query<{ templateId: string | null; content: Record<string, any> }>(
@@ -197,7 +208,7 @@ export async function recordClick(token: string, meta: TrackingRequestMeta, now:
       const message = await loadMessage(tx, tenantId, messageId);
       if (!message) return { outcome: "NOT_FOUND" } as const;
       const scope = await catalogueScopeFor(tx, tenantId, message);
-      const catalogue = scope ? await ensureLinkCatalogue(tx, tenantId, scope) : [];
+      const catalogue = !scope ? [] : scope.scopeKind === "MESSAGE" ? await readCatalogue(tx, tenantId, scope) : await ensureLinkCatalogue(tx, tenantId, scope);
       const entry = catalogue.find((row) => row.linkKey === linkKey);
       if (!entry || !destinationMatchesCatalogue(destination, entry)) {
         logEvent("warn", "comm_tracking.click_not_catalogued", { reason: entry ? "DESTINATION_MISMATCH" : "LINK_NOT_CATALOGUED" });
