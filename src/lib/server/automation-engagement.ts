@@ -220,7 +220,9 @@ const MESSAGE_EVENT_SQL = `
          (select c.label from "CommunicationLinkCatalogue" c
            where c."tenantId" = e."tenantId" and c."linkKey" = t."linkKey"
              and ((d."campaignVersionId" is not null and c."scopeKind" = 'CAMPAIGN_VARIANT' and c."scopeId" = d."campaignVersionId" and c."variantKey" = coalesce(d."variantKey", o."campaignVariantKey"))
-               or (d."campaignVersionId" is null and c."scopeKind" = 'TEMPLATE' and c."scopeId" = o."templateId"))
+               or (d."campaignVersionId" is null and c."scopeKind" = 'TEMPLATE' and c."scopeId" = o."templateId")
+               -- 0208 (22 Dec 2026): a non-campaign email's links are catalogued per email.
+               or (c."scopeKind" = 'MESSAGE' and c."scopeId" = o.id))
            limit 1) as "linkLabel",
          l."automationId" as "linkAutomationId", l."nodeId" as "linkNodeId", l."entityType" as "linkEntityType", l."entityId" as "linkEntityId",
          l."fallbackState" as "linkFallbackState"

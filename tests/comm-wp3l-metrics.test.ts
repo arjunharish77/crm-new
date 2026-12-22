@@ -34,10 +34,14 @@ describe("automated click and open heuristics", () => {
     expect(classifyTrackingRequest({ kind: "CLICK", method: "GET", userAgent: browser, secondsSinceSend: FAST_CLICK_SECONDS }).suspectedAutomated).toBe(false);
   });
 
-  it("image proxies count as (estimated) opens, labelled but not flagged; fast opens are not flagged", () => {
-    expect(classifyTrackingRequest({ kind: "OPEN", method: "GET", userAgent: "Mozilla/5.0 (Windows NT 5.1; rv:11.0) Gecko Firefox/11.0 (via ggpht.com GoogleImageProxy)", secondsSinceSend: 1 }))
-      .toEqual({ suspectedAutomated: false, reasons: [], clientClass: "IMAGE_PROXY" });
-    expect(classifyTrackingRequest({ kind: "OPEN", method: "GET", userAgent: browser, secondsSinceSend: 1 }).suspectedAutomated).toBe(false);
+  it("image proxies count as (estimated) opens, labelled but not flagged; an open within seconds of sending is automatic (22 Dec 2026)", () => {
+    const proxy = "Mozilla/5.0 (Windows NT 5.1; rv:11.0) Gecko Firefox/11.0 (via ggpht.com GoogleImageProxy)";
+    // The Unnati Vidya test: a browser-like fetch 2 s after SES accepted (automatic), the person's Gmail-app open at 22 s.
+    expect(classifyTrackingRequest({ kind: "OPEN", method: "GET", userAgent: browser, secondsSinceSend: 2 })).toEqual({ suspectedAutomated: true, reasons: ["FAST_AFTER_SEND"], clientClass: "BROWSER" });
+    expect(classifyTrackingRequest({ kind: "OPEN", method: "GET", userAgent: proxy, secondsSinceSend: 22 })).toEqual({ suspectedAutomated: false, reasons: [], clientClass: "IMAGE_PROXY" });
+    expect(classifyTrackingRequest({ kind: "OPEN", method: "GET", userAgent: proxy, secondsSinceSend: 1 })).toEqual({ suspectedAutomated: true, reasons: ["FAST_AFTER_SEND"], clientClass: "IMAGE_PROXY" });
+    expect(classifyTrackingRequest({ kind: "OPEN", method: "GET", userAgent: browser, secondsSinceSend: 10 }).suspectedAutomated).toBe(false);
+    expect(classifyTrackingRequest({ kind: "OPEN", method: "GET", userAgent: browser, secondsSinceSend: null }).suspectedAutomated).toBe(false);
   });
 
   it("a burst of three different links within seconds is automated; two links or a spread are not", () => {

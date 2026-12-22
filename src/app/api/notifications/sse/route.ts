@@ -7,6 +7,7 @@ import { isTenantSuspended } from "@/lib/repositories/auth-admin-postgres";
 import { clientIpFromHeaders } from "@/lib/server/client-ip";
 import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { assertWorkspaceNetworkAllowed } from "@/lib/server/workspace-networks";
+import { RateLimitExceededError } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,25 @@ export const runtime = "nodejs";
 // interval instead -- comfortably under the audit's own "auth revocation propagation <=60s"
 // target (section 9) while not meaningfully more expensive than the existing heartbeat.
 const REAUTH_INTERVAL_MS = 30_000;
+
+// 22 Dec 2026: a person over the general request limit used to get a 401 here. EventSource treats
+// any non-200 answer as final, so that tab stopped getting live notifications (inbound-call popups
+// included) until it was reloaded. Instead the stream answers with only an SSE `retry:` line and
+// closes: the browser reconnects by itself once the window has reset. The spread stops a window
+// full of tabs from all coming back in the same second.
+const RATE_LIMIT_RETRY_SPREAD_MS = 10_000;
+
+function comeBackLater(error: RateLimitExceededError) {
+  const delayMs = error.retryAfterSeconds * 1000 + Math.floor(Math.random() * RATE_LIMIT_RETRY_SPREAD_MS);
+  return new Response(`retry: ${delayMs}\n\n`, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      "Retry-After": String(error.retryAfterSeconds),
+    },
+  });
+}
 
 export async function GET(request: Request) {
   // F06 fix (WP05): a session token in a URL query string ends up in server/proxy access logs,
@@ -30,7 +50,8 @@ export async function GET(request: Request) {
   try {
     user = await requireCurrentUser(request);
     if (!user) return unauthorized();
-  } catch {
+  } catch (error) {
+    if (error instanceof RateLimitExceededError) return comeBackLater(error);
     return unauthorized();
   }
 

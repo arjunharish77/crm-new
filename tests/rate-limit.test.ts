@@ -112,6 +112,7 @@ import {
   getActiveRateLimitViolationSnapshot,
   RateLimitExceededError,
   resetRateLimitMemoryForTests,
+  GENERAL_USER_LIMIT,
 } from "@/lib/server/rate-limit";
 
 beforeEach(() => {
@@ -183,7 +184,7 @@ describe("checkRateLimitWithAlert", () => {
 
     await checkRateLimitWithAlert({ key: "test:d", limit: 0, windowSeconds: 60, tenantId: "tenant-a", category: "TEST", detail: "d" });
     expect(alertMocks.alertAbuseThresholdCrossed).toHaveBeenCalledTimes(1);
-    expect(alertMocks.alertAbuseThresholdCrossed).toHaveBeenCalledWith("tenant-a", "TEST", "d");
+    expect(alertMocks.alertAbuseThresholdCrossed).toHaveBeenCalledWith("tenant-a", "TEST", "d", undefined);
 
     // A 6th violation in the same window must not re-fire the alert.
     await checkRateLimitWithAlert({ key: "test:d", limit: 0, windowSeconds: 60, tenantId: "tenant-a", category: "TEST", detail: "d" });
@@ -211,10 +212,29 @@ describe("assertGeneralRateLimit", () => {
   });
 
   it("throws RateLimitExceededError once the per-user limit is exceeded", async () => {
-    for (let i = 0; i < 300; i++) {
-      await checkRateLimit({ key: "general:user:user-2", limit: 300, windowSeconds: 60 });
+    for (let i = 0; i < GENERAL_USER_LIMIT; i++) {
+      await checkRateLimit({ key: "general:user:user-2", limit: GENERAL_USER_LIMIT, windowSeconds: 60 });
     }
     await expect(assertGeneralRateLimit({ id: "user-2", tenantId: "tenant-a" })).rejects.toBeInstanceOf(RateLimitExceededError);
+  });
+
+  // 22 Dec 2026: UNext sales users tripped the old 300/min ceiling by opening a batch of lead
+  // pages at once (about 23 requests per lead page, measured on the production build).
+  it("lets one person open 50 lead pages within a minute", async () => {
+    expect(GENERAL_USER_LIMIT).toBe(1200);
+    for (let i = 0; i < 50 * 23; i++) {
+      await expect(assertGeneralRateLimit({ id: "batch-opener", tenantId: "tenant-a" })).resolves.toBeUndefined();
+    }
+  });
+
+  it("names the person in the alert it raises after repeated refusals", async () => {
+    for (let i = 0; i < GENERAL_USER_LIMIT; i++) {
+      await checkRateLimit({ key: "general:user:user-9", limit: GENERAL_USER_LIMIT, windowSeconds: 60 });
+    }
+    for (let i = 0; i < 5; i++) {
+      await expect(assertGeneralRateLimit({ id: "user-9", tenantId: "tenant-a" })).rejects.toBeInstanceOf(RateLimitExceededError);
+    }
+    expect(alertMocks.alertAbuseThresholdCrossed).toHaveBeenCalledWith("tenant-a", "GENERAL_USER", "user user-9", { userId: "user-9", limitPerMinute: 1200 });
   });
 
   it("skips the per-tenant check entirely when the user has no tenant", async () => {
@@ -227,7 +247,7 @@ describe("assertGeneralRateLimit", () => {
   // = 5,000/min) must comfortably survive many DIFFERENT users in the same tenant each making
   // ordinary requests, while still being a real, finite ceiling (not effectively unlimited).
   it("the per-tenant ceiling comfortably covers many distinct users in a 250-user tenant making ordinary requests", async () => {
-    // 250 distinct users, 15 requests each (below the per-user limit of 300, and below the
+    // 250 distinct users, 15 requests each (far below the per-user limit, and below the
     // "20 requests/user/minute" planning assumption) = 3,750 total -- must all succeed.
     for (let u = 0; u < 250; u += 1) {
       for (let i = 0; i < 15; i += 1) {
@@ -240,7 +260,7 @@ describe("assertGeneralRateLimit", () => {
     // 5,000 total requests (the new ceiling) spread across many users should trip the NEXT one.
     for (let u = 0; u < 250; u += 1) {
       for (let i = 0; i < 20; i += 1) {
-        await checkRateLimit({ key: `general:user:finite-user-${u}`, limit: 300, windowSeconds: 60 });
+        await checkRateLimit({ key: `general:user:finite-user-${u}`, limit: GENERAL_USER_LIMIT, windowSeconds: 60 });
         await checkRateLimit({ key: "general:tenant:finite-tenant", limit: 5000, windowSeconds: 60 });
       }
     }

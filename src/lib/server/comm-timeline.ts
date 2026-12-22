@@ -211,8 +211,10 @@ async function ensureActivity(client: Queryable, row: OutboxTimelineRow): Promis
 
 async function refreshActivity(client: Queryable, row: OutboxTimelineRow, activity: ActivityRow): Promise<boolean> {
   const eligible = (await client.query<{ type: string; at: Date }>(
-    `select "eventType" as type, "occurredAt" as at from public."CommunicationMessageEvent"
-      where "tenantId" = $1 and "outboxId" = $2 and "eventType" = any($3::text[])`,
+    `select e."eventType" as type, e."occurredAt" as at from public."CommunicationMessageEvent" e
+      where e."tenantId" = $1 and e."outboxId" = $2 and e."eventType" = any($3::text[])
+        -- 22 Dec 2026: an automatic-looking open/click never becomes the activity's "latest activity".
+        and not exists (select 1 from public."CommunicationTrackingEvent" t where t."tenantId" = e."tenantId" and t.id = e."inboxId" and t."suspectedAutomated")`,
     [row.tenantId, row.id, [...SORT_ELIGIBLE_EVENT_TYPES]])).rows;
   let latest: { type: string; at: Date } | null = activity.latestEventType && activity.latestEventAt ? { type: activity.latestEventType, at: activity.latestEventAt } : null;
   for (const event of eligible) if (isLaterEvent(event, latest)) latest = event;
@@ -574,14 +576,17 @@ export async function processMessageHistoryRetention(options: { batchSize?: numb
 // ---------------------------------------------------------------------------------------------
 // Reads for the feed and the modal (the caller has already checked the record).
 // ---------------------------------------------------------------------------------------------
-type EventRow = { id: string; outboxId: string; source: TimelineEventSource; eventType: TimelineEventType; bounceType: string | null; detailCode: string | null; occurredAt: Date | string; isSimulator: boolean };
+type EventRow = { id: string; outboxId: string; source: TimelineEventSource; eventType: TimelineEventType; bounceType: string | null; detailCode: string | null; occurredAt: Date | string; isSimulator: boolean; automated?: boolean | null };
 
 export function toTimelineEvent(row: EventRow): TimelineEvent {
   return {
     id: row.id,
     source: row.source,
     type: row.eventType,
-    label: timelineEventLabel(row.eventType, row.bounceType),
+    // 22 Dec 2026: an open/click that looks automatic (scanner, prefetch, seconds after sending) is shown as such.
+    label: row.automated && row.eventType === "OPEN" ? "Opened automatically (not counted)"
+      : row.automated && row.eventType === "CLICK" ? "Link opened automatically (not counted)"
+      : timelineEventLabel(row.eventType, row.bounceType),
     at: new Date(row.occurredAt).toISOString(),
     reason: timelineReason(row.detailCode),
     simulator: row.isSimulator,
@@ -592,8 +597,10 @@ export function toTimelineEvent(row: EventRow): TimelineEvent {
 export async function listMessageEvents(run: (sql: string, values: unknown[]) => Promise<EventRow[]>, tenantId: string, outboxIds: string[]): Promise<Map<string, TimelineEvent[]>> {
   const byMessage = new Map<string, TimelineEvent[]>();
   const rows = await run(
-    `select id, "outboxId", source, "eventType", "bounceType", "detailCode", "occurredAt", "isSimulator" from "CommunicationMessageEvent"
-      where "tenantId" = $1 and "outboxId" = any($2::text[]) order by "occurredAt" asc, id asc`,
+    `select e.id, e."outboxId", e.source, e."eventType", e."bounceType", e."detailCode", e."occurredAt", e."isSimulator", t."suspectedAutomated" as automated
+       from "CommunicationMessageEvent" e
+       left join "CommunicationTrackingEvent" t on t."tenantId" = e."tenantId" and t.id = e."inboxId" and e."eventType" in ('OPEN', 'CLICK')
+      where e."tenantId" = $1 and e."outboxId" = any($2::text[]) order by e."occurredAt" asc, e.id asc`,
     [tenantId, outboxIds]);
   for (const row of rows) {
     const list = byMessage.get(row.outboxId) ?? [];

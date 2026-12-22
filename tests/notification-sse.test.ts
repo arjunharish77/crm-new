@@ -11,6 +11,7 @@ vi.mock("@/lib/repositories/auth-admin-postgres", () => ({ isTenantSuspended: mo
 vi.mock("@/lib/server/workspace-networks", () => ({ assertWorkspaceNetworkAllowed: mocks.network }));
 
 import { GET } from "@/app/api/notifications/sse/route";
+import { RateLimitExceededError } from "@/lib/server/rate-limit";
 let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 let subscriber: NotificationSubscriber;
 const user = { id: "u", tenantId: "a", isPlatformAdmin: false, sessionId: "s" };
@@ -88,5 +89,28 @@ describe("authorized SSE recovery and cleanup", () => {
     const response = await GET(new Request("http://localhost/api/notifications/sse"));
     expect(response.status).toBe(401);
     expect(mocks.subscribe).not.toHaveBeenCalled();
+  });
+  // 22 Dec 2026: a refused connection used to answer 401, which EventSource treats as final, so
+  // the tab got no more live notifications (inbound-call popups included) until it was reloaded.
+  it("tells the browser when to come back when the person is over the request limit", async () => {
+    mocks.auth.mockRejectedValueOnce(new RateLimitExceededError(40));
+    const response = await GET(new Request("http://localhost/api/notifications/sse"));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
+    expect(response.headers.get("retry-after")).toBe("40");
+    const body = await response.text();
+    const retry = Number(/^retry: (\d+)\n\n$/.exec(body)?.[1]);
+    expect(retry).toBeGreaterThanOrEqual(40_000);
+    expect(retry).toBeLessThanOrEqual(50_000);
+    expect(mocks.subscribe).not.toHaveBeenCalled();
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+  });
+  it("spreads the comeback times so a window of tabs doesn't return all at once", async () => {
+    const delays = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      mocks.auth.mockRejectedValueOnce(new RateLimitExceededError(10));
+      delays.add(await (await GET(new Request("http://localhost/api/notifications/sse"))).text());
+    }
+    expect(delays.size).toBeGreaterThan(1);
   });
 });

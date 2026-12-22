@@ -58,7 +58,11 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       return { rows: [state.activity] };
     }
     if (text.includes('update public."CommunicationOutbox" set "activityId"')) { state.outbox.activityId = values[0]; return { rows: [], rowCount: 1 }; }
-    if (text.includes('select "eventType" as type, "occurredAt" as at')) return { rows: state.events.filter(e => values[2].includes(e.type)).map(e => ({ type: e.type, at: e.at })) };
+    if (text.includes('select e."eventType" as type, e."occurredAt" as at')) {
+      // 22 Dec 2026: automatic-looking opens/clicks never become the latest activity.
+      if (!text.includes('t."suspectedAutomated"')) throw new Error("the latest-activity query must skip automatic opens/clicks");
+      return { rows: state.events.filter(e => values[2].includes(e.type)).map(e => ({ type: e.type, at: e.at })) };
+    }
     if (text.includes('update public."Activity" set outcome')) {
       const a = state.activity!;
       a.outcome = values[2]; a.latestEventAt = values[3]; a.latestEventType = values[4];

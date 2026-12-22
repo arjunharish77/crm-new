@@ -1,5 +1,5 @@
 import Redis from "ioredis";
-import { alertAbuseThresholdCrossed } from "@/lib/server/abuse-alerts";
+import { alertAbuseThresholdCrossed, type RateLimitSubject } from "@/lib/server/abuse-alerts";
 import { clientIpFromHeaders } from "@/lib/server/client-ip";
 
 let client: Redis | null | undefined;
@@ -165,7 +165,7 @@ export class RateLimitExceededError extends Error {
 // counter itself, which resets every window) so "5 violations in the last 10 minutes" survives
 // across several separate rate-limit windows. Fires at most once per 10-minute window (the
 // violation counter's own TTL) -- an ongoing hammering doesn't re-notify on every single hit.
-async function recordRateLimitViolation(tenantId: string | null, category: string, detail: string) {
+async function recordRateLimitViolation(tenantId: string | null, category: string, detail: string, subject?: RateLimitSubject) {
   if (!tenantId) return;
   const redis = getClient();
   if (!redis) return;
@@ -177,7 +177,7 @@ async function recordRateLimitViolation(tenantId: string | null, category: strin
     if (!results) throw new Error("Redis MULTI returned null (connection likely in a bad state)");
     const [[incrError, count]] = results as [[Error | null, number]];
     if (incrError) throw incrError;
-    if (count === 5) await alertAbuseThresholdCrossed(tenantId, category, detail);
+    if (count === 5) await alertAbuseThresholdCrossed(tenantId, category, detail, subject);
   } catch {
     // Best-effort, same fail-open philosophy as checkRateLimit itself.
   }
@@ -239,9 +239,9 @@ export async function getActiveRateLimitViolationSnapshot(): Promise<{
   };
 }
 
-export async function checkRateLimitWithAlert(opts: RateLimitOptions & { tenantId: string | null; category: string; detail: string }) {
+export async function checkRateLimitWithAlert(opts: RateLimitOptions & { tenantId: string | null; category: string; detail: string; subject?: RateLimitSubject }) {
   const result = await checkRateLimit(opts);
-  if (!result.allowed) await recordRateLimitViolation(opts.tenantId, opts.category, opts.detail);
+  if (!result.allowed) await recordRateLimitViolation(opts.tenantId, opts.category, opts.detail, opts.subject);
   return result;
 }
 
@@ -250,7 +250,13 @@ export async function checkRateLimitWithAlert(opts: RateLimitOptions & { tenantI
 // session hammering the app. This is an abuse ceiling, not a normal-usage budget. Wired into
 // requireCurrentUser (auth.ts), the single choke point nearly every session-authenticated route
 // already calls.
-const GENERAL_USER_LIMIT = 300;
+//
+// 22 Dec 2026: 300/min was too low for real work. UNext sales users tripped it by opening a batch
+// of lead pages at once: one lead page makes about 23 requests (measured on the production build),
+// so 13 lead tabs in a minute crossed it, while 15 idle tabs cost nothing. Their saving pace (about
+// 3 dispositions a minute) never came close. 1,200 lets one person open about 50 lead pages in a
+// minute; a runaway script still hits it.
+export const GENERAL_USER_LIMIT = 1200;
 
 // F29 fix (WP11): the previous flat 1,000/min tenant ceiling didn't scale to the capacity
 // revision's own largest-tenant target (25_AUDIT_REMEDIATION_PLAN.md: 250 active users at peak)
@@ -274,6 +280,7 @@ export async function assertGeneralRateLimit(user: { id: string; tenantId: strin
     tenantId: user.tenantId,
     category: "GENERAL_USER",
     detail: `user ${user.id}`,
+    subject: { userId: user.id, limitPerMinute: GENERAL_USER_LIMIT },
   });
   if (!userResult.allowed) throw new RateLimitExceededError(userResult.resetSeconds);
 

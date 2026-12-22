@@ -14,8 +14,12 @@
 //                       LINK_BURST_SECONDS (a scanner opening every link)
 // Opens: an image proxy (Gmail, Yahoo, Apple privacy protection) is labelled IMAGE_PROXY but NOT flagged:
 // a proxied open is still the best estimate there is, and opens are labelled estimates anyway (Q7).
+// Except (22 Dec 2026, Unnati Vidya test): an open within FAST_OPEN_SECONDS of sending is automatic,
+// whatever the client. A browser-like fetch came 2 s after SES accepted the email, before the phone's
+// notification; the person's own open (Gmail app, through Google's proxy) came at 22 s.
 
 export const FAST_CLICK_SECONDS = 10;
+export const FAST_OPEN_SECONDS = 10;
 export const LINK_BURST_SECONDS = 5;
 export const LINK_BURST_MIN_LINKS = 3;
 /** Repeats from the same client within this window are one event (idempotent recording). */
@@ -54,8 +58,9 @@ export function classifyTrackingRequest(facts: TrackingRequestFacts): Automation
   const ua = (facts.userAgent ?? "").trim().slice(0, 512);
   const prefetch = /prefetch|prerender|preview/i.test(`${facts.purpose ?? ""} ${facts.secPurpose ?? ""} ${facts.xMoz ?? ""}`);
   let clientClass: ClientClass = "BROWSER";
+  const fastOpen = facts.kind === "OPEN" && facts.secondsSinceSend !== null && facts.secondsSinceSend >= -300 && facts.secondsSinceSend < FAST_OPEN_SECONDS;
   if (facts.kind === "OPEN" && IMAGE_PROXY_UA.test(ua)) {
-    return { suspectedAutomated: false, reasons: [], clientClass: "IMAGE_PROXY" };
+    return fastOpen ? { suspectedAutomated: true, reasons: ["FAST_AFTER_SEND"], clientClass: "IMAGE_PROXY" } : { suspectedAutomated: false, reasons: [], clientClass: "IMAGE_PROXY" };
   }
   if (!ua) {
     reasons.push("NO_USER_AGENT");
@@ -70,6 +75,7 @@ export function classifyTrackingRequest(facts: TrackingRequestFacts): Automation
   }
   if (String(facts.method).toUpperCase() === "HEAD") reasons.push("HEAD_REQUEST");
   if (facts.kind === "CLICK" && facts.secondsSinceSend !== null && facts.secondsSinceSend >= -300 && facts.secondsSinceSend < FAST_CLICK_SECONDS) reasons.push("FAST_AFTER_SEND");
+  if (fastOpen) reasons.push("FAST_AFTER_SEND");
   return { suspectedAutomated: reasons.length > 0, reasons, clientClass };
 }
 

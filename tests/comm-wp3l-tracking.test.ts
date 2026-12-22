@@ -271,3 +271,18 @@ describe("tracking every workspace email to leads (22 Dec 2026: opens and clicks
     expect(readFileSync("migrations/0208_comm_link_catalogue_message_scope.sql", "utf8")).toContain(`check ("scopeKind" in ('CAMPAIGN_VARIANT', 'TEMPLATE', 'MESSAGE'))`);
   });
 });
+
+describe("automatic opens and clicks on the timeline (22 Dec 2026)", () => {
+  it("are labelled as automatic and not counted; real ones keep their labels", async () => {
+    const { toTimelineEvent } = await import("@/lib/server/comm-timeline");
+    const base = { id: "e1", outboxId: "o1", source: "PROVIDER" as const, bounceType: null, detailCode: null, occurredAt: "2026-12-22T10:20:32Z", isSimulator: false };
+    expect(toTimelineEvent({ ...base, eventType: "OPEN" as any, automated: true }).label).toBe("Opened automatically (not counted)");
+    expect(toTimelineEvent({ ...base, eventType: "CLICK" as any, automated: true }).label).toBe("Link opened automatically (not counted)");
+    expect(toTimelineEvent({ ...base, eventType: "OPEN" as any, automated: false }).label).toBe("Opened (observed)");
+    expect(toTimelineEvent({ ...base, eventType: "CLICK" as any }).label).toBe("Link clicked (observed)");
+  });
+
+  it("click automations find the link's label in a per-email catalogue too", () => {
+    expect(readFileSync("src/lib/server/automation-engagement.ts", "utf8")).toContain(`or (c."scopeKind" = 'MESSAGE' and c."scopeId" = o.id))`);
+  });
+});
