@@ -22,6 +22,7 @@ import { RelatedTasksPanel } from "@/components/tasks/related-tasks-panel";
 import { ApplyPlaybookDialog } from "@/components/tasks/apply-playbook-dialog";
 import { CommunicationEventsPanel } from "@/components/communications/communication-events-panel";
 import { ContactFlagsCard } from "@/components/leads/contact-flags-card";
+import { RecordDetailsList, opportunityDetailValues, useRecordLayout } from "@/components/records/record-details";
 import { CreateCaseButton } from "@/components/cases/create-case-button";
 import { SendEmailButton } from "@/components/communications/composer/send-email-button";
 import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
@@ -81,6 +82,7 @@ export default function OpportunityDetailPage() {
     const params = useParams();
     const router = useRouter();
     const { user } = useAuth();
+    const { layout: recordLayout } = useRecordLayout();
     const { can, canChangeOwner, canWriteNotes } = useRecordAccess();
     const canLogActivity = useCanCreateAnyType("activities");
     const askText = useAskText();
@@ -213,8 +215,6 @@ export default function OpportunityDetailPage() {
     const canCall = telephonyEnabled && !!lead && !lead.phoneReviewReason && (!!lead.phone || !!lead.phoneHidden);
     const callLead = () => { if (lead) void placeClickToCall(lead.phone || null, { leadId: opportunity.leadId, opportunityId: opportunity.id, label: lead.name }); };
     const openEmailComposer = async () => { const reason = await emailComposer.openComposer(); if (reason) toast.error(reason); };
-    const score = opportunity.predictiveScore;
-    const scoreBand = score ? statusDisplay("scoreBand", score.scoreBand) : null;
     const closeOverdue = !!opportunity.expectedCloseDate && isPastDate(opportunity.expectedCloseDate) && !currentStage?.isClosed;
 
     // Buttons the person can't use are hidden (role module level + permission template actions for this type).
@@ -277,16 +277,10 @@ export default function OpportunityDetailPage() {
                 <aside aria-label="Opportunity summary" className="order-2 min-w-0 space-y-4 lg:order-none lg:sticky lg:top-[calc(var(--app-header-offset,56px)+64px)]">
                     <Card className="gap-0 py-0">
                         <section aria-labelledby="opp-facts-heading" className="border-b px-4 pb-2 pt-4">
-                            <h2 id="opp-facts-heading" className="text-sm font-semibold">Key facts</h2>
-                            <DescriptionList compact items={[
-                                { label: "Value", value: formatMoney(opportunity.amount ?? 0) },
-                                { label: "Close date", value: opportunity.expectedCloseDate ? <span className={closeOverdue ? "text-destructive" : undefined}>{closeOverdue ? "Overdue · " : ""}{formatWorkspaceDate(opportunity.expectedCloseDate)}</span> : null },
-                                { label: "Probability", value: currentStage ? `${currentStage.probability ?? 0}%` : null },
-                                { label: "Score", value: score?.winProbability != null ? `${Math.round(score.winProbability)} · ${scoreBand?.label}` : null },
-                                { label: "Priority", value: opportunity.priority ? statusDisplay("priority", opportunity.priority).label : null },
-                                { label: "Type", value: opportunity.opportunityType?.name },
-                                { label: "Created", value: formatWorkspaceDate(opportunity.createdAt) },
-                            ]} />
+                            {/* Opportunity Details (owner, 22 Dec 2026): the fields an admin picked in Settings › Data › Record details. */}
+                            <h2 id="opp-facts-heading" className="text-sm font-semibold">Opportunity Details</h2>
+                            <RecordDetailsList objectType="OPPORTUNITY" keys={recordLayout.opportunityDetails} customValues={opportunity.customFields} typeId={opportunity.opportunityTypeId}
+                                values={opportunityDetailValues(opportunity, { probability: currentStage ? currentStage.probability ?? 0 : null, stageName: currentStage?.label ?? currentStage?.name ?? null, closeOverdue })} />
                         </section>
                         <section aria-labelledby="opp-lead-heading" className="border-b p-4">
                             <h2 id="opp-lead-heading" className="mb-2 text-sm font-semibold">Lead</h2>

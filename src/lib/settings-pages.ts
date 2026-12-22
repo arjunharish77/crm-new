@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import { ListTodo } from "lucide-react"; // Communications P2 WP-M (Email setup)
 import { Signpost } from "lucide-react"; // Communications P3 WP-3J (Email routing)
 import { Stamp } from "lucide-react"; // Communications P3 WP-3O (Email campaign approvals)
+import { PanelLeft } from "lucide-react"; // Record details (22 Dec 2026)
 import {
     AtSign, AudioLines, BellRing, Bot, Boxes, Coins, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
     Globe, ImageUp, KeyRound, Layers, LayoutTemplate, MailCheck, LifeBuoy, ListChecks, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
@@ -65,6 +66,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "security", title: "Sign-in networks", href: `${base}/security/networks`, icon: Network, description: "Only allow sign-in from your organisation's networks.", keywords: ["ip", "ip address", "allowlist", "whitelist", "ip restrictions", "cidr", "vpn", "office network"] },
 
     { group: "data", title: "Objects & fields", href: `${base}/data/fields`, icon: Table2, description: "Custom fields on leads, opportunities and activities, and fields per type.", keywords: ["custom fields", "fields"] },
+    { group: "data", title: "Record details", href: `${base}/data/record-details`, icon: PanelLeft, description: "Which fields the Lead Details and Opportunity Details boxes show on record pages.", keywords: ["key facts", "lead details", "opportunity details", "summary", "layout"] },
     { group: "data", title: "Lead statuses", href: `${base}/data/lead-statuses`, icon: Tags, description: "The statuses a lead moves through, and which count as converted or lost." },
     { group: "data", title: "Opportunity types & stages", href: `${base}/data/opportunity-types`, icon: Briefcase, description: "Opportunity types, their stages and win probability.", keywords: ["pipeline", "stages"] },
     { group: "data", title: "Activity types", href: `${base}/data/activity-types`, icon: ClipboardCheck, description: "Calls, meetings and the other activities people log." },

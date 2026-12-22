@@ -146,7 +146,10 @@ export async function configureDemoWorkspace(people: DemoPeople): Promise<DemoSe
 
     const group = await createDispositionGroupForTenant(admin, { name: "Admissions calls", order: 1 });
     const outcome = (name: string, extra: Record<string, unknown> = {}) => createDispositionOutcomeForTenant(admin, group.id, { name, ...extra }).then((row: any) => row.id as string);
-    const interested = await outcome("Interested", { order: 1 });
+    // "Interested" is an answer on its own; "Wants a campus visit" is an optional detail. Since the 16 Dec
+    // disposition rules a sub-outcome is required by default when an outcome has one, which refused the
+    // demo's plain "Interested" calls (DISPOSITION_SUB_OUTCOME_REQUIRED, fixed 22 Dec 2026).
+    const interested = await outcome("Interested", { order: 1, subOutcomeRequired: false });
     const outcomes = {
         interested,
         wantsVisit: await outcome("Wants a campus visit", { parentOutcomeId: interested }),

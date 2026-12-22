@@ -12,6 +12,7 @@ import {
     type OutcomeRules,
 } from "@/lib/call-disposition-fields";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { DispositionContext } from "@/components/telephony/disposition-context";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -190,6 +191,7 @@ export function LogCallOutcomeDialog({
                     <p className="text-sm text-muted-foreground">No call outcomes are set up yet. Ask an admin to add them in Settings › Calling › Outcomes.</p>
                 ) : (
                     <>
+                        <DispositionContext open={open} leadId={leadId} opportunityId={opportunityId} />
                         {!restrictToGroupId && groups.length > 1 && (
                             <div className="space-y-1.5">
                                 <Label htmlFor="disposition-group">Outcome group</Label>

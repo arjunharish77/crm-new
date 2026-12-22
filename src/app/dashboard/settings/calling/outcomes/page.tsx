@@ -29,6 +29,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DispositionContextSettings } from "@/components/admin/disposition-context-settings";
 
 // Settings › Calling › Outcomes (owner decisions, 16 Dec 2026): groups of outcomes, each outcome with
 // its own sub-outcomes; per outcome and sub-outcome which fields the Disposition form shows and which
@@ -227,7 +228,12 @@ function CallOutcomesSettings() {
                         <TabsList>
                             <TabsTrigger value="outcomes">Outcomes</TabsTrigger>
                             <TabsTrigger value="fields">Fields ({fields.length})</TabsTrigger>
+                            <TabsTrigger value="context">Shown above the outcome</TabsTrigger>
                         </TabsList>
+
+                        <TabsContent value="context" className="mt-3">
+                            <DispositionContextSettings />
+                        </TabsContent>
 
                         <TabsContent value="outcomes" className="mt-3 space-y-3">
                             {groups.length === 0 ? (

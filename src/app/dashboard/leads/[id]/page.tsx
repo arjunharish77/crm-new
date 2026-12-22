@@ -25,6 +25,7 @@ import { RelatedTasksPanel } from "@/components/tasks/related-tasks-panel";
 import { ApplyPlaybookDialog } from "@/components/tasks/apply-playbook-dialog";
 import { CommunicationEventsPanel } from "@/components/communications/communication-events-panel";
 import { ContactFlagsCard } from "@/components/leads/contact-flags-card";
+import { RecordDetailsList, leadDetailValues, useRecordLayout } from "@/components/records/record-details";
 import { CreateCaseButton } from "@/components/cases/create-case-button";
 import { SendEmailButton } from "@/components/communications/composer/send-email-button";
 import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
@@ -56,10 +57,8 @@ import { useUrlState } from "@/hooks/use-url-state";
 import { useLeadStatuses } from "@/hooks/use-lead-statuses";
 import { isFavoriteRecord, recordRecentView, toggleFavoriteRecord } from "@/lib/recent-records";
 import { useRecordsChanged } from "@/lib/records-events";
-import { formatWorkspaceDate, formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
+import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatMoney } from "@/lib/display/format";
-import { statusDisplay } from "@/lib/display/status";
-import { leadScoreDisplay } from "@/lib/display/score";
 import { PhoneText } from "@/components/common/phone-text";
 
 const TABS = ["activity", "details", "opportunities", "tasks", "communications", "scoring", "history"] as const;
@@ -99,6 +98,7 @@ export default function LeadDetailPage() {
     // The Scoring tab only exists while model scoring is switched on.
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const { display, statuses } = useLeadStatuses();
+    const { layout: recordLayout } = useRecordLayout();
 
     const [lead, setLead] = useState<Lead | null>(null);
     useRecordTitle(lead?.name);
@@ -254,10 +254,6 @@ export default function LeadDetailPage() {
         },
     ];
 
-    const score = lead.predictiveScore;
-    const scoreBand = score ? statusDisplay("scoreBand", score.scoreBand) : null;
-    const scoreShown = leadScoreDisplay(lead);
-    const scoreFact = scoreShown.kind === "NONE" ? null : scoreShown.kind === "RULE" ? `${scoreShown.value} (rules)` : `${scoreShown.value} · ${scoreBand?.label}`;
     // Click-to-call only (no tel: links); a hidden number is still callable by record.
     const canCall = telephonyEnabled && !lead.phoneReviewReason && (!!lead.phone || !!lead.phoneHidden);
 
@@ -311,18 +307,13 @@ export default function LeadDetailPage() {
                                 </li>
                             </ul>
                         </section>
-                        <ContactFlagsCard entityType="LEAD" entityId={lead.id} />
+                        {/* Lead Details (owner, 22 Dec 2026): above Do not contact; the fields an admin picked in Settings › Data › Record details. */}
                         <section aria-labelledby="lead-facts-heading" className="border-b px-4 pb-2 pt-4">
-                            <h2 id="lead-facts-heading" className="text-sm font-semibold">Key facts</h2>
-                            <DescriptionList compact items={[
-                                { label: "Score", value: scoreFact },
-                                { label: "Last activity", value: lead.lastActivityAt ? formatWorkspaceRelativeTime(lead.lastActivityAt) : "None yet" },
-                                { label: "Open value", value: opportunities.length ? formatMoney(openValue) : null },
-                                { label: "Company", value: lead.company },
-                                { label: "Source", value: lead.source },
-                                { label: "Created", value: formatWorkspaceDate(lead.createdAt) },
-                            ]} />
+                            <h2 id="lead-facts-heading" className="text-sm font-semibold">Lead Details</h2>
+                            <RecordDetailsList objectType="LEAD" keys={recordLayout.leadDetails} customValues={lead.customFields}
+                                values={leadDetailValues(lead, { statusLabel: (status) => display(status).label, openValue: opportunities.length ? openValue : null })} />
                         </section>
+                        <ContactFlagsCard entityType="LEAD" entityId={lead.id} />
                         <div className="p-2"><CallScriptPanel recordType="LEAD" recordId={lead.id} /></div>
                     </Card>
                     <NextBestActionPanel recordType="LEAD" recordId={lead.id} />
