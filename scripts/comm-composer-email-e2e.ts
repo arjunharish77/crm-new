@@ -349,7 +349,11 @@ async function runMode(db: Client, mode: "false" | "true") {
     const catalogued = (await db.query(`select "linkKey", tracked, "redirectBase", "sanitizedUrl" from "CommunicationLinkCatalogue" where "tenantId" = $1 and "scopeKind" = 'MESSAGE' and "scopeId" = $2 order by "linkKey"`, [A.tenantId, trackedRow.id])).rows;
     assert.ok(catalogued.some((entry: any) => entry.tracked && entry.redirectBase === "https://example.org/brochure"), tag("the link is catalogued for this email"));
     const tracking = await import("../src/lib/server/comm-tracking");
-    const clicked = await tracking.recordClick(redirect![1], { method: "GET", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36", ip: "203.0.113.9" } as any);
+    // A person, not a scanner: the open a minute and the click two minutes after sending (opens within
+    // 10 s and fast clicks are flagged automatic and never become the latest activity).
+    const openAt = new Date(Date.now() + 60_000);
+    const clickAt = new Date(Date.now() + 120_000);
+    const clicked = await tracking.recordClick(redirect![1], { method: "GET", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36", ip: "203.0.113.9" } as any, clickAt);
     assert.equal(clicked.outcome, "REDIRECT", tag("a click redirects"));
     assert.equal((clicked as any).destination, "https://example.org/brochure", tag("to the link's real address"));
     const tokens = await import("../src/lib/server/comm-tracking-token");
@@ -357,16 +361,25 @@ async function runMode(db: Client, mode: "false" | "true") {
     assert.equal(decoded.status, "valid");
     const forged = tokens.mintClickToken({ tenantId: A.tenantId, messageId: trackedRow.id, linkKey: (decoded as any).payload.linkKey, destination: "https://evil.example/steal" });
     assert.equal((await tracking.recordClick(forged, { method: "GET", userAgent: "Mozilla/5.0 Chrome/130", ip: "203.0.113.9" } as any)).outcome, "NOT_FOUND", tag("a destination not in the email's catalogue is refused"));
-    const opened = await tracking.recordOpen(pixel![1], { method: "GET", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36", ip: "203.0.113.9" } as any);
+    const opened = await tracking.recordOpen(pixel![1], { method: "GET", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36", ip: "203.0.113.9" } as any, openAt);
     assert.equal(opened.outcome, "RECORDED", tag("opening it records an open"));
     const openRows = (await db.query(`select 1 from "CommunicationMessageEvent" where "tenantId" = $1 and "outboxId" = $2 and "eventType" = 'OPEN'`, [A.tenantId, trackedRow.id])).rows;
     assert.equal(openRows.length, 1, tag("one OPEN row on the message timeline"));
     const clickRows = (await db.query(`select 1 from "CommunicationMessageEvent" where "tenantId" = $1 and "outboxId" = $2 and "eventType" = 'CLICK'`, [A.tenantId, trackedRow.id])).rows;
     assert.equal(clickRows.length, 1, tag("one CLICK row on the message timeline"));
+    // 22 Dec 2026: the open and the click refresh the email's activity ("Latest activity"), not only the
+    // next provider event; the record's message history shows only the rows the owner asked for.
+    const activity = (await db.query(`select a."latestEventType", a."latestEventAt" from "CommunicationOutbox" o join "Activity" a on a.id = o."activityId" and a."tenantId" = o."tenantId" where o."tenantId" = $1 and o.id = $2`, [A.tenantId, trackedRow.id])).rows[0];
+    assert.ok(activity, tag("the email has its activity on the record"));
+    assert.equal(activity.latestEventType, "CLICK", tag("Latest activity becomes the click"));
+    assert.equal(new Date(activity.latestEventAt).toISOString(), clickAt.toISOString(), tag("at the click's time"));
+    const timeline = await import("../src/lib/server/comm-timeline");
+    const history = (await timeline.listMessageEvents(async (sql, values) => (await db.query(sql, values)).rows, A.tenantId, [trackedRow.id])).get(trackedRow.id) ?? [];
+    assert.deepEqual(history.map((event) => event.label), ["Queued", "Opened", "Link clicked"], tag("message history: Queued, Opened, Link clicked"));
   } finally {
     if (trackingBefore === undefined) delete process.env.COMM_CLICK_TRACKING; else process.env.COMM_CLICK_TRACKING = trackingBefore;
   }
-  ok(tag("workspace email tracking: pixel and click redirect only with tracking on, links catalogued per email, row flagged for the reports, open and click on the message timeline, forged destination refused"));
+  ok(tag("workspace email tracking: pixel and click redirect only with tracking on, links catalogued per email, row flagged for the reports, open and click on the message timeline and as Latest activity, forged destination refused"));
 
   // The intent's own sanitizer: hostile composer HTML handed straight to createSendIntent (server option).
   const hostile = await as(adminA, () => intent.createSendIntent("INDIVIDUAL", { kind: "USER", user: adminA }, {

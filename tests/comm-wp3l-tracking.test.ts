@@ -273,13 +273,44 @@ describe("tracking every workspace email to leads (22 Dec 2026: opens and clicks
 });
 
 describe("automatic opens and clicks on the timeline (22 Dec 2026)", () => {
-  it("are labelled as automatic and not counted; real ones keep their labels", async () => {
-    const { toTimelineEvent } = await import("@/lib/server/comm-timeline");
-    const base = { id: "e1", outboxId: "o1", source: "PROVIDER" as const, bounceType: null, detailCode: null, occurredAt: "2026-12-22T10:20:32Z", isSimulator: false };
-    expect(toTimelineEvent({ ...base, eventType: "OPEN" as any, automated: true }).label).toBe("Opened automatically (not counted)");
-    expect(toTimelineEvent({ ...base, eventType: "CLICK" as any, automated: true }).label).toBe("Link opened automatically (not counted)");
-    expect(toTimelineEvent({ ...base, eventType: "OPEN" as any, automated: false }).label).toBe("Opened (observed)");
-    expect(toTimelineEvent({ ...base, eventType: "CLICK" as any }).label).toBe("Link clicked (observed)");
+  // Owner, 22 Dec 2026: the record's message history shows only Queued, Delivered, Opened, Link clicked and
+  // the negative outcomes, without bracketed words; every other row (and automatic opens/clicks) is hidden.
+  it("message history shows only what matters, in plain words", async () => {
+    const { listMessageEvents } = await import("@/lib/server/comm-timeline");
+    let n = 0;
+    const row = (eventType: string, extra: Record<string, unknown> = {}) => ({ id: `e${++n}`, outboxId: "o1", source: "PROVIDER", eventType, bounceType: null, detailCode: null, occurredAt: `2026-12-22T12:23:${String(n).padStart(2, "0")}Z`, isSimulator: false, automated: null, ...extra });
+    const rows = [
+      row("QUEUED", { source: "LIFECYCLE" }), row("SEND"), row("SENT", { source: "LIFECYCLE" }), row("DELIVERY_DELAY"), row("DELIVERY"),
+      row("OPEN", { automated: true }), row("CLICK", { automated: true }), row("OPEN", { automated: false }), row("CLICK"), row("OPEN"),
+      row("BOUNCE", { bounceType: "PERMANENT" }), row("BOUNCE", { bounceType: "TRANSIENT" }), row("COMPLAINT"), row("REJECT"), row("RENDERING_FAILURE"),
+      row("FAILED", { source: "LIFECYCLE" }), row("SUPPRESSED", { source: "LIFECYCLE" }), row("CANCELLED", { source: "LIFECYCLE" }),
+      row("EXPIRED", { source: "LIFECYCLE" }), row("UNKNOWN_ACCEPTANCE", { source: "LIFECYCLE" }),
+    ];
+    const events = (await listMessageEvents(async () => rows as any, "t1", ["o1"])).get("o1")!;
+    expect(events.map((event) => event.label)).toEqual([
+      "Queued", "Delivered", "Opened", "Link clicked", "Opened", "Bounced", "Bounced", "Marked as spam", "Rejected", "Couldn't be sent",
+      "Failed", "Not sent: address suppressed", "Cancelled before sending", "Expired before sending", "Delivery status unknown",
+    ]);
+    for (const event of events) expect(event.label).not.toMatch(/[()]/);
+  });
+
+  it("the 50-row cap counts only the rows that are shown", async () => {
+    const { listMessageEvents } = await import("@/lib/server/comm-timeline");
+    const noise = Array.from({ length: 60 }, (_, i) => ({ id: `s${i}`, outboxId: "o1", source: "PROVIDER", eventType: "SEND", bounceType: null, detailCode: null, occurredAt: "2026-12-22T12:00:00Z", isSimulator: false }));
+    const delivered = { id: "d1", outboxId: "o1", source: "PROVIDER", eventType: "DELIVERY", bounceType: null, detailCode: null, occurredAt: "2026-12-22T12:01:00Z", isSimulator: false };
+    const events = (await listMessageEvents(async () => [...noise, delivered] as any, "t1", ["o1"])).get("o1")!;
+    expect(events.map((event) => event.label)).toEqual(["Delivered"]);
+  });
+
+  // 22 Dec 2026: Latest activity stayed "Delivered" after a real open and click, because the tracking
+  // endpoint wrote the history row but never refreshed the email's activity.
+  it("an open or click refreshes the email's activity, after the click's final automatic verdict", () => {
+    const tracking = readFileSync("src/lib/server/comm-tracking.ts", "utf8");
+    expect(tracking).toContain("await refreshMessageActivity(tx, tenantId, messageId);");
+    expect(tracking.match(/await refreshMessageActivity\(tx, tenantId, messageId\);/g)).toHaveLength(2);
+    const click = tracking.slice(tracking.indexOf("export async function recordClick"), tracking.indexOf("export async function recordOpen"));
+    expect(click.indexOf("refreshMessageActivity")).toBeGreaterThan(click.indexOf("LINK_BURST"));
+    expect(tracking).toContain('savepoint comm_tracking_activity');
   });
 
   it("click automations find the link's label in a per-email catalogue too", () => {

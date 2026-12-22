@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   dirty: [] as Row[],
   touches: [] as Row[],
   timeline: [] as Row[],
+  refreshed: [] as string[],
   opportunities: [] as Row[],
   scopes: [] as string[],
   failDb: false,
@@ -39,6 +40,11 @@ vi.mock("@/lib/server/rate-limit", () => ({
   clientIpFromRequest: (request: Request) => request.headers.get("x-test-ip") ?? "203.0.113.7",
 }));
 vi.mock("@/lib/server/logger", () => ({ logEvent: () => undefined }));
+// 22 Dec 2026: each recorded open/click refreshes the email's activity (comm-timeline's own rule set,
+// proven against a real database in scripts/comm-composer-email-e2e.ts); here only that it is asked for.
+vi.mock("@/lib/server/comm-timeline", () => ({
+  syncMessageTimeline: async (_tx: unknown, input: { outboxId: string }) => { state.refreshed.push(input.outboxId); return { found: true }; },
+}));
 
 const norm = (sql: string) => sql.replace(/\s+/g, " ").trim();
 
@@ -89,6 +95,7 @@ function trackingTx(tenantId: string) {
         if (!state.timeline.some((t) => t.inboxId === p[5])) state.timeline.push({ id: p[0], tenantId: p[1], outboxId: p[2], eventType: p[3], occurredAt: p[4], inboxId: p[5] });
         return out([]);
       }
+      if (/^(savepoint|release savepoint|rollback to savepoint) comm_tracking_activity$/.test(s)) return out([]);
       if (s.startsWith(`insert into "CommunicationRollupDirty"`)) {
         if (!state.dirty.some((d) => d.tenantId === p[0] && d.bucketStart === p[1])) state.dirty.push({ tenantId: p[0], bucketStart: p[1] });
         return out([]);
@@ -188,6 +195,7 @@ function seed() {
   state.dirty = [];
   state.touches = [];
   state.timeline = [];
+  state.refreshed = [];
   state.opportunities = [{ tenantId: "tB", id: "opp-1", leadId: "lead-b" }];
   state.scopes = [];
   state.failDb = false;
@@ -225,6 +233,7 @@ describe("GET /t/c/<token>", () => {
     expect(state.dirty).toHaveLength(1);
     // WP-3I reads opens/clicks from the message timeline: one PROVIDER CLICK row keyed by the event.
     expect(state.timeline).toEqual([expect.objectContaining({ tenantId: "tA", outboxId: "msg-a", eventType: "CLICK", inboxId: state.events[0].id })]);
+    expect(state.refreshed).toEqual(["msg-a"]);
     expect(state.touches).toEqual([expect.objectContaining({ recordId: "lead-1", campaignId: "camp-1", runId: "run-1", messageId: "msg-a", trackingEventId: state.events[0].id, metadata: expect.objectContaining({ linkKey: "link-1", variantKey: "A", model: "LAST_ELIGIBLE_COMMUNICATION_CLICK" }) })]);
   });
 
@@ -334,6 +343,7 @@ describe("GET /t/o/<token>", () => {
     expect(state.events).toHaveLength(1);
     expect(state.events[0]).toMatchObject({ kind: "OPEN", suspectedAutomated: false });
     expect(state.timeline).toEqual([expect.objectContaining({ outboxId: "msg-a", eventType: "OPEN", inboxId: state.events[0].id })]);
+    expect(state.refreshed).toEqual(["msg-a"]);
     for (const bad of ["junk", mintOpenToken({ tenantId: "tA", messageId: "msg-tx" }, state.ring)]) {
       const res = await open(bad);
       expect(res.status).toBe(200);

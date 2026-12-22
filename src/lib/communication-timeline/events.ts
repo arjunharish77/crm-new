@@ -119,6 +119,32 @@ export function timelineEventLabel(type: string, bounceType?: string | null): st
   return EVENT_LABELS[type as TimelineEventType] ?? type;
 }
 
+// Owner, 22 Dec 2026: a record's message history (the timeline card and the history window) shows only
+// Queued, Delivered, Opened, Link clicked and the outcomes that went wrong, in plain words without
+// brackets. The send's inner steps (sent by the provider, accepted for delivery, delivery delayed) and
+// opens/clicks that look automatic are not shown there; the platform email console keeps every row.
+const RECORD_HISTORY_LABELS: Partial<Record<TimelineEventType, string>> = {
+  QUEUED: "Queued",
+  DELIVERY: "Delivered",
+  OPEN: "Opened",
+  CLICK: "Link clicked",
+  BOUNCE: "Bounced",
+  COMPLAINT: "Marked as spam",
+  REJECT: "Rejected",
+  RENDERING_FAILURE: "Couldn't be sent",
+  FAILED: "Failed",
+  SUPPRESSED: "Not sent: address suppressed",
+  CANCELLED: "Cancelled before sending",
+  EXPIRED: "Expired before sending",
+  UNKNOWN_ACCEPTANCE: "Delivery status unknown",
+};
+
+/** The record history's label for an event, or null when the record history doesn't show it. */
+export function recordHistoryLabel(type: string, automated?: boolean | null): string | null {
+  if (automated && (type === "OPEN" || type === "CLICK")) return null;
+  return RECORD_HISTORY_LABELS[type as TimelineEventType] ?? null;
+}
+
 /** The latest-activity word ("Latest activity: Click at 12:30 AM" → "Clicked"). */
 export function latestActivityWord(type: string): string {
   switch (type) {

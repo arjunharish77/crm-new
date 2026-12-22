@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "crypto";
 import type { Queryable } from "@/lib/db/query";
 import { logEvent } from "@/lib/server/logger";
+import { syncMessageTimeline } from "@/lib/server/comm-timeline";
 import { analyticsTenantScope, cohortHour } from "@/lib/server/comm-analytics-scope";
 import { decodeClickToken, decodeOpenToken } from "@/lib/server/comm-tracking-token";
 import { templateHtmlForDelivery } from "@/lib/communication-html/template-pipeline";
@@ -173,6 +174,24 @@ async function writeTimelineEvent(tx: Queryable, tenantId: string, messageId: st
     [`cme_${eventId.slice(3)}`, tenantId, messageId, kind, now.toISOString(), eventId]);
 }
 
+/**
+ * 22 Dec 2026: an open or click also refreshes the email's activity on the record ("Latest activity",
+ * the timeline order) and tells open timelines to refetch. Before, only the next provider event did, so
+ * Latest activity stayed "Delivered" after a real open and click. Automatic-looking events never become
+ * the latest activity (refreshActivity skips them). Runs in a savepoint: a failure here never loses the
+ * tracking event or the click's redirect.
+ */
+async function refreshMessageActivity(tx: Queryable, tenantId: string, messageId: string) {
+  await tx.query("savepoint comm_tracking_activity");
+  try {
+    await syncMessageTimeline(tx, { tenantId, outboxId: messageId });
+    await tx.query("release savepoint comm_tracking_activity");
+  } catch (error) {
+    await tx.query("rollback to savepoint comm_tracking_activity");
+    logFailure("comm_tracking.activity_refresh_failed", error);
+  }
+}
+
 async function markDirty(tx: Queryable, tenantId: string, queuedAt: Date) {
   await tx.query(
     `insert into "CommunicationRollupDirty" ("tenantId", "bucketStart", "markedAt") values ($1, $2, clock_timestamp())
@@ -249,6 +268,7 @@ export async function recordClick(token: string, meta: TrackingRequestMeta, now:
           [tenantId, ids]);
         await tx.query(`delete from "MarketingAttributionTouch" where "tenantId" = $1 and "trackingEventId" = any($2::text[])`, [tenantId, ids]);
       }
+      await refreshMessageActivity(tx, tenantId, messageId);
       await markDirty(tx, tenantId, message.createdAt);
       if (!automated && message.campaignId) {
         const leadId = await attributionLeadFor(tx, tenantId, message);
@@ -292,6 +312,7 @@ export async function recordOpen(token: string, meta: TrackingRequestMeta, now: 
         [`te_${randomUUID().replace(/-/g, "")}`, tenantId, messageId, now.toISOString(), key, verdict.suspectedAutomated, verdict.reasons as AutomationReason[], verdict.clientClass, secondsSince(message, now)])).rows[0];
       if (!inserted) return { outcome: "DUPLICATE" } as const;
       await writeTimelineEvent(tx, tenantId, messageId, inserted.id, "OPEN", now);
+      await refreshMessageActivity(tx, tenantId, messageId);
       await markDirty(tx, tenantId, message.createdAt);
       return { outcome: "RECORDED" } as const;
     });

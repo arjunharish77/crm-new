@@ -16,7 +16,7 @@ import {
   messageActivityOutcome,
   nextSortAt,
   SORT_ELIGIBLE_EVENT_TYPES,
-  timelineEventLabel,
+  recordHistoryLabel,
   timelineReason,
   type LifecycleEventType,
   type ProviderTimelineEventType,
@@ -578,15 +578,15 @@ export async function processMessageHistoryRetention(options: { batchSize?: numb
 // ---------------------------------------------------------------------------------------------
 type EventRow = { id: string; outboxId: string; source: TimelineEventSource; eventType: TimelineEventType; bounceType: string | null; detailCode: string | null; occurredAt: Date | string; isSimulator: boolean; automated?: boolean | null };
 
-export function toTimelineEvent(row: EventRow): TimelineEvent {
+/** A history row as the record shows it, or null when the record history leaves it out (recordHistoryLabel). */
+export function toTimelineEvent(row: EventRow): TimelineEvent | null {
+  const label = recordHistoryLabel(row.eventType, row.automated);
+  if (!label) return null;
   return {
     id: row.id,
     source: row.source,
     type: row.eventType,
-    // 22 Dec 2026: an open/click that looks automatic (scanner, prefetch, seconds after sending) is shown as such.
-    label: row.automated && row.eventType === "OPEN" ? "Opened automatically (not counted)"
-      : row.automated && row.eventType === "CLICK" ? "Link opened automatically (not counted)"
-      : timelineEventLabel(row.eventType, row.bounceType),
+    label,
     at: new Date(row.occurredAt).toISOString(),
     reason: timelineReason(row.detailCode),
     simulator: row.isSimulator,
@@ -604,7 +604,8 @@ export async function listMessageEvents(run: (sql: string, values: unknown[]) =>
     [tenantId, outboxIds]);
   for (const row of rows) {
     const list = byMessage.get(row.outboxId) ?? [];
-    if (list.length < MAX_EVENTS_PER_MESSAGE) list.push(toTimelineEvent(row));
+    const event = toTimelineEvent(row);
+    if (event && list.length < MAX_EVENTS_PER_MESSAGE) list.push(event);
     byMessage.set(row.outboxId, list);
   }
   return byMessage;
