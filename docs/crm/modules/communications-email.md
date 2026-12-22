@@ -159,6 +159,7 @@ See [../BACKLOG.md](../BACKLOG.md) for priorities. Every item, with its source:
 - Uploaded files are not malware-scanned (raise at every release review) — see [security-secrets.md](security-secrets.md).
 
 **Later phases**
+- **WhatsApp owner decisions (22 Dec 2026, P4/P5 brought forward):** W1 providers first: **Meta directly and Engati** ("1 and 2"); W2 first release: approved templates from a lead and automations with delivery/read status, replies on the lead's timeline, answering within 24 hours, **plus a small chat button in the bottom-right corner of every page** with unread counts and notifications, opening a two-way chat with templates, free text, number selection, file upload and the 24-hour timer (our own design). Team inbox with assignment and bulk campaigns come after. W3 chat access same as the lead, only the owner is notified (admins when there's no owner); W4 unknown numbers: admin chooses per workspace, starts on a list; W5 no test accounts yet; W6 templates written in Meta or Engati and synced or registered here. Design (proposed, not approved): [../WHATSAPP_DESIGN.md](../WHATSAPP_DESIGN.md).
 - **P4** customer-owned WhatsApp outbound: common adapters, Meta Direct + Engati, generic connector, template lifecycle, routing and metering (planned, after launch).
 - **P5** WhatsApp inbound tracking, two-way inbox, handover, multi-channel campaigns and fallback, unified analytics (planned).
 - **P6** hardening, full acceptance, performance and recovery evidence, gradual rollout (planned).

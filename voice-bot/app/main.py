@@ -13,6 +13,7 @@ import asyncio
 import base64
 import json
 import os
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, WebSocket
@@ -21,7 +22,7 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 from pipecat.serializers.plivo import PlivoFrameSerializer
 
-from .bot import run_conversation
+from .bot import run_conversation, warm_up
 from .config import load_settings
 from . import knowledge
 from .crm import SIGNATURE_HEADER, CrmClient, verify
@@ -34,8 +35,17 @@ settings = load_settings()
 crm = CrmClient(settings.crm_url, settings.secret)
 
 
+async def _warm(name: str, load):
+    """Before the first call is taken. A failure only means the first call loads it itself."""
+    try:
+        await asyncio.to_thread(load)
+    except Exception as error:
+        logger.warning(f"{name} could not be warmed: {error}")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    await _warm("Speech models", warm_up)
     # Load the local search model off the event loop before a caller asks the first course
     # question. Test installations without the downloaded model keep their existing behavior.
     model_file = os.path.join(knowledge.MODEL_DIR, "model_quantized.onnx")
@@ -77,6 +87,7 @@ async def browser_test_call(websocket: WebSocket, token: str):
         await websocket.close(code=4403)
         return
     await websocket.accept()
+    answered_at = time.monotonic()
     if not settings.configured:
         await _refuse(websocket, "The voice bot service isn't set up yet.", 4503)
         return
@@ -89,7 +100,7 @@ async def browser_test_call(websocket: WebSocket, token: str):
         return
     active.add(claim["sessionId"])
     try:
-        await run_conversation(websocket, claim, crm=crm, serializer=BrowserTestSerializer(), input_rate=BROWSER_INPUT_RATE)
+        await run_conversation(websocket, claim, crm=crm, serializer=BrowserTestSerializer(), input_rate=BROWSER_INPUT_RATE, answered_at=answered_at)
     finally:
         active.discard(claim["sessionId"])
 
@@ -109,6 +120,7 @@ async def _plivo_start(websocket: WebSocket) -> dict | None:
 @app.websocket("/voice-bot/plivo/{token}")
 async def plivo_call(websocket: WebSocket, token: str):
     await websocket.accept()
+    answered_at = time.monotonic()
     if not settings.configured:
         await websocket.close(code=4503)
         return
@@ -131,7 +143,7 @@ async def plivo_call(websocket: WebSocket, token: str):
     )
     active.add(claim["sessionId"])
     try:
-        await run_conversation(websocket, claim, crm=crm, serializer=serializer, input_rate=PLIVO_RATE)
+        await run_conversation(websocket, claim, crm=crm, serializer=serializer, input_rate=PLIVO_RATE, answered_at=answered_at)
     finally:
         active.discard(claim["sessionId"])
 

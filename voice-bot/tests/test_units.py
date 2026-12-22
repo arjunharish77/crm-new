@@ -363,7 +363,7 @@ def test_speech_to_text_usage_is_counted_for_the_right_provider():
         frame = MetricsFrame(data=[STTUsageMetricsData(processor=processor_name, value=STTUsage(audio_seconds=2.0))])
         await observer.on_push_frame(FramePushed(source=None, destination=None, frame=frame, direction=FrameDirection.DOWNSTREAM, timestamp=0))
 
-    asyncio.run(push("SarvamRealtimeSTTService#0"))
+    asyncio.run(push("BackgroundSarvamSTT#0"))
     asyncio.run(push("GroqWhisperSTT#0"))
     assert [item["provider"] for item in usage] == ["sarvam", "groq"]
 
@@ -379,8 +379,8 @@ def test_speech_to_text_follows_the_bots_choice():
     assert isinstance(build("groq-whisper", {"groq": "g", "sarvam": "s"}), GroqWhisperSTT)
     switcher = build("sarvam", {"groq": "g", "sarvam": "s"})
     assert isinstance(switcher, ServiceSwitcher)  # Sarvam first, Whisper if Sarvam fails
-    assert [type(service).__name__ for service in switcher.services] == ["SarvamRealtimeSTTService", "GroqWhisperSTT"]
-    assert type(build("sarvam", {"sarvam": "s"})).__name__ == "SarvamRealtimeSTTService"
+    assert [type(service).__name__ for service in switcher.services] == ["BackgroundSarvamSTT", "GroqWhisperSTT"]
+    assert type(build("sarvam", {"sarvam": "s"})).__name__ == "BackgroundSarvamSTT"
     assert isinstance(build("sarvam", {"groq": "g"}), GroqWhisperSTT)  # no Sarvam key: Whisper
     with pytest.raises(RuntimeError):
         build("groq-whisper", {})

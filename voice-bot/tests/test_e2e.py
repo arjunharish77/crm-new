@@ -35,7 +35,7 @@ from pipecat.utils.time import time_now_iso8601
 import app.bot as bot_module
 import app.main as main_module
 from app.crm import SIGNATURE_HEADER, CrmClient, sign
-from app.services import FailoverOnAnyError
+from app.services import BackgroundSarvamSTT, FailoverOnAnyError, ReplyWords
 
 SECRET = "test-secret-0123456789abcdef0123456789"
 pytestmark = pytest.mark.skipif(not (shutil.which("say") and shutil.which("afconvert")), reason="needs macOS say and afconvert to make speech")
@@ -136,7 +136,7 @@ def speech_clips():
         yield [speech(voice, spoken, Path(folder), f"u{index}") for index, (voice, spoken, _) in enumerate(UTTERANCES)]
 
 
-async def run_call(speech_clips, monkeypatch, *, fail_first: bool):
+async def run_call(speech_clips, monkeypatch, *, fail_first: bool = False, primary_llm=None, stt=None, one_voice: bool = False):
     received = {"claims": [], "ends": [], "usage": [], "bad_signatures": 0}
 
     async def handler(request: web.Request):
@@ -171,14 +171,14 @@ async def run_call(speech_clips, monkeypatch, *, fail_first: bool):
     llms = {}
 
     def fake_llms(ai, keys, prompt):
-        primary = FakeLLM("Primary", ["जी, MBA के बारे में बताती हूँ।", "The fees are confirmed by the team."], fail_first=fail_first)
+        primary = (primary_llm or FakeLLM)("Primary", ["जी, MBA के बारे में बताती हूँ।", "The fees are confirmed by the team."], fail_first=fail_first)
         fallback = FakeLLM("Fallback", ["जी, MBA के बारे में बताती हूँ।", "The fees are confirmed by the team."])
         llms["primary"], llms["fallback"] = primary, fallback
         return LLMSwitcher(llms=[primary, fallback], strategy_type=FailoverOnAnyError), {primary: "Primary", fallback: "Fallback"}
 
     monkeypatch.setattr(main_module, "crm", CrmClient(f"http://127.0.0.1:{crm_port}", SECRET))
     monkeypatch.setattr(bot_module, "make_llms", fake_llms)
-    monkeypatch.setattr(bot_module, "make_stt", lambda *args, **kwargs: FakeSTT([text for _, _, text in UTTERANCES], segments))
+    monkeypatch.setattr(bot_module, "make_stt", lambda *args, **kwargs: stt() if stt else FakeSTT([text for _, _, text in UTTERANCES], segments))
     monkeypatch.setattr(bot_module, "make_tts", lambda bot, keys, language, rate: FakeTTS(sample_rate=rate))
 
     server = uvicorn.Server(uvicorn.Config(main_module.app, host="127.0.0.1", port=0, log_level="warning", ws="websockets"))
@@ -189,6 +189,7 @@ async def run_call(speech_clips, monkeypatch, *, fail_first: bool):
 
     messages: list[dict] = []
     bot_audio_at: list[float] = []
+    connected_at = time.monotonic()
     speech_ended_at: list[float] = []
     frame = 320 * 2  # 20 ms at 16 kHz
 
@@ -213,10 +214,10 @@ async def run_call(speech_clips, monkeypatch, *, fail_first: bool):
 
         silence = b"\x00\x00" * 320
         await send(silence * 100)  # 2 s: the opening plays
-        for clip in speech_clips:
+        for clip in speech_clips[: 1 if one_voice else None]:
             await send(clip)
             speech_ended_at.append(time.monotonic())
-            await send(silence * 200)  # 4 s for the reply
+            await send(silence * (500 if one_voice else 200))  # 4 s for the reply (10 s to see a retry)
         await socket.close()
         await asyncio.wait_for(listener, 5)
 
@@ -227,6 +228,7 @@ async def run_call(speech_clips, monkeypatch, *, fail_first: bool):
     server.should_exit = True
     await serve
     await crm_runner.cleanup()
+    received["greetingMs"] = round((bot_audio_at[0] - connected_at) * 1000) if bot_audio_at else None
     replies = []
     for ended in speech_ended_at:
         after = [moment for moment in bot_audio_at if moment > ended]
@@ -263,10 +265,10 @@ def test_browser_call_with_real_turn_detection(speech_clips, monkeypatch):
     assert sum(item.get("inputTokens", 0) for item in groq) >= 200 and sum(item.get("outputTokens", 0) for item in groq) >= 40, received["usage"]
     assert sum(item.get("characters", 0) for item in google) > 20, received["usage"]
     # Caller stops → first bot audio, with instant stand-in providers: the service's own share.
-    # The English question is one Smart Turn scores as unfinished (0.23), so it waits the 2 s cap.
+    # The English question is one Smart Turn scores as unfinished (0.23), so it waits the 0.8 s cap.
     print(f"\nService-side reply time after the caller stops (ms): {replies}; segments {segments} vs spoken {clip_seconds}")
     assert replies[0] is not None and replies[0] < 800, replies
-    assert replies[1] is not None and replies[1] < 2800, replies
+    assert replies[1] is not None and replies[1] < 1800, replies
 
 
 def test_switches_to_the_other_ai_when_one_fails(speech_clips, monkeypatch):
@@ -279,3 +281,67 @@ def test_switches_to_the_other_ai_when_one_fails(speech_clips, monkeypatch):
     bot_lines = [entry["text"] for entry in received["ends"][0]["transcript"] if entry["role"] == "bot"]
     assert "जी, MBA के बारे में बताती हूँ।" in bot_lines  # the failed turn was still answered
     assert all(reply is not None for reply in replies), replies
+
+
+class WordlessOnce(FakeLLM):
+    """Finishes its first reply without a word, as Claude did on the 22 Dec phone test."""
+
+    async def _process_context(self, context):
+        if self.calls == 0:
+            self.calls += 1
+            await self.push_frame(LLMFullResponseStartFrame())
+            await self.push_frame(LLMFullResponseEndFrame())
+            return
+        await super()._process_context(context)
+
+
+class NoticesWordless(ReplyWords, WordlessOnce):
+    pass
+
+
+class StallsOnce(FakeLLM):
+    """Never finishes its first reply and never fails either: only the "no answer" watch can notice."""
+
+    async def _process_context(self, context):
+        if self.calls == 0:
+            self.calls += 1
+            return
+        await super()._process_context(context)
+
+
+def events_of(received):
+    return [(event["type"], (event.get("detail") or {}).get("reason")) for event in received["ends"][0]["events"]]
+
+
+def test_a_reply_without_words_is_answered_again_at_once(speech_clips, monkeypatch):
+    received, _, _, replies, _ = asyncio.run(run_call(speech_clips, monkeypatch, primary_llm=NoticesWordless, one_voice=True))
+    assert ("ai_error", "empty_reply") in events_of(received)
+    assert "जी, MBA के बारे में बताती हूँ।" in [entry["text"] for entry in received["ends"][0]["transcript"] if entry["role"] == "bot"]
+    assert replies[0] is not None and replies[0] < 1500, replies
+
+
+def test_an_answer_that_never_comes_is_noticed(speech_clips, monkeypatch):
+    monkeypatch.setattr(bot_module, "NO_ANSWER_SECONDS", 2.0)
+    received, _, _, replies, _ = asyncio.run(run_call(speech_clips, monkeypatch, primary_llm=StallsOnce, one_voice=True))
+    assert ("ai_error", "no_answer") in events_of(received)
+    assert "जी, MBA के बारे में बताती हूँ।" in [entry["text"] for entry in received["ends"][0]["transcript"] if entry["role"] == "bot"]
+
+
+def test_the_greeting_does_not_wait_for_sarvam_to_connect(speech_clips, monkeypatch):
+    from test_no_silence import SarvamStandIn
+
+    async def run():
+        async with SarvamStandIn(3.0) as server:  # as slow as on the 22 Dec phone test
+            def stt():
+                return BackgroundSarvamSTT(api_key="k", base_url=server.base.replace("http", "ws") + "/ws", endpointing="manual",
+                                           settings=BackgroundSarvamSTT.Settings(model="saaras:v4", language_code="auto", mode="codemix"))
+            received, *_ = await run_call(speech_clips, monkeypatch, stt=stt, one_voice=True)
+            return received, server.received
+
+    received, sent = asyncio.run(run())
+    print(f"\nGreeting after {received['greetingMs']} ms with Sarvam taking 3 s to connect")
+    assert received["greetingMs"] < 1500, received["greetingMs"]
+    kinds = [item["event"] for item in sent]
+    assert "speech_start" in kinds and "speech_end" in kinds and "audio_input" in kinds
+    connected = next(event for event in received["ends"][0]["events"] if event["type"] == "connected")
+    assert connected["detail"]["startupMs"] < 1500

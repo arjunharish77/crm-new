@@ -39,6 +39,18 @@ MAX_AI_FAILURES_PER_TURN = 3
 REPEAT_ASK_GAP_SECONDS = 6.0
 
 
+# The end of a call, not a passing "thank you" (which the bot says before its next question).
+GOODBYE = re.compile(
+    r"\b(good ?bye|bye|take care|have a (good|great|nice|lovely|wonderful) (day|evening|afternoon|night|one)|thank you for your time|thanks for your time|namaste|namaskar|alvida|shubh din)\b"
+    r"|नमस्ते|नमस्कार|अलविदा|दिन शुभ|शुभ दिन|समय (देने )?के लिए (बहुत )?धन्यवाद", re.IGNORECASE)
+
+
+def says_goodbye(text: str) -> bool:
+    """True when the reply ends the conversation: a goodbye, and no question after it."""
+    text = (text or "").strip()
+    return bool(GOODBYE.search(text)) and not text.endswith("?")
+
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\sऀ-ॿ]", " ", str(text).lower())).strip()
 
@@ -144,6 +156,8 @@ class Conversation:
         # being generated already has spoken words, and when the caller was last asked to repeat.
         self.ai_failures_this_turn = 0
         self.reply_has_words = False
+        self.reply_text = ""  # the words of the reply being generated
+        self.said_goodbye = False
         self._last_repeat_ask = -1e9
 
     # ---- Record keeping ------------------------------------------------------------------------
@@ -206,14 +220,20 @@ class Conversation:
     # ---- Provider failures (review 22 Dec 2026) -----------------------------------------------
     def set_reply_words(self, has_words: bool):
         self.reply_has_words = has_words
+        if not has_words:  # a new reply starts
+            self.reply_text = ""
+
+    def add_reply_text(self, text: str):
+        self.reply_text += text
 
     def reply_done(self):
         self.ai_failures_this_turn = 0
 
-    async def ai_failed(self, reason: str, switched: bool) -> bool:
-        """The AI couldn't give this reply (refused, too slow, failed). True when the turn should be
-        answered again: by the other AI when it switched, otherwise after a short "one moment".
-        After three failures in one turn the bot apologises and the team calls back."""
+    async def ai_failed(self, reason: str, switched: bool, *, hold: bool = True) -> bool:
+        """The AI couldn't give this reply (refused, too slow, failed, or without words). True when the
+        turn should be answered again: by the other AI when it switched, otherwise after a short "one
+        moment" (unless `hold` is off). After three failures in one turn the bot apologises and the
+        team calls back."""
         self.ai_failures_this_turn += 1
         await self.add_event("ai_error", reason=reason, switched=switched)
         if self.ending:
@@ -221,7 +241,7 @@ class Conversation:
         if self.ai_failures_this_turn >= MAX_AI_FAILURES_PER_TURN:
             await self.finish("callback", say_closing=False, line="problem")
             return False
-        if not switched:
+        if not switched and hold:
             await self.say_holding()
         return True
 
@@ -261,13 +281,14 @@ class Conversation:
         self.ending = True
         if line:
             await self.say_line(line)
-        elif say_closing and (self.bot.get("closingLine") or "").strip():
+        elif say_closing and not self.said_goodbye and (self.bot.get("closingLine") or "").strip():
             await self.mouth.say(self.bot["closingLine"], audio_id="closing", language=self.bot.get("startLanguage"))
         await self.add_event("ended", outcome=self.outcome or "other")
         await self.mouth.end_call()
 
     # ---- Fixed steps --------------------------------------------------------------------------
     async def start_script(self, phase: str):
+        self.said_goodbye = False  # more is said after it, so the closing line is needed again
         self.script_phase = phase
         self.script_steps = list(self.bot.get("fixedSteps", {}).get(phase) or [])
         self.script_index = 0
@@ -499,6 +520,9 @@ class Conversation:
             })
             return
         await params.result_callback({"ended": True}, properties=FunctionCallResultProperties(run_llm=False))
+        # Told to leave the goodbye to the closing line, the AI sometimes says one anyway; a second,
+        # fixed one can then contradict it (22 Dec: "at the time we noted" after a refused callback).
+        self.said_goodbye = says_goodbye(self.reply_text)
         await self.finish(outcome)
 
     async def _tool_transfer(self, params: FunctionCallParams):

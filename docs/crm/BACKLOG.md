@@ -37,6 +37,9 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 
 - **CI dependency scan red on `089d65a` (fixed locally, locally tested, 22 Dec 2026):** critical Vite advisory GHSA-p4f5-76q4-ffq7, Vite 8.3.5 → 8.3.8 — goes out with the next commit; the owner refreshes node_modules with the move-aside install. **Left (moderate, below CI's limit):** `cron-parser` and `semver` inside BullMQ 5.81.4; the fix is BullMQ 6 (breaking), plan it separately — [security-secrets](modules/security-secrets.md).
 
+- **Voice bot: silence, slow start and two goodbyes (implemented locally, locally tested, 22 Dec 2026)** — release CRM + voice-bot container, then one phone test and the recognition comparison — [voice-bot](modules/voice-bot.md).
+- **WhatsApp (Communications P4/P5) started by the owner 22 Dec 2026 — design in progress, nothing built:** Meta directly **and** Engati; first release = approved templates + two-way replies on the lead + a chat button on every page (unread count, notifications, templates, free text, number choice, file upload, 24-hour timer). Shared team inbox and campaigns after — [communications-email](modules/communications-email.md).
+
 ### Owner actions and checks
 - **Email health false "Slow" for domain setup jobs (implemented locally, locally tested, 22 Dec 2026):** only due jobs count now, aged from when they became due — goes out with the next CRM release (no migration) — [communications-email](modules/communications-email.md).
 - **Call attribution fix (deployed `f771274`, 22 Dec):** C3 done 22 Dec (4 UNext missed calls moved to Nikhil Behera, owner decision "Only move the 4 to Nikhil"); still owed: C2 — check the next UNext inbound call shows the right agent — [telephony](modules/telephony.md).

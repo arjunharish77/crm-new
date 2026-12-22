@@ -10,6 +10,7 @@ Speech that couldn't be transcribed makes the bot ask the caller to repeat.
 """
 
 import asyncio
+import time
 from typing import Any
 
 from fastapi import WebSocket
@@ -44,8 +45,14 @@ RETRY_AFTER_SECONDS = 1.5
 VAD_STOP_SECONDS = 0.2
 # When Smart Turn thinks the caller hasn't finished, the longest it waits through silence before
 # answering anyway. Pipecat's default is 3 s, which is long dead air on a phone call; the bot can
-# be interrupted if it starts too soon. To be tuned on real calls (wave G).
-UNSURE_TURN_WAIT_SECONDS = 1.5
+# be interrupted if it starts too soon. 1.5 s until the 22 Dec phone test, where it was heard as slow.
+UNSURE_TURN_WAIT_SECONDS = 0.8
+# How long to wait for the words of a finished turn when speech-to-text returns nothing, before the
+# bot asks the caller to repeat. Pipecat's default is 5 s. Sarvam and Whisper normally take under 1 s.
+NO_WORDS_WAIT_SECONDS = 2.0
+# The caller has finished and the answer still hasn't been heard: whatever went wrong, try again rather
+# than stay silent. Longer than a slow first reply plus a switch to the other AI.
+NO_ANSWER_SECONDS = 7.0
 
 
 class UsageReporter:
@@ -93,7 +100,13 @@ class UsageReporter:
         await self.flush()
 
 
-async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: CrmClient, serializer: FrameSerializer, input_rate: int):
+def warm_up():
+    """Loads the speech models once when the service starts, so the first caller doesn't wait for them."""
+    LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=UNSURE_TURN_WAIT_SECONDS))
+    SileroVADAnalyzer(params=VADParams(stop_secs=VAD_STOP_SECONDS))
+
+
+async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: CrmClient, serializer: FrameSerializer, input_rate: int, answered_at: float | None = None):
     bot = claim["bot"]
     keys = claim.get("keys") or {}
     output_rate = int(bot.get("sampleRate") or 24000)
@@ -140,6 +153,7 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
             user_turn_strategies=UserTurnStrategies(stop=[TurnAnalyzerUserTurnStopStrategy(
                 turn_analyzer=LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=UNSURE_TURN_WAIT_SECONDS)),
             )]),
+            user_turn_stop_timeout=NO_WORDS_WAIT_SECONDS,
             user_idle_timeout=float(bot.get("silenceSeconds", 8)),
         ),
     )
@@ -189,10 +203,10 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
         failure_tasks.add(task)
         task.add_done_callback(failure_tasks.discard)
 
-    async def answer_again(reason: str, switched: bool):
-        if not await conversation.ai_failed(reason, switched):
+    async def answer_again(reason: str, switched: bool, hold: bool = True):
+        if not await conversation.ai_failed(reason, switched, hold=hold):
             return
-        if not switched:
+        if not switched and hold:
             await asyncio.sleep(RETRY_AFTER_SECONDS)
         if not conversation.ending:
             await worker.queue_frame(LLMRunFrame())  # the failed turn is answered again
@@ -202,8 +216,33 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
         spawn(answer_again(reason, switched))
 
     llm.strategy.on_failure = on_ai_failure
+
+    async def on_empty_reply():
+        # The first time, answered again at once and unheard; after that with a "one moment".
+        spawn(answer_again("empty_reply", False, hold=conversation.ai_failures_this_turn > 0))
+
     for service in llm.llms:
         service.reply_words_listener = conversation.set_reply_words
+        service.reply_text_listener = conversation.add_reply_text
+        service.on_empty_reply = on_empty_reply
+
+    # Whatever the cause, an answer that never comes is noticed (the check-in only starts counting
+    # after the bot has spoken, so it can't).
+    waiting: dict[str, asyncio.Task | None] = {"answer": None}
+
+    def stop_waiting():
+        if waiting["answer"]:
+            waiting["answer"].cancel()
+            waiting["answer"] = None
+
+    async def no_answer():
+        await asyncio.sleep(NO_ANSWER_SECONDS)
+        waiting["answer"] = None
+        if not conversation.ending:
+            spawn(answer_again("no_answer", False))
+
+    turn_observer.on_answer_heard = stop_waiting
+    turn_observer.on_caller_speaking = stop_waiting
 
     if isinstance(stt, ServiceSwitcher):
         async def on_stt_failure(reason: str, switched: bool):
@@ -224,7 +263,8 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
 
     @transport.event_handler("on_client_connected")
     async def on_connected(_transport, _client):
-        await conversation.add_event("connected", ai=conversation.ai_label, stt=conversation.stt_label, voice=bot["voices"][conversation.language.current]["voice"], paid_voice=bool(bot.get("voicePaid")))
+        startup = {"startupMs": round((time.monotonic() - answered_at) * 1000)} if answered_at else {}
+        await conversation.add_event("connected", ai=conversation.ai_label, stt=conversation.stt_label, voice=bot["voices"][conversation.language.current]["voice"], paid_voice=bool(bot.get("voicePaid")), **startup)
         await conversation.start()
 
     @transport.event_handler("on_client_disconnected")
@@ -236,6 +276,9 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
     @user_turns.event_handler("on_user_turn_stopped")
     async def on_user_turn(_aggregator, _strategy, message):
         await conversation.add_transcript("caller", getattr(message, "content", "") or "", conversation.language.last_detected)
+        stop_waiting()
+        if not conversation.ending:
+            waiting["answer"] = asyncio.create_task(no_answer())
 
     @assistant_turns.event_handler("on_assistant_turn_stopped")
     async def on_bot_turn(_aggregator, message):
@@ -274,6 +317,7 @@ async def run_conversation(websocket: WebSocket, claim: dict[str, Any], *, crm: 
         logger.exception(f"Conversation {conversation.session_id} failed")
         error_message = f"{type(error).__name__}: {error}"[:500]
     finally:
+        stop_waiting()
         for task in [*background, *failure_tasks]:
             task.cancel()
         await usage.close()

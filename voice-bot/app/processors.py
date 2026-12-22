@@ -185,6 +185,9 @@ class TurnObserver(BaseObserver):
         self._current: dict[str, Any] = {}
         self._last_turn: dict[str, Any] | None = None
         self._seen: set[int] = set()
+        # For the "no reply" watch (bot.py): the answer's own sound, not a filler; and the caller speaking.
+        self.on_answer_heard: Callable[[], None] | None = None
+        self.on_caller_speaking: Callable[[], None] | None = None
 
     async def recorded_answer_started(self):
         """A fixed line is already PCM, so it never produces a TTS audio frame."""
@@ -192,6 +195,8 @@ class TurnObserver(BaseObserver):
         await self._publish_answer()
 
     def _mark_answer_audio(self):
+        if self.on_answer_heard:
+            self.on_answer_heard()
         if self._turn_ended_at is not None and self._answer_audio_at is None:
             self._answer_audio_at = time.monotonic()
 
@@ -225,6 +230,8 @@ class TurnObserver(BaseObserver):
         conversation = self._conversation
         if isinstance(frame, UserStartedSpeakingFrame):
             conversation.silence_count = 0
+            if self.on_caller_speaking:
+                self.on_caller_speaking()
         elif isinstance(frame, VADUserStartedSpeakingFrame):
             self._speech_ended_at = None
             self._current = {"sttMs": None, "llmMs": None, "ttsMs": None}

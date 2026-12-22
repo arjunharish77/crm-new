@@ -280,24 +280,32 @@ export async function claimVoiceBotSession(token: string) {
     if (!claimed) return null;
     const tenantId = String(row.tenantId);
     const snapshot = row.snapshot as Omit<SessionSnapshot, "audio"> & { audioLines: Record<string, string> };
-    const [groq, claude, google, azure, region, capReached, sarvam] = await Promise.all([
-        providerKey(tenantId, "groq"), providerKey(tenantId, "claude"), providerKey(tenantId, "google"), providerKey(tenantId, "azure"), azureRegion(tenantId), claudeCapReached(tenantId),
-        providerKey(tenantId, "sarvam"),
-    ]);
+    // The caller has already picked up and hears nothing until this answers, so everything is loaded
+    // together (22 Dec 2026: the recorded lines used to be read one after another, then the rest).
     const audio: Record<string, string> = {};
-    for (const [id, path] of Object.entries(snapshot.audioLines ?? {})) {
+    const loadAudio = Promise.all(Object.entries(snapshot.audioLines ?? {}).map(async ([id, path]) => {
         try {
             audio[id] = (await readPrivateFile(path)).toString("base64");
         } catch {
             // A missing recording is synthesised live by the service instead.
         }
-    }
+    }));
     // A phone call's service hangs the call up itself when the conversation ends.
-    let plivo: { authId: string; authToken: string } | null = null;
-    if (row.kind === "CALL") {
+    const loadPlivo = async (): Promise<{ authId: string; authToken: string } | null> => {
+        if (row.kind !== "CALL") return null;
         const { getActivePlivoConfig, plivoCredentials } = await import("@/lib/server/plivo");
-        plivo = await getActivePlivoConfig(tenantId).then((config) => plivoCredentials(config, tenantId)).catch(() => null);
-    }
+        return getActivePlivoConfig(tenantId).then((config) => plivoCredentials(config, tenantId)).catch(() => null);
+    };
+    const [[groq, claude, google, azure, region, capReached, sarvam], plivo, knowledge] = await Promise.all([
+        Promise.all([
+            providerKey(tenantId, "groq"), providerKey(tenantId, "claude"), providerKey(tenantId, "google"), providerKey(tenantId, "azure"), azureRegion(tenantId), claudeCapReached(tenantId),
+            providerKey(tenantId, "sarvam"),
+        ]),
+        loadPlivo(),
+        // The bot's passages and their vectors, searched in memory during the call (wave D).
+        knowledgeForCall(tenantId, String(row.botId)),
+        loadAudio,
+    ]);
     return {
         sessionId: row.id,
         tenantId,
@@ -305,8 +313,7 @@ export async function claimVoiceBotSession(token: string) {
         bot: snapshot,
         audio,
         plivo,
-        // The bot's passages and their vectors, searched in memory during the call (wave D).
-        knowledge: await knowledgeForCall(tenantId, String(row.botId)),
+        knowledge,
         keys: {
             groq,
             claude: claude && !capReached ? claude : null,
