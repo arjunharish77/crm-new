@@ -122,7 +122,10 @@ jobs:
             b=$(basename "$f" .ts)
             case "$own_step" in *" $b "*) echo "$f: runs in its own step"; continue;; esac
             echo "::group::$f"
-            if ! npx tsx "$f"; then failed="$failed $f"; fi
+            # One that never ends is stopped and named, instead of using up the whole job (25 Dec 2026).
+            rc=0; timeout --kill-after=15 600 npx tsx "$f" || rc=$?
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::$f didn't finish within 10 minutes"; fi
+            if [ "$rc" -ne 0 ]; then failed="$failed $f"; fi
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then echo "::error::Failed smoke tests:$failed"; exit 1; fi

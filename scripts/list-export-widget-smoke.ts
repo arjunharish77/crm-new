@@ -263,4 +263,5 @@ async function main() {
   }
 }
 
-main().catch((error) => { console.error(error); process.exit(1); });
+// Ends the process itself: with Redis on (CI), the rate limiter and job queues keep a connection open.
+main().then(() => process.exit(0)).catch((error) => { console.error(error); process.exit(1); });
