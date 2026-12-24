@@ -104,7 +104,7 @@ export function RecordAccessPanel({ installId }: { installId: string }) {
 
     useEffect(() => { load(); }, [load]);
 
-    if (loading) return <p role="status" className="py-6 text-sm text-muted-foreground">Loading record access…</p>;
+    if (loading) return <p role="status" className="py-4 text-sm text-muted-foreground">Loading record access…</p>;
     if (loadError || !saved) return <ErrorState variant="inline" description={loadError ?? "The record access settings couldn't be loaded."} onRetry={load} />;
 
     const draftFieldPermissions = scopeFromRules(rules);
@@ -140,7 +140,7 @@ export function RecordAccessPanel({ installId }: { installId: string }) {
     const removeRule = (key: number) => setRules((current) => current.filter((rule) => rule.key !== key));
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <p className="text-xs text-muted-foreground">
                 Narrow which records and fields this app can reach, on top of its module permissions. It applies to every app API request.
             </p>

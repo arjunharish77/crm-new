@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
 import {
-  LEAD_COMPARISON_DIMENSIONS,
   OPPORTUNITY_COMPARISON_DIMENSIONS,
+  availableLeadComparisonDimensions,
   getSegmentComparisonReportForTenant,
 } from "@/lib/server/inbuilt-reports";
 import { parseReportFilters } from "@/lib/server/report-scope";
@@ -14,7 +14,7 @@ function parseSegment(searchParams: URLSearchParams, suffix: "A" | "B"): { level
   const value = searchParams.get(`value${suffix}`);
   if (level !== "LEAD" && level !== "OPPORTUNITY") return null;
   if (!dimension || !value) return null;
-  const allowed = level === "LEAD" ? LEAD_COMPARISON_DIMENSIONS : OPPORTUNITY_COMPARISON_DIMENSIONS;
+  const allowed = level === "LEAD" ? availableLeadComparisonDimensions() : OPPORTUNITY_COMPARISON_DIMENSIONS;
   if (!(allowed as readonly string[]).includes(dimension)) return null;
   return { level, dimension, value };
 }
@@ -28,7 +28,7 @@ export async function GET(request: Request) {
     if (!segmentA || !segmentB) {
       return badRequest(
         `Both segments require levelA/dimensionA/valueA and levelB/dimensionB/valueB. ` +
-        `LEAD dimensions: ${LEAD_COMPARISON_DIMENSIONS.join(", ")}. OPPORTUNITY dimensions: ${OPPORTUNITY_COMPARISON_DIMENSIONS.join(", ")}.`,
+        `LEAD dimensions: ${availableLeadComparisonDimensions().join(", ")}. OPPORTUNITY dimensions: ${OPPORTUNITY_COMPARISON_DIMENSIONS.join(", ")}.`,
       );
     }
     const report = await getSegmentComparisonReportForTenant(user, segmentA, segmentB, parseReportFilters(new URL(request.url).searchParams, user.id));

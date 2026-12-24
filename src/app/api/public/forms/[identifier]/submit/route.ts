@@ -12,7 +12,7 @@ export async function POST(
     const { identifier } = await params;
     const body = await request.json().catch(() => null);
     if (!body) return badRequest("Submission payload is required");
-    const result = await withPublicFormContext(identifier, () => submitPublicForm(identifier, body, { ip: clientIpFromRequest(request) }));
+    const result = await withPublicFormContext(identifier, () => submitPublicForm(identifier, body, { ip: clientIpFromRequest(request), userAgent: request.headers.get("user-agent") }));
     if (!result) return badRequest("Form not found");
     return NextResponse.json(result);
   } catch (error) {

@@ -4,10 +4,13 @@ import { query, queryOne, execute, type Queryable } from '@/lib/db/query';
 import { withTransaction } from '@/lib/db/transaction';
 import { assertModuleEnabled } from '@/lib/server/module-entitlements';
 import { assertStorageAvailable } from '@/lib/server/usage-limits';
-import { applyRecordScopeClause, recordAccessLevel } from '@/lib/server/record-scope';
+import { applyRecordScopeClause, orReportsClause, recordAccessLevel } from '@/lib/server/record-scope';
+import { reportsTo } from '@/lib/server/reporting-line';
+import { applyLinkedRecordClause } from '@/lib/server/case-access';
 import { canUseApplications, type ApplicationActor } from '@/lib/application-access';
 import { pickApplicationOwner, type ApplicationImplied } from '@/lib/application-defaults';
 import { applicationRuleSchema, defaultApplicationRule, formatApplicationNumber } from '@/lib/application-numbering';
+import { isFieldHidden, maskLinkedColumns, maskLinkedLead } from '@/lib/server/record-privacy';
 
 export class ApplicationError extends Error {
     constructor(public status: number, message: string) { super(message); }
@@ -22,12 +25,13 @@ function appScope(user: ApplicationActor, values: unknown[], clauses: string[]) 
     if (user.isTenantAdmin || user.isPlatformAdmin || recordAccessLevel(user) === 'ALL') return;
     values.push(user.id);
     const actor = values.length;
+    const reports = orReportsClause(user, 'a."ownerId"', actor, 1);
     if (recordAccessLevel(user) === 'TEAM' && user.teamId) {
         values.push(user.teamId);
-        clauses.push(`(a."ownerId" = $${actor} or a."ownerId" in (select id from "User" where "tenantId"=$1 and "teamId"::text=$${values.length}))`);
-    } else clauses.push(`a."ownerId"=$${actor}`);
+        clauses.push(`(a."ownerId" = $${actor} or a."ownerId" in (select id from "User" where "tenantId"=$1 and "teamId"::text=$${values.length})${reports})`);
+    } else clauses.push(`(a."ownerId"=$${actor}${reports})`);
 }
-const selectApplication = `select a.id, a."applicationNumber", a."leadId", a."opportunityId", a."programId", a."courseId", a."intakeId", a."stageId", a."ownerId", a."createdAt", l.name as "applicantName", p.name as "programName", u.name as "universityName", s.name as "stageName", c.name as "courseName", i.name as "intakeName", o.name as "ownerName", opp.title as "opportunityTitle"
+const selectApplication = `select a.id, a."applicationNumber", a."leadId", a."opportunityId", a."programId", a."courseId", a."intakeId", a."stageId", a."ownerId", a."createdAt", l.name as "applicantName", p.name as "programName", u.name as "universityName", s.name as "stageName", c.name as "courseName", i.name as "intakeName", o.name as "ownerName", opp.title as "opportunityTitle", opp."opportunityTypeId"
  from "Application" a join "Program" p on p.id=a."programId" and p."tenantId"=a."tenantId"
  join "University" u on u.id=p."universityId" and u."tenantId"=a."tenantId"
  join "ApplicationStage" s on s.id=a."stageId" and s."tenantId"=a."tenantId"
@@ -38,7 +42,12 @@ const selectApplication = `select a.id, a."applicationNumber", a."leadId", a."op
  left join "Opportunity" opp on opp.id=a."opportunityId" and opp."tenantId"=a."tenantId"`;
 export async function getApplication(user: ApplicationActor, applicationId: string, tx?: Queryable) {
     await assertApplicationAccess(user, 'read');
-    return findApplication(user, applicationId, tx);
+    const record = await findApplication(user, applicationId, tx);
+    return record && visibleApplications(user, [record])[0];
+}
+/** The applicant's name and the opportunity's title follow the field rules of those records (23 Dec 2026). */
+function visibleApplications<T extends Record<string, any>>(user: ApplicationActor, rows: T[]): T[] {
+    return maskLinkedColumns(user as any, rows, { lead: { applicantName: 'name' }, opportunity: { opportunityTitle: 'title' }, opportunityType: 'opportunityTypeId' });
 }
 // Authorization is checked before opening create transactions; avoid acquiring another
 // pool connection while a transaction holds locks under concurrent submissions.
@@ -49,28 +58,35 @@ async function findApplication(user: ApplicationActor, applicationId: string, tx
     if (lock && !await queryOne(`select a.id from "Application" a where ${clauses.join(' and ')} for update`, values, tx)) return null;
     return queryOne<any>(`${selectApplication} where ${clauses.join(' and ')}`, values, tx);
 }
-export async function listApplications(user: ApplicationActor, search: string, page: number) {
+/** `leadId` / `opportunityId`: that record's applications, with those of records merged into it. */
+export async function listApplications(user: ApplicationActor, search: string, page: number, options: { leadId?: string | null; opportunityId?: string | null; limit?: number } = {}) {
     await assertApplicationAccess(user, 'read');
     const values: unknown[] = [user.tenantId, `%${search.slice(0, 150)}%`];
-    const clauses = ['a."tenantId"=$1', '(a."applicationNumber" ilike $2 or l.name ilike $2 or p.name ilike $2)']; appScope(user, values, clauses);
+    const clauses = ['a."tenantId"=$1', `(a."applicationNumber" ilike $2${isFieldHidden(user as any, 'leads', 'name') ? '' : ' or l.name ilike $2'} or p.name ilike $2)`]; appScope(user, values, clauses);
+    if (options.leadId) applyLinkedRecordClause(clauses, values, user, 1, 'LEAD', options.leadId, 'a."leadId"');
+    if (options.opportunityId) applyLinkedRecordClause(clauses, values, user, 1, 'OPPORTUNITY', options.opportunityId, 'a."opportunityId"');
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit || 25)));
     const where = clauses.join(' and ');
     const count = await queryOne<{ total: string }>(`select count(*)::text as total from (${selectApplication} where ${where}) x`, values);
-    values.push((Math.max(1, page) - 1) * 25);
-    const data = await query(`${selectApplication} where ${where} order by a."createdAt" desc,a.id desc limit 25 offset $${values.length}`, values);
-    return { data, total: Number(count?.total ?? 0), page, limit: 25 };
+    values.push(limit, (Math.max(1, page) - 1) * limit);
+    const data = await query<any>(`${selectApplication} where ${where} order by a."createdAt" desc,a.id desc limit $${values.length - 1} offset $${values.length}`, values);
+    return { data: visibleApplications(user, data), total: Number(count?.total ?? 0), page, limit };
 }
 export async function applicationOptions(user: ApplicationActor, search: string, programId: string | null, leadId: string | null, opportunityId: string | null = null) {
     await assertApplicationAccess(user, 'read');
     const values: unknown[] = [user.tenantId, `%${search.slice(0, 100)}%`, leadId];
-    const clauses = ['l."tenantId"=$1', '(l.name ilike $2 or l.id=$3)']; applyRecordScopeClause(clauses, values, user, 'LEAD', 1, 'l');
-    const leads = await query(`select l.id,l.name from "Lead" l where ${clauses.join(' and ')} order by (l.id=$3) desc nulls last,l.name,l.id limit 50`, values);
+    const nameHidden = isFieldHidden(user as any, 'leads', 'name');
+    // A hidden name can't be searched, so only the record the form was opened from is offered.
+    const clauses = ['l."tenantId"=$1', nameHidden ? '($2::text is null or l.id=$3)' : '(l.name ilike $2 or l.id=$3)']; applyRecordScopeClause(clauses, values, user, 'LEAD', 1, 'l');
+    const leadRows = await query<any>(`select l.id,l.name from "Lead" l where ${clauses.join(' and ')} order by (l.id=$3) desc nulls last,l.name,l.id limit 50`, values);
+    const leads = leadRows.map((row) => maskLinkedLead(user as any, row));
     const programs = await query(`select p.id,p.name,u.id as "universityId",u.name as "universityName" from "Program" p join "University" u on u.id=p."universityId" and u."tenantId"=p."tenantId" where p."tenantId"=$1 and p."isActive" and u."isActive" order by u.name,p.name`, [user.tenantId]);
     const stages = programId ? await query(`select id,name from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 and not "isClosed" and not "isWon" and not "requiresVerifiedDocuments" and not "requiresEligibility" order by "order",name`, [user.tenantId, programId]) : [];
     const courses = programId ? await query(`select id,name from "Course" where "tenantId"=$1 and "programId"=$2 and "isActive" order by name`, [user.tenantId, programId]) : [];
     const intakes = programId ? await query(`select id,name from "Intake" where "tenantId"=$1 and "programId"=$2 and "isActive" order by "startDate" desc nulls last,name`, [user.tenantId, programId]) : [];
     const ov: unknown[] = [user.tenantId, leadId, programId];
     const oc = ['o."tenantId"=$1', 'o."leadId"=$2', 't."programId"=$3']; applyRecordScopeClause(oc, ov, user, 'OPPORTUNITY', 1, 'o');
-    const opportunities = leadId && programId ? await query(`select o.id,o.title as name from "Opportunity" o join "OpportunityType" t on t.id=o."opportunityTypeId" and t."tenantId"=o."tenantId" where ${oc.join(' and ')} order by o.title limit 100`, ov) : [];
+    const opportunities = leadId && programId ? await query<any>(`select o.id,o.title as name,o."opportunityTypeId" from "Opportunity" o join "OpportunityType" t on t.id=o."opportunityTypeId" and t."tenantId"=o."tenantId" where ${oc.join(' and ')} order by o.title limit 100`, ov) : [];
     // What a start from a lead or opportunity implies (only records this user may see).
     let implied: ApplicationImplied = { leadId: null, opportunityId: null, programId: null };
     if (opportunityId) {
@@ -83,7 +99,7 @@ export async function applicationOptions(user: ApplicationActor, search: string,
         if (rows.length === 1) implied = { leadId, opportunityId: rows[0].id, programId: rows[0].programId };
         else implied = { leadId, opportunityId: null, programId: null };
     }
-    return { leads, programs, stages, courses, intakes, opportunities, implied };
+    return { leads, programs, stages, courses, intakes, opportunities: maskLinkedColumns(user as any, opportunities, { opportunity: { name: 'title' }, opportunityType: 'opportunityTypeId' }), implied };
 }
 async function audit(user: ApplicationActor, type: string, entityId: string, after: unknown, tx: Queryable) {
     await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",after,"createdAt") values ($1,$2,$3,'CREATE',$4,$5,$6,now())`, [randomUUID(),user.tenantId,user.id,type,entityId,JSON.stringify(after)], tx);
@@ -133,7 +149,7 @@ export async function createApplication(user: ApplicationActor, raw: unknown) {
         const people = candidateIds.length ? await query<{ id: string; teamId: string | null; eligible: boolean }>(
             `select u.id, u."teamId"::text as "teamId", (u.status = 'ACTIVE' and u."deletedAt" is null and coalesce(r.permissions->>'isPartnerRole','false') <> 'true') as eligible
              from "User" u left join "Role" r on r.id = u."roleId" where u."tenantId" = $1 and u.id = any($2::text[])`, [user.tenantId, candidateIds], tx) : [];
-        const byId = new Map(people.map((person) => [person.id, person]));
+        const byId = new Map(await Promise.all(people.map(async (person) => [person.id, { ...person, reportsToActor: await reportsTo(user, person.id) }] as const)));
         const ownerId = pickApplicationOwner([leadRow.ownerId ? byId.get(leadRow.ownerId) ?? null : null, opportunityOwnerId ? byId.get(opportunityOwnerId) ?? null : null], { id: user.id, teamId: user.teamId ?? null, access: user.isTenantAdmin || user.isPlatformAdmin ? 'ALL' : recordAccessLevel(user) });
         const applicationId=randomUUID();
         await execute(`insert into "Application" (id,"tenantId","applicationNumber","leadId","opportunityId","programId","courseId","intakeId","stageId","ownerId","createdBy","requestKey","requestHash") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,[applicationId,user.tenantId,applicationNumber,input.leadId,input.opportunityId,input.programId,input.courseId,input.intakeId,input.stageId,ownerId,user.id,input.requestKey,hash],tx);

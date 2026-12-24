@@ -1,7 +1,8 @@
 import { requireCurrentUser } from "@/lib/server/auth";
 import { unauthorized } from "@/lib/server/http";
 import { subscribeToNotifications } from "@/lib/server/realtime-notifications";
-import { readUnreadNotificationSnapshot } from "@/lib/server/notification-reader";
+import { readUnreadNotificationSnapshot, type NotificationRow } from "@/lib/server/notification-reader";
+import { maskNotificationsForUser } from "@/lib/server/notification-privacy";
 import { validateSession } from "@/lib/server/sessions";
 import { isTenantSuspended } from "@/lib/repositories/auth-admin-postgres";
 import { clientIpFromHeaders } from "@/lib/server/client-ip";
@@ -56,6 +57,7 @@ export async function GET(request: Request) {
   }
 
   const encoder = new TextEncoder();
+  const shown = (rows: NotificationRow[]) => maskNotificationsForUser(user as any, rows);
   let cleanup: (() => void) | null = null;
 
   const stream = new ReadableStream({
@@ -139,7 +141,7 @@ export async function GET(request: Request) {
         // F10 fix: one shared LISTEN connection per web process (see realtime-notifications.ts),
         // not one dedicated connection per browser stream -- this stays bounded regardless of
         // how many streams are open, instead of exhausting the (default max-3) realtime pool.
-        unsubscribe = await subscribeToNotifications({ userId: user.id, tenantId: user.tenantId, isPlatformAdmin: user.isPlatformAdmin, send, onResync: closeForResync });
+        unsubscribe = await subscribeToNotifications({ userId: user.id, tenantId: user.tenantId, isPlatformAdmin: user.isPlatformAdmin, shown, send, onResync: closeForResync });
         // An abort can arrive while the shared LISTEN connection is being established.
         if (streamClosed) { unsubscribe(); return; }
       } catch {
@@ -148,7 +150,7 @@ export async function GET(request: Request) {
       }
 
       try {
-        const unread = await readUnreadNotificationSnapshot({ userId: user.id, tenantId: user.tenantId, isPlatformAdmin: user.isPlatformAdmin });
+        const unread = await readUnreadNotificationSnapshot({ userId: user.id, tenantId: user.tenantId, isPlatformAdmin: user.isPlatformAdmin, shown });
         send({ type: "snapshot", notifications: unread });
         send({ type: "heartbeat" });
       } catch { closeForResync(); }

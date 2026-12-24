@@ -15,12 +15,12 @@ async function main() {
   try {
     const context = await browser.newContext({ storageState: process.env.CRM_AUDIT_AUTH_STATE, viewport: { width: 390, height: 667 } });
     const cases = [
-      ['lists', '/lead-lists', [], 'Failed to load lists.', 'No lists found'],
+      ['lists', '/lead-lists', [], "The lists couldn't be loaded.", 'No lists yet'],
       ['exports', '/exports', [], 'Could not load export history.', 'No export requests yet.'],
-      ['approvals', '/approvals', [], 'Failed to load the approval inbox.', 'Nothing waiting on you'],
-      ['views', '/saved-views', [], 'Failed to load Smart Views.', 'No Smart Views assigned yet'],
-      ['cases', '/cases', { data: [], meta: { total: 0 } }, 'Failed to load cases.', 'No cases found'],
-      ['call-center', '/call-center/workspace', emptyWorkspace, 'Could not refresh the call center workspace.', 'Loading call center workspace...'],
+      ['approvals', '/approvals', [], "The approvals couldn't be loaded.", 'Nothing waiting for you'],
+      ['views', '/saved-views', [], "The views couldn't be loaded.", 'No views yet'],
+      ['cases', '/cases', { data: [], meta: { total: 0 } }, "The cases couldn't be loaded.", 'No cases yet'],
+      ['call-center', '/call-center/workspace', emptyWorkspace, "The call center couldn't be refreshed.", 'Loading call center…'],
     ];
     for (const [module, endpoint, success, message, emptyMessage] of (process.env.CRM_UI_ONLY_LONG_CONTENT ? [] : cases)) {
       const page = await context.newPage();
@@ -45,7 +45,7 @@ async function main() {
       results.push({ module, test: 'failed load is distinct; retry recovers', result: 'passed', fixture: true });
       // Create dialogs are inspected but deliberately never submitted.
       if (module === 'cases' || module === 'lists') {
-        const trigger = page.getByRole('button', { name: module === 'cases' ? 'Create Case' : 'New List', exact: true }).first();
+        const trigger = page.getByRole('button', { name: module === 'cases' ? 'New case' : 'New list', exact: true }).first();
         await trigger.click();
         const dialog = page.getByRole('dialog');
         await dialog.waitFor();
@@ -72,7 +72,7 @@ async function main() {
       const page = await context.newPage();
       await page.route('**/api/**', route => new URL(route.request().url()).pathname === '/api' + endpoint ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) }) : route.continue());
       await page.goto(base + '/dashboard/' + module);
-      await page.getByRole('heading', { name: module === 'approvals' ? 'Approval Inbox' : 'Call Center', exact: true }).waitFor();
+      await page.getByRole('heading', { name: module === 'approvals' ? 'Approvals' : 'Call center', exact: true }).waitFor();
       await page.waitForTimeout(2000);
       for (const width of [320, 390, 1280]) {
         await page.setViewportSize({ width, height: 720 });
@@ -83,7 +83,7 @@ async function main() {
           const titleBounds = await page.locator('[data-slot="approval-title"]').evaluate(element => ({ width: element.clientWidth, content: element.scrollWidth, right: element.getBoundingClientRect().right }));
           assert.ok(titleBounds.content <= titleBounds.width + 1 && titleBounds.right <= width, 'The approval title must wrap inside its card, not be clipped by it.');
         }
-        const action = page.getByRole('button', { name: module === 'approvals' ? 'Approve' : 'Log Outcome', exact: true }).first();
+        const action = page.getByRole('button', { name: module === 'approvals' ? 'Approve' : 'Disposition', exact: true }).first();
         await action.scrollIntoViewIfNeeded();
         const bounds = await action.boundingBox();
         assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width, module + ' action must not be clipped');

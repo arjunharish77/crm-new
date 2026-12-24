@@ -20,6 +20,25 @@ describe("recordAccessLevel", () => {
   });
 });
 
+describe("hierarchy (owner decision, 23 Dec 2026)", () => {
+  const scope = (user: Partial<Parameters<typeof applyRecordScopeClause>[2]>, tenantIdParam: number | null = 1) => {
+    const clauses: string[] = [];
+    applyRecordScopeClause(clauses, ["tenant-1"], { id: "u1", tenantId: "t1", role: { permissions: { recordAccess: "OWN" } }, ...user }, "LEAD", tenantIdParam);
+    return clauses[0];
+  };
+
+  it("adds everyone below a person to own and team access, inside the workspace", () => {
+    expect(scope({})).toContain('report."tenantId" = $1 and report."managerId" = $2');
+    expect(scope({ teamId: "team-1", role: { permissions: { recordAccess: "TEAM" } } })).toContain("reporting_line");
+  });
+
+  it("gives nothing to partner logins, to an app acting as a person, or without a workspace", () => {
+    expect(scope({ role: { permissions: { recordAccess: "OWN", isPartnerRole: true } } })).not.toContain("reporting_line");
+    expect(scope({ recordScopeActorId: "u9" })).not.toContain("reporting_line");
+    expect(scope({ tenantId: null }, null)).not.toContain("reporting_line");
+  });
+});
+
 describe("applyRecordScopeClause", () => {
   it("adds no clause at all for ALL scope", () => {
     const clauses: string[] = [];

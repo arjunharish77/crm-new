@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { UserCog, CheckCircle2 } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { apiFetch } from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/common/status-badge";
+import { countOf } from "@/lib/display/labels";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -66,48 +67,42 @@ export default function ImpersonationReviewPage() {
             setReviewNote("");
             load();
         } catch (error: any) {
-            toast.error(error?.message || "Failed to mark reviewed");
+            toast.error(error?.message || "The session couldn't be marked as reviewed");
         } finally {
             setSubmitting(false);
         }
     };
 
     return (
-        <div className="min-w-0 space-y-6">
-            <PageHeader title="Impersonation Review" description="Review platform access and privileged activity." />
+        <div className="min-w-0 space-y-3">
+            <PageHeader title="Impersonation" description="Sessions where a Super Admin signed in as someone else, to review." />
 
             <Tabs value={filter} onValueChange={(v) => setFilter(v as typeof filter)}>
                 <TabsList className="h-auto flex-wrap">
-                    <TabsTrigger value="pending">Pending Review</TabsTrigger>
+                    <TabsTrigger value="pending">To review</TabsTrigger>
                     <TabsTrigger value="reviewed">Reviewed</TabsTrigger>
                     <TabsTrigger value="all">All</TabsTrigger>
                 </TabsList>
             </Tabs>
 
             <Card className="min-w-0 overflow-hidden py-0">
-                {loadError ? <ErrorState description="Impersonation Review could not be loaded." onRetry={load} /> : loading ? (
-                    <p className="p-4 text-sm text-muted-foreground">Loading...</p>
+                {loadError ? <ErrorState description="The impersonation sessions couldn't be loaded." onRetry={load} /> : loading ? (
+                    <p className="p-4 text-sm text-muted-foreground">Loading…</p>
                 ) : sessions.length === 0 ? (
-                    <p className="p-4 text-sm text-muted-foreground">No impersonation sessions.</p>
+                    <p className="p-4 text-sm text-muted-foreground">{filter === "pending" ? "No sessions are waiting for review." : "No impersonation sessions."}</p>
                 ) : (
                     <div className="divide-y">
                         {sessions.map((session) => (
-                            <div key={session.id} className="flex min-w-0 flex-wrap items-start justify-between gap-3 p-4">
+                            <div key={session.id} className="flex min-w-0 flex-wrap items-start justify-between gap-3 px-4 py-2.5">
                                 <div className="min-w-0 flex-1 basis-64 break-words">
                                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                                         <p className="min-w-0 max-w-full break-words text-sm font-medium">
-                                            {session.impersonatedByName ?? "Unknown admin"} impersonated {session.userName} ({session.userEmail})
+                                            {session.impersonatedByName ?? "An admin who isn't known"} signed in as {session.userName} ({session.userEmail})
                                         </p>
-                                        {session.reviewedAt && (
-                                            <Badge variant="outline" className="border-status-success bg-status-success text-status-success-foreground">
-                                                <CheckCircle2 className="size-3" />
-                                                Reviewed
-                                            </Badge>
-                                        )}
-                                        <Badge variant="outline">{session.actionCount} action{session.actionCount === 1 ? "" : "s"} taken</Badge>
+                                        {session.reviewedAt && <StatusBadge tone="success" label="Reviewed" />}
+                                        <Badge variant="outline">{countOf(session.actionCount, "action")} taken</Badge>
                                     </div>
-                                    <p className="text-xs text-muted-foreground">Tenant: {session.tenantName ?? session.userEmail}</p>
-                                    <p className="text-xs text-muted-foreground">Started {formatWorkspaceDateTime(session.createdAt)}{session.revokedAt ? ` -- ended ${formatWorkspaceDateTime(session.revokedAt)}` : ""}</p>
+                                    <p className="text-xs text-muted-foreground">Workspace: {session.tenantName ?? "Not known"} · started {formatWorkspaceDateTime(session.createdAt)}{session.revokedAt ? `; ended ${formatWorkspaceDateTime(session.revokedAt)}` : ""}</p>
                                     <p className="mt-1 text-sm">
                                         <span className="text-muted-foreground">Reason: </span>
                                         {session.reason || <span className="italic text-muted-foreground">No reason recorded</span>}
@@ -118,7 +113,7 @@ export default function ImpersonationReviewPage() {
                                 </div>
                                 {!session.reviewedAt && (
                                     <Button variant="outline" size="sm" onClick={() => { setReviewingSession(session); setReviewNote(""); }}>
-                                        Mark Reviewed
+                                        Mark reviewed
                                     </Button>
                                 )}
                             </div>
@@ -130,18 +125,18 @@ export default function ImpersonationReviewPage() {
             <StandardDialog
                 open={!!reviewingSession}
                 onClose={() => setReviewingSession(null)}
-                title="Mark Impersonation Session Reviewed"
+                title="Mark this session as reviewed"
                 maxWidth="sm"
                 actions={
                     <>
                         <Button variant="outline" onClick={() => setReviewingSession(null)}>Cancel</Button>
-                        <Button onClick={submitReview} disabled={submitting}>{submitting ? "Saving..." : "Mark Reviewed"}</Button>
+                        <Button onClick={submitReview} disabled={submitting}>{submitting ? "Saving…" : "Mark reviewed"}</Button>
                     </>
                 }
             >
                 <div className="space-y-2 py-2">
-                    <p className="text-sm text-muted-foreground">Optional note (e.g. confirmation the actions taken match the stated reason).</p>
-                    <Textarea aria-label="Review note" rows={3} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Reviewed -- actions consistent with stated reason." />
+                    <p className="text-sm text-muted-foreground">Optional note, for example that the actions taken match the reason given.</p>
+                    <Textarea aria-label="Review note" rows={3} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Reviewed; the actions match the reason given." />
                 </div>
             </StandardDialog>
         </div>

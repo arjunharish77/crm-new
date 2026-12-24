@@ -2,14 +2,16 @@
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { ApplicationEligibility } from "@/components/applications/application-eligibility";
-import { ApplicationWorkflow } from "@/components/applications/application-workflow";
+import { ChangeStage, DocumentChecklist, useApplicationWorkflow } from "@/components/applications/application-workflow";
+import { ListPager, usePagedList } from "@/components/common/list-pager";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
-import { ErrorState } from "@/components/common/error-state";
+import { RecordLoadErrorState, recordLoadError, type RecordLoadError } from "@/components/detail-shell/record-load-error";
+import { PageSkeleton } from "@/components/common/skeletons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-import { applicationErrorMessage } from "@/components/applications/fields";
+import { HistoryCard } from "@/components/governance/history-card";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { applicationLinks } from "@/lib/application-links";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
@@ -19,7 +21,7 @@ import { Phone, PhoneCall } from "lucide-react";
 export default function ApplicationDetail({ params }: { params: Promise<{ id: string }> }) {
     const { id } = use(params);
     const [record, setRecord] = useState<any>(null),
-        [error, setError] = useState(""),
+        [error, setError] = useState<RecordLoadError | null>(null),
         [attempt, setAttempt] = useState(0);
     const [lead, setLead] = useState<any>(null);
     const telephonyEnabled = useModuleEnabled("TELEPHONY");
@@ -41,30 +43,28 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
         return () => controller.abort();
     }, [leadId]);
     useEffect(() => {
-        const controller = new AbortController();
+        // Not cancellable, so it shares the header's request for this same application.
+        let active = true;
         setRecord(null);
-        setError("");
-        apiFetch("/applications/" + id, { signal: controller.signal })
+        setError(null);
+        apiFetch("/applications/" + id)
             .then((value) => {
-                if (!controller.signal.aborted) setRecord(value);
+                if (active) setRecord(value);
             })
             .catch((error) => {
-                if (!controller.signal.aborted) setError(applicationErrorMessage(error));
+                if (active) setError(recordLoadError(error));
             });
-        return () => controller.abort();
+        return () => { active = false; };
     }, [id, attempt]);
     return (
         <div className="min-w-0 space-y-4">
-            <Button className="h-auto min-h-10 max-w-full whitespace-normal break-words" variant="outline" asChild>
-                <Link href="/dashboard/applications">Back to applications</Link>
-            </Button>
             {error ? (
-                <ErrorState description={error} onRetry={() => setAttempt((n) => n + 1)} />
+                <RecordLoadErrorState error={error} noun="application" listHref="/dashboard/applications" listLabel="Back to applications" onRetry={() => setAttempt((n) => n + 1)} />
             ) : !record ? (
-                <p role="status">Loading application…</p>
+                <div role="status" aria-label="Loading application…"><PageSkeleton /></div>
             ) : (
                 <>
-                    <PageHeader title={record.applicationNumber} description={record.applicantName || "Applicant unavailable"} />
+                    <PageHeader title={record.applicationNumber} description={record.applicantName || "Applicant unavailable"} backHref="/dashboard/applications" backLabel="Applications" />
                     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
                         {applicationLinks(record).map((link) => (
                             <span key={link.label} className="min-w-0 break-words">
@@ -88,47 +88,74 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
                             </span>
                         ) : null}
                     </div>
-                    <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
-                        <Card className="min-w-0 gap-3 p-4">
-                            <h2 className="font-semibold">Application details</h2>
-                            <dl className="space-y-3">
-                                {[
-                                    ["University", record.universityName],
-                                    ["Program", record.programName],
-                                    ["Course", record.courseName || "Not selected"],
-                                    ["Intake", record.intakeName || "Not selected"],
-                                    ["Stage", record.stageName],
-                                    ["Owner", record.ownerName || "Unassigned"],
-                                    ["Created", formatWorkspaceDateTime(record.createdAt)],
-                                ].map(([label, value]) => (
-                                    <div key={label} className="min-w-0">
-                                        <dt className="text-xs text-muted-foreground">{label}</dt>
-                                        <dd className="break-words">{value}</dd>
-                                    </div>
-                                ))}
-                            </dl>
-                        </Card>
-                        <Card className="min-w-0 gap-3 p-4">
-                            <h2 className="font-semibold">Stage history</h2>
-                            {record.history.length ? (
-                                record.history.map((item: any) => (
-                                    <div key={item.id} className="mb-4 space-y-1 border-l-2 pl-3">
-                                        <p className="break-words font-medium">{item.stageName}</p>
-                                        <p className="break-words text-sm">{item.notes}</p>
-                                        <p className="break-words text-xs text-muted-foreground">
-                                            {item.changedByName || "System"} · {formatWorkspaceDateTime(item.changedAt)}
-                                        </p>
-                                    </div>
-                                ))
-                            ) : (
-                                <p>No stage history yet.</p>
-                            )}
-                        </Card>
-                    </div>
-                    <ApplicationEligibility applicationId={id} />
-                    <ApplicationWorkflow applicationId={id} stageId={record.stageId} onChanged={() => setAttempt((n) => n + 1)} />
+                    {/* The facts in one line across the page (UI review 23 Dec 2026, L13). */}
+                    <Card className="min-w-0 p-3">
+                        <h2 className="sr-only">Application details</h2>
+                        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4 xl:grid-cols-7">
+                            {[
+                                ["University", record.universityName],
+                                ["Program", record.programName],
+                                ["Course", record.courseName || "Not selected"],
+                                ["Intake", record.intakeName || "Not selected"],
+                                ["Stage", record.stageName],
+                                ["Owner", record.ownerName || "Unassigned"],
+                                ["Created", formatWorkspaceDateTime(record.createdAt)],
+                            ].map(([label, value]) => (
+                                <div key={label} className="min-w-0">
+                                    <dt className="text-xs text-muted-foreground">{label}</dt>
+                                    <dd className="break-words text-sm">{value}</dd>
+                                </div>
+                            ))}
+                        </dl>
+                    </Card>
+                    <ApplicationBody id={id} record={record} onChanged={() => setAttempt((n) => n + 1)} />
+                    <HistoryCard entityType="APPLICATION" entityId={id} refreshKey={attempt} />
                 </>
             )}
+        </div>
+    );
+}
+
+const STAGE_HISTORY_PAGE = 5;
+
+// What is worked on (documents, eligibility) beside what is done about it (the next stage) and
+// what was done before, so the page is about one screen on a desktop and one column on a phone.
+function ApplicationBody({ id, record, onChanged }: { id: string; record: any; onChanged: () => void }) {
+    const workflow = useApplicationWorkflow(id, record.stageId);
+    const history: any[] = record.history;
+    const pages = usePagedList(history, STAGE_HISTORY_PAGE, id);
+    return (
+        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+            <div className="min-w-0 space-y-4">
+                <DocumentChecklist applicationId={id} workflow={workflow} />
+                <ApplicationEligibility applicationId={id} />
+            </div>
+            <div className="min-w-0 space-y-4">
+                <ChangeStage applicationId={id} stageId={record.stageId} workflow={workflow} onChanged={onChanged} />
+                <Card className="min-w-0 gap-2 p-4">
+                    <h2 className="font-semibold">Stage history</h2>
+                    {history.length ? (
+                        <>
+                            <ul className="space-y-2">
+                                {pages.items.map((item: any) => (
+                                    <li key={item.id} className="border-l-2 pl-3">
+                                        <p className="flex flex-wrap items-baseline gap-x-2">
+                                            <span className="break-words text-sm font-medium">{item.stageName}</span>
+                                            <span className="break-words text-xs text-muted-foreground">
+                                                {item.changedByName || "System"} · {formatWorkspaceDateTime(item.changedAt)}
+                                            </span>
+                                        </p>
+                                        {item.notes ? <p className="break-words text-sm">{item.notes}</p> : null}
+                                    </li>
+                                ))}
+                            </ul>
+                            <ListPager paging={pages} label="Stage history" />
+                        </>
+                    ) : (
+                        <p className="text-sm text-muted-foreground">No stage history yet.</p>
+                    )}
+                </Card>
+            </div>
         </div>
     );
 }

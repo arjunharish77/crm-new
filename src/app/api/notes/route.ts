@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       return badRequest("entityType, entityId, and content are required");
     }
 
-    const note = await createNoteForTenant(user, body.entityType, body.entityId, body.content.trim());
+    const note = await createNoteForTenant(user, body.entityType, body.entityId, body.content.trim(), body.mentions);
     return NextResponse.json(note);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {

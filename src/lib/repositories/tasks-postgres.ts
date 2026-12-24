@@ -10,6 +10,8 @@ import { applyTaskScopeClause } from "@/lib/server/record-scope";
 import { formatTenantDateTime, getTenantTimeZone, getTenantTodayRange } from "@/lib/server/date-format";
 import { assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
+import { hideLeadInText, isFieldHidden, maskLinkedActivity, maskLinkedLead, maskLinkedOpportunity, restoreContactsInText, HIDDEN_NAME } from "@/lib/server/record-privacy";
+import { freeTextFilters, mayBeHiddenNumber, searchableText } from "@/lib/server/list-filters";
 
 type TenantUser = {
   id: string;
@@ -91,6 +93,11 @@ async function resolveTaskFilterGroups(user: TenantUser, filters: TaskFilters): 
   return { ...filters, groups };
 }
 
+/** The Tasks list's own filter for these groups, for the export of a view (exports.ts). */
+export async function taskListWhere(user: TenantUser, groups: unknown) {
+  return buildWhere(user, await resolveTaskFilterGroups(user, { groups }));
+}
+
 const TASK_SORTS: Record<string, string> = {
   title: "lower(title)",
   dueAt: '"dueAt"',
@@ -115,6 +122,7 @@ export type BulkTaskInput = {
 
 export const TASK_COLUMNS =
   'id, "tenantId", title, description, status, priority, "ownerId", "createdBy", "leadId", "opportunityId", "activityId", "dueAt", "reminderAt", "completedAt", "completedBy", metadata, "parentTaskId", "requireCompletionNote", "completionNote", "recurrenceRule", "seriesId", "escalateAfterMinutes", "escalateToUserId", "slaTarget", "firstActionAt", "firstActionSlaTarget", "slaStatus", "queueId", "queuedAt", "claimedBy", "claimedAt", "createdAt", "updatedAt"';
+
 
 async function getTeamForTenant(tenantId: string, teamId: string) {
   return queryOne<any>('select id, name, "leadId" from "Team" where "tenantId"::text = $1 and id::text = $2', [tenantId, teamId]);
@@ -162,12 +170,18 @@ export function buildWhere(user: TenantUser, filters: TaskFilters = {}, today?: 
     }
   }
 
-  if (filters.groups) buildGroupedFilterClause(clauses, values, normalizeFilterGroups(filters.groups), TASK_FILTER_COLUMNS);
+  if (filters.groups) {
+    // A title is free text: a filter on it follows the search box's rules (hidden numbers, emails, the lead's name).
+    const shown = freeTextFilters(user as any, TASK_FILTER_COLUMNS, filters.groups, { title: { leadId: '"Task"."leadId"' } });
+    buildGroupedFilterClause(clauses, values, shown.groups, shown.columns);
+  }
   if (filters.open) clauses.push("status in ('OPEN', 'IN_PROGRESS')");
   const search = filters.q?.trim();
-  if (search) {
+  // Digits in a title or description can be a number this person may not see.
+  if (search && mayBeHiddenNumber(user as any, search)) clauses.push("false");
+  else if (search) {
     values.push(`%${search.replace(/[\\%_]/g, (match) => `\\${match}`)}%`);
-    clauses.push(`(title ilike $${values.length} or coalesce(description, '') ilike $${values.length})`);
+    clauses.push(`(${searchableText(user as any, "title", '"Task"."leadId"')} ilike $${values.length} or ${searchableText(user as any, "coalesce(description, '')", '"Task"."leadId"')} ilike $${values.length})`);
   }
 
   const now = new Date();
@@ -206,8 +220,8 @@ async function hydrate(user: TenantUser, tasks: any[]) {
   const [users, leads, opportunities, activities, parentTasks, checklistItems, dependencies, subtaskCounts] = await Promise.all([
     rowsByIds("User", "id, name, email", userIds),
     rowsByIds("Lead", "id, name, email, company", leadIds, user.tenantId),
-    rowsByIds("Opportunity", "id, title, amount", opportunityIds, user.tenantId),
-    rowsByIds("Activity", "id, notes, outcome", activityIds, user.tenantId),
+    rowsByIds("Opportunity", 'id, title, amount, "opportunityTypeId"', opportunityIds, user.tenantId),
+    rowsByIds("Activity", 'id, notes, outcome, "typeId"', activityIds, user.tenantId),
     rowsByIds("Task", "id, title, status", parentTaskIds, user.tenantId),
     taskIds.length
       ? query<any>(
@@ -250,22 +264,36 @@ async function hydrate(user: TenantUser, tasks: any[]) {
   }
   const subtaskCountMap = new Map(subtaskCounts.map((row) => [row.parentTaskId, row.count]));
 
+  // The records' field rules apply here too, and to what people and the CRM wrote in the task: a hidden
+  // number or email, and the lead's own name where that is hidden (23 Dec 2026).
   return tasks.map((task) => {
     const blockedBy = dependenciesByTask.get(task.id) ?? [];
+    const leadName = task.leadId ? leadMap.get(task.leadId)?.name : null;
+    const text = <T extends string | null | undefined>(value: T) => hideLeadInText(user as any, value, leadName);
     return {
       ...task,
+      title: text(task.title),
+      description: text(task.description),
+      completionNote: text(task.completionNote),
       owner: userMap.get(task.ownerId) ?? null,
       creator: userMap.get(task.createdBy) ?? null,
-      lead: task.leadId ? leadMap.get(task.leadId) ?? null : null,
-      opportunity: task.opportunityId ? opportunityMap.get(task.opportunityId) ?? null : null,
-      activity: task.activityId ? activityMap.get(task.activityId) ?? null : null,
-      parentTask: task.parentTaskId ? parentTaskMap.get(task.parentTaskId) ?? null : null,
+      lead: task.leadId ? maskLinkedLead(user as any, leadMap.get(task.leadId) ?? null) : null,
+      opportunity: task.opportunityId ? maskLinkedOpportunity(user as any, opportunityMap.get(task.opportunityId) ?? null) : null,
+      activity: task.activityId ? maskLinkedActivity(user as any, activityMap.get(task.activityId) ?? null) : null,
+      parentTask: task.parentTaskId && parentTaskMap.has(task.parentTaskId) ? { ...parentTaskMap.get(task.parentTaskId), title: text(parentTaskMap.get(task.parentTaskId).title) } : null,
       subtaskCount: subtaskCountMap.get(task.id) ?? 0,
-      checklist: checklistByTask.get(task.id) ?? [],
-      blockedBy: blockedBy.map((dep) => ({ taskId: dep.blockedByTaskId, title: dep.blockedByTitle, status: dep.blockedByStatus })),
+      checklist: (checklistByTask.get(task.id) ?? []).map((item) => ({ ...item, title: text(item.title) })),
+      blockedBy: blockedBy.map((dep) => ({ taskId: dep.blockedByTaskId, title: text(dep.blockedByTitle), status: dep.blockedByStatus })),
       isBlocked: blockedBy.some((dep) => dep.blockedByStatus !== "COMPLETED" && dep.blockedByStatus !== "CANCELLED"),
     };
   });
+}
+
+// The reply to a change: the saved row, with its text as this person may see it.
+async function shownTask<T extends Record<string, any>>(user: TenantUser, task: T): Promise<T> {
+  const lead = task.leadId && isFieldHidden(user as any, "leads", "name") ? (await rowsByIds("Lead", "id, name", [task.leadId], user.tenantId))[0] : null;
+  const text = (value: string | null | undefined) => hideLeadInText(user as any, value, lead?.name);
+  return { ...task, title: text(task.title), description: text(task.description), completionNote: text(task.completionNote) };
 }
 
 async function rawTask(user: TenantUser, id: string) {
@@ -432,7 +460,7 @@ export async function createTaskForTenant(user: TenantUser, input: TaskInput) {
   if (!task) throw new Error("TASK_INSERT_FAILED");
   await audit(user, "CREATE", task.id, null, task, null);
   await emitTaskAutomation(user, "CREATED", task);
-  return task;
+  return shownTask(user, task);
 }
 
 function computeNextOccurrenceDueAt(rule: RecurrenceRule, task: any): Date | null {
@@ -541,9 +569,33 @@ function buildDiff(before: Record<string, any>, after: Record<string, any>) {
   return Object.keys(result).length ? result : null;
 }
 
-export async function updateTaskForTenant(user: TenantUser, id: string, input: TaskInput) {
+// Text sent back by someone who saw "[number hidden]" or "[name hidden]" in it keeps the stored words.
+async function withHiddenTextRestored(user: TenantUser, existing: any, input: TaskInput): Promise<TaskInput> {
+  const next = { ...input };
+  let leadName: string | null = null;
+  for (const key of ["title", "description", "completionNote"] as const) {
+    const value = next[key];
+    if (typeof value !== "string") continue;
+    const restored = restoreContactsInText(user as any, existing[key], value);
+    if (restored.includes(HIDDEN_NAME) && existing.leadId && isFieldHidden(user as any, "leads", "name")) {
+      leadName ??= ((await queryOne<{ name: string | null }>('select name from "Lead" where id = $1 and "tenantId" = $2', [existing.leadId, user.tenantId]))?.name ?? "").trim();
+    }
+    next[key] = restoreLeadNameInText(user, restored, leadName);
+  }
+  return next;
+}
+
+/** "[name hidden]" becomes the lead's name again, unless that would show the name to the person saving. */
+export function restoreLeadNameInText(user: TenantUser, text: string, leadName: string | null | undefined): string {
+  if (!leadName || !text.includes(HIDDEN_NAME)) return text;
+  const named = text.replaceAll(HIDDEN_NAME, () => leadName);
+  return hideLeadInText(user as any, named, leadName) === hideLeadInText(user as any, text, leadName) ? named : text;
+}
+
+export async function updateTaskForTenant(user: TenantUser, id: string, rawInput: TaskInput) {
   const existing = await rawTask(user, id);
   if (!existing) return null;
+  const input = await withHiddenTextRestored(user, existing, rawInput);
   const wasCompleted = existing.status === "COMPLETED";
   const nextStatus = input.status ?? existing.status;
   const now = new Date().toISOString();
@@ -622,7 +674,7 @@ export async function updateTaskForTenant(user: TenantUser, id: string, input: T
   if (justCompleted && task.slaStatus === "BREACHED") {
     await logTaskSlaBreach(task, "COMPLETION").catch(() => undefined);
   }
-  return task;
+  return shownTask(user, task);
 }
 
 export async function bulkUpdateTasksForTenant(user: TenantUser, input: BulkTaskInput) {
@@ -675,7 +727,7 @@ export async function addTaskToQueueForTenant(user: TenantUser, taskId: string, 
   if (!task) throw new Error("TASK_NOT_FOUND");
   await audit(user, "UPDATE", task.id, existing, task, buildDiff(existing, task));
   await emitTaskAutomation(user, "UPDATED", task);
-  return task;
+  return shownTask(user, task);
 }
 
 export async function claimTaskForTenant(user: TenantUser, taskId: string) {
@@ -696,7 +748,7 @@ export async function claimTaskForTenant(user: TenantUser, taskId: string) {
   if (!task) throw new Error("TASK_NOT_FOUND");
   await audit(user, "UPDATE", task.id, existing, task, buildDiff(existing, task));
   await emitTaskAutomation(user, "UPDATED", task);
-  return task;
+  return shownTask(user, task);
 }
 
 export async function unclaimTaskForTenant(user: TenantUser, taskId: string) {
@@ -718,7 +770,7 @@ export async function unclaimTaskForTenant(user: TenantUser, taskId: string) {
   if (!task) throw new Error("TASK_NOT_FOUND");
   await audit(user, "UPDATE", task.id, existing, task, buildDiff(existing, task));
   await emitTaskAutomation(user, "UPDATED", task);
-  return task;
+  return shownTask(user, task);
 }
 
 // Supervisor-only: assigns a specific queued task to a specific teammate, as opposed to
@@ -743,7 +795,7 @@ export async function reassignQueueTaskForTenant(user: TenantUser, taskId: strin
   if (!task) throw new Error("TASK_NOT_FOUND");
   await audit(user, "UPDATE", task.id, existing, task, buildDiff(existing, task));
   await emitTaskAutomation(user, "UPDATED", task);
-  return task;
+  return shownTask(user, task);
 }
 
 export async function listQueueTasksForTenant(user: TenantUser, queueId: string) {
@@ -805,7 +857,7 @@ export async function autoBalanceQueueForTenant(user: TenantUser, queueId: strin
     openCounts.set(nextMemberId, (openCounts.get(nextMemberId) ?? 0) + 1);
     await audit(user, "UPDATE", task.id, existing, task, buildDiff(existing, task));
     await emitTaskAutomation(user, "UPDATED", task);
-    assigned.push(task);
+    assigned.push(await shownTask(user, task));
   }
   return { assigned, remainingUnclaimed: unclaimedTasks.length - assigned.length };
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { execute, query as dbQuery } from "@/lib/db/query";
+import { maskNotificationsForUser } from "@/lib/server/notification-privacy";
 import { serverError, unauthorized } from "@/lib/server/http";
 
 // Unread notifications (the bell). `?status=all` returns read ones too, newest first, for the
@@ -26,11 +27,11 @@ export async function GET(request: Request) {
       clauses.push(`"createdAt" < $${values.length}`);
     }
     values.push(limit);
-    const rows = await dbQuery(
+    const rows = await dbQuery<any>(
       `select id, title, message, data, "isRead", "createdAt" from "Notification" where ${clauses.join(" and ")} order by "createdAt" desc limit $${values.length}`,
       values,
     );
-    return NextResponse.json(rows);
+    return NextResponse.json(await maskNotificationsForUser(user as any, rows));
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     return serverError("Failed to fetch notifications", error);

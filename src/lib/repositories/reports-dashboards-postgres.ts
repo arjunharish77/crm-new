@@ -1,3 +1,4 @@
+import { MAX_DASHBOARD_WIDGETS } from "@/lib/report-widget";
 import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne } from "@/lib/db/query";
@@ -94,7 +95,8 @@ export async function createDashboardWidgetForTenant(user: TenantUser, input: Da
   const row = await queryOne<any>(
     `insert into "DashboardWidget"
       (id, "tenantId", "userId", title, type, config, w, h, x, y, visibility, "sharedWithTeamId", "tabId", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
+     select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14
+     where (select count(*) from "DashboardWidget" where "userId" = $3 and "tabId" is not distinct from $13) < ${MAX_DASHBOARD_WIDGETS}
      returning id, title, type, config, w, h, x, y, visibility, "sharedWithTeamId", "tabId", "userId", "createdAt", "updatedAt"`,
     [
       randomUUID(),
@@ -113,7 +115,7 @@ export async function createDashboardWidgetForTenant(user: TenantUser, input: Da
       now,
     ],
   );
-  if (!row) throw new Error("DASHBOARD_WIDGET_INSERT_FAILED");
+  if (!row) throw new Error("DASHBOARD_FULL"); // the count in the insert
   return formatWidgetRecord({ ...row, __viewerId: user.id });
 }
 

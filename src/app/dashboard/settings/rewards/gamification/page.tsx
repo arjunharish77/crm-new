@@ -6,15 +6,20 @@ import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Card } from "@/components/ui/card";
+import { IconButton } from "@/components/ui/icon-button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Section } from "@/components/common/section";
+import { SaveBar } from "@/components/common/save-bar";
+import { StatusBadge } from "@/components/common/status-badge";
+import { SettingsSections } from "@/components/layout/settings-sections";
 import { StandardDialog } from "@/components/common/standard-dialog";
-import { Plus, Pencil, Trash2, Trophy, Award, Target } from "lucide-react";
+import { Archive, Plus, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { TableSkeleton } from "@/components/common/skeletons";
 import { EmptyState } from "@/components/common/empty-state";
@@ -24,6 +29,7 @@ import { useConfirm } from "@/components/common/dialogs-provider";
 import { useArchiveActions } from "@/hooks/use-archive-actions";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { ArchivedItemsSection } from "@/components/common/archived-items-section";
+import { audienceLabel, eventLabel } from "@/lib/display/labels";
 
 const TRIGGER_EVENT_TYPES = [
     "LEAD_CREATED",
@@ -158,6 +164,9 @@ export default function GamificationSettingsPage() {
     const [rules, setRules] = useState<GamificationRule[]>([]);
     const [badges, setBadges] = useState<Badge[]>([]);
     const [settings, setSettings] = useState<GamificationSettings>(DEFAULT_GAMIFICATION_SETTINGS);
+    // What the server holds, to tell when the settings tabs have unsaved changes.
+    const [savedSettings, setSavedSettings] = useState<GamificationSettings>(DEFAULT_GAMIFICATION_SETTINGS);
+    const [section, setSection] = useState("rules");
     const statusOptions = useLeadStatusOptions({ settings, rules });
     const [savingSettings, setSavingSettings] = useState(false);
     const [partners, setPartners] = useState<any[]>([]);
@@ -195,7 +204,10 @@ export default function GamificationSettingsPage() {
             ]);
             setRules(Array.isArray(rulesData) ? rulesData : []);
             setBadges(Array.isArray(badgesData) ? badgesData : []);
-            if (settingsData) setSettings((current) => ({ ...current, ...settingsData }));
+            if (settingsData) {
+                setSettings((current) => ({ ...current, ...settingsData }));
+                setSavedSettings((current) => ({ ...current, ...settingsData }));
+            }
             setPartners(Array.isArray(partnersData) ? partnersData : []);
             setOpportunityTypes(Array.isArray(typesData) ? typesData : []);
             setActivityTypes(Array.isArray(activityTypesData) ? activityTypesData : []);
@@ -223,6 +235,7 @@ export default function GamificationSettingsPage() {
                 body: JSON.stringify(settings),
             });
             setSettings((current) => ({ ...current, ...saved }));
+            setSavedSettings({ ...settings, ...saved });
             toast.success("Gamification settings saved");
         } catch (error: any) {
             toast.error(error.message || "Failed to save gamification settings");
@@ -369,7 +382,7 @@ export default function GamificationSettingsPage() {
     const addLevel = () => {
         setSettings((current) => ({
             ...current,
-            levels: [...current.levels, { name: "New Level", minPoints: 0, color: "#2563eb" }],
+            levels: [...current.levels, { name: "New level", minPoints: 0, color: "#2563eb" }],
         }));
     };
     const updateRedemption = (index: number, patch: Partial<GamificationSettings["redemptionCatalog"][number]>) => {
@@ -391,402 +404,299 @@ export default function GamificationSettingsPage() {
         { key: "activity.typeId", label: "Activity: Type", type: "select", options: activityTypes.map((type) => ({ value: type.id, label: type.name })) },
         { key: "activity.outcome", label: "Activity: Outcome", type: "select", options: ["SUCCESS", "FAILED", "NO_ANSWER", "FOLLOW_UP", "INTERESTED", "NOT_INTERESTED"] },
         { key: "activity.completedAt", label: "Activity: Completed Date", type: "date" },
-        { key: "createdAt", label: "Record Created Date", type: "date" },
-        { key: "ownerId", label: "Record Owner", type: "select", options: partners.map((partner) => ({ value: partner.userId, label: partner.legalBusinessName })) },
+        { key: "createdAt", label: "Record created date", type: "date" },
+        { key: "ownerId", label: "Record owner", type: "select", options: partners.map((partner) => ({ value: partner.userId, label: partner.legalBusinessName })) },
     ];
 
     if (!gamificationEnabled) {
         return (
             <div className="@container/finance min-w-0">
-                <EmptyState title="Gamification isn't enabled" description="Enable the Gamification feature flag for this tenant to configure rules, badges, and rewards." />
+                <EmptyState title="Points and rewards aren't turned on" description="Ask Unnatify to turn them on for this workspace." />
             </div>
         );
     }
 
     if (loadError) return <><PageHeader title="Gamification" /><ErrorState description="Gamification data could not be loaded." onRetry={fetchAll} /></>;
     if (loading) return <><PageHeader title="Gamification" /><TableSkeleton rows={4} columns={3} /></>;
+    const setLeaderboard = (patch: Partial<GamificationSettings["leaderboardConfig"]>) => setSettings((current) => ({ ...current, leaderboardConfig: { ...current.leaderboardConfig, ...patch } }));
+    const setGuardrail = (patch: Partial<GamificationSettings["antiGamingRules"]>) => setSettings((current) => ({ ...current, antiGamingRules: { ...current.antiGamingRules, ...patch } }));
+    const addReward = () => setSettings((current) => ({
+        ...current,
+        redemptionCatalog: [...current.redemptionCatalog, { name: "New reward", pointsCost: 100, rewardType: "INTERNAL_PERK", isActive: true }],
+    }));
+    const settingsChanged = JSON.stringify(settings) !== JSON.stringify(savedSettings);
+    const activeRules = rules.filter((rule) => rule.isActive).length;
+    const activeBadges = badges.filter((badge) => badge.isActive).length;
+    const panel = "gap-0 px-4 py-1";
+    const field = "min-w-0 space-y-1";
+    // The button that belongs to the tab on screen sits in the page header.
+    const headerAction = section === "rules" ? <Button onClick={openCreateRule}><Plus className="size-4" />Add rule</Button>
+        : section === "badges" ? <Button onClick={openCreateBadge}><Plus className="size-4" />Add badge</Button>
+            : section === "levels" ? <Button onClick={addLevel}><Plus className="size-4" />Add level</Button>
+                : section === "rewards" ? <Button onClick={addReward}><Plus className="size-4" />Add reward</Button>
+                    : undefined;
+
     return (
         <div className="@container/finance min-w-0">
             <PageHeader
                 title="Gamification"
-                description="Matching point rules stack. Manage badges, levels, leaderboards and rewards."
+                description="Points for what people do, badges, levels, the leaderboard and rewards. Matching point rules add up."
+                meta={<span>{activeRules} active {activeRules === 1 ? "rule" : "rules"} · {activeBadges} active {activeBadges === 1 ? "badge" : "badges"}</span>}
                 secondaryActions={<Button variant="outline" asChild><Link href="/dashboard/payouts?tab=redemptions">Reward requests</Link></Button>}
+                primaryAction={headerAction}
             />
 
-            <div className="mt-4 grid gap-3 md:grid-cols-3">
-                <div className="rounded-xl border bg-card p-3">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <Award className="size-4 text-primary" />
-                        <span className="text-xs font-bold uppercase text-muted-foreground">Active Rules</span>
-                    </div>
-                    <div className="mt-2 text-2xl font-semibold">{rules.filter((rule) => rule.isActive).length}</div>
-                </div>
-                <div className="rounded-xl border bg-card p-3">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <Trophy className="size-4 text-tertiary" />
-                        <span className="text-xs font-bold uppercase text-muted-foreground">Active Badges</span>
-                    </div>
-                    <div className="mt-2 text-2xl font-semibold">{badges.filter((badge) => badge.isActive).length}</div>
-                </div>
-                <div className="rounded-xl border bg-card p-3">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <Target className="size-4 text-secondary" />
-                        <span className="text-xs font-bold uppercase text-muted-foreground">Conditional Rules</span>
-                    </div>
-                    <div className="mt-2 text-2xl font-semibold">
-                        {rules.filter((rule) => rule.conditions?.conditions?.length).length}
-                    </div>
-                </div>
-            </div>
-
-            <Tabs defaultValue="rules" className="mt-4 space-y-4">
-                <div className="overflow-x-auto pb-1">
-                    <TabsList className="h-10 min-w-max">
-                        <TabsTrigger value="rules">Point Rules</TabsTrigger>
-                        <TabsTrigger value="badges">Badges</TabsTrigger>
-                        <TabsTrigger value="settings">Settings</TabsTrigger>
-                    </TabsList>
-                </div>
-
-                <TabsContent value="settings">
-            <div className="rounded-xl border bg-card p-4">
-                <div className="mb-4 flex min-w-0 flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h2 className="text-sm font-bold">Advanced Gamification Settings</h2>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                            Configure levels, leaderboard behavior, redemption catalog, and anti-gaming caps.
-                        </p>
-                    </div>
-                    <Button onClick={handleSaveSettings} disabled={savingSettings}>
-                        {savingSettings ? "Saving..." : "Save Settings"}
-                    </Button>
-                </div>
-
-                <Tabs defaultValue="levels" className="space-y-4">
-                    <div className="overflow-x-auto pb-1">
-                        <TabsList className="h-10 min-w-max">
-                            <TabsTrigger value="levels">Levels</TabsTrigger>
-                            <TabsTrigger value="leaderboard">Leaderboard</TabsTrigger>
-                            <TabsTrigger value="rewards">Rewards</TabsTrigger>
-                            <TabsTrigger value="guardrails">Guardrails</TabsTrigger>
-                            <TabsTrigger value="participants">Participants</TabsTrigger>
-                        </TabsList>
-                    </div>
-
-                    <TabsContent value="levels">
-                    <div className="space-y-3 rounded-xl border bg-surface-container-low p-3">
-                        <div className="flex min-w-0 flex-wrap items-center justify-between">
-                            <Label className="text-xs font-bold uppercase text-muted-foreground">Levels</Label>
-                            <Button variant="outline" size="sm" onClick={addLevel}>
-                                <Plus className="size-4" />
-                                Add Level
-                            </Button>
+            {/* One topic at a time (settings standard, 24 Dec 2026). It was three figure tiles, three tabs, and five more
+                tabs inside "Settings". Levels, leaderboard, rewards, guardrails and participants are saved together,
+                from the bar that appears when one of them has changed. */}
+            <SettingsSections
+                label="Gamification"
+                onValueChange={setSection}
+                sections={[
+                    { id: "rules", label: "Point rules", content: (
+                        <div className="space-y-3">
+                            {rules.length === 0 ? (
+                                <EmptyState variant="inline" title="No point rules yet" description="Add a rule to start giving points for what people do in the CRM." />
+                            ) : (
+                                <Card className="gap-0 overflow-hidden py-0">
+                                    <Table data-phone-cards>
+                                        <TableHeader>
+                                            <TableRow>
+                                                <TableHead>Rule</TableHead>
+                                                <TableHead>When</TableHead>
+                                                <TableHead>For</TableHead>
+                                                <TableHead>Conditions</TableHead>
+                                                <TableHead className="text-right">Points</TableHead>
+                                                <TableHead>State</TableHead>
+                                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                                            </TableRow>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {rules.map((rule) => (
+                                                <TableRow key={rule.id}>
+                                                    <TableCell className="max-w-72 truncate font-medium">{rule.name}</TableCell>
+                                                    <TableCell>{eventLabel(rule.triggerEventType)}</TableCell>
+                                                    <TableCell>{audienceLabel(rule.audienceScope)}</TableCell>
+                                                    <TableCell className="text-muted-foreground">{rule.conditions?.conditions?.length ? (rule.conditions.conditions.length === 1 ? "1 condition" : `${rule.conditions.conditions.length} conditions`) : "—"}</TableCell>
+                                                    <TableCell className="text-right font-medium">+{rule.pointsAwarded}</TableCell>
+                                                    <TableCell><StatusBadge tone={rule.isActive ? "success" : "neutral"} label={rule.isActive ? "Active" : "Inactive"} /></TableCell>
+                                                    <TableCell className="py-0.5">
+                                                        <div className="flex items-center justify-end gap-0.5">
+                                                            <IconButton label={`Edit ${rule.name}`} onClick={() => openEditRule(rule)}><Pencil className="size-4" /></IconButton>
+                                                            <IconButton label={`Archive ${rule.name}`} onClick={() => handleDeleteRule(rule.id)} className="text-muted-foreground"><Archive className="size-4" /></IconButton>
+                                                        </div>
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </TableBody>
+                                    </Table>
+                                </Card>
+                            )}
+                            <ArchivedItemsSection kind="gamification-rule" basePath="/gamification-rules" noun="points rule" title="Archived rules" refreshToken={archiveToken} onChange={() => fetchAll()} />
                         </div>
-                        {settings.levels.map((level, index) => (
-                            <div key={index} className="grid items-end gap-2 @min-[850px]/finance:grid-cols-[minmax(0,1fr)_120px_96px_auto]">
-                                <div className="min-w-0 space-y-2"><Label htmlFor={`gamification-level-name-${index}`}>Name</Label><Input id={`gamification-level-name-${index}`} aria-label={`Level ${index + 1} name`} value={level.name} onChange={(e) => updateLevel(index, { name: e.target.value })} /></div>
-                                <div className="min-w-0 space-y-2"><Label htmlFor={`gamification-level-minimum-points-${index}`}>Minimum points</Label><Input id={`gamification-level-minimum-points-${index}`} aria-label={`Level ${index + 1} minimum points`} type="number" value={level.minPoints} onChange={(e) => updateLevel(index, { minPoints: Number(e.target.value) || 0 })} /></div>
-                                <div className="min-w-0 space-y-2"><Label htmlFor={`gamification-level-color-${index}`}>Color</Label><Input id={`gamification-level-color-${index}`} aria-label={`Level ${index + 1} color`} value={level.color ?? ""} onChange={(e) => updateLevel(index, { color: e.target.value })} /></div>
-                                <Button
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    onClick={() => setSettings((current) => ({ ...current, levels: current.levels.filter((_, levelIndex) => levelIndex !== index) }))}
-                                    aria-label="Remove level"
-                                >
-                                    <Trash2 className="size-4" />
-                                </Button>
-                            </div>
-                        ))}
-                    </div>
-                    </TabsContent>
-
-                    <TabsContent value="leaderboard">
-                    <div className="space-y-3 rounded-xl border bg-surface-container-low p-3">
-                        <Label className="text-xs font-bold uppercase text-muted-foreground">Leaderboard</Label>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="space-y-2">
-                                <Label htmlFor="gamification-field-1">Scope</Label>
-                                <Select
-                                    value={settings.leaderboardConfig.scope ?? "INTERNAL"}
-                                    onValueChange={(value) => setSettings((current) => ({
-                                        ...current,
-                                        leaderboardConfig: { ...current.leaderboardConfig, scope: value as any },
-                                    }))}
-                                >
-                                    <SelectTrigger id="gamification-field-1" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="INTERNAL">Internal only</SelectItem>
-                                        <SelectItem value="PARTNER">Partners only</SelectItem>
-                                        <SelectItem value="ALL">All users</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="gamification-field-2">Period</Label>
-                                <Select
-                                    value={settings.leaderboardConfig.period ?? "MONTHLY"}
-                                    onValueChange={(value) => setSettings((current) => ({
-                                        ...current,
-                                        leaderboardConfig: { ...current.leaderboardConfig, period: value as any },
-                                    }))}
-                                >
-                                    <SelectTrigger id="gamification-field-2" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="WEEKLY">Weekly</SelectItem>
-                                        <SelectItem value="MONTHLY">Monthly</SelectItem>
-                                        <SelectItem value="QUARTERLY">Quarterly</SelectItem>
-                                        <SelectItem value="ALL_TIME">All time</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                        </div>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                            <label className="flex min-w-0 flex-wrap items-center justify-between rounded-lg border bg-card p-3 text-sm font-semibold">
-                                Include partners
-                                <Switch
-                                    checked={!!settings.leaderboardConfig.includePartners}
-                                    onCheckedChange={(checked) => setSettings((current) => ({
-                                        ...current,
-                                        leaderboardConfig: { ...current.leaderboardConfig, includePartners: checked },
-                                    }))}
-                                />
-                            </label>
-                            <label className="flex min-w-0 flex-wrap items-center justify-between rounded-lg border bg-card p-3 text-sm font-semibold">
-                                Anonymize partners
-                                <Switch
-                                    checked={!!settings.leaderboardConfig.anonymizePartners}
-                                    onCheckedChange={(checked) => setSettings((current) => ({
-                                        ...current,
-                                        leaderboardConfig: { ...current.leaderboardConfig, anonymizePartners: checked },
-                                    }))}
-                                />
-                            </label>
-                        </div>
-                    </div>
-                    </TabsContent>
-
-                    <TabsContent value="rewards">
-                    <div className="space-y-3 rounded-xl border bg-surface-container-low p-3">
-                        <div className="flex min-w-0 flex-wrap items-center justify-between">
-                            <Label className="text-xs font-bold uppercase text-muted-foreground">Reward Catalog</Label>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setSettings((current) => ({
-                                    ...current,
-                                    redemptionCatalog: [...current.redemptionCatalog, { name: "New Reward", pointsCost: 100, rewardType: "INTERNAL_PERK", isActive: true }],
-                                }))}
-                            >
-                                <Plus className="size-4" />
-                                Add Reward
-                            </Button>
-                        </div>
-                        {settings.redemptionCatalog.length === 0 ? (
-                            <p className="rounded-lg border border-dashed bg-card p-3 text-xs text-muted-foreground">No rewards configured.</p>
-                        ) : settings.redemptionCatalog.map((reward, index) => (
-                            <div key={index} className="grid items-end gap-2 @min-[850px]/finance:grid-cols-[minmax(0,1fr)_110px_150px_auto]">
-                                <div className="min-w-0 space-y-2"><Label htmlFor={`gamification-reward-name-${index}`}>Name</Label><Input id={`gamification-reward-name-${index}`} aria-label={`Reward ${index + 1} name`} value={reward.name} onChange={(e) => updateRedemption(index, { name: e.target.value })} /></div>
-                                <div className="min-w-0 space-y-2"><Label htmlFor={`gamification-reward-points-cost-${index}`}>Points cost</Label><Input id={`gamification-reward-points-cost-${index}`} aria-label={`Reward ${index + 1} points cost`} type="number" value={reward.pointsCost} onChange={(e) => updateRedemption(index, { pointsCost: Number(e.target.value) || 0 })} /></div>
-                                <div className="min-w-0 space-y-2"><Label htmlFor={`gamification-reward-type-${index}`}>Reward type</Label><Select value={reward.rewardType} onValueChange={(value) => updateRedemption(index, { rewardType: value as any })}>
-                                    <SelectTrigger id={`gamification-reward-type-${index}`} aria-label={`Reward ${index + 1} type`} className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="INTERNAL_PERK">Internal perk</SelectItem>
-                                        <SelectItem value="MONETARY">Monetary</SelectItem>
-                                        <SelectItem value="THIRD_PARTY_REWARD">Third-party reward</SelectItem>
-                                    </SelectContent>
-                                </Select></div>
-                                <Button
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    onClick={() => setSettings((current) => ({ ...current, redemptionCatalog: current.redemptionCatalog.filter((_, rewardIndex) => rewardIndex !== index) }))}
-                                    aria-label="Remove reward"
-                                >
-                                    <Trash2 className="size-4" />
-                                </Button>
-                            </div>
-                        ))}
-                    </div>
-                    </TabsContent>
-
-                    <TabsContent value="guardrails">
-                    <div className="space-y-3 rounded-xl border bg-surface-container-low p-3">
-                        <Label className="text-xs font-bold uppercase text-muted-foreground">Anti-Gaming Rules</Label>
-                        <div className="grid gap-3 @min-[850px]/finance:grid-cols-3">
-                            <div className="space-y-2">
-                                <Label htmlFor="gamification-field-3">Daily Cap</Label>
-                                <Input id="gamification-field-3"
-                                    type="number"
-                                    value={settings.antiGamingRules.maxPointsPerUserPerDay ?? 0}
-                                    onChange={(e) => setSettings((current) => ({
-                                        ...current,
-                                        antiGamingRules: { ...current.antiGamingRules, maxPointsPerUserPerDay: Number(e.target.value) || 0 },
-                                    }))}
-                                />
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="gamification-field-4">Duplicate Window</Label>
-                                <Input id="gamification-field-4"
-                                    type="number"
-                                    value={settings.antiGamingRules.duplicateEventWindowMinutes ?? 0}
-                                    onChange={(e) => setSettings((current) => ({
-                                        ...current,
-                                        antiGamingRules: { ...current.antiGamingRules, duplicateEventWindowMinutes: Number(e.target.value) || 0 },
-                                    }))}
-                                />
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="gamification-field-5">Review Above</Label>
-                                <Input id="gamification-field-5"
-                                    type="number"
-                                    value={settings.antiGamingRules.requireManagerReviewAbovePoints ?? 0}
-                                    onChange={(e) => setSettings((current) => ({
-                                        ...current,
-                                        antiGamingRules: { ...current.antiGamingRules, requireManagerReviewAbovePoints: Number(e.target.value) || 0 },
-                                    }))}
-                                />
-                            </div>
-                        </div>
-                    </div>
-                    </TabsContent>
-
-                    <TabsContent value="participants">
-                    <div className="space-y-3 rounded-xl border bg-surface-container-low p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div>
-                                <Label className="text-xs font-bold uppercase text-muted-foreground">Participants</Label>
-                                <p className="mt-1 text-xs text-muted-foreground">
-                                    Select who can earn points, appear on leaderboards, and redeem rewards.
-                                </p>
-                            </div>
-                            <Select
-                                value={settings.participantConfig?.mode ?? "ALL"}
-                                onValueChange={(value) => setSettings((current) => ({
-                                    ...current,
-                                    participantConfig: { ...(current.participantConfig ?? DEFAULT_GAMIFICATION_SETTINGS.participantConfig), mode: value as "ALL" | "SELECTED" },
-                                }))}
-                            >
-                                <SelectTrigger className="w-[220px]"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="ALL">All eligible users</SelectItem>
-                                    <SelectItem value="SELECTED">Selected users, teams, groups, and partner orgs</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        {settings.participantConfig?.mode === "SELECTED" ? (
-                            <div className="grid gap-3 @min-[850px]/finance:grid-cols-2">
-                                <TargetChecklist title="Users" items={users} selected={settings.participantConfig.userIds} onToggle={(id, checked) => toggleParticipantTarget("userIds", id, checked)} />
-                                <TargetChecklist title="Teams" items={teams} selected={settings.participantConfig.teamIds} onToggle={(id, checked) => toggleParticipantTarget("teamIds", id, checked)} />
-                                <TargetChecklist title="Sales Groups" items={salesGroups} selected={settings.participantConfig.salesGroupIds} onToggle={(id, checked) => toggleParticipantTarget("salesGroupIds", id, checked)} />
-                                <TargetChecklist title="Partner Organizations" items={partnerOrgs} selected={settings.participantConfig.partnerOrganizationIds} onToggle={(id, checked) => toggleParticipantTarget("partnerOrganizationIds", id, checked)} />
-                            </div>
-                        ) : null}
-                    </div>
-                    </TabsContent>
-                </Tabs>
-            </div>
-                </TabsContent>
-
-                <TabsContent value="rules">
-            <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-sm font-bold">Point Rules</h2>
-                <Button size="sm" onClick={openCreateRule}>
-                    <Plus className="size-4" />
-                    Add Rule
-                </Button>
-            </div>
-            {loading ? (
-                <TableSkeleton rows={3} columns={3} />
-            ) : rules.length === 0 ? (
-                <EmptyState title="No point rules yet" description="Add a rule to start awarding points on CRM events." />
-            ) : (
-                <div className="space-y-2">
-                    {rules.map((rule) => (
-                        <div key={rule.id} className="rounded-xl border bg-card p-3.5">
-                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="min-w-0 break-words text-sm font-bold">{rule.name}</span>
-                                    <Badge variant="outline" className="rounded-md text-xs font-semibold">
-                                        {rule.triggerEventType}
-                                    </Badge>
-                                    <Badge variant="outline" className="rounded-md text-xs font-semibold">
-                                        {rule.audienceScope}
-                                    </Badge>
-                                    {rule.conditions?.conditions?.length ? (
-                                        <Badge variant="outline" className="rounded-md text-xs font-semibold">
-                                            {rule.conditions.conditions.length} condition(s)
-                                        </Badge>
-                                    ) : null}
-                                    {!rule.isActive && (
-                                        <Badge variant="secondary" className="rounded-md text-xs font-semibold">
-                                            inactive
-                                        </Badge>
-                                    )}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-3">
-                                    <span className="text-sm font-bold">+{rule.pointsAwarded} pts</span>
-                                    <Button variant="ghost" size="icon-sm" onClick={() => openEditRule(rule)} aria-label={`Edit ${rule.name}`}>
-                                        <Pencil className="size-4" />
-                                    </Button>
-                                    <Button variant="ghost" size="icon-sm" onClick={() => handleDeleteRule(rule.id)} aria-label={`Delete ${rule.name}`}>
-                                        <Trash2 className="size-4" />
-                                    </Button>
-                                </div>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            )}
-                </TabsContent>
-
-                <TabsContent value="badges">
-
-            <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-sm font-bold">Badges</h2>
-                <Button size="sm" onClick={openCreateBadge}>
-                    <Plus className="size-4" />
-                    Add Badge
-                </Button>
-            </div>
-            {loading ? (
-                <TableSkeleton rows={3} columns={3} />
-            ) : badges.length === 0 ? (
-                <EmptyState title="No badges yet" description="Add a milestone badge, e.g. '10 conversions in a month'." />
-            ) : (
-                <div className="space-y-2">
-                    {badges.map((badge) => (
-                        <div key={badge.id} className="rounded-xl border bg-card p-3.5">
-                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                <div className="flex min-w-0 flex-wrap items-center gap-3">
-                                    <span className="text-2xl leading-none">{badge.iconEmoji}</span>
-                                    <div>
-                                        <div className="text-sm font-bold">{badge.name}</div>
-                                        <p className="text-xs text-muted-foreground">
-                                            {badge.criteriaRules.threshold}× {badge.criteriaRules.eventType}
-                                            {badge.criteriaRules.windowDays ? ` within ${badge.criteriaRules.windowDays}d` : " (all-time)"}
-                                            {" · "}{badge.audienceScope}
-                                        </p>
+                    ) },
+                    { id: "badges", label: "Badges", content: badges.length === 0 ? (
+                        <EmptyState variant="inline" title="No badges yet" description="Add a milestone badge, such as 10 conversions in a month." />
+                    ) : (
+                        <Card className="gap-0 overflow-hidden py-0">
+                            <Table data-phone-cards>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead>Badge</TableHead>
+                                        <TableHead>Earned for</TableHead>
+                                        <TableHead>For</TableHead>
+                                        <TableHead>State</TableHead>
+                                        <TableHead><span className="sr-only">Actions</span></TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {badges.map((badge) => (
+                                        <TableRow key={badge.id}>
+                                            <TableCell className="font-medium"><span className="mr-2" aria-hidden>{badge.iconEmoji}</span>{badge.name}</TableCell>
+                                            <TableCell className="w-full">
+                                                {eventLabel(badge.criteriaRules.eventType)}, {badge.criteriaRules.threshold} {badge.criteriaRules.threshold === 1 ? "time" : "times"}
+                                                {badge.criteriaRules.windowDays ? ` in ${badge.criteriaRules.windowDays} days` : ", all time"}
+                                            </TableCell>
+                                            <TableCell>{audienceLabel(badge.audienceScope)}</TableCell>
+                                            <TableCell><StatusBadge tone={badge.isActive ? "success" : "neutral"} label={badge.isActive ? "Active" : "Inactive"} /></TableCell>
+                                            <TableCell className="py-0.5">
+                                                <div className="flex items-center justify-end gap-0.5">
+                                                    <IconButton label={`Edit ${badge.name}`} onClick={() => openEditBadge(badge)}><Pencil className="size-4" /></IconButton>
+                                                    <IconButton label={`Delete ${badge.name}`} onClick={() => handleDeleteBadge(badge.id)} className="text-muted-foreground hover:text-destructive"><Trash2 className="size-4" /></IconButton>
+                                                </div>
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </Card>
+                    ) },
+                    { id: "levels", label: "Levels", content: settings.levels.length === 0 ? (
+                        <EmptyState variant="inline" title="No levels yet" description="A level is reached at a number of points." />
+                    ) : (
+                        <Card className="max-w-3xl gap-0 overflow-hidden py-0">
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead>Level</TableHead>
+                                        <TableHead>From points</TableHead>
+                                        <TableHead>Color</TableHead>
+                                        <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody autoPage={false}>
+                                    {settings.levels.map((level, index) => (
+                                        <TableRow key={index}>
+                                            <TableCell className="w-full py-1"><Input id={`gamification-level-name-${index}`} aria-label={`Level ${index + 1} name`} className="min-w-40 max-w-80" value={level.name} onChange={(e) => updateLevel(index, { name: e.target.value })} /></TableCell>
+                                            <TableCell className="py-1"><Input id={`gamification-level-minimum-points-${index}`} aria-label={`Level ${index + 1} minimum points`} type="number" className="w-28" value={level.minPoints} onChange={(e) => updateLevel(index, { minPoints: Number(e.target.value) || 0 })} /></TableCell>
+                                            <TableCell className="py-1">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="size-4 shrink-0 rounded-full border" style={{ backgroundColor: level.color || "transparent" }} aria-hidden />
+                                                    <Input id={`gamification-level-color-${index}`} aria-label={`Level ${index + 1} color`} className="w-28" value={level.color ?? ""} onChange={(e) => updateLevel(index, { color: e.target.value })} />
+                                                </div>
+                                            </TableCell>
+                                            <TableCell className="py-1 text-right">
+                                                <IconButton label={`Remove level ${index + 1}`} onClick={() => setSettings((current) => ({ ...current, levels: current.levels.filter((_, levelIndex) => levelIndex !== index) }))} className="text-muted-foreground hover:text-destructive"><Trash2 className="size-4" /></IconButton>
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </Card>
+                    ) },
+                    { id: "leaderboard", label: "Leaderboard", content: (
+                        <Card className={panel}>
+                            <Section layout="split" title="What it shows" description="Who is ranked, and over what time.">
+                                <div className="flex flex-wrap gap-x-5 gap-y-3">
+                                    <div className={field}>
+                                        <Label htmlFor="gamification-field-1">Scope</Label>
+                                        <Select value={settings.leaderboardConfig.scope ?? "INTERNAL"} onValueChange={(value) => setLeaderboard({ scope: value as any })}>
+                                            <SelectTrigger id="gamification-field-1" className="w-44"><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="INTERNAL">Staff only</SelectItem>
+                                                <SelectItem value="PARTNER">Partners only</SelectItem>
+                                                <SelectItem value="ALL">Everyone</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="gamification-field-2">Period</Label>
+                                        <Select value={settings.leaderboardConfig.period ?? "MONTHLY"} onValueChange={(value) => setLeaderboard({ period: value as any })}>
+                                            <SelectTrigger id="gamification-field-2" className="w-44"><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="WEEKLY">Weekly</SelectItem>
+                                                <SelectItem value="MONTHLY">Monthly</SelectItem>
+                                                <SelectItem value="QUARTERLY">Quarterly</SelectItem>
+                                                <SelectItem value="ALL_TIME">All time</SelectItem>
+                                            </SelectContent>
+                                        </Select>
                                     </div>
                                 </div>
-                                <div className="flex min-w-0 flex-wrap items-center gap-1">
-                                    <Button variant="ghost" size="icon-sm" onClick={() => openEditBadge(badge)} aria-label={`Edit ${badge.name}`}>
-                                        <Pencil className="size-4" />
-                                    </Button>
-                                    <Button variant="ghost" size="icon-sm" onClick={() => handleDeleteBadge(badge.id)} aria-label={`Delete ${badge.name}`}>
-                                        <Trash2 className="size-4" />
-                                    </Button>
+                            </Section>
+                            <Section layout="split" title="Partners" description="Whether partners are ranked, and whether their names show.">
+                                <label className="flex items-center gap-2 text-sm">
+                                    <Switch checked={!!settings.leaderboardConfig.includePartners} onCheckedChange={(checked) => setLeaderboard({ includePartners: checked })} />
+                                    Include partners
+                                </label>
+                                <label className="flex items-center gap-2 text-sm">
+                                    <Switch checked={!!settings.leaderboardConfig.anonymizePartners} onCheckedChange={(checked) => setLeaderboard({ anonymizePartners: checked })} />
+                                    Anonymize partners
+                                </label>
+                            </Section>
+                        </Card>
+                    ) },
+                    { id: "rewards", label: "Rewards", content: settings.redemptionCatalog.length === 0 ? (
+                        <EmptyState variant="inline" title="No rewards yet" description="A reward is what people can ask for with their points." />
+                    ) : (
+                        <Card className="max-w-4xl gap-0 overflow-hidden py-0">
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead>Reward</TableHead>
+                                        <TableHead>Points cost</TableHead>
+                                        <TableHead>Reward type</TableHead>
+                                        <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody autoPage={false}>
+                                    {settings.redemptionCatalog.map((reward, index) => (
+                                        <TableRow key={index}>
+                                            <TableCell className="w-full py-1"><Input id={`gamification-reward-name-${index}`} aria-label={`Reward ${index + 1} name`} className="min-w-40 max-w-96" value={reward.name} onChange={(e) => updateRedemption(index, { name: e.target.value })} /></TableCell>
+                                            <TableCell className="py-1"><Input id={`gamification-reward-points-cost-${index}`} aria-label={`Reward ${index + 1} points cost`} type="number" className="w-28" value={reward.pointsCost} onChange={(e) => updateRedemption(index, { pointsCost: Number(e.target.value) || 0 })} /></TableCell>
+                                            <TableCell className="py-1">
+                                                <Select value={reward.rewardType} onValueChange={(value) => updateRedemption(index, { rewardType: value as any })}>
+                                                    <SelectTrigger id={`gamification-reward-type-${index}`} aria-label={`Reward ${index + 1} type`} className="w-48"><SelectValue /></SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="INTERNAL_PERK">Internal perk</SelectItem>
+                                                        <SelectItem value="MONETARY">Monetary</SelectItem>
+                                                        <SelectItem value="THIRD_PARTY_REWARD">Third-party reward</SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </TableCell>
+                                            <TableCell className="py-1 text-right">
+                                                <IconButton label={`Remove reward ${index + 1}`} onClick={() => setSettings((current) => ({ ...current, redemptionCatalog: current.redemptionCatalog.filter((_, rewardIndex) => rewardIndex !== index) }))} className="text-muted-foreground hover:text-destructive"><Trash2 className="size-4" /></IconButton>
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </Card>
+                    ) },
+                    { id: "guardrails", label: "Guardrails", content: (
+                        <Card className={panel}>
+                            <Section layout="split" title="Limits on points" description="Keeps points fair. 0 means no limit.">
+                                <div className="flex flex-wrap gap-x-5 gap-y-3">
+                                    <div className={field}>
+                                        <Label htmlFor="gamification-field-3">Daily cap (points per person)</Label>
+                                        <Input id="gamification-field-3" type="number" className="w-28" value={settings.antiGamingRules.maxPointsPerUserPerDay ?? 0} onChange={(e) => setGuardrail({ maxPointsPerUserPerDay: Number(e.target.value) || 0 })} />
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="gamification-field-4">Duplicate window (minutes)</Label>
+                                        <Input id="gamification-field-4" type="number" className="w-28" value={settings.antiGamingRules.duplicateEventWindowMinutes ?? 0} onChange={(e) => setGuardrail({ duplicateEventWindowMinutes: Number(e.target.value) || 0 })} />
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="gamification-field-5">Manager review above (points)</Label>
+                                        <Input id="gamification-field-5" type="number" className="w-28" value={settings.antiGamingRules.requireManagerReviewAbovePoints ?? 0} onChange={(e) => setGuardrail({ requireManagerReviewAbovePoints: Number(e.target.value) || 0 })} />
+                                    </div>
                                 </div>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            )}
-                </TabsContent>
-            </Tabs>
+                            </Section>
+                        </Card>
+                    ) },
+                    { id: "participants", label: "Participants", content: (
+                        <Card className={panel}>
+                            <Section layout="split" title="Who takes part" description="Who can earn points, appear on the leaderboard and ask for rewards.">
+                                <Select
+                                    value={settings.participantConfig?.mode ?? "ALL"}
+                                    onValueChange={(value) => setSettings((current) => ({
+                                        ...current,
+                                        participantConfig: { ...(current.participantConfig ?? DEFAULT_GAMIFICATION_SETTINGS.participantConfig), mode: value as "ALL" | "SELECTED" },
+                                    }))}
+                                >
+                                    <SelectTrigger aria-label="Who takes part" className="w-96 max-w-full"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="ALL">All eligible users</SelectItem>
+                                        <SelectItem value="SELECTED">Selected users, teams, groups, and partner orgs</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                {settings.participantConfig?.mode === "SELECTED" ? (
+                                    <div className="grid gap-3 sm:grid-cols-2 @min-[1100px]/finance:grid-cols-4">
+                                        <TargetChecklist title="Users" items={users} selected={settings.participantConfig.userIds} onToggle={(id, checked) => toggleParticipantTarget("userIds", id, checked)} />
+                                        <TargetChecklist title="Teams" items={teams} selected={settings.participantConfig.teamIds} onToggle={(id, checked) => toggleParticipantTarget("teamIds", id, checked)} />
+                                        <TargetChecklist title="Sales groups" items={salesGroups} selected={settings.participantConfig.salesGroupIds} onToggle={(id, checked) => toggleParticipantTarget("salesGroupIds", id, checked)} />
+                                        <TargetChecklist title="Partner organizations" items={partnerOrgs} selected={settings.participantConfig.partnerOrganizationIds} onToggle={(id, checked) => toggleParticipantTarget("partnerOrganizationIds", id, checked)} />
+                                    </div>
+                                ) : null}
+                            </Section>
+                        </Card>
+                    ) },
+                ]}
+            />
+            <SaveBar dirty={settingsChanged} saving={savingSettings} onSave={handleSaveSettings} onDiscard={() => setSettings(savedSettings)} message="Levels, leaderboard, rewards, guardrails or participants have unsaved changes" saveLabel="Save settings" />
 
             <StandardDialog
                 open={ruleDialogOpen}
                 onClose={() => setRuleDialogOpen(false)}
-                title={editingRule ? "Edit Point Rule" : "Add Point Rule"}
+                title={editingRule ? "Edit point rule" : "Add point rule"}
                 maxWidth="xs"
                 actions={
                     <>
@@ -801,13 +711,13 @@ export default function GamificationSettingsPage() {
                         <Input id="gamification-field-6" value={ruleForm.name} onChange={(e) => setRuleForm((f) => ({ ...f, name: e.target.value }))} />
                     </div>
                     <div className="space-y-2">
-                        <Label htmlFor="gamification-field-7">Trigger Event</Label>
+                        <Label htmlFor="gamification-field-7">What counts</Label>
                         <Select value={ruleForm.triggerEventType} onValueChange={(v) => setRuleForm((f) => ({ ...f, triggerEventType: v }))}>
                             <SelectTrigger id="gamification-field-7" className="w-full">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                {TRIGGER_EVENT_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                                {TRIGGER_EVENT_TYPES.map((t) => <SelectItem key={t} value={t}>{eventLabel(t)}</SelectItem>)}
                             </SelectContent>
                         </Select>
                     </div>
@@ -819,14 +729,14 @@ export default function GamificationSettingsPage() {
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="ALL">Everyone</SelectItem>
-                                <SelectItem value="INTERNAL">Internal reps only</SelectItem>
+                                <SelectItem value="INTERNAL">Staff only</SelectItem>
                                 <SelectItem value="PARTNER">Partners only</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-2">
-                            <Label htmlFor="gamification-field-9">Points Preset</Label>
+                            <Label htmlFor="gamification-field-9">Points</Label>
                             <Select
                                 value={POINT_PRESETS.some((preset) => Number(preset.value) === ruleForm.pointsAwarded) ? String(ruleForm.pointsAwarded) : "__custom__"}
                                 onValueChange={(value) => {
@@ -845,7 +755,7 @@ export default function GamificationSettingsPage() {
                             </Select>
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="gamification-field-10">Priority Preset</Label>
+                            <Label htmlFor="gamification-field-10">Priority preset</Label>
                             <Select
                                 value={PRIORITY_PRESETS.some((preset) => Number(preset.value) === ruleForm.priority) ? String(ruleForm.priority) : "__custom__"}
                                 onValueChange={(value) => {
@@ -866,16 +776,16 @@ export default function GamificationSettingsPage() {
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-2">
-                            <Label htmlFor="gamification-field-11">Custom Points</Label>
+                            <Label htmlFor="gamification-field-11">Custom points</Label>
                             <Input id="gamification-field-11" type="number" value={ruleForm.pointsAwarded} onChange={(e) => setRuleForm((f) => ({ ...f, pointsAwarded: Number(e.target.value) }))} />
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="gamification-field-12">Custom Priority</Label>
+                            <Label htmlFor="gamification-field-12">Custom priority</Label>
                             <Input id="gamification-field-12" type="number" value={ruleForm.priority} onChange={(e) => setRuleForm((f) => ({ ...f, priority: Number(e.target.value) }))} />
                         </div>
                     </div>
                     <ConditionBuilder
-                        title="Award Conditions"
+                        title="Award conditions"
                         description="Optional CRM filters. All selected values are dropdown-backed wherever the app knows the possible values."
                         fields={conditionFields}
                         conditions={ruleForm.conditions}
@@ -893,7 +803,7 @@ export default function GamificationSettingsPage() {
             <StandardDialog
                 open={badgeDialogOpen}
                 onClose={() => setBadgeDialogOpen(false)}
-                title={editingBadge ? "Edit Badge" : "Add Badge"}
+                title={editingBadge ? "Edit badge" : "Add badge"}
                 maxWidth="xs"
                 actions={
                     <>
@@ -927,13 +837,13 @@ export default function GamificationSettingsPage() {
                         <Input id="gamification-field-15" value={badgeForm.description} onChange={(e) => setBadgeForm((f) => ({ ...f, description: e.target.value }))} />
                     </div>
                     <div className="space-y-2">
-                        <Label htmlFor="gamification-field-16">Counts Trigger Event</Label>
+                        <Label htmlFor="gamification-field-16">Counts What counts</Label>
                         <Select value={badgeForm.eventType} onValueChange={(v) => setBadgeForm((f) => ({ ...f, eventType: v }))}>
                             <SelectTrigger id="gamification-field-16" className="w-full">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                {TRIGGER_EVENT_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                                {TRIGGER_EVENT_TYPES.map((t) => <SelectItem key={t} value={t}>{eventLabel(t)}</SelectItem>)}
                             </SelectContent>
                         </Select>
                     </div>
@@ -943,7 +853,7 @@ export default function GamificationSettingsPage() {
                     </p>
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-2">
-                            <Label htmlFor="gamification-field-17">Threshold Preset</Label>
+                            <Label htmlFor="gamification-field-17">Threshold preset</Label>
                             <Select
                                 value={BADGE_THRESHOLD_PRESETS.some((preset) => Number(preset.value) === badgeForm.threshold) ? String(badgeForm.threshold) : "__custom__"}
                                 onValueChange={(value) => {
@@ -980,11 +890,11 @@ export default function GamificationSettingsPage() {
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-2">
-                            <Label htmlFor="gamification-field-19">Custom Threshold</Label>
+                            <Label htmlFor="gamification-field-19">Custom threshold</Label>
                             <Input id="gamification-field-19" type="number" value={badgeForm.threshold} onChange={(e) => setBadgeForm((f) => ({ ...f, threshold: Number(e.target.value) }))} />
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="gamification-field-20">Custom Window Days</Label>
+                            <Label htmlFor="gamification-field-20">Custom window days</Label>
                             <Input id="gamification-field-20" type="number" value={badgeForm.windowDays} onChange={(e) => setBadgeForm((f) => ({ ...f, windowDays: e.target.value }))} />
                         </div>
                     </div>
@@ -996,7 +906,7 @@ export default function GamificationSettingsPage() {
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="ALL">Everyone</SelectItem>
-                                <SelectItem value="INTERNAL">Internal reps only</SelectItem>
+                                <SelectItem value="INTERNAL">Staff only</SelectItem>
                                 <SelectItem value="PARTNER">Partners only</SelectItem>
                             </SelectContent>
                         </Select>
@@ -1007,7 +917,6 @@ export default function GamificationSettingsPage() {
                     </div>
                 </div>
             </StandardDialog>
-            <ArchivedItemsSection kind="gamification-rule" basePath="/gamification-rules" noun="points rule" title="Archived rules" refreshToken={archiveToken} onChange={() => fetchAll()} />
         </div>
     );
 }
@@ -1024,24 +933,21 @@ function TargetChecklist({
     onToggle: (id: string, checked: boolean) => void;
 }) {
     return (
-        <div className="rounded-xl border bg-card p-3">
-            <div className="mb-2 text-xs font-bold uppercase text-muted-foreground">{title}</div>
-            <div className="max-h-56 space-y-2 overflow-auto pr-1">
+        <div className="min-w-0 rounded-lg border">
+            <div className="border-b px-3 py-1.5 text-xs font-semibold text-muted-foreground">{title}</div>
+            <div className="max-h-56 divide-y overflow-auto">
                 {items.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No options found.</p>
+                    <p className="px-3 py-2 text-xs text-muted-foreground">No options found.</p>
                 ) : items.map((item) => {
                     const label = item.name || item.legalBusinessName || item.user?.name || item.email || item.id;
                     const description = item.email || item.user?.email;
                     return (
-                        <label key={item.id} className="flex items-start gap-2 rounded-lg bg-surface-container-low p-2 text-sm">
+                        <label key={item.id} className="flex min-h-8 items-center gap-2 px-3 py-1 text-sm hover:bg-muted" title={description || undefined}>
                             <Checkbox
                                 checked={selected.includes(item.id)}
                                 onCheckedChange={(checked) => onToggle(item.id, checked === true)}
                             />
-                            <span className="min-w-0">
-                                <span className="block truncate font-medium">{label}</span>
-                                {description ? <span className="block truncate text-xs text-muted-foreground">{description}</span> : null}
-                            </span>
+                            <span className="min-w-0 truncate">{label}</span>
                         </label>
                     );
                 })}

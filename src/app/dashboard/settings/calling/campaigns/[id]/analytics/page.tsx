@@ -9,7 +9,8 @@ import { ErrorState } from "@/components/common/error-state";
 import { TableSkeleton } from "@/components/common/skeletons";
 import { humanizeEnum } from "@/lib/display/status";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Section } from "@/components/common/section";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type CampaignAnalytics = {
     total: number;
@@ -50,54 +51,59 @@ function CallCampaignAnalyticsPageContent() {
     if (failed || !analytics) return <>{header}<ErrorState description="The campaign's results couldn't be loaded." onRetry={load} /></>;
 
     return (
-        <div className="space-y-4">
+        <div className="space-y-3">
             {header}
 
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                 <Card className="p-3 text-center">
-                    <p className="text-2xl font-bold">{analytics.total}</p>
+                    <p className="text-xl font-bold">{analytics.total}</p>
                     <p className="text-xs text-muted-foreground">People in the campaign</p>
                 </Card>
                 <Card className="p-3 text-center">
-                    <p className="text-2xl font-bold">{analytics.contactRate}%</p>
+                    <p className="text-xl font-bold">{analytics.contactRate}%</p>
                     <p className="text-xs text-muted-foreground">Reached</p>
                 </Card>
                 <Card className="p-3 text-center">
-                    <p className="text-2xl font-bold">{analytics.avgAttempts}</p>
+                    <p className="text-xl font-bold">{analytics.avgAttempts}</p>
                     <p className="text-xs text-muted-foreground">Average attempts</p>
                 </Card>
                 <Card className="p-3 text-center">
-                    <p className="text-2xl font-bold">{analytics.doNotCall}</p>
+                    <p className="text-xl font-bold">{analytics.doNotCall}</p>
                     <p className="text-xs text-muted-foreground">Do not call</p>
                 </Card>
             </div>
 
-            <Card className="p-4">
-                <h2 className="mb-2 font-semibold">By status</h2>
-                <div className="flex flex-wrap gap-1.5">
-                    {Object.entries(analytics.byStatus).map(([status, count]) => (
-                        <Badge key={status} variant="outline">
-                            {humanizeEnum(status)}: {count}
-                        </Badge>
-                    ))}
-                </div>
-            </Card>
-
-            <Card className="p-4">
-                <h2 className="mb-2 font-semibold">Outcomes</h2>
-                {analytics.dispositionBreakdown.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No outcomes logged for this campaign yet.</p>
-                ) : (
-                    <div className="space-y-1">
-                        {analytics.dispositionBreakdown.map((row) => (
-                            <div key={row.outcomeName} className="flex items-center justify-between text-sm">
-                                <span>{row.outcomeName}</span>
-                                <Badge variant="outline">{row.count}</Badge>
-                            </div>
-                        ))}
+            {/* The two breakdowns side by side, as plain tables. */}
+            <div className="grid gap-4 md:grid-cols-2">
+                <Section title="By status" className="border-b-0 py-0">
+                    <div className="overflow-hidden rounded-lg border bg-card">
+                        <Table exportName="Campaign members by status">
+                            <TableHeader><TableRow><TableHead>Status</TableHead><TableHead className="text-right">People</TableHead></TableRow></TableHeader>
+                            <TableBody>
+                                {Object.entries(analytics.byStatus).map(([status, count]) => (
+                                    <TableRow key={status}><TableCell className="w-full">{humanizeEnum(status)}</TableCell><TableCell className="text-right">{count}</TableCell></TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
                     </div>
-                )}
-            </Card>
+                </Section>
+                <Section title="Outcomes" className="border-b-0 py-0">
+                    {analytics.dispositionBreakdown.length === 0 ? (
+                        <p className="rounded-lg border bg-card p-3 text-sm text-muted-foreground">No outcomes logged for this campaign yet.</p>
+                    ) : (
+                        <div className="overflow-hidden rounded-lg border bg-card">
+                            <Table exportName="Campaign outcomes">
+                                <TableHeader><TableRow><TableHead>Outcome</TableHead><TableHead className="text-right">Calls</TableHead></TableRow></TableHeader>
+                                <TableBody>
+                                    {analytics.dispositionBreakdown.map((row) => (
+                                        <TableRow key={row.outcomeName}><TableCell className="w-full">{row.outcomeName}</TableCell><TableCell className="text-right">{row.count}</TableCell></TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </div>
+                    )}
+                </Section>
+            </div>
         </div>
     );
 }

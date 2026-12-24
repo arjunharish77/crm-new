@@ -40,13 +40,16 @@ export const COMM_NONCE_PURGE_MAX_BATCH = 10_000;
 export async function purgeExpiredCommNonces(limit = 1_000, client?: Queryable): Promise<number> {
   const batch = Math.max(1, Math.min(COMM_NONCE_PURGE_MAX_BATCH, Math.floor(limit)));
   return executeAsSystem(
-    `delete from "CommServiceNonce"
-      where ("keyId", nonce) in (
+    // The batch is chosen once, in a materialised step: as `where (…) in (select … limit $1 for update skip
+    // locked)` PostgreSQL may run the inner select again for every outer row and delete past the limit.
+    `with expired as materialized (
         select "keyId", nonce from "CommServiceNonce"
          where "expiresAt" < now()
          order by "expiresAt"
          limit $1
-         for update skip locked)`,
+         for update skip locked)
+     delete from "CommServiceNonce" stored using expired
+      where stored."keyId" = expired."keyId" and stored.nonce = expired.nonce`,
     [batch],
     client,
   );

@@ -7,6 +7,7 @@ import { createAuditLog } from "@/lib/server/crm";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { isTerminalCallStatus } from "@/lib/telephony-call-status";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
+import { reportsTo } from "@/lib/server/reporting-line";
 
 type TenantUser = { id: string; tenantId: string | null; isTenantAdmin?: boolean; isPlatformAdmin?: boolean; role?: any };
 export type CallLogView = { id: string; status: string; direction: string; fromNumber: string | null; toNumber: string | null; duration: number | null; leadId: string | null; opportunityId: string | null; activityId: string | null; startedAt: string; endedAt: string | null; terminal: boolean; numbersHidden?: boolean };
@@ -46,6 +47,7 @@ async function loadAuthorizedCall(user: TenantUser, callLogId: string) {
   if (!row) throw new Error("CALL_LOG_NOT_FOUND");
   const permissions = user.role && typeof user.role === "object" ? user.role.permissions : null;
   let allowed = !!user.isTenantAdmin || !!user.isPlatformAdmin || isTenantAdminPermissions(permissions) || row.agentId === user.id;
+  if (!allowed) allowed = await reportsTo(user, row.agentId);
   if (!allowed && row.leadId) allowed = !!(await getLeadForTenant(user as any, row.leadId).catch(() => null));
   if (!allowed && row.opportunityId) allowed = !!(await getOpportunityForTenant(user as any, row.opportunityId).catch(() => null));
   if (!allowed) {
@@ -56,7 +58,7 @@ async function loadAuthorizedCall(user: TenantUser, callLogId: string) {
   return row;
 }
 
-// One call, for the person who placed or took it, anyone who can open its record, an admin,
+// One call, for the person who placed or took it, their managers, anyone who can open its record, an admin,
 // or a user who was shown its incoming-call popup. Never the whole workspace's call list.
 export async function getCallLogForUser(user: TenantUser, callLogId: string): Promise<CallLogView> {
   return viewFor(user, await loadAuthorizedCall(user, callLogId));

@@ -149,7 +149,14 @@ export function displayDispositionValue(field: DispositionFieldDef, value: unkno
     if (field.type === "BOOLEAN") return value ? "Yes" : "No";
     if (field.type === "MULTI_SELECT" && Array.isArray(value)) return value.join(", ");
     if (field.type === "DATETIME" && formatDateTime) return formatDateTime(String(value));
+    // HOT, WARM and COLD are stored in capitals but read as Hot, Warm and Cold.
+    if (field.key === "interestLevel") return plainInterestLevel(String(value));
     return String(value);
+}
+
+/** "Interest level: WARM" (older entries) and "WARM" read as "Interest level: Warm" and "Warm". */
+export function plainInterestLevel(text: string): string {
+    return text.replace(/^(Interest level: )?(HOT|WARM|COLD)$/gm, (_match, label = "", level: string) => `${label}${level.charAt(0)}${level.slice(1).toLowerCase()}`);
 }
 
 /** Lead and opportunity fields an added field may write into (besides their custom fields). */

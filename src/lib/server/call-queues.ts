@@ -4,6 +4,7 @@ import { query, queryOne, execute } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
+import { maskLinkedColumns } from "@/lib/server/record-privacy";
 
 type TenantUser = {
   id: string;
@@ -139,7 +140,7 @@ export async function listQueuedCallsForTeam(user: TenantUser, teamId: string) {
   const rows = await query<any>(
     `select tcl.id, tcl."queueType", tcl.priority, tcl."queuedAt", tcl."claimedBy", tcl."claimedAt",
             tcl."fromNumber", tcl."toNumber", tcl."leadId", tcl."opportunityId",
-            l.name as "leadName", o.title as "opportunityTitle"
+            l.name as "leadName", o.title as "opportunityTitle", o."opportunityTypeId"
      from "TelephonyCallLog" tcl
      left join "Lead" l on l.id = tcl."leadId"::text and l."tenantId" = tcl."tenantId"
      left join "Opportunity" o on o.id = tcl."opportunityId"::text and o."tenantId" = tcl."tenantId"
@@ -149,7 +150,7 @@ export async function listQueuedCallsForTeam(user: TenantUser, teamId: string) {
     [tenantId, teamId],
   );
   // Numbers left out for a user who may not see phone numbers (call back by call id instead).
-  return hidePhoneColumnsFor(user as any, rows)
+  return maskLinkedColumns(user as any, hidePhoneColumnsFor(user as any, rows), { lead: { leadName: "name" }, opportunity: { opportunityTitle: "title" }, opportunityType: "opportunityTypeId" })
     .map((row: any) => ({ ...row, priorityRank: PRIORITY_ORDER[String(row.priority)] ?? 0 }))
     .sort((a: any, b: any) => {
       if ((a.claimedBy == null) !== (b.claimedBy == null)) return a.claimedBy == null ? -1 : 1;

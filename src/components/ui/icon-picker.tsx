@@ -54,10 +54,10 @@ export function IconPicker({ value, onChange }: IconPickerProps) {
             <PopoverContent className="w-80 p-0" align="start">
                 <div className="p-3 border-b">
                     <Input
-                        placeholder="Search icons..."
+                        placeholder="Search icons…"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
-                        className="h-9"
+                        className="h-8"
                     />
                 </div>
                 <div className="max-h-64 overflow-y-auto p-2">

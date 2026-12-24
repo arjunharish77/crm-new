@@ -8,12 +8,13 @@ import { apiFetch } from "@/lib/api";
 import { savePersonalizationCache } from "@/lib/personalization-cache";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ColorThemePicker } from "@/components/settings/color-theme-picker";
 import { ModeToggle } from "@/components/settings/mode-toggle";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { Section } from "@/components/common/section";
+import { PageHeader } from "@/components/layout/page-header";
+import { SettingsSections } from "@/components/layout/settings-sections";
 
 // Destinations for the default landing page and pinned items (the main navigation's pages).
 export const PERSONALIZABLE_MODULES: Array<{ href: string; label: string }> = [
@@ -26,7 +27,8 @@ export const PERSONALIZABLE_MODULES: Array<{ href: string; label: string }> = [
     { href: "/dashboard/views", label: "Views" },
     { href: "/dashboard/cases", label: "Cases" },
     { href: "/dashboard/call-center", label: "Call center" },
-    { href: "/dashboard/marketing", label: "Campaigns" },
+    { href: "/dashboard/communications/campaigns", label: "Campaigns" },
+    { href: "/dashboard/marketing", label: "Journeys & costs" },
     { href: "/dashboard/forms", label: "Forms" },
     { href: "/dashboard/automations-v2", label: "Automations" },
     { href: "/dashboard/reports", label: "Reports" },
@@ -36,6 +38,7 @@ export const PERSONALIZABLE_MODULES: Array<{ href: string; label: string }> = [
 
 export const MUTABLE_NOTIFICATION_CATEGORIES: Array<{ value: string; label: string }> = [
     { value: "TASKS", label: "Task reminders and SLA alerts" },
+    { value: "MENTIONS", label: "Notes that mention me" },
     { value: "REASSIGNMENT", label: "Records reassigned to or from me" },
     { value: "CASES", label: "Case updates" },
     { value: "APPLICATIONS", label: "Application document reminders" },
@@ -109,18 +112,22 @@ function usePersonalization() {
 }
 
 // Mode and accent colour. Shown in My account › Preferences and in Settings › Appearance, where
-// people look for it (it stays a personal, per-browser choice either way).
-export function AppearanceSection({ title = "Appearance" }: { title?: string }) {
+// people look for it (it stays a personal, per-browser choice either way). Both places draw this
+// same block, so they always look the same.
+export function AppearanceSection() {
     return (
-        <Section layout="split" title={title} description="Light or dark, and the accent colour. These apply on this browser.">
-            <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5"><Label>Mode</Label><ModeToggle /></div>
-                <div className="space-y-1.5"><Label>Accent colour</Label><ColorThemePicker /></div>
-            </div>
-        </Section>
+        <>
+            <Section layout="split" title="Mode" description="Light, dark, or the same as your device. Applies on this browser.">
+                <ModeToggle />
+            </Section>
+            <Section layout="split" title="Accent colour" description="The colour of buttons, links and what is selected. Applies on this browser.">
+                <ColorThemePicker />
+            </Section>
+        </>
     );
 }
 
+// My account › Preferences: three topics, one at a time (?section=appearance, navigation or time-zone).
 export function PreferencesPanel() {
     const confirm = useConfirm();
     const { loading, failed, prefs, setPrefs, save, reload } = usePersonalization();
@@ -146,41 +153,48 @@ export function PreferencesPanel() {
         }
     };
 
+    const header = (
+        <PageHeader
+            title="Preferences"
+            description="How the app looks and behaves for you. Changes save straight away."
+            secondaryActions={failed ? undefined : <Button type="button" variant="outline" onClick={resetToDefaults} disabled={loading}><RotateCcw className="size-4" />Reset preferences</Button>}
+        />
+    );
+
     if (failed) {
-        return <p role="alert" className="text-sm text-destructive">Your preferences couldn&apos;t be loaded. <button type="button" className="underline" onClick={reload}>Try again</button></p>;
+        return <>{header}<p role="alert" className="text-sm text-destructive">Your preferences couldn&apos;t be loaded. <button type="button" className="underline" onClick={reload}>Try again</button></p></>;
     }
 
-    return (
-        <div className="space-y-6">
+    const appearance = (
+        <>
             <AppearanceSection />
+            <Section layout="split" title="Table rows" description="For lists where you haven't chosen a row height yourself.">
+                <Select value={prefs.density || "compact"} disabled={loading} onValueChange={(value) => save({ density: value as Prefs["density"] }, { density: value })}>
+                    <SelectTrigger id="pref-density" aria-label="Table rows" className="w-64 max-w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="comfortable">Comfortable</SelectItem>
+                        <SelectItem value="compact">Compact</SelectItem>
+                    </SelectContent>
+                </Select>
+            </Section>
+        </>
+    );
 
-            <Section layout="split" title="Navigation" description="Where you land after signing in, and what is pinned at the top of the menu.">
-                <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-1.5">
-                        <Label htmlFor="pref-landing">Start page</Label>
-                        <Select value={prefs.defaultLandingPage || "__default__"} disabled={loading} onValueChange={(value) => { const next = value === "__default__" ? "" : value; save({ defaultLandingPage: next }, { defaultLandingPage: next || null }); }}>
-                            <SelectTrigger id="pref-landing" className="w-full"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="__default__">Dashboard (default)</SelectItem>
-                                {PERSONALIZABLE_MODULES.filter((item) => item.href !== "/dashboard").map((item) => <SelectItem key={item.href} value={item.href}>{item.label}</SelectItem>)}
-                            </SelectContent>
-                        </Select>
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label htmlFor="pref-density">Table rows</Label>
-                        <Select value={prefs.density || "comfortable"} disabled={loading} onValueChange={(value) => save({ density: value as Prefs["density"] }, { density: value })}>
-                            <SelectTrigger id="pref-density" className="w-full"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="comfortable">Comfortable</SelectItem>
-                                <SelectItem value="compact">Compact</SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <p className="text-sm text-muted-foreground">For lists where you haven&apos;t chosen a density yourself.</p>
-                    </div>
-                </div>
-                <fieldset className="mt-4 space-y-2">
-                    <legend className="text-sm font-medium">Pinned items</legend>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+    const navigation = (
+        <>
+            <Section layout="split" title="Start page" description="Where you land after signing in.">
+                <Select value={prefs.defaultLandingPage || "__default__"} disabled={loading} onValueChange={(value) => { const next = value === "__default__" ? "" : value; save({ defaultLandingPage: next }, { defaultLandingPage: next || null }); }}>
+                    <SelectTrigger id="pref-landing" aria-label="Start page" className="w-64 max-w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="__default__">Dashboard (default)</SelectItem>
+                        {PERSONALIZABLE_MODULES.filter((item) => item.href !== "/dashboard").map((item) => <SelectItem key={item.href} value={item.href}>{item.label}</SelectItem>)}
+                    </SelectContent>
+                </Select>
+            </Section>
+            <Section layout="split" title="Pinned items" description="Shown at the top of the menu.">
+                <fieldset>
+                    <legend className="sr-only">Pinned items</legend>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3 lg:grid-cols-4">
                         {PERSONALIZABLE_MODULES.map((item) => (
                             <label key={item.href} className="flex items-center gap-2 text-sm">
                                 <Checkbox
@@ -197,24 +211,33 @@ export function PreferencesPanel() {
                     </div>
                 </fieldset>
             </Section>
+        </>
+    );
 
-            <Section layout="split" title="Time zone" description="Your workspace's time zone applies unless you choose your own here. Amounts always show in the workspace's currency.">
-                <div className="max-w-md space-y-1.5">
-                    <Label htmlFor="pref-timezone">Time zone</Label>
-                    <Select value={prefs.timezoneOverride || "__default__"} disabled={loading} onValueChange={(value) => { const next = value === "__default__" ? "" : value; save({ timezoneOverride: next }, { timezoneOverride: next || null }); }}>
-                        <SelectTrigger id="pref-timezone" className="w-full"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="__default__">Workspace default</SelectItem>
-                            {TIME_ZONES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-                        </SelectContent>
-                    </Select>
-                </div>
-            </Section>
+    const timeZone = (
+        <Section layout="split" title="Time zone" description="Your workspace's time zone applies unless you choose your own here. Amounts always show in the workspace's currency.">
+            <Select value={prefs.timezoneOverride || "__default__"} disabled={loading} onValueChange={(value) => { const next = value === "__default__" ? "" : value; save({ timezoneOverride: next }, { timezoneOverride: next || null }); }}>
+                <SelectTrigger id="pref-timezone" aria-label="Time zone" className="w-64 max-w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                    <SelectItem value="__default__">Workspace default</SelectItem>
+                    {TIME_ZONES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                </SelectContent>
+            </Select>
+        </Section>
+    );
 
-            <Section layout="split" title="Reset" description="Put every preference on this page, and the choices you made in each list, back to the workspace defaults.">
-                <Button type="button" variant="outline" onClick={resetToDefaults} disabled={loading}><RotateCcw className="size-4" />Reset preferences</Button>
-            </Section>
-        </div>
+    return (
+        <>
+            {header}
+            <SettingsSections
+                label="Preferences"
+                sections={[
+                    { id: "appearance", label: "Appearance", content: appearance },
+                    { id: "navigation", label: "Start page and menu", content: navigation },
+                    { id: "time-zone", label: "Time zone", content: timeZone },
+                ]}
+            />
+        </>
     );
 }
 
@@ -224,9 +247,9 @@ export function NotificationsPanel() {
         return <p role="alert" className="text-sm text-destructive">Your notification choices couldn&apos;t be loaded. <button type="button" className="underline" onClick={reload}>Try again</button></p>;
     }
     return (
-        <div className="space-y-6">
+        <div className="space-y-3">
             <Section layout="split" title="What to notify me about" description="Turn off the kinds of notification you don't need. Security notices, such as an unusual sign-in, always arrive.">
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
                     {MUTABLE_NOTIFICATION_CATEGORIES.map((category) => (
                         <label key={category.value} className="flex items-center gap-2 text-sm">
                             <Checkbox

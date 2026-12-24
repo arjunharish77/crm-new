@@ -29,6 +29,8 @@ module.exports = (page) => page.evaluate(() => {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
       if (!text.textContent.trim() || !text.parentElement || !text.parentElement.checkVisibility?.()) continue;
+      // Screen-reader-only text (the "Skip to content" link) is clipped to 1px on purpose.
+      if (text.parentElement.closest(".sr-only")) continue;
       const range = document.createRange();
       range.selectNodeContents(text);
       const box = range.getBoundingClientRect();

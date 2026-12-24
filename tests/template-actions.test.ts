@@ -166,7 +166,8 @@ describe("global search follows module levels and field rules", () => {
     const noLeads = { id: "u1", tenantId: "t1", role: { permissions: { modules: { leads: "none" } } } };
     const results = await searchTenantData(noLeads as any, "asha");
     expect(results.leads).toEqual([]);
-    expect(queryMock.mock.calls.some((call) => String(call[0]).includes('from "Lead"'))).toBe(false);
+    // Tasks look up their own lead's name (to take a hidden one out of the title); leads aren't searched.
+    expect(queryMock.mock.calls.some((call) => /from "Lead" where/.test(String(call[0])))).toBe(false);
   });
 
   it("doesn't match or return a hidden phone or email", async () => {
@@ -179,6 +180,15 @@ describe("global search follows module levels and field rules", () => {
     expect(leadSql).not.toContain("email ilike");
     expect(results.leads[0].phone).toBeNull();
     expect(results.leads[0].email).toBeNull();
+  });
+});
+
+describe("Export off for leads", () => {
+  it("also refuses the lists that carry a lead's phone or email", async () => {
+    const { tableExportDenial } = await import("@/lib/server/table-exports");
+    const user = (exports: boolean) => ({ id: "u1", tenantId: "t1", role: { permissions: { modules: { leads: "full", integrations: "full" } } }, permissionTemplates: [{ permissions: { actions: { lead: { view: true, export: exports } } } }] });
+    for (const table of ["CASES", "CALL_LOGS", "VOICE_BOT_CALLS"]) expect(await tableExportDenial(user(false), { table })).toBe("TEMPLATE:leads");
+    expect(await tableExportDenial(user(true), { table: "CASES" })).toBeNull();
   });
 });
 

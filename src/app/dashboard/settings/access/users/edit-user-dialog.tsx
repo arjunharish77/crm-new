@@ -133,7 +133,7 @@ function SkillValueInput({ values, onChange }: SkillValueInputProps) {
                 </div>
             ) : null}
             <div className="flex gap-2">
-                <Input
+                <Input aria-label="Add a value"
                     placeholder="Type value & Enter"
                     value={input}
                     onChange={(event) => setInput(event.target.value)}
@@ -256,7 +256,7 @@ export function EditUserDialog({
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Edit User"
+            title="Edit user"
             subtitle="Update user details and assignment skills."
             icon={<Edit className="h-5 w-5" />}
             actions={
@@ -266,7 +266,7 @@ export function EditUserDialog({
                     </Button>
                     <Button type="submit" form="edit-user-form" disabled={loading}>
                         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                        {loading ? "Saving..." : "Save Changes"}
+                        {loading ? "Saving…" : "Save changes"}
                     </Button>
                 </>
             }
@@ -277,7 +277,7 @@ export function EditUserDialog({
                         name="name"
                         control={control}
                         render={({ field }) => (
-                            <Field htmlFor="edit-full-name" label="Full Name" error={errors.name?.message}>
+                            <Field htmlFor="edit-full-name" label="Full name" error={errors.name?.message}>
                                 <Input id="edit-full-name" {...field} />
                             </Field>
                         )}
@@ -299,7 +299,7 @@ export function EditUserDialog({
                     render={({ field }) => (
                         <Field htmlFor="edit-phone" label="Agent phone (optional)" error={errors.phone?.message}>
                             <PhoneInput id="edit-phone" value={field.value} onChange={field.onChange} onBlur={field.onBlur} aria-invalid={!!errors.phone} />
-                            <p className="text-xs text-muted-foreground">Plivo rings this number for the user’s calls. A User-Agent Mapping overrides it; a number without a country code uses the workspace’s default country.</p>
+                            <p className="text-xs text-muted-foreground">The phone system rings this number for the user’s calls, unless Settings › Integrations › Phone system links them to another one. A number without a country code uses the workspace’s default country.</p>
                         </Field>
                     )}
                 />
@@ -329,7 +329,7 @@ export function EditUserDialog({
                     name="permissionTemplateId"
                     control={control}
                     render={({ field }) => (
-                        <Field htmlFor="edit-permission-template-override" label="Permission Template Override">
+                        <Field htmlFor="edit-permission-template-override" label="Permission template override">
                             <Select
                                 value={field.value || NONE_VALUE}
                                 onValueChange={(value) => field.onChange(value === NONE_VALUE ? "" : value)}
@@ -406,11 +406,11 @@ export function EditUserDialog({
                     control={control}
                     render={({ field }) => (
                         <div className="flex items-start gap-3 rounded-lg border border-border p-4">
-                            <Switch checked={field.value} onCheckedChange={field.onChange} />
+                            <Switch aria-label="Available for lead/opportunity assignment" checked={field.value} onCheckedChange={field.onChange} />
                             <div>
                                 <Label>Available for lead/opportunity assignment</Label>
                                 <p className="text-xs text-muted-foreground">
-                                    Turn off when this user is away or on leave -- distribution rules will skip them until this is switched back on.
+                                    Turn off when this user is away or on leave; distribution rules will skip them until this is switched back on.
                                 </p>
                             </div>
                         </div>
@@ -419,10 +419,10 @@ export function EditUserDialog({
 
                 <div className="rounded-lg border border-border p-4">
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                        <h2 className="text-sm font-semibold">Assignment Skills</h2>
+                        <h2 className="text-sm font-semibold">Assignment skills</h2>
                         <Button type="button" size="sm" variant="outline" onClick={() => append({ category: "", values: [] })}>
                             <Plus className="h-4 w-4" />
-                            Add Category
+                            Add category
                         </Button>
                     </div>
 
@@ -453,7 +453,7 @@ export function EditUserDialog({
                                                 label="Category (Key)"
                                                 error={errors.skills?.[index]?.category?.message}
                                             >
-                                                <Input {...field} placeholder="e.g. Language" />
+                                                <Input aria-label="Category" {...field} placeholder="e.g. Language" />
                                             </Field>
                                         )}
                                     />

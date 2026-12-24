@@ -1,6 +1,6 @@
 "use client";
 
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type Announcements, type DragEndEvent } from "@dnd-kit/core";
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useDraggable, useSensor, useSensors, type Announcements, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { AlertCircle, ArrowDown, ArrowUp, Copy, GripVertical, LayoutTemplate, Lock, Plus, Trash2 } from "lucide-react";
@@ -101,7 +101,28 @@ export function BlockRowList({ blocks, selectedId, actions, listLabel, issueIds 
   );
 }
 
-export function BlockCanvas({ doc, selectedId, purpose, actions, issueIds }: { doc: BlockDocument; selectedId: string | null; purpose: string; actions: CanvasActions; issueIds?: ReadonlySet<string> }) {
+const PALETTE_ITEM = "flex min-w-0 items-start gap-1.5 rounded-lg border bg-card px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+type PaletteEntry = (typeof PALETTE)[number];
+const PaletteLabel = ({ entry }: { entry: PaletteEntry }) => (
+  <>
+    <Plus className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+    <span className="min-w-0">
+      <span className="block text-xs font-medium">{entry.label}</span>
+      <span className="block truncate text-xs text-muted-foreground">{entry.description}</span>
+    </span>
+  </>
+);
+/** A palette entry that can also be dragged onto the design (the builder's own DndContext takes the drop). A click still adds it. */
+function DraggablePaletteItem({ entry, disabled, onAdd }: { entry: PaletteEntry; disabled: boolean; onAdd: () => void }) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: `palette:${entry.type}`, disabled });
+  return (
+    <button ref={setNodeRef} type="button" disabled={disabled} onClick={onAdd} {...listeners} aria-roledescription={attributes["aria-roledescription"]} title="Click to add it, or drag it onto the email" className={cn(PALETTE_ITEM, "cursor-grab", isDragging && "opacity-50")}>
+      <PaletteLabel entry={entry} />
+    </button>
+  );
+}
+
+export function BlockCanvas({ doc, selectedId, purpose, actions, issueIds, dragPalette }: { doc: BlockDocument; selectedId: string | null; purpose: string; actions: CanvasActions; issueIds?: ReadonlySet<string>; /** Palette entries can be dragged onto the design view. */ dragPalette?: boolean }) {
   const { body, footer } = splitFooter(doc);
   const full = doc.blocks.length >= MAX_BLOCKS;
   const marketing = purpose === "MARKETING";
@@ -109,19 +130,11 @@ export function BlockCanvas({ doc, selectedId, purpose, actions, issueIds }: { d
   return (
     <div className="space-y-3" data-testid="block-canvas">
       <div role="group" aria-label="Add a block" aria-describedby="block-palette-where" className="grid grid-cols-2 gap-1">
-        {PALETTE.map((entry) => (
-          <button
-            key={entry.type}
-            type="button"
-            disabled={full}
-            onClick={() => actions.onAdd(entry.type)}
-            className="flex min-w-0 items-start gap-1.5 rounded-lg border bg-card px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-          >
-            <Plus className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="min-w-0">
-              <span className="block text-xs font-medium">{entry.label}</span>
-              <span className="block truncate text-[11px] text-muted-foreground">{entry.description}</span>
-            </span>
+        {PALETTE.map((entry) => dragPalette ? (
+          <DraggablePaletteItem key={entry.type} entry={entry} disabled={full} onAdd={() => actions.onAdd(entry.type)} />
+        ) : (
+          <button key={entry.type} type="button" disabled={full} onClick={() => actions.onAdd(entry.type)} className={PALETTE_ITEM}>
+            <PaletteLabel entry={entry} />
           </button>
         ))}
       </div>

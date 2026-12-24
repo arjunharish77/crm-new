@@ -16,10 +16,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Card } from "@/components/ui/card";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { IconButton } from "@/components/ui/icon-button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EmptyState } from "@/components/common/empty-state";
+import { StatusBadge } from "@/components/common/status-badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StandardDialog } from "@/components/common/standard-dialog";
-import { Info } from "lucide-react";
 import { useConfirm } from "@/components/common/dialogs-provider";
 
 type TargetModule = "LEAD" | "OPPORTUNITY" | "BOTH";
@@ -56,7 +59,7 @@ interface Playbook {
 const TARGET_MODULE_LABELS: Record<TargetModule, string> = {
     LEAD: "Leads",
     OPPORTUNITY: "Opportunities",
-    BOTH: "Leads & Opportunities",
+    BOTH: "Leads & opportunities",
 };
 
 const EMPTY_ITEM: PlaybookItemDraft = {
@@ -198,56 +201,57 @@ export default function TaskPlaybooksSettingsPage() {
     };
 
     return (
-        <div className="min-w-0 space-y-4">
-            <PageHeader title="Task playbooks" description="Create reusable sets of follow-up tasks for leads and opportunities." actions={
+        <div className="min-w-0">
+            <PageHeader title="Task playbooks" description="Sets of follow-up tasks that can be added to a lead or an opportunity in one go." primaryAction={
                 <Button onClick={openCreate}>
                     <Plus className="size-4" />
-                    New Playbook
+                    Add playbook
                 </Button>
             } />
 
             {loading ? (
-                <p className="text-sm text-muted-foreground">Loading...</p>
+                <Skeleton className="h-32 w-full" aria-label="Loading" />
             ) : loadError ? (
                 <ErrorState description={loadError} onRetry={fetchPlaybooks} />
             ) : playbooks.length === 0 ? (
-                <Alert variant="info">
-                    <Info />
-                    <AlertDescription>No task playbooks yet. Create one to bundle standard follow-up tasks together.</AlertDescription>
-                </Alert>
+                <EmptyState icon={<ClipboardList />} title="No task playbooks yet" description="A playbook bundles the usual follow-up tasks, so they are added together." action={<Button variant="outline" onClick={openCreate}><Plus className="size-4" />Add playbook</Button>} />
             ) : (
-                <Card className="overflow-hidden py-0">
-                    <div className="divide-y">
-                        {playbooks.map((playbook) => (
-                            <div key={playbook.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
-                                <div className="flex items-start gap-3">
-                                    <ClipboardList className="mt-0.5 size-5 text-primary" />
-                                    <div>
-                                        <div className="flex flex-wrap items-center gap-2 font-medium">
-                                            {playbook.name}
-                                            <Badge variant={playbook.isActive ? "default" : "outline"}>{playbook.isActive ? "Active" : "Off"}</Badge>
+                <Card className="gap-0 overflow-hidden py-0">
+                    <Table data-phone-cards>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Playbook</TableHead>
+                                <TableHead>For</TableHead>
+                                <TableHead className="text-right">Tasks</TableHead>
+                                <TableHead>State</TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {playbooks.map((playbook) => (
+                                <TableRow key={playbook.id}>
+                                    <TableCell className="w-full max-w-0">
+                                        <div className="flex min-w-0 items-baseline gap-2">
+                                            <span className="shrink-0 font-medium">{playbook.name}</span>
+                                            {playbook.description ? <span className="min-w-0 truncate text-muted-foreground" title={playbook.description}>{playbook.description}</span> : null}
                                         </div>
-                                        {playbook.description && <div className="text-xs text-muted-foreground">{playbook.description}</div>}
-                                        <div className="mt-1 flex gap-1">
-                                            <Badge variant="outline">{TARGET_MODULE_LABELS[playbook.targetModule]}</Badge>
-                                            <Badge variant="outline">{playbook.itemCount} task{playbook.itemCount === 1 ? "" : "s"}</Badge>
+                                    </TableCell>
+                                    <TableCell>{TARGET_MODULE_LABELS[playbook.targetModule]}</TableCell>
+                                    <TableCell className="text-right">{playbook.itemCount}</TableCell>
+                                    <TableCell><StatusBadge tone={playbook.isActive ? "success" : "neutral"} label={playbook.isActive ? "Active" : "Off"} /></TableCell>
+                                    <TableCell className="py-0.5">
+                                        <div className="flex items-center justify-end gap-0.5">
+                                            <Button variant="ghost" size="xs" onClick={() => openUsage(playbook)} aria-label={`Usage of ${playbook.name}`}>
+                                                <BarChart3 className="size-3.5" />Usage
+                                            </Button>
+                                            <IconButton label={`Edit ${playbook.name}`} onClick={() => openEdit(playbook)}><Pencil className="size-4" /></IconButton>
+                                            <IconButton label={`Delete ${playbook.name}`} onClick={() => handleDelete(playbook)} className="text-muted-foreground hover:text-destructive"><Trash2 className="size-4" /></IconButton>
                                         </div>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                    <Button variant="ghost" size="sm" onClick={() => openUsage(playbook)}>
-                                        <BarChart3 className="size-4" />Usage
-                                    </Button>
-                                    <Button variant="ghost" size="icon" aria-label={`Edit ${playbook.name}`} onClick={() => openEdit(playbook)}>
-                                        <Pencil className="size-4" />
-                                    </Button>
-                                    <Button variant="ghost" size="icon" aria-label={`Delete ${playbook.name}`} onClick={() => handleDelete(playbook)}>
-                                        <Trash2 className="size-4 text-destructive" />
-                                    </Button>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
                 </Card>
             )}
 
@@ -300,27 +304,27 @@ export default function TaskPlaybooksSettingsPage() {
             <StandardDialog
                 open={dialogOpen}
                 onClose={() => setDialogOpen(false)}
-                title={editingId ? "Edit Playbook" : "New Playbook"}
-                maxWidth="lg"
+                title={editingId ? "Edit playbook" : "Add playbook"}
+                maxWidth="md"
                 actions={
                     <>
                         <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-                        <Button disabled={saving} onClick={handleSave}>{saving ? "Saving..." : "Save Playbook"}</Button>
+                        <Button disabled={saving} onClick={handleSave}>{saving ? "Saving…" : "Save playbook"}</Button>
                     </>
                 }
             >
                 <div className="space-y-4 py-2">
                     <div className="grid gap-3 md:grid-cols-2">
                         <div className="space-y-1.5">
-                            <Label>Playbook Name</Label>
-                            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. New Enquiry Follow-up" />
+                            <Label>Playbook name</Label>
+                            <Input aria-label="Playbook name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. New Enquiry Follow-up" />
                         </div>
                         <div className="space-y-1.5">
-                            <Label>Applies To</Label>
+                            <Label>Applies to</Label>
                             <Select value={targetModule} onValueChange={(value) => setTargetModule(value as TargetModule)}>
-                                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                                <SelectTrigger aria-label="Applies to" className="w-full"><SelectValue /></SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="BOTH">Leads &amp; Opportunities</SelectItem>
+                                    <SelectItem value="BOTH">Leads &amp; opportunities</SelectItem>
                                     <SelectItem value="LEAD">Leads only</SelectItem>
                                     <SelectItem value="OPPORTUNITY">Opportunities only</SelectItem>
                                 </SelectContent>
@@ -329,10 +333,10 @@ export default function TaskPlaybooksSettingsPage() {
                     </div>
                     <div className="space-y-1.5">
                         <Label>Description (optional)</Label>
-                        <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+                        <Textarea aria-label="Description (optional)" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Switch checked={isActive} onCheckedChange={setIsActive} />
+                        <Switch aria-label="Playbook enabled" checked={isActive} onCheckedChange={setIsActive} />
                         <Label>Playbook enabled</Label>
                     </div>
 
@@ -341,7 +345,7 @@ export default function TaskPlaybooksSettingsPage() {
                             <p className="text-sm font-semibold">Tasks in this playbook</p>
                             <Button variant="outline" size="sm" onClick={addItem}>
                                 <Plus className="size-4" />
-                                Add Task
+                                Add task
                             </Button>
                         </div>
                         <div className="space-y-3">
@@ -350,23 +354,23 @@ export default function TaskPlaybooksSettingsPage() {
                                     <div className="flex flex-wrap items-center justify-between">
                                         <span className="text-xs font-semibold text-muted-foreground">Task {index + 1}</span>
                                         <div className="flex items-center gap-1">
-                                            <Button variant="ghost" size="icon" className="size-6" disabled={index === 0} onClick={() => moveItem(index, -1)}>
+                                            <Button aria-label="Move task up" variant="ghost" size="icon" className="size-6" disabled={index === 0} onClick={() => moveItem(index, -1)}>
                                                 <ArrowUp className="size-3.5" />
                                             </Button>
-                                            <Button variant="ghost" size="icon" className="size-6" disabled={index === items.length - 1} onClick={() => moveItem(index, 1)}>
+                                            <Button aria-label="Move task down" variant="ghost" size="icon" className="size-6" disabled={index === items.length - 1} onClick={() => moveItem(index, 1)}>
                                                 <ArrowDown className="size-3.5" />
                                             </Button>
-                                            <Button variant="ghost" size="icon" className="size-6" onClick={() => removeItem(index)}>
+                                            <Button aria-label="Remove" variant="ghost" size="icon" className="size-6" onClick={() => removeItem(index)}>
                                                 <X className="size-3.5" />
                                             </Button>
                                         </div>
                                     </div>
-                                    <Input
+                                    <Input aria-label="Task title"
                                         placeholder="Task title (e.g. Call to introduce course options)"
                                         value={item.title}
                                         onChange={(e) => updateItem(index, { title: e.target.value })}
                                     />
-                                    <Textarea
+                                    <Textarea aria-label="Description (optional)"
                                         placeholder="Description (optional)"
                                         rows={2}
                                         value={item.description}
@@ -376,7 +380,7 @@ export default function TaskPlaybooksSettingsPage() {
                                         <div className="space-y-1">
                                             <Label className="text-xs">Priority</Label>
                                             <Select value={item.priority} onValueChange={(value) => updateItem(index, { priority: value as Priority })}>
-                                                <SelectTrigger className="w-full" size="sm"><SelectValue /></SelectTrigger>
+                                                <SelectTrigger aria-label="Priority" className="w-full" size="sm"><SelectValue /></SelectTrigger>
                                                 <SelectContent>
                                                     <SelectItem value="LOW">Low</SelectItem>
                                                     <SelectItem value="MEDIUM">Medium</SelectItem>
@@ -387,7 +391,7 @@ export default function TaskPlaybooksSettingsPage() {
                                         </div>
                                         <div className="space-y-1">
                                             <Label className="text-xs">Due (days after apply)</Label>
-                                            <Input
+                                            <Input aria-label="Due (days after apply)"
                                                 type="number"
                                                 min={0}
                                                 value={item.dueInDays}
@@ -395,7 +399,7 @@ export default function TaskPlaybooksSettingsPage() {
                                             />
                                         </div>
                                         <div className="flex items-end gap-2 pb-1.5">
-                                            <Switch
+                                            <Switch aria-label="Assign to record owner"
                                                 checked={item.assignToRecordOwner}
                                                 onCheckedChange={(checked) => updateItem(index, { assignToRecordOwner: checked })}
                                             />

@@ -10,7 +10,7 @@ import { StatusBadge } from "@/components/common/status-badge";
 import { ErrorState } from "@/components/common/error-state";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Section } from "@/components/common/section";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { ApiBox, inboundEventStatus } from "./integrations-shared";
@@ -21,39 +21,23 @@ import type { IntegrationsSettings } from "./use-integrations-settings";
 // UI audit 2026-12-16: IN-10 event statuses in words (StatusBadge), sentence case, and the shared
 // skeleton and inline error (same as the messaging tab, IN-13).
 export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
-    const { loading, sectionState, inboundEvents, testPayload, setTestPayload, testingInbound, testResult, fetchInboundWebhookData, handleSendTestPayload, handleRetryInboundEvent, copyToClipboard } = s;
+    const { sectionState, inboundEvents, testPayload, setTestPayload, testingInbound, testResult, fetchInboundWebhookData, handleSendTestPayload, handleRetryInboundEvent, copyToClipboard } = s;
     return (
-        <div className="min-w-0 space-y-4">{sectionState.inbound === 'loading' ? <FormSkeleton rows={3} label="Loading lead capture" /> : sectionState.inbound === 'error' ? <ErrorState variant="inline" title="Lead capture couldn't be loaded" description="Check your connection and try again." onRetry={fetchInboundWebhookData} /> : <>
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Lead capture webhook</CardTitle>
-                            <CardDescription>
-                                Use this endpoint to push leads into your CRM from external web forms (e.g., Elementor, Typeform).
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
+        <div className="min-w-0">{sectionState.inbound === 'loading' ? <FormSkeleton rows={3} label="Loading lead capture" /> : sectionState.inbound === 'error' ? <ErrorState variant="inline" title="Lead capture couldn't be loaded" description="Check your connection and try again." onRetry={fetchInboundWebhookData} /> : <>
+                    {/* The address and its secret beside the test console; the log of requests under both. */}
+                    <div className="grid min-w-0 gap-x-8 lg:grid-cols-2">
+                        <Section title="Lead capture webhook" description="Push leads into the CRM from web forms such as Elementor or Typeform." className="border-b-0">
                             <ApiBox value="/api/integrations/inbound/leads/YOUR_TENANT_ID" onCopy={copyToClipboard} />
-
-                            <Alert>
-                                <AlertTriangle className="text-status-warning-foreground" />
-                                <AlertDescription>
-                                    Send a POST body with at least <code>name</code>. Email, phone, company, source, and status are also accepted.
-                                    Sign requests with <code>X-Webhook-Timestamp</code> (unix seconds) and <code>X-Webhook-Signature</code>
-                                    (hex HMAC-SHA256 of <code>{'{timestamp}.{rawBody}'}</code> using the secret below). Requests older than 5 minutes are rejected.
-                                    An optional <code>X-Idempotency-Key</code> header prevents duplicate leads on retry.
-                                </AlertDescription>
-                            </Alert>
-
+                            <p className="text-xs text-muted-foreground">
+                                Send a POST body with at least <code>name</code>. Email, phone, company, source, and status are also accepted.
+                                Sign requests with <code>X-Webhook-Timestamp</code> (unix seconds) and <code>X-Webhook-Signature</code>
+                                (hex HMAC-SHA256 of <code>{'{timestamp}.{rawBody}'}</code> using the secret below). Requests older than 5 minutes are rejected.
+                                An optional <code>X-Idempotency-Key</code> header prevents duplicate leads on retry.
+                            </p>
                             <InboundSigningSecret s={s} />
-                        </CardContent>
-                    </Card>
+                        </Section>
 
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Test payload console</CardTitle>
-                            <CardDescription>Send a real signed test request through the exact same path an external caller hits.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
+                        <Section title="Test payload console" description="Sends a real signed request the way an outside form would." className="border-b-0">
                             <Textarea
                                 rows={5}
                                 aria-label="Test payload (JSON)"
@@ -61,7 +45,7 @@ export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
                                 value={testPayload}
                                 onChange={(event) => setTestPayload(event.target.value)}
                             />
-                            <Button variant="outline" disabled={testingInbound} onClick={handleSendTestPayload}>
+                            <Button variant="outline" size="sm" disabled={testingInbound} onClick={handleSendTestPayload}>
                                 <Send className="size-4" />
                                 {testingInbound ? 'Sending…' : 'Send test payload'}
                             </Button>
@@ -70,23 +54,19 @@ export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
                                     {testResult.error ? <AlertTriangle /> : <CheckCircle2 />}
                                     <AlertDescription>
                                         {testResult.error ? `Failed: ${testResult.error}` : `Succeeded${testResult.result?.duplicate ? ' (duplicate, no new lead created)' : ` — lead ID ${testResult.result?.leadId}`}`}
-                                        <pre className="mt-2 overflow-auto rounded bg-muted/40 p-2 text-xs">{JSON.stringify(testResult.request, null, 2)}</pre>
+                                        <pre className="mt-2 max-h-40 overflow-auto rounded bg-muted/40 p-2 text-xs">{JSON.stringify(testResult.request, null, 2)}</pre>
                                     </AlertDescription>
                                 </Alert>
                             )}
-                        </CardContent>
-                    </Card>
+                        </Section>
+                    </div>
 
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Recent events</CardTitle>
-                            <CardDescription>Every inbound request, including rejected and failed ones (dead-letter view).</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            {inboundEvents.length === 0 ? (
-                                <p className="text-sm text-muted-foreground">No inbound events yet.</p>
-                            ) : (
-                                <Table>
+                    <Section title="Recent events" description="Every request that came in, including rejected and failed ones." className="border-t">
+                        {inboundEvents.length === 0 ? (
+                            <p className="text-sm text-muted-foreground">No inbound events yet.</p>
+                        ) : (
+                            <div className="overflow-hidden rounded-lg border bg-card">
+                                <Table exportName="Lead capture log">
                                     <TableHeader>
                                         <TableRow>
                                             <TableHead>Time</TableHead>
@@ -102,8 +82,8 @@ export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
                                                 <TableCell>
                                                     <StatusBadge {...inboundEventStatus(event.status)} />
                                                 </TableCell>
-                                                <TableCell className="whitespace-normal text-xs">
-                                                    {event.errorMessage || (event.leadId ? `Lead ${event.leadId}` : '-')}
+                                                <TableCell className="w-full whitespace-normal text-xs">
+                                                    {event.errorMessage || (event.leadId ? `Lead ${event.leadId}` : '—')}
                                                 </TableCell>
                                                 <TableCell>
                                                     {event.status === 'FAILED' && (
@@ -114,9 +94,9 @@ export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
                                         ))}
                                     </TableBody>
                                 </Table>
-                            )}
-                        </CardContent>
-                    </Card>
+                            </div>
+                        )}
+                    </Section>
                 </>}</div>
     );
 }
@@ -146,7 +126,7 @@ export function InboundSigningSecret({ s }: { s: IntegrationsSettings }) {
     };
 
     return (
-        <div ref={block} className="space-y-2 rounded-lg border p-3">
+        <div ref={block} className="space-y-2">
             <Label htmlFor="integrations-signing-secret-1">Signing secret</Label>
             {shown ? (
                 <RevealedSecretValue id="integrations-signing-secret-1" label="Signing secret" shown={shown} onCopy={copyToClipboard} onHide={hide}
@@ -154,7 +134,7 @@ export function InboundSigningSecret({ s }: { s: IntegrationsSettings }) {
             ) : inboundSettings.configured ? (
                 <div className="flex min-w-0 items-center gap-2">
                     <Input id="integrations-signing-secret-1" readOnly type="password" value={SECRET_MASK} aria-label="Signing secret (saved, hidden)" className="font-mono text-xs" />
-                    <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-9" disabled={revealing} aria-busy={revealing || undefined} onClick={reveal}>
+                    <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-8" disabled={revealing} aria-busy={revealing || undefined} onClick={reveal}>
                         <Eye className="size-4" aria-hidden />Reveal
                     </Button>
                 </div>

@@ -24,7 +24,7 @@ export function EmptyState({ icon, title, description, action, variant = "page",
     return (
         <div
             role="status"
-            className={cn("flex flex-col items-center justify-center text-center", inline ? "gap-2 px-4 py-8" : "gap-3 px-8 py-16", className)}
+            className={cn("flex flex-col items-center justify-center text-center", inline ? "gap-1.5 px-4 py-5" : "gap-2 px-4 py-6", className)}
         >
             <div
                 className={cn(

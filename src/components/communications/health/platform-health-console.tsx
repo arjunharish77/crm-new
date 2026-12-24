@@ -10,7 +10,8 @@ import { StatusBadge } from "@/components/common/status-badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { countTone, queueAgeTone, quotaTone, type HealthTone, type HeartbeatStatus } from "@/lib/communication-reports/health";
-import type { StatusTone } from "@/lib/display/status";
+import { humanizeEnum, type StatusTone } from "@/lib/display/status";
+import { countOf, plainStatus } from "@/lib/display/labels";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // Communications P2 WP-M: the Super Admin "Email health" screen. Read only; every action stays on the
@@ -40,7 +41,7 @@ const HEARTBEAT: Record<HeartbeatStatus, { label: string; tone: StatusTone }> = 
   STALE: { label: "Late", tone: "warning" },
   DOWN: { label: "Not reporting", tone: "danger" },
 };
-const ROUTE: Record<string, string> = { LEGACY: "Own connector", SES_CANARY: "Trial (canary)", SES: "Unnatify email", BLOCKED: "Unnatify only" };
+const ROUTE: Record<string, string> = { LEGACY: "Own connector", SES_CANARY: "Trial", SES: "Unnatify email", BLOCKED: "Unnatify only" };
 const REPUTATION_TONE: Record<string, StatusTone> = { NORMAL: "success", WARNED: "warning", RESTRICTED: "danger", PAUSED: "danger" };
 
 export function formatAge(ms: number | null): string {
@@ -53,27 +54,33 @@ export function formatAge(ms: number | null): string {
   return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} d`;
 }
 
+// Worker and queue names arrive as stored ("event-projector", "tenantOutbox"); shown in words, the stored name kept as a tooltip.
+const plainName = (value: string) => humanizeEnum(value.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[.:]+/g, "_"));
+// Two sections side by side on a wide screen, stacked below it (UI review 23 Dec 2026, L5: the page was two screens long).
+const PAIR = "grid min-w-0 gap-x-8 border-b lg:grid-cols-2";
+const PAIR_FIRST = "first:pt-3 lg:border-b-0";
+
 const count = (value: number | null | undefined, unavailable = "Not available") => (value === null || value === undefined ? unavailable : value.toLocaleString("en-IN"));
 
 export function HealthSummary({ view }: { view: PlatformHealthView }) {
   const beats = view.service.heartbeats;
   return (
     <div className="min-w-0">
-      <Section title="Communications service" description="Each worker writes a heartbeat with its queue ages. Ready means a fresh heartbeat; the service's own readiness endpoint isn't reachable from the CRM.">
+      <Section title="Communications service" description="Each worker reports in regularly with the age of its queues. Ready means it reported in recently; the service's own readiness check can't be reached from the CRM.">
         {!view.service.readable || beats === null ? (
           <p className="text-sm text-muted-foreground">Not readable: the CRM login can&apos;t read the service tables. Ask engineering to run <code className="break-all">comm_admin_grant_crm_reader</code> for the CRM login.</p>
         ) : beats.length === 0 ? (
           <p className="text-sm text-muted-foreground">No worker has reported yet.</p>
         ) : (
-          <Table>
-            <TableHeader><TableRow><TableHead>Worker</TableHead><TableHead>State</TableHead><TableHead>Last heartbeat</TableHead><TableHead>Queue ages</TableHead><TableHead>Version</TableHead></TableRow></TableHeader>
+          <Table exportName="Communications workers" data-phone-cards>
+            <TableHeader><TableRow><TableHead>Worker</TableHead><TableHead>State</TableHead><TableHead>Last heard from</TableHead><TableHead>Oldest item in each queue</TableHead><TableHead>Version</TableHead></TableRow></TableHeader>
             <TableBody>
               {beats.map((beat) => (
                 <TableRow key={beat.worker}>
-                  <TableCell className="font-medium">{beat.worker}</TableCell>
+                  <TableCell className="font-medium" title={beat.worker}>{plainName(beat.worker)}</TableCell>
                   <TableCell><StatusBadge tone={HEARTBEAT[beat.status].tone} label={HEARTBEAT[beat.status].label} /></TableCell>
                   <TableCell>{beat.seenAt ? formatWorkspaceDateTime(beat.seenAt) : "—"}</TableCell>
-                  <TableCell className="text-xs">{Object.keys(beat.queueAgesMs).length ? Object.entries(beat.queueAgesMs).map(([key, ms]) => `${key} ${formatAge(ms)}`).join(", ") : "—"}</TableCell>
+                  <TableCell className="text-xs">{Object.keys(beat.queueAgesMs).length ? Object.entries(beat.queueAgesMs).map(([key, ms]) => `${plainName(key)} ${formatAge(ms)}`).join(", ") : "—"}</TableCell>
                   <TableCell className="text-xs">{beat.version ?? "—"}</TableCell>
                 </TableRow>
               ))}
@@ -82,8 +89,9 @@ export function HealthSummary({ view }: { view: PlatformHealthView }) {
         )}
       </Section>
 
-      <Section title="Queues" description="Items waiting now and the age of the oldest one that is due.">
-        <Table>
+      <div className={PAIR}>
+      <Section title="Queues" description="Items waiting now and the age of the oldest one that is due." className={PAIR_FIRST}>
+        <Table exportName="Communications queues" data-phone-cards>
           <TableHeader><TableRow><TableHead>Queue</TableHead><TableHead className="text-right">Waiting</TableHead><TableHead className="text-right">Oldest</TableHead><TableHead>State</TableHead></TableRow></TableHeader>
           <TableBody>
             {view.queues.map((q) => (
@@ -91,7 +99,7 @@ export function HealthSummary({ view }: { view: PlatformHealthView }) {
                 <TableCell>{q.label}</TableCell>
                 <TableCell className="text-right">{count(q.count)}</TableCell>
                 <TableCell className="text-right">{formatAge(q.oldestAgeMs)}</TableCell>
-                <TableCell>{q.count === null ? <StatusBadge tone="neutral" label="Not available" /> : <StatusBadge tone={TONE[queueAgeTone(q.oldestAgeMs)]} label={queueAgeTone(q.oldestAgeMs) === "OK" ? "OK" : "Slow"} />}</TableCell>
+                <TableCell>{q.count === null ? <StatusBadge tone="neutral" label="Not available" /> : <StatusBadge tone={TONE[queueAgeTone(q.oldestAgeMs)]} label={queueAgeTone(q.oldestAgeMs) === "OK" ? "On time" : "Slow"} />}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -100,35 +108,38 @@ export function HealthSummary({ view }: { view: PlatformHealthView }) {
 
       <Section title="Amazon SES quota" description="Shared by every workspace. The quota is the Super Admin setting on the reputation page; the live SES quota isn't visible to the CRM.">
         {view.quota ? (
-          <DescriptionList columns={2} items={[
-            { label: "Configured 24-hour quota", value: count(view.quota.configuredDailyQuota) },
+          <DescriptionList compact items={[
+            { label: "Quota set for 24 hours", value: count(view.quota.configuredDailyQuota) },
             { label: "Accepted in the last 24 hours", value: view.quota.readable ? count(view.quota.accepted24h) : "Not readable" },
-            { label: "Headroom", value: view.quota.headroom === null ? "Not readable" : <span className="inline-flex items-center gap-2">{count(view.quota.headroom)} <StatusBadge tone={TONE[quotaTone(view.quota.usagePercent)]} label={view.quota.usagePercent === null ? "—" : `${view.quota.usagePercent}% used`} /></span> },
-            { label: "Account paused errors (1 hour)", value: count(view.quota.accountPausedErrors1h, "Not readable") },
-            { label: "Reputation mode", value: view.quota.mode === "ENFORCE" ? "Enforcing" : "Observe only" },
+            { label: "Left to send", value: view.quota.headroom === null ? "Not readable" : <span className="inline-flex items-center gap-2">{count(view.quota.headroom)} <StatusBadge tone={TONE[quotaTone(view.quota.usagePercent)]} label={view.quota.usagePercent === null ? "—" : `${view.quota.usagePercent}% used`} /></span> },
+            { label: "Sends refused because the account is paused (1 hour)", value: count(view.quota.accountPausedErrors1h, "Not readable") },
+            { label: "Reputation limits", value: view.quota.mode === "ENFORCE" ? "Enforced" : "Observe only" },
           ]} />
         ) : <p className="text-sm text-muted-foreground">Not available: the reputation settings don&apos;t exist in this database yet.</p>}
       </Section>
+      </div>
 
-      <Section title="Quarantine and dead letters">
-        <DescriptionList columns={2} items={[
-          { label: "Provider events quarantined", value: <span className="inline-flex items-center gap-2">{count(view.quarantine.projectionQuarantined)} {view.quarantine.projectionQuarantined ? <StatusBadge tone={TONE[countTone(view.quarantine.projectionQuarantined)]} label="Review" /> : null}</span> },
+      <div className={PAIR}>
+      <Section title="Events and jobs set aside" className={PAIR_FIRST}>
+        <DescriptionList compact items={[
+          { label: "Provider events set aside for review", value: <span className="inline-flex items-center gap-2">{count(view.quarantine.projectionQuarantined)} {view.quarantine.projectionQuarantined ? <StatusBadge tone={TONE[countTone(view.quarantine.projectionQuarantined)]} label="Review" /> : null}</span> },
           { label: "Provider events failed", value: count(view.quarantine.projectionFailed) },
           { label: "Provider events being retried", value: count(view.quarantine.projectionRetrying) },
-          { label: "Communications dead-letter jobs (24 hours)", value: count(view.quarantine.communicationDeadLetters24h) },
-          { label: "AWS SQS dead-letter queues", value: "Not visible to the CRM: see the AWS alarms" },
+          { label: "Communications jobs that gave up (24 hours)", value: count(view.quarantine.communicationDeadLetters24h) },
+          { label: "AWS queues of failed messages", value: "Not visible to the CRM: see the AWS alarms" },
         ]} />
       </Section>
 
-      <Section title="Stuck outcomes" description="Sends that may have reached Amazon SES with no answer yet, and messages waiting for a manual decision.">
-        <DescriptionList columns={2} items={[
-          { label: "Workspace email: unknown acceptance", value: view.stuck.tenant ? `${count(view.stuck.tenant.unknownAcceptance)} (${count(view.stuck.tenant.unknownAcceptanceOverAnHour)} over an hour; oldest ${formatAge(view.stuck.tenant.oldestUnknownAgeMs)})` : "Not available" },
-          { label: "Workspace email: manual decision", value: count(view.stuck.tenant?.needsManualDecision) },
-          { label: "Platform email: unknown acceptance", value: view.stuck.platform ? `${count(view.stuck.platform.unknownAcceptance)} (${count(view.stuck.platform.unknownAcceptanceOverAnHour)} over an hour)` : "Not available" },
-          { label: "Platform email: manual decision", value: count(view.stuck.platform?.needsManualDecision) },
-          { label: "Latest credit reconciliation", value: view.reconciliation ? `${view.reconciliation.runDay}: ${view.reconciliation.status}, ${view.reconciliation.mismatchCount} mismatch${view.reconciliation.mismatchCount === 1 ? "" : "es"}` : "Not run yet" },
+      <Section title="Stuck messages" description="Sends that may have reached Amazon SES with no answer yet, and messages waiting for a person to decide.">
+        <DescriptionList compact items={[
+          { label: "Workspace email: no answer yet", value: view.stuck.tenant ? `${count(view.stuck.tenant.unknownAcceptance)} (${count(view.stuck.tenant.unknownAcceptanceOverAnHour)} over an hour; oldest ${formatAge(view.stuck.tenant.oldestUnknownAgeMs)})` : "Not available" },
+          { label: "Workspace email: waiting for a decision", value: count(view.stuck.tenant?.needsManualDecision) },
+          { label: "Platform email: no answer yet", value: view.stuck.platform ? `${count(view.stuck.platform.unknownAcceptance)} (${count(view.stuck.platform.unknownAcceptanceOverAnHour)} over an hour)` : "Not available" },
+          { label: "Platform email: waiting for a decision", value: count(view.stuck.platform?.needsManualDecision) },
+          { label: "Latest credit reconciliation", value: view.reconciliation ? `${view.reconciliation.runDay}: ${plainStatus(view.reconciliation.status).toLowerCase()}, ${countOf(view.reconciliation.mismatchCount, "mismatch", "mismatches")}` : "Not run yet" },
         ]} />
       </Section>
+      </div>
     </div>
   );
 }
@@ -136,22 +147,22 @@ export function HealthSummary({ view }: { view: PlatformHealthView }) {
 export function TenantHealthTable({ tenants }: { tenants: PlatformHealthView["tenants"] }) {
   if (!tenants.length) return <p className="text-sm text-muted-foreground">No workspace uses Communications email yet.</p>;
   return (
-    <Table>
+    <Table exportName="Email health by workspace" data-phone-cards>
       <TableHeader><TableRow>
         <TableHead>Workspace</TableHead><TableHead>Route</TableHead><TableHead>Reputation</TableHead><TableHead className="text-right">Domains verified</TableHead>
-        <TableHead className="text-right">Tracking sets ready</TableHead><TableHead className="text-right">Queued (oldest)</TableHead><TableHead className="text-right">Unknown</TableHead><TableHead className="text-right">Manual</TableHead>
+        <TableHead className="text-right">Tracking sets ready</TableHead><TableHead className="text-right">Queued (oldest)</TableHead><TableHead className="text-right">No answer yet</TableHead><TableHead className="text-right">Need a decision</TableHead>
       </TableRow></TableHeader>
       <TableBody>
         {tenants.map((t) => (
           <TableRow key={t.tenantId}>
-            <TableCell className="font-medium">{t.tenantName}{t.tenantStatus && t.tenantStatus !== "ACTIVE" ? <span className="ml-2 text-xs text-muted-foreground">({t.tenantStatus.toLowerCase()})</span> : null}</TableCell>
-            <TableCell>{t.route ? ROUTE[t.route] ?? t.route : "—"}</TableCell>
+            <TableCell className="font-medium">{t.tenantName}{t.tenantStatus && t.tenantStatus !== "ACTIVE" ? <span className="ml-2 text-xs text-muted-foreground">({plainStatus(t.tenantStatus).toLowerCase()})</span> : null}</TableCell>
+            <TableCell>{t.route ? ROUTE[t.route] ?? humanizeEnum(t.route) : "—"}</TableCell>
             <TableCell>
               {t.reputation ? (
                 <span className="inline-flex flex-wrap items-center gap-1">
-                  <StatusBadge tone={REPUTATION_TONE[t.reputation.state] ?? "neutral"} label={t.reputation.state.toLowerCase()} />
-                  {t.reputation.observedState !== t.reputation.state ? <span className="text-xs text-muted-foreground">would be {t.reputation.observedState.toLowerCase()}</span> : null}
-                  {t.reputation.domainsNeedingAttention ? <span className="text-xs text-muted-foreground">{t.reputation.domainsNeedingAttention} domain(s)</span> : null}
+                  <StatusBadge tone={REPUTATION_TONE[t.reputation.state] ?? "neutral"} label={humanizeEnum(t.reputation.state)} />
+                  {t.reputation.observedState !== t.reputation.state ? <span className="text-xs text-muted-foreground">would be {humanizeEnum(t.reputation.observedState).toLowerCase()}</span> : null}
+                  {t.reputation.domainsNeedingAttention ? <span className="text-xs text-muted-foreground">{countOf(t.reputation.domainsNeedingAttention, "domain")} to check</span> : null}
                 </span>
               ) : "—"}
             </TableCell>
@@ -183,7 +194,7 @@ export function PlatformHealthConsole() {
   if (!view) return <FormSkeleton rows={3} />;
   return (
     <div className="min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">Read at {formatWorkspaceDateTime(view.generatedAt)}</p>
         <Button variant="outline" size="sm" onClick={() => void load()}>Refresh</Button>
       </div>
@@ -191,11 +202,11 @@ export function PlatformHealthConsole() {
       <Section title="Workspaces" description="Route and reputation per workspace with any Communications state. Change them on the routing and reputation pages.">
         <TenantHealthTable tenants={view.tenants} />
       </Section>
-      <Section title="Consoles">
-        <ul className="grid gap-2 sm:grid-cols-2">
+      <Section title="Where to act">
+        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {view.links.map((link) => (
-            <li key={link.href} className="rounded-md border p-3">
-              <Link href={link.href} className="font-medium underline-offset-4 hover:underline">{link.label}</Link>
+            <li key={link.href} className="rounded-md border bg-card px-3 py-2">
+              <Link href={link.href} className="text-sm font-medium underline-offset-4 hover:underline">{link.label}</Link>
               <p className="text-xs text-muted-foreground">{link.purpose}</p>
             </li>
           ))}

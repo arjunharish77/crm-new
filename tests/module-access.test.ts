@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canUseModule, effectiveModuleLevels, moduleRequirementForRequest } from "@/lib/module-access";
+import { canUseModule, effectiveModuleLevels, moduleRequirementForRequest, savedReportRights } from "@/lib/module-access";
 
 const rep = (modules: Record<string, unknown>, templates: Array<Record<string, unknown>> = []) => ({
   role: { permissions: { modules } },
@@ -53,5 +53,17 @@ describe("role module permissions (decided 2026-10-03)", () => {
     expect(moduleRequirementForRequest("GET", "/api/partners/me/payouts")).toBeNull();
     expect(moduleRequirementForRequest("GET", "/api/users")).toBeNull();
     expect(moduleRequirementForRequest("GET", "/api/forms/1")).toMatchObject({ module: { key: "forms" } });
+  });
+
+  it("a saved report is changed by its owner or an admin, within the role's level", () => {
+    const counsellor = { ...rep({ reports: "read" }), id: "u1" };
+    const manager = { ...rep({ reports: "write" }), id: "u2" };
+    const head = { ...rep({ reports: "full" }), id: "u3" };
+    expect(savedReportRights(counsellor, { createdBy: "u1" })).toEqual({ create: false, change: false, remove: false });
+    expect(savedReportRights(manager, { createdBy: "u2" })).toEqual({ create: true, change: true, remove: false });
+    expect(savedReportRights(manager, { createdBy: "u3" })).toEqual({ create: true, change: false, remove: false });
+    expect(savedReportRights(head, { createdBy: "u3" })).toEqual({ create: true, change: true, remove: true });
+    expect(savedReportRights({ id: "a", isTenantAdmin: true }, { createdBy: "u3" })).toEqual({ create: true, change: true, remove: true });
+    expect(savedReportRights(null, { createdBy: "u3" })).toEqual({ create: false, change: false, remove: false });
   });
 });

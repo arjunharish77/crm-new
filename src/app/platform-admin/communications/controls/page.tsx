@@ -14,7 +14,7 @@ export default function PlatformCommunicationControlsPage() {
     if (!user?.isPlatformAdmin) return <ErrorState kind="permission" title="Only Super Admins can see this page" />;
     return (
         <div className="min-w-0 space-y-4">
-            <PageHeader title="Communications controls" description="Stop all tenant communications in an emergency, and switch Communications features on or off per workspace." />
+            <PageHeader title="Communications controls" description="Stop all workspace communications in an emergency, and switch Communications features on or off per workspace." />
             <PlatformGatesConsole />
             {/* PA-08 (21 Dec 2026): the four onboarding steps per workspace, with links. */}
             <EmailOnboardingPanel />

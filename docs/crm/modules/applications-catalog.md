@@ -38,8 +38,8 @@ Sales › Applications: searchable, paginated application list; create from a le
 - Document workflow: dedicated upload/review permissions, **real malware scanning/quarantine** (placeholder today), version-history UI, retention/orphan reconciliation (phase 3–4 remaining).
 - Eligibility: location, nationality, work experience, document/course prerequisites, custom-field conditions, alternative rule groups; historical eligibility snapshots; serialising catalogue rule edits with transitions (phases 5–6 remaining).
 - Application record sharing not implemented (phase 1).
-- UI-08 Applications tab on leads; UI-15 consistent record/list patterns; full role/state/document journey verification (UI review).
-- Search by application number (UX-13) (UI-07).
+- UI-08 Applications tab on leads and opportunities: locally tested, browser checked, 23 Dec 2026. The list keeps search and page on Back (UI-04, 23 Dec 2026, local). Open: full role/state/document journey verification (UI-15).
+- The top search finds applications by number and by the names on them, for applications the person can open (UX-13, UI-07; locally tested, 23 Dec 2026).
 - Old checklist (verified 22 Dec 2026): Module 12 — 8 partly done, 6 missing (offers, fee milestones, application triggers/actions/reports, import/export); Module 14 Counselling — not built (4 partial bases) — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md), gaps in [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 
 ## Known issues / risks

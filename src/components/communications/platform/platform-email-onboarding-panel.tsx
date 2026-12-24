@@ -49,7 +49,7 @@ export function onboardingRows(gates: Gates, domains: Domains, credits: Credits,
         detail: credit?.configured ? (priced ? "Set up" : "No price") : "Not set up" },
       { key: "route", label: "Route", href: `${BASE}/email-routing`,
         state: route && (route.state === "SES" || route.state === "BLOCKED") ? "done" : route?.state === "SES_CANARY" ? "partial" : "todo",
-        detail: !route ? "Legacy connector" : route.state === "SES" ? "Unnatify email" : route.state === "BLOCKED" ? "Unnatify email (legacy retired)" : route.state === "SES_CANARY" ? `Canary (${route.canaryPercent} %)` : "Legacy connector" },
+        detail: !route ? "Legacy connector" : route.state === "SES" ? "Unnatify email" : route.state === "BLOCKED" ? "Unnatify email (legacy retired)" : route.state === "SES_CANARY" ? `Trial (${route.canaryPercent}%)` : "Legacy connector" },
     ];
     return { tenantId, tenantName, steps, done: steps.filter((step) => step.state === "done").length };
   }).sort((a, b) => a.tenantName.localeCompare(b.tenantName));
@@ -83,7 +83,7 @@ export function EmailOnboardingPanel() {
             <div className="min-w-0 space-y-3">
               <WorkspaceFilterBar id="onboarding" search={search} onSearch={setSearch} mode={mode} onMode={setMode} enabledLabel="Fully onboarded" problemsLabel="Steps left" shown={filterWorkspaceRows(rows, search, mode, { enabled: (row) => row.done === 4, problems: (row) => row.done < 4 }).length} total={rows.length} />
               <div className="overflow-x-auto">
-                <Table>
+                <Table exportName="Email setup by workspace" data-phone-cards>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Workspace</TableHead>

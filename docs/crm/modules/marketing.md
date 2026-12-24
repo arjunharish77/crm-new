@@ -12,6 +12,8 @@ Legacy Marketing campaigns (email, SMS, WhatsApp through the workspace's connect
 
 ## Owner decisions
 
+- **23 Dec 2026 (review Q3): one Campaigns entry, under Communications**, listing every campaign; New campaign asks for the channel first (Email = newer engine, WhatsApp/SMS = older engine). Journeys stay under Marketing & automation; existing campaigns are unchanged. Not built yet ([review N1](../UI_REVIEW_2026-12-23.md#3-navigation-and-names)).
+
 - Round 2 (4 Oct 2026) channels: WhatsApp via **Meta Cloud API direct and BSPs** (Gupshup, Interakt, WATI, Twilio, Engati, MCube); SMS via MSG91, Gupshup SMS, Twilio SMS, Exotel, Kaleyra, MCube (DLT fields for Indian providers); email providers ZeptoMail, SES, SendGrid, Mailgun, Postmark plus SMTP; two-way replies on the lead now; both email editors per template; custom HTTP kept for any provider. **For email this is superseded by the Communications decision to use SES only on the new path (spec D02/D03, P2 Q12).** WhatsApp is Communications P4/P5; SMS is not in the Communications scope.
 - Round 1 "reach everyone" (3 Oct 2026): audiences read in batches, campaign launch continues in the worker, journey enrolment batched, call campaigns batched (0136); template approval an off-by-default workspace switch.
 - Phase A: **19** unsubscribe on campaigns, journeys and automation emails; **20** "Send message" only to the record's own address, approval extended to typed messages; **22** suspended workspaces hold campaigns; N1 journeys published by admins or Marketing = Full.

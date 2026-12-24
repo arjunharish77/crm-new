@@ -11,6 +11,8 @@ import { Section, DescriptionList } from "@/components/common/section";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { BUCKET_LABEL, ENTRY_LABEL, formatCredits, formatMinor, newRequestKey, parseMajorToMinor, priceText } from "./format";
 import { OptionSelect } from "@/components/communications/shared/option-select";
+import { SettingsSections } from "@/components/layout/settings-sections";
+import { humanizeEnum } from "@/lib/display/status";
 
 // Super Admin › Email credits › one workspace (Communications P2 WP-I; audit A01 manual settlement).
 // Settings, prepaid packs, adjustments and payments recorded by hand. Every form needs a reason; the
@@ -64,7 +66,7 @@ function AccountForm({ detail, onSubmit, busy }: { detail: PlatformCreditDetail;
     return (
         <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
             <div className="space-y-1">
-                <Label htmlFor="credit-currency">Ledger currency</Label>
+                <Label htmlFor="credit-currency">Currency (3-letter code)</Label>
                 <Input id="credit-currency" value={currency} maxLength={3} onChange={(event) => setCurrency(event.target.value.toUpperCase())} />
                 <p className="text-xs text-muted-foreground">Fixed once the workspace has any credit history.</p>
             </div>
@@ -73,7 +75,7 @@ function AccountForm({ detail, onSubmit, busy }: { detail: PlatformCreditDetail;
                 <Input id="credit-included" inputMode="numeric" value={included} onChange={(event) => setIncluded(event.target.value)} />
                 <p className="text-xs text-muted-foreground">Resets on the 1st in the workspace&apos;s time zone. Unused credits don&apos;t carry over.</p>
             </div>
-            <div className="flex items-center gap-2 pt-6">
+            <div className="flex items-center gap-2 pt-4">
                 <Switch id="credit-postpaid" checked={postpaid} onCheckedChange={setPostpaid} />
                 <Label htmlFor="credit-postpaid">Postpaid allowed</Label>
             </div>
@@ -193,7 +195,7 @@ export function CreditBucketTable({ buckets, showMoney }: { buckets: CreditBucke
     if (!buckets.length) return <p className="text-sm text-muted-foreground">No credits yet.</p>;
     return (
         <div className="min-w-0 overflow-x-auto">
-            <Table>
+            <Table exportName="Credit grants" data-phone-cards>
                 <TableHeader>
                     <TableRow>
                         <TableHead>Type</TableHead>
@@ -229,7 +231,7 @@ export function CreditEntryTable({ entries, currency }: { entries: CreditEntryRo
     if (!entries.length) return <p className="text-sm text-muted-foreground">No activity yet.</p>;
     return (
         <div className="min-w-0 overflow-x-auto">
-            <Table>
+            <Table exportName="Credit history" data-phone-cards>
                 <TableHeader>
                     <TableRow>
                         <TableHead>When</TableHead>
@@ -257,49 +259,71 @@ export function CreditEntryTable({ entries, currency }: { entries: CreditEntryRo
     );
 }
 
-export function PlatformCreditWorkspace({ detail, onAction, busy }: { detail: PlatformCreditDetail; onAction: (action: CreditAction) => Promise<boolean>; busy: boolean }) {
+export function PlatformCreditWorkspace({ detail, onAction, busy, onClose }: { detail: PlatformCreditDetail; onAction: (action: CreditAction) => Promise<boolean>; busy: boolean; onClose?: () => void }) {
     const currency = detail.account?.currency ?? "INR";
+    // One part at a time (UI review 23 Dec 2026: eight sections under each other made a very long page).
+    // Each part keeps what was typed in it while another is open.
     return (
-        <div className="min-w-0">
-            <Section title={`${detail.tenantName}: balance`} description="Credits are used in this order: included this month, then prepaid packs (soonest expiry first), then postpaid up to its cap.">
-                <DescriptionList columns={2} items={[
-                    { label: "Available now", value: formatCredits(detail.availableNow) },
-                    { label: `Included (${detail.included.period})`, value: `${formatCredits(detail.included.remaining)} of ${formatCredits(detail.included.granted)} left` },
-                    { label: "Prepaid available", value: formatCredits(detail.prepaidAvailable) },
-                    { label: "Postpaid this month", value: detail.postpaid.enabled ? `${formatCredits(detail.postpaid.usedThisPeriod)} of ${formatCredits(detail.postpaid.cap)}` : "Not allowed" },
-                    { label: "Price", value: detail.price ? `${priceText(detail.price.unitPriceMinor, detail.price.unitCredits, currency)} (${detail.price.scope === "TENANT" ? "this workspace" : "platform default"})` : "No price set: sending is blocked" },
-                    { label: "On hold (unknown acceptance)", value: String(detail.reservations.HELD ?? 0) },
-                ]} />
-                {detail.statement ? (
-                    <DescriptionList columns={2} items={[
-                        { label: "Prepaid packs owed", value: formatMinor(detail.statement.prepaidReceivableMinor, currency) },
-                        { label: "Postpaid charges", value: formatMinor(detail.statement.postpaidChargesMinor, currency) },
-                        { label: "Payments recorded", value: formatMinor(detail.statement.settledMinor, currency) },
-                        { label: "Outstanding", value: formatMinor(detail.statement.outstandingMinor, currency) },
-                    ]} />
-                ) : null}
-            </Section>
-            <Section title="Settings" layout="split" description="Changes apply at once, including to this month's buckets (never below what is already used).">
-                <AccountForm key={`${detail.tenantId}-${JSON.stringify(detail.account)}`} detail={detail} onSubmit={onAction} busy={busy} />
-            </Section>
-            <Section title="Add prepaid credits" layout="split" description="A prepaid pack. Grants with the soonest expiry are used first; grants without expiry last.">
-                <GrantForm currency={currency} onSubmit={onAction} busy={busy} />
-            </Section>
-            <Section title="Adjust a prepaid grant" layout="split" description="Corrections are added as new entries; nothing is edited or deleted.">
-                <AdjustForm key={detail.buckets.length} buckets={detail.buckets} onSubmit={onAction} busy={busy} />
-            </Section>
-            <Section title="Record a payment" layout="split" description="Manual settlement: money received outside the app. Separate from partner invoices.">
-                {detail.account ? <SettleForm currency={currency} onSubmit={onAction} busy={busy} /> : <p className="text-sm text-muted-foreground">Save the settings first.</p>}
-            </Section>
-            <Section title="Credit buckets"><CreditBucketTable buckets={detail.buckets} showMoney /></Section>
-            {detail.mismatches.length ? (
-                <Section title="Reconciliation flags" description="Found by the daily check. Resolve with an adjustment; history is never rewritten.">
-                    <ul className="space-y-1 text-sm">
-                        {detail.mismatches.map((mismatch) => <li key={mismatch.id}>{formatWorkspaceDateTime(mismatch.detectedAt)}: {mismatch.kind}{mismatch.intentRef ? ` (${mismatch.intentRef})` : ""}</li>)}
-                    </ul>
-                </Section>
-            ) : null}
-            <Section title="Journal" description="Every change, newest first. Entries are never changed or removed."><CreditEntryTable entries={detail.entries} currency={currency} /></Section>
+        <div className="min-w-0 space-y-3 rounded-lg border bg-card px-4 py-3" data-credit-workspace={detail.tenantId}>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <h2 className="min-w-0 break-words text-sm font-semibold">Credits for {detail.tenantName}</h2>
+                {onClose ? <Button type="button" size="sm" variant="ghost" onClick={onClose}>Close</Button> : null}
+            </div>
+            <SettingsSections label="Credits section" urlKey={null} sections={[
+                { id: "balance", label: "Balance", content: (
+                    <div className="min-w-0">
+                        <Section title="Balance" description="Credits are used in this order: included this month, then prepaid packs (soonest expiry first), then postpaid up to its cap.">
+                            <DescriptionList columns={2} items={[
+                                { label: "Available now", value: formatCredits(detail.availableNow) },
+                                { label: `Included (${detail.included.period})`, value: `${formatCredits(detail.included.remaining)} of ${formatCredits(detail.included.granted)} left` },
+                                { label: "Prepaid available", value: formatCredits(detail.prepaidAvailable) },
+                                { label: "Postpaid this month", value: detail.postpaid.enabled ? `${formatCredits(detail.postpaid.usedThisPeriod)} of ${formatCredits(detail.postpaid.cap)}` : "Not allowed" },
+                                { label: "Price", value: detail.price ? `${priceText(detail.price.unitPriceMinor, detail.price.unitCredits, currency)} (${detail.price.scope === "TENANT" ? "this workspace" : "platform default"})` : "No price set: sending is blocked" },
+                                { label: "On hold (no answer from the provider yet)", value: String(detail.reservations.HELD ?? 0) },
+                            ]} />
+                            {detail.statement ? (
+                                <DescriptionList columns={2} items={[
+                                    { label: "Prepaid packs owed", value: formatMinor(detail.statement.prepaidReceivableMinor, currency) },
+                                    { label: "Postpaid charges", value: formatMinor(detail.statement.postpaidChargesMinor, currency) },
+                                    { label: "Payments recorded", value: formatMinor(detail.statement.settledMinor, currency) },
+                                    { label: "Outstanding", value: formatMinor(detail.statement.outstandingMinor, currency) },
+                                ]} />
+                            ) : null}
+                        </Section>
+                        {detail.mismatches.length ? (
+                            <Section title="Differences found by the daily check" description="Put right with an adjustment; the history is never rewritten.">
+                                <ul className="space-y-1 text-sm">
+                                    {detail.mismatches.map((mismatch) => <li key={mismatch.id} title={mismatch.kind}>{formatWorkspaceDateTime(mismatch.detectedAt)}: {humanizeEnum(mismatch.kind)}{mismatch.intentRef ? ` (${mismatch.intentRef})` : ""}</li>)}
+                                </ul>
+                            </Section>
+                        ) : null}
+                        <Section title="Credit grants"><CreditBucketTable buckets={detail.buckets} showMoney /></Section>
+                    </div>
+                ) },
+                { id: "settings", label: "Settings", content: (
+                    <Section title="Settings" layout="split" description="Changes apply at once, including to this month's included credits (never below what is already used).">
+                        <AccountForm key={`${detail.tenantId}-${JSON.stringify(detail.account)}`} detail={detail} onSubmit={onAction} busy={busy} />
+                    </Section>
+                ) },
+                { id: "grant", label: "Add prepaid credits", content: (
+                    <Section title="Add prepaid credits" layout="split" description="A prepaid pack. Grants with the soonest expiry are used first; grants without expiry last.">
+                        <GrantForm currency={currency} onSubmit={onAction} busy={busy} />
+                    </Section>
+                ) },
+                { id: "adjust", label: "Adjust a grant", content: (
+                    <Section title="Adjust a prepaid grant" layout="split" description="Corrections are added as new entries; nothing is edited or deleted.">
+                        <AdjustForm key={detail.buckets.length} buckets={detail.buckets} onSubmit={onAction} busy={busy} />
+                    </Section>
+                ) },
+                { id: "payment", label: "Record a payment", content: (
+                    <Section title="Record a payment" layout="split" description="Money received outside the app, recorded by hand. Separate from partner invoices.">
+                        {detail.account ? <SettleForm currency={currency} onSubmit={onAction} busy={busy} /> : <p className="text-sm text-muted-foreground">Save the settings first.</p>}
+                    </Section>
+                ) },
+                { id: "history", label: "History", content: (
+                    <Section title="History" description="Every change, newest first. Entries are never changed or removed."><CreditEntryTable entries={detail.entries} currency={currency} /></Section>
+                ) },
+            ]} />
         </div>
     );
 }

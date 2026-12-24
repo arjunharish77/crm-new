@@ -24,15 +24,15 @@ export function StatCard({ title, value, icon, trend }: StatCardProps) {
         : "bg-primary/8 text-primary border-primary/20";
 
     return (
-        <Card className="relative h-full overflow-hidden">
+        <Card className="relative h-full overflow-hidden py-2.5">
             <CardContent>
-                <div className="mb-4 flex items-center justify-between">
-                    <span className="text-xs font-bold tracking-wide text-muted-foreground uppercase">
+                <div className="mb-0.5 flex items-center justify-between gap-2">
+                    <span className="min-w-0 text-sm font-medium text-muted-foreground">
                         {title}
                     </span>
                     <div
                         className={cn(
-                            "flex size-11 items-center justify-center rounded-xl border text-[22px]",
+                            "flex size-6 shrink-0 items-center justify-center rounded-md border [&_svg]:size-3.5",
                             toneClassName
                         )}
                     >
@@ -40,7 +40,7 @@ export function StatCard({ title, value, icon, trend }: StatCardProps) {
                     </div>
                 </div>
 
-                <div className="mb-1 text-3xl font-semibold tracking-tight">
+                <div className="text-xl font-semibold leading-7 tracking-tight">
                     {value}
                 </div>
 
@@ -58,13 +58,6 @@ export function StatCard({ title, value, icon, trend }: StatCardProps) {
                     </div>
                 )}
             </CardContent>
-
-            {/* Subtle background decoration */}
-            <div className="pointer-events-none absolute -right-2.5 -bottom-2.5 z-0 rotate-[-15deg] opacity-5">
-                {React.isValidElement(icon)
-                    ? React.cloneElement(icon as React.ReactElement<any>, { size: 100 })
-                    : icon}
-            </div>
         </Card>
     );
 }

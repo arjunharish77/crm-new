@@ -34,6 +34,8 @@ Platform admins (separate `PlatformAdmin` membership, MFA required) run all work
 | B09 module/provisioning/bootstrap/emergency hardening, B21 platform audit (suspend/reactivate and networks no longer 500; global security policy PATCH works) | deployed | `c606f5e` / `0373aa6` |
 | Communications Super Admin screens (controls, platform email, credits, routing, reputation, email health) | deployed | `sha-7eafaae` |
 | Demo workspace D1–D13 | deployed (code); Demo Tenant data partly removed by 0206 | `c606f5e` |
+| **Compact rework (23–24 Dec 2026):** every Super Admin page uses the shared header, tiles, sections and status pills; raw codes and column names are in plain words (code kept small or as a tooltip; `platform-admin/jobs/words.ts`); filters on one line; "Find a module" on a workspace's Modules; Email credits opens a workspace in six parts; typed confirmation words unchanged | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status) |
+| **Loose ends (24 Dec 2026):** the first-run page (`/bootstrap`) has the sign-in look and plain words; Failed jobs keeps its health card from the first paint (layout shift 0.15 → about 0.02); browser tab titles follow the menu ("Workspaces", "Failed jobs", "Email health"); the marketplace window now says what the server does: blocking a workspace stops new installs only. The worker removes leftover schedules of jobs it does not know when it starts | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status), [DESIGN_SYSTEM](../DESIGN_SYSTEM.md) |
 
 ## Pending
 
@@ -46,7 +48,7 @@ Platform admins (separate `PlatformAdmin` membership, MFA required) run all work
 - PA-6 Platform Admin overview loads every user and lead row to count them (scale, phase F).
 - BE-26/PA-2 off-boarding a workspace (146 workspace FKs don't cascade; 19 tables have no FK) (audit §4.2).
 - Piece 3 Batch D PA-07/PA-08: Super Admin workspace search/filters (Controls, Email domains, Credits) and the per-workspace Email onboarding panel on Controls — production accepted (`05c5c97`, 22 Dec) (see [communications-email.md](communications-email.md)).
-- UI-20 platform-admin clarity: tenant configuration with enabled/trial/readiness states, domain/logo integration, deep links, human-readable audit labels (UI review).
+- UI-20: menu groups, plain words, environment and trial states, readable audit log: locally tested, browser checked, 23 Dec 2026. Open: domain and logo settings inside the workspace page.
 - Not-built modules (Counseling G4/MH-12, Quality Management, MCP server) and module-aware workers/seeders/datasets, usage telemetry, packaging and contract tests (platform-admin review 29 Sep; old checklist modules 14, 19, 21, 22 — verified 22 Dec 2026; DevOps module 20 is now mostly built: CI, deploy, rollback, Sentry, settings check).
 - Old Supabase-era admin pages `rate-limits`, `retention`, `usage`: settled 22 Dec 2026 — each now reads real API routes (`rate-limits/stats`, `retention/policy` + `retention/enforce`, `usage/overview`); a browser look is still owed.
 - Platform admins' 2FA enrolment on production (owner).

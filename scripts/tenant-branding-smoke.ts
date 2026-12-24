@@ -18,6 +18,8 @@ async function main() {
   const tenants = [randomUUID(), randomUUID()];
   const users = [randomUUID(), randomUUID()];
   const roles = [randomUUID(), randomUUID()];
+  const platformUser = randomUUID();
+  const platformRole = randomUUID();
   const auditFunction = `branding_audit_failure_${suffix}`;
   let checks = 0;
   const ok = (actual: unknown, label: string) => { assert.ok(actual, label); checks++; };
@@ -80,6 +82,21 @@ async function main() {
     const removed = await scope(0, () => saveWorkspaceBranding(actor(0), { displayName: "UNext updated", revision: replaced.revision, removeLogo: true, removeMark: true }));
     ok(!removed.logoUrl && !removed.markUrl, "both images can be removed without deleting tenant identity");
     ok((await pool.query(`select count(*)::int as n from "AuditLog" where "tenantId"=$1 and action like 'TENANT_%'`, [tenants[0]])).rows[0].n >= 5, "successful changes have required audit rows");
+    // UI-20: a Super Admin may change any workspace's branding from the platform pages; saying so isn't enough.
+    await pool.query(`insert into "Role" (id,"tenantId",name,permissions,"updatedAt") values ($1,null,'Branding platform fixture','{}',now())`, [platformRole]);
+    await pool.query(`insert into "User" (id,"tenantId",email,name,password,"roleId","updatedAt") values ($1,null,$2,'Platform fixture','not-a-real-password',$3,now())`, [platformUser, `${platformUser}@branding.invalid`, platformRole]);
+    const platform = { id: platformUser, tenantId: tenants[0], isPlatformAdmin: true, forPlatform: true };
+    const platformScope = <T>(work: () => Promise<T>) => runWithTenantContext({ tenantId: tenants[0], userId: platformUser, roleId: null }, work);
+    await assert.rejects(platformScope(() => readWorkspaceBranding(platform))); checks++;
+    await pool.query(`insert into "PlatformAdmin" (id,"userId",permissions,"isActive","updatedAt") values ($1,$2,'{}',true,now())`, [randomUUID(), platformUser]);
+    const seen = await platformScope(() => readWorkspaceBranding(platform));
+    const byPlatform = await platformScope(() => saveWorkspaceBranding(platform, { displayName: "Set by platform", revision: seen.revision, removeLogo: false, removeMark: false, logo: image }));
+    ok(byPlatform.displayName === "Set by platform" && byPlatform.logoUrl, "an active Super Admin can set another workspace's name and logo");
+    ok((await platformScope(() => setWorkspaceDomain(platform, domain))).domain?.hostname === domain, "and its domain");
+    ok((await pool.query(`select count(*)::int as n from "AuditLog" where "tenantId"=$1 and "userId"=$2`, [tenants[0], platformUser])).rows[0].n === 2, "the workspace's own audit log names the Super Admin");
+    await assert.rejects(platformScope(() => readWorkspaceBranding({ ...platform, forPlatform: undefined }))); checks++;
+    await pool.query(`update "PlatformAdmin" set "isActive"=false where "userId"=$1`, [platformUser]);
+    await assert.rejects(platformScope(() => removeWorkspaceDomain(platform, domain))); checks++;
     console.log(`Tenant branding smoke passed: ${checks} checks; RLS=${process.env.ENFORCE_TENANT_RLS === "true"}.`);
   } finally {
     await pool.query(`drop trigger if exists ${auditFunction} on "AuditLog"`);
@@ -87,6 +104,9 @@ async function main() {
     const files = await pool.query(`select "storageKey" from "FileObject" where "tenantId"=any($1::text[])`, [tenants]);
     await pool.query(`delete from "TenantBranding" where "tenantId"=any($1::text[])`, [tenants]);
     for (const table of ["FileObject", "AuditLog", "User", "Role", "TenantConfig"]) await pool.query(`delete from "${table}" where "tenantId"=any($1::text[])`, [tenants]);
+    await pool.query(`delete from "PlatformAdmin" where "userId"=$1`, [platformUser]);
+    await pool.query(`delete from "User" where id=$1`, [platformUser]);
+    await pool.query(`delete from "Role" where id=$1`, [platformRole]);
     await pool.query(`delete from "Tenant" where id=any($1::text[])`, [tenants]);
     await Promise.all(files.rows.map(file => deletePrivateFile(file.storageKey)));
     await closePool();

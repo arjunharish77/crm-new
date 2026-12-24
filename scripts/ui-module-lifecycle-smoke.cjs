@@ -26,7 +26,7 @@ async function main() {
   const out = "ui-audit-2026-09/module-lifecycle";
   fs.mkdirSync(out, { recursive: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const writes = [];
@@ -56,10 +56,10 @@ async function main() {
 
     // --- Tenant page: access request approved as a trial; trial date on a status change.
     await page.goto(`${BASE}/platform-admin/tenants/fixture`);
-    const section = page.getByRole("combobox", { name: "Tenant section", exact: true });
+    const section = page.getByRole("combobox", { name: "Workspace section", exact: true });
     if (await section.isVisible().catch(() => false)) await section.selectOption("modules");
-    else await page.getByRole("group", { name: "Tenant section" }).getByRole("button", { name: "Modules", exact: true }).click();
-    await page.getByText("Pending requests from this tenant", { exact: true }).waitFor();
+    else await page.getByRole("tab", { name: "Modules", exact: true }).click();
+    await page.getByText("Pending requests from this workspace", { exact: true }).waitFor();
     assert.ok(await page.getByText("“We use a partner app”", { exact: true }).isVisible());
     assert.ok(await page.getByText(/Trial ends .* then suspended \(data kept\)\./).isVisible());
     checks.push("Tenant Modules shows the pending request and the trial end");
@@ -92,7 +92,7 @@ async function main() {
 
     // --- Create Tenant: bundles fill the switches.
     await page.goto(`${BASE}/platform-admin/tenants`);
-    await page.getByRole("button", { name: "Create Tenant", exact: true }).click();
+    await page.getByRole("button", { name: "Create workspace", exact: true }).first().click();
     await page.getByLabel("Start from a bundle").selectOption("STARTER");
     await page.getByText(`${core.length} of ${catalog.length} modules enabled — review selection`, { exact: true }).waitFor();
     await page.getByLabel("Start from a bundle").selectOption("ADMISSIONS");

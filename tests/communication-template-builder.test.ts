@@ -240,7 +240,7 @@ describe("builder components (static render)", () => {
     expect(list).toContain("Choose a purpose"); // TB-04: blockers in words, not lowercased codes
     expect(list).not.toContain("template purpose required");
     expect(list).toContain("Plain text · edit in Settings"); // TL-02
-    expect(list).toContain('href="/dashboard/settings/integrations?section=messaging"');
+    expect(list).toContain('href="/dashboard/settings/messaging/email?section=own-server"');
     expect(list).not.toContain("email-templates/tpl_2");
   });
 });
@@ -255,7 +255,7 @@ import { extractTemplateTokens, isSystemPlaceholder } from "@/lib/communication-
 import { restoreBlock } from "@/components/communications/templates/builder/block-model";
 import { DEFAULT_CUSTOM_HTML } from "@/components/communications/templates/builder/draft";
 import { ensureVariable, insertAtCaret, variableKeyFor } from "@/components/communications/templates/builder/variable-insert";
-import { blockIdsWithIssues, blockerSummary, describeIssue, linkDecisionText } from "@/components/communications/templates/builder/issue-copy";
+import { blockIdsWithIssues, blockerSummary, describeIssue, issuesToShow, linkDecisionText } from "@/components/communications/templates/builder/issue-copy";
 import { approvalOptions, changeTemplateApproval } from "@/components/communications/templates/builder/approval";
 import { deletionOf } from "@/components/communications/templates/builder/template-builder";
 import { previewScale } from "@/components/communications/templates/builder/email-preview";
@@ -346,7 +346,15 @@ describe("Batch C: problems in plain words that point at the block (TB-03, TB-21
     expect(linkDecisionText("AUTHOR_NO_TRACK", false)).toBe("not tracked: you turned tracking off for this link");
   });
 
-  it("the builder lists problems with a 'Problems found' title until a save is tried (TB-12)", () => {
+  it("a new template's problems wait until a field is left or a save is tried (S1)", () => {
+    const subject = describeIssue({ code: "SUBJECT_REQUIRED", location: "subject" });
+    const html = describeIssue({ code: "HTML_REQUIRED", location: "htmlBody" });
+    expect(issuesToShow([subject, html], { checkAll: false, left: new Set() })).toEqual([]);
+    expect(issuesToShow([subject, html], { checkAll: false, left: new Set(["subject"] as const) })).toEqual([subject]);
+    expect(issuesToShow([subject, html], { checkAll: true, left: new Set() })).toEqual([subject, html]);
+  });
+
+  it("the builder shows no problems before a save is tried (TB-12)", () => {
     const html = render(createElement(TemplateBuilder, { initial: null, newEditorType: "custom_html" }));
     expect(html).not.toContain("first_name");
     expect(html).not.toContain("Fix these before saving");
@@ -438,7 +446,9 @@ describe("Batch C: layout, preview and list (TB-18, TB-24, TL-01)", () => {
   it("the builder has Edit / Preview switching below xl and the three panes on xl", () => {
     const html = render(createElement(TemplateBuilder, { initial: null, newEditorType: "blocks" }));
     expect(html).toContain('data-testid="builder-panes"');
-    expect(html).toContain("xl:grid-cols-[minmax(0,2fr)_minmax(0,1.15fr)]");
+    // Blocks on the left, the email in the middle, settings on the right (second UI review, 23 Dec 2026).
+    expect(html).toContain("xl:grid-cols-[300px_minmax(0,1fr)_340px]");
+    expect(html).toMatch(/xl:order-1[\s\S]*xl:order-3[\s\S]*xl:order-2/);
     expect(html).toMatch(/aria-pressed="true"[^>]*>.*Edit/);
     expect(html).toContain("xl:sticky");
     expect(html).toContain("New blocks go at the end, above the footer.");

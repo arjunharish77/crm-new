@@ -58,11 +58,11 @@ function loadTypes(module: keyof typeof TYPE_PATHS): Promise<TypeRow[] | null> {
     return promise;
 }
 
-// Whether the person can create at least one opportunity / activity type. Template actions for these
-// modules exist only per type, so without the type list a template that denies Create on every type
-// would still show Create buttons that open a form with nothing to pick. The list is fetched only
+// Whether the person may do something with at least one opportunity / activity type. Template actions
+// for these modules exist only per type, so without the type list a template that denies Create (or
+// Export) on every type would still show a form with nothing to pick, or make an empty file. The list is fetched only
 // for a non-admin with template actions (cached for 5 minutes); until it loads, the module level decides.
-export function useCanCreateAnyType(module: "opportunities" | "activities"): boolean {
+export function useCanAnyType(module: "opportunities" | "activities", action: "create" | "export"): boolean {
     const { user } = useAuth();
     const { can } = useRecordAccess();
     const admin = !!(user as any)?.isTenantAdmin || !!(user as any)?.isPlatformAdmin;
@@ -74,9 +74,11 @@ export function useCanCreateAnyType(module: "opportunities" | "activities"): boo
         loadTypes(module).then((rows) => { if (active) setTypes(rows); });
         return () => { active = false; };
     }, [module, needsTypes]);
-    if (!can(module, "create")) return false;
+    if (!can(module, action)) return false;
     if (!needsTypes || !types) return true;
     // Activity forms offer only the user-loggable types (not system ones, not inactive ones).
-    const pickable = module === "activities" ? types.filter((type) => !type.isSystem && type.isActive !== false) : types;
-    return pickable.some((type) => can(module, "create", type.id));
+    const pickable = module === "activities" && action === "create" ? types.filter((type) => !type.isSystem && type.isActive !== false) : types;
+    return pickable.some((type) => can(module, action, type.id));
 }
+
+export const useCanCreateAnyType = (module: "opportunities" | "activities") => useCanAnyType(module, "create");

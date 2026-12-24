@@ -16,12 +16,15 @@ describe("record picker helpers", () => {
     expect(listOf({ data: [{ id: 2 }], total: 1 })).toEqual([{ id: 2 }]);
     expect(listOf(null)).toEqual([]);
   });
-  it("searches name, email and company for leads, title for opportunities", () => {
-    const leads = searchParamsFor("lead", "sharma");
-    expect(leads.get("limit")).toBe("20");
-    expect(JSON.parse(leads.get("filters")!)).toEqual([{ logic: "OR", conditions: ["name", "email", "company"].map((field) => ({ field, operator: "contains", value: "sharma" })) }]);
-    expect(JSON.parse(searchParamsFor("opportunity", "MBA").get("filters")!)[0].conditions).toEqual([{ field: "title", operator: "contains", value: "MBA" }]);
-    expect(searchParamsFor("lead", "").has("filters")).toBe(false);
+  // The list's own search box: it also finds a phone number and leaves out hidden fields.
+  it("uses the lists' search box, 20 at a time", () => {
+    expect(searchParamsFor("98765 43210").get("q")).toBe("98765 43210");
+    expect(searchParamsFor("sharma").get("limit")).toBe("20");
+    expect(searchParamsFor("sharma").has("filters")).toBe(false);
+    expect(searchParamsFor("").has("q")).toBe(false);
+  });
+  it("shows the phone number of a lead without an email", () => {
+    expect(toRecord("lead", { id: "l4", name: "Ishaan", email: null, phone: "+919000000601" }).detail).toBe("+919000000601");
   });
 });
 

@@ -3,15 +3,12 @@ import { NextResponse } from "next/server";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { assertStorageAvailable } from "@/lib/server/usage-limits";
 import { requireInternalUser } from "@/lib/server/auth";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { assertCaseOpenable, CASE_NOT_FOUND_MESSAGE } from "@/lib/server/case-access";
 import { query, execute } from "@/lib/db/query";
 import { writePrivateFile } from "@/lib/storage/file-storage";
 import { upsertFileObjectForTenant } from "@/lib/repositories/files-postgres";
 import { ALLOWED_ATTACHMENT_EXTENSIONS, MAX_ATTACHMENT_BYTES, base64DecodedLength, checkAttachment } from "@/lib/storage/attachment-policy";
-
-async function caseExists(tenantId: string, caseId: string) {
-  return (await query<{ id: string }>(`select id from "Case" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, caseId])).length > 0;
-}
 
 // Manual attachment capture (checklist item 1's "attachment capture", the manual-upload half --
 // inbound-message attachments are captured automatically by captureInboundCaseMessage). Base64
@@ -23,7 +20,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     await assertTenantModule(user, "SERVICE_DESK");
     if (!user.tenantId) return forbidden("Tenant context required");
     const { id } = await params;
-    if (!(await caseExists(user.tenantId, id))) return NextResponse.json({ message: "Case not found" }, { status: 404 });
+    await assertCaseOpenable(user, id);
     const rows = await query<any>(
       `select id, "caseId", "fileObjectId", filename, "contentType", "byteSize", source, "createdAt" from "CaseAttachment" where "tenantId" = $1 and "caseId" = $2 order by "createdAt" desc`,
       [user.tenantId, id],
@@ -31,6 +28,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     return NextResponse.json(rows);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof Error && error.message === "CASE_NOT_FOUND") return userMessage(CASE_NOT_FOUND_MESSAGE, 404);
     return serverError("Failed to fetch case attachments", error);
   }
 }
@@ -43,7 +41,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { id } = await params;
     const body = await request.json().catch(() => null);
     if (!body?.filename || !body?.base64) return badRequest("filename and base64 are required");
-    if (!(await caseExists(user.tenantId, id))) return NextResponse.json({ message: "Case not found" }, { status: 404 });
+    await assertCaseOpenable(user, id);
 
     // Safe name, size cap and allowed types before decoding or writing anything (S7).
     const check = checkAttachment(body.filename, base64DecodedLength(String(body.base64)));
@@ -72,6 +70,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ id: attachmentId, fileObjectId: fileObject.id, filename: check.fileName });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof Error && error.message === "CASE_NOT_FOUND") return userMessage(CASE_NOT_FOUND_MESSAGE, 404);
     return serverError("Failed to upload case attachment", error);
   }
 }

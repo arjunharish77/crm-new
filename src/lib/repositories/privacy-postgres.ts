@@ -1,5 +1,7 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne } from "@/lib/db/query";
+import { fieldPermissionMap } from "@/lib/field-permission-map";
+import { maskLinkedColumns } from "@/lib/server/record-privacy";
 import { createAuditLog } from "@/lib/server/crm";
 import { writePrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
@@ -15,7 +17,7 @@ export async function listPrivacyRequestsForTenant(user: TenantUser) {
   // Left-joined, not inner -- a completed DELETE request's Lead row is gone by design, so
   // contactEmail is only best-effort (real for EXPORT requests and any DELETE that ended up
   // PARTIAL/FAILED with the Lead still present).
-  return query(
+  const rows = await query<any>(
     `select pr.id, pr."tenantId", pr."requestType", pr."entityType", pr."entityId", pr.status,
             pr."resultFileObjectId", pr."resultSummary", pr.error, pr."requestedBy", pr."completedAt", pr."createdAt", pr."updatedAt",
             l.email as "contactEmail"
@@ -26,6 +28,7 @@ export async function listPrivacyRequestsForTenant(user: TenantUser) {
      limit 100`,
     [user.tenantId],
   );
+  return maskLinkedColumns(user as any, rows, { lead: { contactEmail: "email" } });
 }
 
 // Public entry point matching how a real Subject Access Request actually arrives -- by the
@@ -49,6 +52,8 @@ export async function createPrivacyRequestForContact(user: TenantUser, input: { 
 export async function getPrivacyRequestDownload(user: TenantUser, requestId: string) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertAccountActiveForDownload(user);
+  // The file holds everything about the person, so it is only for someone who may see every field.
+  if (Object.values(fieldPermissionMap(user as any, "leads")).includes("hidden")) throw new Error("PRIVACY_FILE_HAS_HIDDEN_FIELDS");
   const request = await queryOne<any>(`select * from "PrivacyRequest" where "tenantId" = $1 and id = $2 limit 1`, [user.tenantId, requestId]);
   if (!request) throw new Error("PRIVACY_REQUEST_NOT_FOUND");
   if (!request.resultFileObjectId) throw new Error("PRIVACY_REQUEST_HAS_NO_FILE");
@@ -115,6 +120,11 @@ export async function runPrivacyExportForLead(user: TenantUser, leadId: string) 
       query<any>(`select id, "originalFilename", "contentType", "byteSize", "createdAt" from "FileObject" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]),
     ]);
 
+    const whatsappChats = await query<any>(`select id, "contactPhone", "contactName", "contactUsername", "createdAt" from "WhatsAppConversation" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
+    const whatsappMessages = await query<any>(
+      `select id, "conversationId", direction, kind, body, media, status, "occurredAt", "deliveredAt", "readAt" from "WhatsAppMessage" where "tenantId" = $1 and "conversationId" = any($2::text[]) order by "occurredAt"`,
+      [tenantId, whatsappChats.map((chat) => chat.id)]);
+
     const suppressionAddresses = [lead.email, lead.phone].filter(Boolean);
     const suppressions = suppressionAddresses.length
       ? await query<any>(`select * from "CommunicationSuppression" where "tenantId" = $1 and address = any($2::text[])`, [tenantId, suppressionAddresses])
@@ -133,6 +143,8 @@ export async function runPrivacyExportForLead(user: TenantUser, leadId: string) 
       emailLogs: [...emailLogsLead, ...emailLogsOpps],
       communicationOutbox: [...outboxLead, ...outboxOpps],
       attachments: [...fileObjectsLead, ...fileObjectsOpps],
+      whatsappChats,
+      whatsappMessages,
     };
 
     const json = JSON.stringify(bundle, null, 2);
@@ -210,6 +222,14 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
     deletedCounts.recordScoreHistory =
       (await execute(`delete from "RecordScoreHistory" where "tenantId" = $1 and "recordType" = 'LEAD' and "recordId" = $2`, [tenantId, leadId])) +
       (await execute(`delete from "RecordScoreHistory" where "tenantId" = $1 and "recordType" = 'OPPORTUNITY' and "recordId" = any($2::text[])`, [tenantId, opportunityIds]));
+
+    // The chats go with their messages and read marks (foreign keys), and the files sent in them.
+    const whatsappFiles = await query<{ storageKey: string }>(
+      `select m.media ->> 'storageKey' as "storageKey" from "WhatsAppMessage" m join "WhatsAppConversation" c on c.id = m."conversationId" and c."tenantId" = m."tenantId"
+        where c."tenantId" = $1 and c."leadId" = $2 and m.media ->> 'storageKey' is not null`, [tenantId, leadId]);
+    for (const file of whatsappFiles) await deletePrivateFile(file.storageKey).catch(() => undefined);
+    await execute(`delete from "FileObject" where "tenantId" = $1 and "entityType" = 'WHATSAPP_MESSAGE' and "storageKey" = any($2::text[])`, [tenantId, whatsappFiles.map((file) => file.storageKey)]);
+    deletedCounts.whatsappChats = await execute(`delete from "WhatsAppConversation" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
 
     const fileObjects = await query<{ id: string; storageKey: string | null }>(
       `select id, "storageKey" from "FileObject" where "tenantId" = $1 and (("entityType" = 'LEAD' and "entityId" = $2) or ("entityType" = 'OPPORTUNITY' and "entityId" = any($3::text[])))`,

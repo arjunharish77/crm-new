@@ -58,7 +58,7 @@ export function EditLeadDialog({ open, onOpenChange, lead, onSuccess }: EditLead
         <StandardDialog
             open={open}
             onClose={() => onOpenChange(false)}
-            title="Edit Lead"
+            title="Edit lead"
             subtitle="Update lead details and classification"
             icon={<Pencil className="size-5" />}
         >

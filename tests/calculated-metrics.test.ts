@@ -6,6 +6,8 @@ const { queryMock, queryOneMock, executeMock } = vi.hoisted(() => ({
   executeMock: vi.fn(),
 }));
 
+// The report engine reads its tables in one transaction; the tables themselves go through `query`.
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: (_context: unknown, run: (tx: unknown) => unknown) => run({ query: vi.fn(async () => ({ rows: [] })) }) }));
 vi.mock("@/lib/db/query", () => ({
   // The real helper: lists for jsonb columns are sent as JSON text.
   jsonbParam: (value: unknown) => JSON.stringify(value ?? null),

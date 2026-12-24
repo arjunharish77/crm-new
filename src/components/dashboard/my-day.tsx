@@ -16,6 +16,7 @@ import { useRecordsChanged } from "@/lib/records-events";
 import { formatWorkspaceDate, formatWorkspaceDateParts, formatWorkspaceRelativeTime, formatWorkspaceTime, isPastDate } from "@/lib/date-format";
 import { formatCount, formatMoney } from "@/lib/display/format";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/common/empty-state";
 
 type Row = { id: string; href: string; title: string; detail?: string; meta?: string; urgent?: boolean; taskId?: string };
 type Section = { total: number; rows: Row[] } | null;
@@ -150,6 +151,11 @@ export function MyDay() {
         }
     };
 
+    // One message instead of a row of empty boxes when there is nothing to do. New leads and the
+    // open pipeline still show when they have something in them.
+    const caughtUp = nothingToDo([...(showTasks ? [overdue, today] : []), ...(showActivities ? [followUps] : [])]);
+    const hasRows = (section: Section) => section === null || section.total > 0;
+
     if (failed) return <ErrorState description="Your day couldn't be loaded." onRetry={load} />;
 
     const firstName = (user?.name || "").split(" ")[0];
@@ -162,17 +168,23 @@ export function MyDay() {
                 <h2 className="text-lg font-semibold">{greeting}{firstName ? `, ${firstName}` : ""}</h2>
                 <p className="text-sm text-muted-foreground">{formatWorkspaceDateParts(new Date(), { weekday: "long", day: "numeric", month: "long" })}</p>
             </div>
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {showTasks ? <DayCard title="Overdue tasks" section={overdue} tone="danger" empty="Nothing overdue." viewAll="/dashboard/tasks?view=overdue" onComplete={completeTask} /> : null}
-                {showTasks ? <DayCard title="Due today" section={today} empty="Nothing else due today." viewAll="/dashboard/tasks?view=today" onComplete={completeTask} /> : null}
-                {showActivities ? <DayCard title="Follow-ups due" section={followUps} empty="No follow-ups due." viewAll="/dashboard/activities?by=me" /> : null}
-                {showLeads ? <DayCard title="New leads this week" section={newLeads} empty="No new leads assigned to you this week." viewAll={`/dashboard/leads?sort=-createdAt&filters=${encodeFilters([{ field: "ownerId", operator: "equals", value: user?.id ?? "" }])}`} /> : null}
-                {opportunitiesEnabled ? (
+            {caughtUp ? <EmptyState variant="inline" icon={<CheckCircle2 />} title="You're all caught up" description="No tasks or follow-ups are due." /> : null}
+            <div className="grid gap-4 empty:hidden md:grid-cols-2 xl:grid-cols-3">
+                {showTasks && !caughtUp ? <DayCard title="Overdue tasks" section={overdue} tone="danger" empty="Nothing overdue." viewAll="/dashboard/tasks?view=overdue" onComplete={completeTask} /> : null}
+                {showTasks && !caughtUp ? <DayCard title="Due today" section={today} empty="Nothing else due today." viewAll="/dashboard/tasks?view=today" onComplete={completeTask} /> : null}
+                {showActivities && !caughtUp ? <DayCard title="Follow-ups due" section={followUps} empty="No follow-ups due." viewAll="/dashboard/activities?by=me" /> : null}
+                {showLeads && (!caughtUp || hasRows(newLeads)) ? <DayCard title="New leads this week" section={newLeads} empty="No new leads assigned to you this week." viewAll={`/dashboard/leads?sort=-createdAt&filters=${encodeFilters([{ field: "ownerId", operator: "equals", value: user?.id ?? "" }])}`} /> : null}
+                {opportunitiesEnabled && (!caughtUp || hasRows(pipeline)) ? (
                     <DayCard title="My open pipeline" section={pipeline} empty="No open opportunities." viewAll={`/dashboard/opportunities?view=OPEN&sort=expectedCloseDate&filters=${encodeFilters([{ field: "ownerId", operator: "equals", value: user?.id ?? "" }])}`} />
                 ) : null}
             </div>
         </div>
     );
+}
+
+/** True once every section has loaded and none of them has anything in it. */
+export function nothingToDo(sections: Array<{ total: number } | null>): boolean {
+    return sections.length > 0 && sections.every((section) => section !== null && section.total === 0);
 }
 
 function DayCard({ title, section, empty, viewAll, tone, onComplete }: {
@@ -193,7 +205,7 @@ function DayCard({ title, section, empty, viewAll, tone, onComplete }: {
             {section === null ? (
                 <div className="space-y-2 p-4" aria-busy="true">{Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="h-9" />)}</div>
             ) : section.rows.length === 0 ? (
-                <p className="px-4 py-6 text-center text-sm text-muted-foreground">{empty}</p>
+                <p className="px-4 py-4 text-center text-sm text-muted-foreground">{empty}</p>
             ) : (
                 <ul className="divide-y">
                     {section.rows.map((row) => (

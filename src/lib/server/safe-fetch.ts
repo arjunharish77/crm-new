@@ -108,6 +108,23 @@ export async function safeOutboundFetch(url: string, init: SafeOutboundInit = {}
   }
 }
 
+// A large download passed on as it arrives (WhatsApp files, up to 100 MB): the same guarded, pinned
+// connection, no redirects, one timeout for all of it. `consume` limits the size.
+export async function safeOutboundStream<T>(url: string, init: SafeOutboundInit, options: { timeoutMs: number }, consume: (response: { status: number; ok: boolean; body: ReadableStream<Uint8Array> | null }) => Promise<T>): Promise<T> {
+  const destination = await resolveSafeOutboundDestination(url);
+  const dispatcher = createPinnedAgent(destination);
+  try {
+    const response = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(options.timeoutMs), dispatcher } as RequestInit);
+    try {
+      return await consume({ status: response.status, ok: response.ok, body: response.body });
+    } finally {
+      if (!response.bodyUsed) await response.body?.cancel().catch(() => undefined);
+    }
+  } finally {
+    dispatcher.destroy().catch(() => undefined);
+  }
+}
+
 export type SafeOutboundBytesResponse = { status: number; ok: boolean; headers: Headers; bytes: Buffer; finalUrl: string };
 
 // A binary download (call recordings from the dialler, 16 Dec 2026): the same pinned, guarded

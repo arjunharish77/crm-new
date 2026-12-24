@@ -20,7 +20,7 @@ async function main() {
   const out = "ui-audit-2026-09/module-switches";
   fs.mkdirSync(out, { recursive: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const patches = [];
@@ -49,9 +49,9 @@ async function main() {
 
     // --- Existing tenant: warnings, hints, dialog ---
     await page.goto(`${BASE}/platform-admin/tenants/fixture`);
-    const section = page.getByRole("combobox", { name: "Tenant section", exact: true });
+    const section = page.getByRole("combobox", { name: "Workspace section", exact: true });
     if (await section.isVisible().catch(() => false)) await section.selectOption("modules");
-    else await page.getByRole("group", { name: "Tenant section" }).getByRole("button", { name: "Modules", exact: true }).click();
+    else await page.getByRole("tab", { name: "Modules", exact: true }).click();
     await page.getByText("Payouts won't work: Partners is disabled.", { exact: true }).waitFor();
     checks.push("Existing dependency violation shown as a banner");
     assert.ok(await page.getByText("Requires Partners.", { exact: true }).isVisible());
@@ -107,26 +107,27 @@ async function main() {
 
     // --- Create tenant: dependency blocking before submit ---
     await page.goto(`${BASE}/platform-admin/tenants`);
-    await page.getByRole("button", { name: "Create Tenant", exact: true }).click();
-    await page.getByText("28 of 28 modules enabled — review selection", { exact: true }).click();
+    await page.getByRole("button", { name: "Create workspace", exact: true }).first().click();
+    await page.getByText(/^\d+ of 28 modules enabled — review selection$/).click();
     await page.getByRole("switch", { name: "Partners", exact: true }).uncheck();
     await page.getByText("Payouts won't work: Partners is disabled. Turn it off or enable what it requires.", { exact: true }).waitFor();
-    assert.ok(await page.getByRole("button", { name: "Provision Tenant", exact: true }).isDisabled());
+    assert.ok(await page.getByRole("button", { name: "Create workspace", exact: true }).isDisabled());
     await page.getByRole("switch", { name: "Payouts", exact: true }).uncheck();
     assert.equal(await page.getByText("Payouts won't work", { exact: false }).count(), 0);
-    assert.ok(!(await page.getByRole("button", { name: "Provision Tenant", exact: true }).isDisabled()));
+    assert.ok(!(await page.getByRole("button", { name: "Create workspace", exact: true }).isDisabled()));
     checks.push("Create tenant blocks a broken module selection with an explanation until fixed");
 
     // --- Tenant user with Telephony + Data Platform disabled ---
     me = { id: "tenant-user", tenantId: "t1", name: "Tenant user", isTenantAdmin: true, role: { name: "Admin", permissions: { modules: { admin: "full" } } }, features: flags, moduleEntitlements: { TELEPHONY: "DISABLED", DATA_PLATFORM: "SUSPENDED" } };
     await page.goto(`${BASE}/dashboard/call-center`);
-    await page.getByText("Telephony is not enabled", { exact: true }).waitFor();
-    assert.equal(await page.getByRole("link", { name: "Call Center", exact: true }).count(), 0);
+    await page.getByText("The Telephony module isn't turned on", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Call center", exact: true }).count(), 0);
     checks.push("Telephony-disabled tenant: Call Center page explains, nav link hidden");
-    await page.goto(`${BASE}/dashboard/settings/dedupe`);
-    await page.getByText("Data Platform is not enabled", { exact: true }).waitFor();
+    await page.goto(`${BASE}/dashboard/settings/data/duplicates`);
+    await page.getByRole("heading", { name: "Duplicates", exact: true }).first().waitFor();
+    assert.equal(await page.getByRole("tab", { name: "Review and merge" }).count(), 0);
     assert.equal(await page.getByRole("link", { name: /Call Scripts|Call Campaigns|Dedupe/ }).count(), 0);
-    checks.push("Data-Platform-suspended tenant: Dedupe page explains; telephony/dedupe settings links hidden");
+    checks.push("Data-Platform-suspended tenant: duplicate rules stay, review and merge is hidden; telephony settings links hidden");
     await page.screenshot({ path: `${out}/tenant-module-disabled.png`, fullPage: true });
 
     assert.deepEqual(errors, []);

@@ -314,7 +314,7 @@ async function seedOrgAccess(admin) {
     description,
     leadId,
     department,
-    workingHours: { start: "09:30", end: "18:30", days: ["MON", "TUE", "WED", "THU", "FRI", "SAT"] },
+    workingHours: { start: "09:30", end: "18:30", days: [1, 2, 3, 4, 5, 6] },
     timezone: "Asia/Kolkata",
     isActive: true,
     createdAt: iso(-65),
@@ -1088,7 +1088,7 @@ async function seedReports(records) {
   }
   await safeUpsert("ReportSchedule", [
     { id: "demo-report-schedule-weekly-funnel", tenantId: TENANT, userId: ADMIN_USER_ID, reportKey: "funnel_conversion_by_stage", queryDefinition: null, recipients: ["admissions@demouniversity.edu"], format: "LINK", frequency: "WEEKLY", dayOfWeek: 1, dayOfMonth: null, nextRunAt: iso(5), lastRunAt: iso(-2), lastStatus: "SUCCESS", isActive: true, createdAt: iso(-6), updatedAt: iso(0) },
-    { id: "demo-report-schedule-payout", tenantId: TENANT, userId: "demo-user-finance", reportKey: "commission_payout_summary", queryDefinition: null, recipients: ["finance@demouniversity.edu"], format: "CSV", frequency: "MONTHLY", dayOfWeek: null, dayOfMonth: 1, nextRunAt: "2026-08-01T09:00:00.000Z", lastRunAt: null, lastStatus: null, isActive: true, createdAt: iso(-6), updatedAt: iso(0) },
+    { id: "demo-report-schedule-payout", tenantId: TENANT, userId: "demo-user-finance", reportKey: "commission_payout_summary", queryDefinition: null, recipients: ["finance@demouniversity.edu"], format: "LINK", frequency: "MONTHLY", dayOfWeek: null, dayOfMonth: 1, nextRunAt: "2026-08-01T09:00:00.000Z", lastRunAt: null, lastStatus: null, isActive: true, createdAt: iso(-6), updatedAt: iso(0) },
   ]);
 }
 

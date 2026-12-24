@@ -11,7 +11,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { CalendarClock, CheckCircle2, ExternalLink, ListPlus, Mail, MoreHorizontal, Send, UserCog, Workflow } from "lucide-react";
+import { CalendarClock, CheckCircle2, ExternalLink, ListPlus, ListTodo, Mail, MoreHorizontal, Send, UserCog, Workflow } from "lucide-react";
+import { CreateTaskDialog } from "@/components/tasks/create-task-dialog";
 import { SmartViewModule } from "@/types/smart-views";
 
 type UserOption = { id: string; name?: string | null; email?: string | null };
@@ -33,13 +34,21 @@ type ActionKey =
     | "reassign_task"
     | "reschedule_task";
 
-// Detail pages only exist for Leads and Opportunities today (confirmed: Activities, Tasks,
-// Partners, and Payouts have no [id] route) -- "Open record" only appears where it resolves
-// to a real page rather than a dead link.
+// The record types with a page of their own; "Open record" appears only for these (and for an
+// activity's lead or opportunity), never as a dead link.
 const DETAIL_ROUTES: Partial<Record<SmartViewModule, string>> = {
     LEADS: "/dashboard/leads",
     OPPORTUNITIES: "/dashboard/opportunities",
+    CASES: "/dashboard/cases",
+    APPLICATIONS: "/dashboard/applications",
 };
+
+// The row actions this menu can really do. A view may have others saved from before; they never did
+// anything, so the view editor doesn't offer them.
+export const WORKING_ROW_ACTIONS: ReadonlySet<string> = new Set<ActionKey>([
+    "create_task", "log_activity", "assign_owner", "add_to_list", "send_message", "change_stage",
+    "create_follow_up", "mark_done", "complete_task", "reassign_task", "reschedule_task",
+]);
 
 // Where a row's record opens (same tab, UI/UX plan §5.9), or null when it has no page.
 export function viewRecordHref(module: SmartViewModule, record: any): string | null {
@@ -51,7 +60,7 @@ export function viewRecordHref(module: SmartViewModule, record: any): string | n
 
 // A readable name for a row, for labels such as "Select Jane Doe".
 export function viewRecordLabel(record: any): string {
-    return String(record?.name || record?.title || record?.subject || [record?.firstName, record?.lastName].filter(Boolean).join(" ") || record?.email || "this record");
+    return String(record?.name || record?.title || record?.subject || record?.applicationNumber || [record?.firstName, record?.lastName].filter(Boolean).join(" ") || record?.email || "this record");
 }
 
 export function ViewRowActionsMenu({
@@ -75,7 +84,6 @@ export function ViewRowActionsMenu({
 }) {
     const [activeAction, setActiveAction] = useState<ActionKey | null>(null);
     const [submitting, setSubmitting] = useState(false);
-    const [taskTitle, setTaskTitle] = useState("");
     const [activityTypeId, setActivityTypeId] = useState("");
     const [activityNotes, setActivityNotes] = useState("");
     const [targetUserId, setTargetUserId] = useState("");
@@ -133,7 +141,11 @@ export function ViewRowActionsMenu({
             : null;
 
     const recipientEmail = module === "LEADS" ? record.email : record.lead?.email;
+    const hasItems = !!detailRoute || !!relatedRoute || quickActions.some((action) => WORKING_ROW_ACTIONS.has(action));
     const opportunityStages = module === "OPPORTUNITIES" ? stagesByOpportunityTypeId.get(record.opportunityTypeId) ?? [] : [];
+
+    // No menu button that opens onto nothing.
+    if (!hasItems) return null;
 
     return (
         <>
@@ -153,9 +165,9 @@ export function ViewRowActionsMenu({
                         </DropdownMenuItem>
                     )}
                     {has("create_task") && (
-                        <DropdownMenuItem onSelect={() => { setTaskTitle(""); setActiveAction("create_task"); }}>
-                            <CheckCircle2 className="size-4" />
-                            Create task
+                        <DropdownMenuItem onSelect={() => setActiveAction("create_task")}>
+                            <ListTodo className="size-4" />
+                            Add task
                         </DropdownMenuItem>
                     )}
                     {has("log_activity") && (
@@ -245,35 +257,17 @@ export function ViewRowActionsMenu({
                 </DropdownMenuContent>
             </DropdownMenu>
 
-            <Dialog open={activeAction === "create_task"} onOpenChange={(open) => !open && close()}>
-                <DialogContent className="sm:max-w-[425px]">
-                    <DialogHeader>
-                        <DialogTitle>Create task</DialogTitle>
-                        <DialogDescription>Creates a task linked to this {module === "LEADS" ? "lead" : "opportunity"}, due tomorrow.</DialogDescription>
-                    </DialogHeader>
-                    <Input value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} placeholder="Task title" />
-                    <DialogFooter>
-                        <Button variant="outline" onClick={close}>Cancel</Button>
-                        <Button
-                            disabled={submitting || !taskTitle.trim()}
-                            onClick={() => run(async () => {
-                                await apiFetch("/tasks", {
-                                    method: "POST",
-                                    body: JSON.stringify({
-                                        title: taskTitle.trim(),
-                                        leadId: module === "LEADS" ? record.id : record.leadId || null,
-                                        opportunityId: module === "OPPORTUNITIES" ? record.id : null,
-                                        dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-                                    }),
-                                });
-                                toast.success("Task created");
-                            })}
-                        >
-                            {submitting ? "Creating..." : "Create task"}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+            {/* The shared task window, mounted only while open so a long list doesn't carry one per row. */}
+            {activeAction === "create_task" ? (
+                <CreateTaskDialog
+                    open
+                    onClose={close}
+                    onCreated={onDone}
+                    recordName={viewRecordLabel(record)}
+                    leadId={module === "LEADS" ? record.id : record.leadId || null}
+                    opportunityId={module === "OPPORTUNITIES" ? record.id : null}
+                />
+            ) : null}
 
             <Dialog open={activeAction === "log_activity"} onOpenChange={(open) => !open && close()}>
                 <DialogContent className="sm:max-w-[425px]">
@@ -282,12 +276,12 @@ export function ViewRowActionsMenu({
                     </DialogHeader>
                     <div className="space-y-3">
                         <Select value={activityTypeId} onValueChange={setActivityTypeId}>
-                            <SelectTrigger className="w-full"><SelectValue placeholder="Activity type" /></SelectTrigger>
+                            <SelectTrigger aria-label="Activity type" className="w-full"><SelectValue placeholder="Activity type" /></SelectTrigger>
                             <SelectContent>
                                 {activityTypes.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}
                             </SelectContent>
                         </Select>
-                        <Textarea value={activityNotes} onChange={(e) => setActivityNotes(e.target.value)} placeholder="Notes (optional)" rows={3} />
+                        <Textarea aria-label="Notes" value={activityNotes} onChange={(e) => setActivityNotes(e.target.value)} placeholder="Notes (optional)" rows={3} />
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={close}>Cancel</Button>
@@ -301,7 +295,7 @@ export function ViewRowActionsMenu({
                                 toast.success("Activity logged");
                             })}
                         >
-                            {submitting ? "Logging..." : "Log activity"}
+                            {submitting ? "Logging…" : "Log activity"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -313,7 +307,7 @@ export function ViewRowActionsMenu({
                         <DialogTitle>{activeAction === "reassign_task" ? "Reassign task" : "Assign owner"}</DialogTitle>
                     </DialogHeader>
                     <Select value={targetUserId} onValueChange={setTargetUserId}>
-                        <SelectTrigger className="w-full"><SelectValue placeholder="Select a user" /></SelectTrigger>
+                        <SelectTrigger aria-label="New owner" className="w-full"><SelectValue placeholder="Select a user" /></SelectTrigger>
                         <SelectContent>
                             {users.map((user) => <SelectItem key={user.id} value={user.id}>{user.name || user.email || "User"}</SelectItem>)}
                         </SelectContent>
@@ -333,7 +327,7 @@ export function ViewRowActionsMenu({
                     {activeAction === "assign_owner" && targetUserId && (
                         <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
                             {reassignPreviewLoading ? (
-                                "Checking workload impact..."
+                                "Checking workload impact…"
                             ) : reassignPreview ? (
                                 <>
                                     <p>
@@ -380,7 +374,7 @@ export function ViewRowActionsMenu({
                                 toast.success("Owner updated");
                             })}
                         >
-                            {submitting ? "Saving..." : "Assign"}
+                            {submitting ? "Saving…" : "Assign"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -392,7 +386,7 @@ export function ViewRowActionsMenu({
                         <DialogTitle>Add to list</DialogTitle>
                     </DialogHeader>
                     <Select value={listId} onValueChange={setListId}>
-                        <SelectTrigger className="w-full"><SelectValue placeholder="Select a list" /></SelectTrigger>
+                        <SelectTrigger aria-label="List" className="w-full"><SelectValue placeholder="Select a list" /></SelectTrigger>
                         <SelectContent>
                             {leadLists.map((list) => <SelectItem key={list.id} value={list.id}>{list.name}</SelectItem>)}
                         </SelectContent>
@@ -406,7 +400,7 @@ export function ViewRowActionsMenu({
                                 toast.success("Added to list");
                             })}
                         >
-                            {submitting ? "Adding..." : "Add"}
+                            {submitting ? "Adding…" : "Add"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -418,7 +412,7 @@ export function ViewRowActionsMenu({
                         <DialogTitle>Send message</DialogTitle>
                         <DialogDescription>Queues an email to {recipientEmail || "this record"}.</DialogDescription>
                     </DialogHeader>
-                    <Textarea value={messageBody} onChange={(e) => setMessageBody(e.target.value)} placeholder="Message" rows={4} />
+                    <Textarea aria-label="Message" value={messageBody} onChange={(e) => setMessageBody(e.target.value)} placeholder="Message" rows={4} />
                     <DialogFooter>
                         <Button variant="outline" onClick={close}>Cancel</Button>
                         <Button
@@ -437,7 +431,7 @@ export function ViewRowActionsMenu({
                                 toast.success(outcome?.pendingApproval ? "Sent to an admin for approval" : "Message queued");
                             })}
                         >
-                            {submitting ? "Sending..." : "Send"}
+                            {submitting ? "Sending…" : "Send"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -449,7 +443,7 @@ export function ViewRowActionsMenu({
                         <DialogTitle>Change stage</DialogTitle>
                     </DialogHeader>
                     <Select value={stageId} onValueChange={setStageId}>
-                        <SelectTrigger className="w-full"><SelectValue placeholder="Select a stage" /></SelectTrigger>
+                        <SelectTrigger aria-label="Stage" className="w-full"><SelectValue placeholder="Select a stage" /></SelectTrigger>
                         <SelectContent>
                             {opportunityStages.map((stage) => <SelectItem key={stage.id} value={stage.id}>{stage.label || stage.name || stage.id}</SelectItem>)}
                         </SelectContent>
@@ -463,7 +457,7 @@ export function ViewRowActionsMenu({
                                 toast.success("Stage updated");
                             })}
                         >
-                            {submitting ? "Saving..." : "Update stage"}
+                            {submitting ? "Saving…" : "Update stage"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -474,7 +468,7 @@ export function ViewRowActionsMenu({
                     <DialogHeader>
                         <DialogTitle>Reschedule task</DialogTitle>
                     </DialogHeader>
-                    <Input type="datetime-local" value={dueAtInput} onChange={(e) => setDueAtInput(e.target.value)} />
+                    <Input aria-label="New due date and time" type="datetime-local" value={dueAtInput} onChange={(e) => setDueAtInput(e.target.value)} />
                     <DialogFooter>
                         <Button variant="outline" onClick={close}>Cancel</Button>
                         <Button
@@ -484,7 +478,7 @@ export function ViewRowActionsMenu({
                                 toast.success("Task rescheduled");
                             })}
                         >
-                            {submitting ? "Saving..." : "Reschedule"}
+                            {submitting ? "Saving…" : "Reschedule"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>

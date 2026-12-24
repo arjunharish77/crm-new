@@ -3,7 +3,8 @@
 import { useId } from "react";
 import { Info } from "lucide-react";
 import type { RichTextDoc } from "@/lib/communication-templates/block-document";
-import { RichTextEditor } from "@/components/communications/templates/builder/rich-text-editor";
+// Loaded when the composer is opened: the editor is the heaviest part of a record page (rich-text-editor-lazy).
+import { RichTextEditor } from "@/components/communications/templates/builder/rich-text-editor-lazy";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";

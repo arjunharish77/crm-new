@@ -6,11 +6,11 @@ import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { PasswordRuleList, passwordChecks, useWorkspacePasswordRule } from "@/components/account/password-rule";
+import { PasswordRuleList, passwordChecks, useWorkspacePasswordRuleState } from "@/components/account/password-rule";
 
 // Sign-in & security › Password (My account, UI/UX plan decision 8).
 export function PasswordSection() {
-    const policy = useWorkspacePasswordRule();
+    const { rule: policy, loading: policyLoading } = useWorkspacePasswordRuleState();
     const [currentPassword, setCurrentPassword] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
@@ -47,7 +47,7 @@ export function PasswordSection() {
     };
 
     return (
-        <form onSubmit={submit} className="max-w-md space-y-4" noValidate>
+        <form onSubmit={submit} className="max-w-sm space-y-3" noValidate>
             <div className="space-y-1.5">
                 <Label htmlFor="current-password">Current password</Label>
                 <Input id="current-password" autoComplete="current-password" type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} disabled={saving} required />
@@ -55,7 +55,7 @@ export function PasswordSection() {
             <div className="space-y-1.5">
                 <Label htmlFor="new-password">New password</Label>
                 <Input id="new-password" autoComplete="new-password" type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={saving} required aria-describedby="new-password-rule" />
-                <PasswordRuleList id="new-password-rule" rule={policy} password={newPassword} />
+                <PasswordRuleList id="new-password-rule" rule={policy} password={newPassword} loading={policyLoading} />
             </div>
             <div className="space-y-1.5">
                 <Label htmlFor="confirm-password">Confirm new password</Label>

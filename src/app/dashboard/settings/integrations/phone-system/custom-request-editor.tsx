@@ -1,6 +1,5 @@
 "use client";
-import { Info } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Section } from "@/components/common/section";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { TELEPHONY_TOKEN_HELP } from "@/lib/phone-token-names";
@@ -14,12 +13,8 @@ import type { DraftPatch, TelephonyDraft } from "./telephony-draft";
 // unless replaced.
 export function CustomRequestEditor({ draft, onChange }: { draft: TelephonyDraft; onChange: DraftPatch }) {
   return (
-    <div className="min-w-0 space-y-6">
-      <section aria-labelledby="custom-click-heading" className="min-w-0 space-y-4 rounded-lg border p-4">
-        <div>
-          <h4 id="custom-click-heading" className="text-base font-semibold">Click-to-call request</h4>
-          <p className="text-sm text-muted-foreground">What the CRM sends to your dialler when a rep clicks a phone number.</p>
-        </div>
+    <>
+      <Section layout="split" id="custom-click" title="Click-to-call request" description="What the CRM sends to your dialler when a rep clicks a phone number.">
         <RequestFields
           idPrefix="click-to-call"
           templateLabel="Body or fields"
@@ -50,22 +45,16 @@ export function CustomRequestEditor({ draft, onChange }: { draft: TelephonyDraft
             <p className="text-xs text-muted-foreground">Where the dialler&apos;s call id is in its answer, for example callid or data.call_id. It lets later call updates find this call.</p>
           </div>
         </div>
-      </section>
+      </Section>
 
-      <section aria-labelledby="custom-push-heading" className="min-w-0 space-y-4 rounded-lg border p-4">
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-          <div>
-            <h4 id="custom-push-heading" className="text-base font-semibold">After the call: send the outcome</h4>
-            <p className="text-sm text-muted-foreground">When a rep logs the outcome of a call, send it to your dialler.</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Switch id="custom-outcome-push" checked={draft.callDispositionEnabled} onCheckedChange={(callDispositionEnabled) => onChange({ callDispositionEnabled })} />
-            <Label htmlFor="custom-outcome-push">Send the outcome</Label>
-          </div>
+      <Section layout="split" id="custom-push" title="After the call: send the outcome" description="When a rep logs the outcome of a call, send it to your dialler.">
+        <div className="flex items-center gap-2">
+          <Switch id="custom-outcome-push" checked={draft.callDispositionEnabled} onCheckedChange={(callDispositionEnabled) => onChange({ callDispositionEnabled })} />
+          <Label htmlFor="custom-outcome-push">Send the outcome</Label>
         </div>
         {draft.callDispositionEnabled ? (
           <>
-            <Alert variant="info"><Info /><AlertDescription>Sent in the background and retried if your dialler is down. The API key above works here too. Each call&apos;s row in Recent call logs shows whether its outcome was sent.</AlertDescription></Alert>
+            <p className="text-sm text-muted-foreground">Sent in the background and retried if your dialler is down. The API key above works here too. Each call&apos;s row in the Recent call logs tab shows whether its outcome was sent.</p>
             <RequestFields
               idPrefix="outcome-push"
               templateLabel="Body or fields"
@@ -81,7 +70,7 @@ export function CustomRequestEditor({ draft, onChange }: { draft: TelephonyDraft
             />
           </>
         ) : null}
-      </section>
-    </div>
+      </Section>
+    </>
   );
 }

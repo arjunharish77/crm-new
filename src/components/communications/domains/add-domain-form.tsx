@@ -5,18 +5,23 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
 
 // Step 1 of the wizard (owner decision Q5): the domain used in From, apex or subdomain. Only DKIM
 // records and two records on the bounce subdomain are needed; the client's own mail is untouched.
-export function AddDomainForm({ onSubmit, disabled, saving, error }: {
+// Shown in a window (Email › Domains, "Add a domain"); `onCancel` adds the Cancel button.
+export function AddDomainForm({ onSubmit, disabled, saving, error, onCancel }: {
     onSubmit: (input: { domain: string; mailFromPrefix: string }) => void;
     disabled?: boolean;
     saving?: boolean;
     error?: string | null;
+    onCancel?: () => void;
 }) {
     const [domain, setDomain] = useState("");
     const [prefix, setPrefix] = useState("bounce");
     const [showPrefix, setShowPrefix] = useState(false);
+    // The form sits in a window: a typed domain isn't thrown away by Escape or a click outside without asking.
+    useEditorDismissGuard(!!domain.trim() || prefix.trim() !== "bounce", !!saving);
     return (
         <form
             className="min-w-0 space-y-3"
@@ -57,10 +62,13 @@ export function AddDomainForm({ onSubmit, disabled, saving, error }: {
                 <Button type="button" variant="link" className="h-auto p-0" onClick={() => setShowPrefix(true)}>Use a different bounce subdomain</Button>
             )}
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-            <Button type="submit" disabled={disabled || saving || !domain.trim()}>
-                {saving ? <Loader2 className="animate-spin" aria-hidden /> : null}
-                Add domain
-            </Button>
+            <div className="flex flex-row-reverse flex-wrap gap-2 pt-1">
+                <Button type="submit" disabled={disabled || saving || !domain.trim()}>
+                    {saving ? <Loader2 className="animate-spin" aria-hidden /> : null}
+                    Add domain
+                </Button>
+                {onCancel ? <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>Cancel</Button> : null}
+            </div>
         </form>
     );
 }

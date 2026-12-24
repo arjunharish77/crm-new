@@ -39,6 +39,7 @@ Public API v1 and API keys, SCIM, webhooks (outbound subscriptions and inbound),
 | B11–B15 inbound HMAC, delegated API keys, SCIM mutations, key rotation and administration | deployed | `c606f5e` |
 | Contact flags on import, lead API and website push (0203) | deployed | `sha-7eafaae` |
 | External push URL sealing + masking; Integrations UI follow-up (webhook URLs wrap, labelled delete, Active/Paused badges, event names in words, health statuses) | deployed | `sha-1a09c6a` |
+| **Integrations settings rebuilt (24 Dec 2026):** webhooks as a table with "Sample payloads" in a window; External push add and edit in a window; lead capture address and test console side by side; Marketplace app actions in a row menu, states in plain words | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status), [DESIGN_SYSTEM](../DESIGN_SYSTEM.md) |
 
 ## Pending
 

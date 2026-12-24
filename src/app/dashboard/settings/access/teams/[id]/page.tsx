@@ -1,16 +1,16 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { ArrowLeft, Users, Target, TrendingUp, Activity, Phone, UserPlus, UserMinus } from "lucide-react";
+import { Users, Target, TrendingUp, Activity, Phone, UserPlus, UserMinus } from "lucide-react";
+import { PageHeader } from "@/components/layout/page-header";
+import { StatusBadge } from "@/components/common/status-badge";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { ErrorState } from "@/components/common/error-state";
@@ -116,7 +116,6 @@ function AddMemberDialog({ open, teamId, teamName, memberUserIds, onClose, onAdd
 // filtered to this team's own members rather than a new aggregation pipeline.
 export default function TeamDetailPage() {
     const params = useParams<{ id: string }>();
-    const router = useRouter();
     const confirm = useConfirm();
     const [team, setTeam] = useState<TeamDetail | null>(null);
     useRecordTitle(team?.name);
@@ -182,7 +181,7 @@ export default function TeamDetailPage() {
 
     if (loading) {
         return (
-            <div className="mx-auto max-w-[1200px] p-4">
+            <div className="min-w-0">
                 <Skeleton className="mb-4 h-8 w-64" />
                 <Skeleton className="h-64 w-full rounded-2xl" />
             </div>
@@ -191,11 +190,8 @@ export default function TeamDetailPage() {
 
     if (loadError) {
         return (
-            <div className="mx-auto max-w-[1200px] p-4">
-                <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard/settings/access/teams")} className="mb-3">
-                    <ArrowLeft className="size-4" />
-                    Back to Teams
-                </Button>
+            <div className="min-w-0">
+                <PageHeader title="Team" backHref="/dashboard/settings/access/teams" backLabel="Teams" />
                 <ErrorState title="Team couldn't be loaded" description={loadError} onRetry={fetchAll} />
             </div>
         );
@@ -203,41 +199,27 @@ export default function TeamDetailPage() {
 
     if (notFound || !team) {
         return (
-            <div className="mx-auto max-w-[1200px] p-4">
-                <Button variant="ghost" onClick={() => router.push("/dashboard/settings/access/teams")}>
-                    <ArrowLeft className="size-4" />
-                    Back to Teams
-                </Button>
-                <p className="mt-4 text-sm text-muted-foreground">Team not found.</p>
+            <div className="min-w-0">
+                <PageHeader title="Team not found" backHref="/dashboard/settings/access/teams" backLabel="Teams" />
+                <p className="text-sm text-muted-foreground">This team was deleted, or the link is wrong.</p>
             </div>
         );
     }
 
     return (
-        <div className="mx-auto max-w-[1200px] p-4">
-            <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard/settings/access/teams")} className="mb-3">
-                <ArrowLeft className="size-4" />
-                Back to Teams
-            </Button>
-
-            <div className="mb-4 flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                    <Avatar className="size-12 bg-primary/10 text-primary">
-                        <AvatarFallback><Users className="size-5" /></AvatarFallback>
-                    </Avatar>
-                    <div>
-                        <h1 className="text-xl font-semibold">{team.name}</h1>
-                        {team.description ? <p className="text-sm text-muted-foreground">{team.description}</p> : null}
-                    </div>
-                </div>
-                <Badge variant="outline" className={team.isActive ? "border-primary/20 bg-primary/10 text-primary" : "text-muted-foreground"}>
-                    {team.isActive ? "Active" : "Inactive"}
-                </Badge>
-            </div>
+        <div className="min-w-0">
+            <PageHeader
+                title={team.name}
+                description={team.description ?? undefined}
+                meta={<StatusBadge tone={team.isActive ? "success" : "neutral"} label={team.isActive ? "Active" : "Inactive"} />}
+                backHref="/dashboard/settings/access/teams"
+                backLabel="Teams"
+                primaryAction={<Button onClick={() => setAddOpen(true)}><UserPlus className="size-4" />Add member</Button>}
+            />
 
             {performance ? (
                 <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">
-                    <StatCard title="Leads Owned" value={performance.totals.leadsOwned} icon={<Users />} />
+                    <StatCard title="Leads owned" value={performance.totals.leadsOwned} icon={<Users />} />
                     <StatCard title="Opportunities" value={performance.totals.opportunitiesOwned} icon={<Target />} />
                     <StatCard title="Won" value={performance.totals.wonOpportunities} icon={<TrendingUp />} />
                     <StatCard title="Activities" value={performance.totals.activitiesCreated} icon={<Activity />} />
@@ -245,15 +227,9 @@ export default function TeamDetailPage() {
                 </div>
             ) : null}
 
-            <Card className="mb-4 rounded-2xl">
-                <CardContent className="p-6">
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <h2 className="text-lg font-bold">Members ({team.memberCount})</h2>
-                        <Button size="sm" onClick={() => setAddOpen(true)}>
-                            <UserPlus className="size-4" />
-                            Add member
-                        </Button>
-                    </div>
+            <Card className="min-w-0 overflow-hidden py-0">
+                <CardContent className="p-0">
+                    <h2 className="border-b px-3 py-2 text-sm font-semibold">Members ({team.memberCount})</h2>
                     {team.members.length === 0 ? (
                         <EmptyState
                             variant="inline"
@@ -263,16 +239,16 @@ export default function TeamDetailPage() {
                             action={<Button variant="outline" size="sm" onClick={() => setAddOpen(true)}><UserPlus className="size-4" />Add member</Button>}
                         />
                     ) : (
-                        <Table>
+                        <Table exportName="Team members" data-phone-cards>
                             <TableHeader>
                                 <TableRow>
                                     <TableHead>Name</TableHead>
                                     <TableHead>Role</TableHead>
-                                    <TableHead>Leads Owned</TableHead>
+                                    <TableHead>Leads owned</TableHead>
                                     <TableHead>Opportunities</TableHead>
                                     <TableHead>Won</TableHead>
                                     <TableHead>Activities</TableHead>
-                                    <TableHead>Conversion Rate</TableHead>
+                                    <TableHead>Conversion rate</TableHead>
                                     <TableHead><span className="sr-only">Actions</span></TableHead>
                                 </TableRow>
                             </TableHeader>
@@ -282,12 +258,12 @@ export default function TeamDetailPage() {
                                     return (
                                         <TableRow key={member.id}>
                                             <TableCell className="font-medium">{member.user?.name ?? "Unknown"}</TableCell>
-                                            <TableCell className="text-xs text-muted-foreground">{member.role ? humanizeEnum(member.role) : "Member"}</TableCell>
-                                            <TableCell>{row?.leadsOwned ?? 0}</TableCell>
-                                            <TableCell>{row?.opportunitiesOwned ?? 0}</TableCell>
-                                            <TableCell>{row?.wonOpportunities ?? 0}</TableCell>
-                                            <TableCell>{row?.activitiesCreated ?? 0}</TableCell>
-                                            <TableCell>{row?.conversionRate !== null && row?.conversionRate !== undefined ? `${(row.conversionRate * 100).toFixed(1)}%` : "—"}</TableCell>
+                                            <TableCell data-label="Role" className="text-xs text-muted-foreground">{member.role ? humanizeEnum(member.role) : "Member"}</TableCell>
+                                            <TableCell data-label="Leads owned">{row?.leadsOwned ?? 0}</TableCell>
+                                            <TableCell data-label="Opportunities">{row?.opportunitiesOwned ?? 0}</TableCell>
+                                            <TableCell data-label="Won">{row?.wonOpportunities ?? 0}</TableCell>
+                                            <TableCell data-label="Activities">{row?.activitiesCreated ?? 0}</TableCell>
+                                            <TableCell data-label="Conversion rate">{row?.conversionRate !== null && row?.conversionRate !== undefined ? `${(row.conversionRate * 100).toFixed(1)}%` : "—"}</TableCell>
                                             <TableCell className="text-right">
                                                 <Button
                                                     variant="ghost"

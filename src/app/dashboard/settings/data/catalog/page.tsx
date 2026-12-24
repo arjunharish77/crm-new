@@ -10,10 +10,11 @@ import { PageHeader } from "@/components/layout/page-header";
 // `Specialization` are deliberately NOT managed here -- neither is named in this checklist
 // item's own wording (see `catalog-postgres.ts`'s own comment on why `ProductCatalog` is
 // auto-managed per tenant instead of a user-facing concept).
-import { useState } from "react";
-import { Card } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Fragment, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { PageTabs } from "@/components/common/page-tabs";
 import { CatalogEntityManager } from "@/components/catalog/catalog-entity-manager";
+import { formatWorkspaceDate } from "@/lib/date-format";
 
 const PROGRAM_LEVEL_OPTIONS = [
     { value: "CERTIFICATE", label: "Certificate" },
@@ -25,28 +26,69 @@ const PROGRAM_LEVEL_OPTIONS = [
 
 const DISCOUNT_TYPE_OPTIONS = [
     { value: "PERCENTAGE", label: "Percentage" },
-    { value: "FIXED_AMOUNT", label: "Fixed Amount" },
+    { value: "FIXED_AMOUNT", label: "Fixed amount" },
 ];
 
+const UNIVERSITY_TABS = [
+    { value: "programs", label: "Programs" },
+    { value: "campuses", label: "Campuses" },
+] as const;
+
+const PROGRAM_TABS = [
+    { value: "courses", label: "Courses" },
+    { value: "intakes", label: "Intakes" },
+    { value: "fee-plans", label: "Fee plans" },
+    { value: "scholarships", label: "Scholarships" },
+    { value: "eligibility", label: "Eligibility" },
+    { value: "stages", label: "Stages" },
+    { value: "checklists", label: "Document checklist" },
+] as const;
+
+const joined = (...parts: Array<string | number | null | undefined | false>) => parts.filter(Boolean).join(" · ") || null;
+const day = (value: unknown) => (value ? formatWorkspaceDate(String(value)) : null);
+const levelLabel = (value: unknown) => PROGRAM_LEVEL_OPTIONS.find((option) => option.value === value)?.label;
+
+// One level on screen at a time (settings standard, 24 Dec 2026): the universities; then one university's
+// programs and campuses; then one program's courses, intakes, fees and the rest. Opening a row replaces the
+// list where it was clicked, with the path above it to go back. It used to add a card lower on the page.
 export default function CatalogSettingsPage() {
     const [selectedUniversity, setSelectedUniversity] = useState<any | null>(null);
     const [selectedProgram, setSelectedProgram] = useState<any | null>(null);
+    const [universityTab, setUniversityTab] = useState<(typeof UNIVERSITY_TABS)[number]["value"]>("programs");
+    const [programTab, setProgramTab] = useState<(typeof PROGRAM_TABS)[number]["value"]>("courses");
+
+    const path: Array<{ label: string; onOpen: () => void }> = [
+        { label: "Universities", onOpen: () => { setSelectedUniversity(null); setSelectedProgram(null); } },
+        ...(selectedUniversity ? [{ label: String(selectedUniversity.name), onOpen: () => setSelectedProgram(null) }] : []),
+        ...(selectedProgram ? [{ label: String(selectedProgram.name), onOpen: () => {} }] : []),
+    ];
 
     return (
-        <div className="space-y-4">
-            <PageHeader title="Product catalog" description="Manage universities and programs, then configure their courses, fees and admission requirements." />
+        <div className="min-w-0 max-w-5xl">
+            <PageHeader title="Product catalog" description="Universities, their programs, and each program's courses, fees and admission requirements." />
 
-            <Card className="rounded-xl p-4">
+            {path.length > 1 ? (
+                <nav aria-label="Catalog path" className="mb-3 flex min-w-0 flex-wrap items-center gap-1 text-sm">
+                    {path.map((step, index) => (
+                        <Fragment key={index}>
+                            {index > 0 ? <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden /> : null}
+                            {index === path.length - 1
+                                ? <span aria-current="page" className="min-w-0 truncate font-semibold">{step.label}</span>
+                                : <button type="button" onClick={step.onOpen} className="min-w-0 truncate rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{step.label}</button>}
+                        </Fragment>
+                    ))}
+                </nav>
+            ) : null}
+
+            {!selectedUniversity ? (
                 <CatalogEntityManager
                     entityKey="universities"
                     requiresParent={false}
                     title="Universities"
-                    emptyDescription="Add your first university to start building out your catalog."
-                    selectedId={selectedUniversity?.id ?? null}
-                    onSelectItem={(item) => {
-                        setSelectedUniversity((current: any) => (current?.id === item.id ? null : item));
-                        setSelectedProgram(null);
-                    }}
+                    hint="Open a university to see its programs and campuses."
+                    emptyDescription="Add your first university to start the catalog."
+                    onSelectItem={(item) => { setSelectedUniversity(item); setSelectedProgram(null); setUniversityTab("programs"); }}
+                    summary={(item) => joined(item.code, [item.city, item.country].filter(Boolean).join(", "))}
                     fields={[
                         { key: "name", label: "Name", type: "text" },
                         { key: "code", label: "Code", type: "text" },
@@ -56,20 +98,37 @@ export default function CatalogSettingsPage() {
                         { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
                     ]}
                 />
-            </Card>
-
-            {selectedUniversity ? (
-                <Card className="rounded-xl p-4">
-                    <p className="mb-3 text-xs font-bold uppercase tracking-wide text-muted-foreground/60">
-                        {selectedUniversity.name}
-                    </p>
-                    <div className="grid min-w-0 gap-4 2xl:grid-cols-2">
-                        <CatalogEntityManager
-                            entityKey="campuses"
-                            parentId={selectedUniversity.id}
-                            title="Campuses"
-                            emptyDescription="Add a campus for this university."
-                            fields={[
+            ) : !selectedProgram ? (
+                <>
+                    <PageTabs tabs={UNIVERSITY_TABS} value={universityTab} onChange={setUniversityTab} label={`${selectedUniversity.name}`} className="mb-3" />
+                    <div role="tabpanel" aria-labelledby={`tab-${universityTab}`}>
+                        {universityTab === "programs" ? (
+                            <CatalogEntityManager
+                                key="programs"
+                                entityKey="programs"
+                                parentId={selectedUniversity.id}
+                                title="Programs"
+                                hint="Open a program to set its courses, intakes, fees and requirements."
+                                emptyDescription="Add a program this university offers, such as MBA or Bachelor of Science."
+                                onSelectItem={(item) => { setSelectedProgram(item); setProgramTab("courses"); }}
+                                summary={(item) => joined(levelLabel(item.level), item.durationMonths ? `${item.durationMonths} months` : null, item.description)}
+                                fields={[
+                                { key: "name", label: "Name", type: "text" },
+                                { key: "level", label: "Level", type: "select", options: PROGRAM_LEVEL_OPTIONS, defaultValue: "UNDERGRADUATE" },
+                                { key: "durationMonths", label: "Duration (months)", type: "number" },
+                                { key: "description", label: "Description", type: "textarea" },
+                                { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
+                            ]}
+                            />
+                        ) : (
+                            <CatalogEntityManager
+                                key="campuses"
+                                entityKey="campuses"
+                                parentId={selectedUniversity.id}
+                                title="Campuses"
+                                emptyDescription="Add a campus of this university."
+                                summary={(item) => [item.addressLine, item.city, item.state, item.country].filter(Boolean).join(", ")}
+                                fields={[
                                 { key: "name", label: "Name", type: "text" },
                                 { key: "addressLine", label: "Address", type: "text" },
                                 { key: "city", label: "City", type: "text" },
@@ -77,48 +136,22 @@ export default function CatalogSettingsPage() {
                                 { key: "country", label: "Country", type: "text" },
                                 { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
                             ]}
-                        />
-                        <CatalogEntityManager
-                            entityKey="programs"
-                            parentId={selectedUniversity.id}
-                            title="Programs"
-                            emptyDescription="Add a program (e.g. MBA, Bachelor of Science) offered by this university."
-                            selectedId={selectedProgram?.id ?? null}
-                            onSelectItem={(item) => setSelectedProgram((current: any) => (current?.id === item.id ? null : item))}
-                            fields={[
-                                { key: "name", label: "Name", type: "text" },
-                                { key: "level", label: "Level", type: "select", options: PROGRAM_LEVEL_OPTIONS, defaultValue: "UNDERGRADUATE" },
-                                { key: "durationMonths", label: "Duration (months)", type: "number" },
-                                { key: "description", label: "Description", type: "textarea" },
-                                { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
-                            ]}
-                        />
+                            />
+                        )}
                     </div>
-                </Card>
-            ) : null}
-
-            {selectedProgram ? (
-                <Card className="rounded-xl p-4">
-                    <p className="mb-3 text-xs font-bold uppercase tracking-wide text-muted-foreground/60">
-                        {selectedProgram.name}
-                    </p>
-                    <Tabs defaultValue="courses">
-                        <TabsList className="h-auto flex-wrap justify-start">
-                            <TabsTrigger value="courses">Courses</TabsTrigger>
-                            <TabsTrigger value="intakes">Intakes</TabsTrigger>
-                            <TabsTrigger value="fee-plans">Fee Plans</TabsTrigger>
-                            <TabsTrigger value="scholarships">Scholarships</TabsTrigger>
-                            <TabsTrigger value="eligibility">Eligibility</TabsTrigger>
-                            <TabsTrigger value="stages">Stages</TabsTrigger>
-                            <TabsTrigger value="checklists">Document Checklist</TabsTrigger>
-                        </TabsList>
-
-                        <TabsContent value="courses">
+                </>
+            ) : (
+                <>
+                    <PageTabs tabs={PROGRAM_TABS} value={programTab} onChange={setProgramTab} label={`${selectedProgram.name}`} className="mb-3" />
+                    <div role="tabpanel" aria-labelledby={`tab-${programTab}`}>
+                        {programTab === "courses" ? (
                             <CatalogEntityManager
+                                key="courses"
                                 entityKey="courses"
                                 parentId={selectedProgram.id}
                                 title="Courses"
-                                emptyDescription="Add a course/major within this program."
+                                emptyDescription="Add a course or major within this program."
+                                summary={(item) => joined(item.code, item.description)}
                                 fields={[
                                     { key: "name", label: "Name", type: "text" },
                                     { key: "code", label: "Code", type: "text" },
@@ -126,81 +159,81 @@ export default function CatalogSettingsPage() {
                                     { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
                                 ]}
                             />
-                        </TabsContent>
-
-                        <TabsContent value="intakes">
+                        ) : programTab === "intakes" ? (
                             <CatalogEntityManager
+                                key="intakes"
                                 entityKey="intakes"
                                 parentId={selectedProgram.id}
                                 title="Intakes"
-                                emptyDescription="Add an admission cycle (e.g. Fall 2026) for this program."
+                                emptyDescription="Add an admission cycle for this program, such as Fall 2026."
+                                summary={(item) => joined(item.startDate ? `Starts ${day(item.startDate)}` : null, item.applicationDeadline ? `apply by ${day(item.applicationDeadline)}` : null, item.capacity ? `${item.capacity} seats` : null)}
                                 fields={[
                                     { key: "name", label: "Name", type: "text" },
-                                    { key: "startDate", label: "Start Date", type: "date" },
-                                    { key: "endDate", label: "End Date", type: "date" },
-                                    { key: "applicationDeadline", label: "Application Deadline", type: "date" },
+                                    { key: "startDate", label: "Start date", type: "date" },
+                                    { key: "endDate", label: "End date", type: "date" },
+                                    { key: "applicationDeadline", label: "Application deadline", type: "date" },
                                     { key: "capacity", label: "Capacity", type: "number" },
                                     { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
                                 ]}
                             />
-                        </TabsContent>
-
-                        <TabsContent value="fee-plans">
+                        ) : programTab === "fee-plans" ? (
                             <CatalogEntityManager
+                                key="fee-plans"
                                 entityKey="fee-plans"
                                 parentId={selectedProgram.id}
-                                title="Fee Plans"
+                                title="Fee plans"
                                 emptyDescription="Add a fee structure for this program."
+                                summary={(item) => joined(item.tuitionFeeTotal ? `Tuition ${item.currency ?? ""} ${Number(item.tuitionFeeTotal).toLocaleString()}`.replace("  ", " ") : null)}
                                 fields={[
                                     { key: "name", label: "Name", type: "text" },
                                     { key: "currency", label: "Currency", type: "text", defaultValue: "INR" },
-                                    { key: "applicationFee", label: "Application Fee", type: "number" },
-                                    { key: "admissionFee", label: "Admission Fee", type: "number" },
-                                    { key: "tuitionFeeTotal", label: "Tuition Fee Total", type: "number" },
+                                    { key: "applicationFee", label: "Application fee", type: "number" },
+                                    { key: "admissionFee", label: "Admission fee", type: "number" },
+                                    { key: "tuitionFeeTotal", label: "Tuition fee total", type: "number" },
                                     { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
                                 ]}
                             />
-                        </TabsContent>
-
-                        <TabsContent value="scholarships">
+                        ) : programTab === "scholarships" ? (
                             <CatalogEntityManager
+                                key="scholarship-rules"
                                 entityKey="scholarship-rules"
                                 parentId={selectedProgram.id}
                                 title="Scholarships"
-                                emptyDescription="Add a scholarship or discount rule for this program."
+                                emptyDescription="Add a scholarship or discount for this program."
+                                summary={(item) => joined(item.discountValue ? (item.discountType === "PERCENTAGE" ? `${item.discountValue}% off` : `${Number(item.discountValue).toLocaleString()} off`) : null, item.description)}
                                 fields={[
                                     { key: "name", label: "Name", type: "text" },
                                     { key: "description", label: "Description", type: "textarea" },
-                                    { key: "discountType", label: "Discount Type", type: "select", options: DISCOUNT_TYPE_OPTIONS, defaultValue: "PERCENTAGE" },
-                                    { key: "discountValue", label: "Discount Value", type: "number" },
+                                    { key: "discountType", label: "Discount type", type: "select", options: DISCOUNT_TYPE_OPTIONS, defaultValue: "PERCENTAGE" },
+                                    { key: "discountValue", label: "Discount value", type: "number" },
                                     { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
                                 ]}
                             />
-                        </TabsContent>
-
-                        <TabsContent value="eligibility">
+                        ) : programTab === "eligibility" ? (
                             <CatalogEntityManager
+                                key="eligibility-rules"
                                 entityKey="eligibility-rules"
                                 parentId={selectedProgram.id}
-                                title="Eligibility Rules"
-                                emptyDescription="Add an eligibility criterion applicants must meet for this program."
+                                title="Eligibility rules"
+                                emptyDescription="Add something applicants must meet for this program."
+                                summary={(item) => joined(item.minPercentage ? `At least ${item.minPercentage}%` : null, item.requiredEntranceExam, item.description)}
                                 fields={[
                                     { key: "name", label: "Name", type: "text" },
                                     { key: "description", label: "Description", type: "textarea" },
                                     { key: "minEducationLevel", label: "Minimum education level", type: "select", options: [{value:"CLASS_10",label:"Class 10"},{value:"CLASS_12",label:"Class 12"},{value:"BACHELORS",label:"Bachelor’s degree"},{value:"MASTERS",label:"Master’s degree"},{value:"DOCTORATE",label:"Doctorate"}] },
-                                    { key: "minPercentage", label: "Min Percentage", type: "number" },
-                                    { key: "requiredEntranceExam", label: "Required Entrance Exam", type: "text" },
+                                    { key: "minPercentage", label: "Min percentage", type: "number" },
+                                    { key: "requiredEntranceExam", label: "Required entrance exam", type: "text" },
                                     { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
                                 ]}
                             />
-                        </TabsContent>
-
-                        <TabsContent value="stages">
+                        ) : programTab === "stages" ? (
                             <CatalogEntityManager
+                                key="application-stages"
                                 entityKey="application-stages"
                                 parentId={selectedProgram.id}
-                                title="Application Stages"
-                                emptyDescription="Add a pipeline stage for applications to this program."
+                                title="Application stages"
+                                emptyDescription="Add a stage that applications to this program go through."
+                                summary={(item) => joined(item.slaDays ? `${item.slaDays} days` : null, item.isWon ? "Won" : item.isClosed ? "Closed" : null, item.requiresVerifiedDocuments && "needs verified documents", item.requiresEligibility && "needs eligibility")}
                                 fields={[
                                     { key: "name", label: "Name", type: "text" },
                                     { key: "slaDays", label: "SLA (days)", type: "number" },
@@ -211,14 +244,14 @@ export default function CatalogSettingsPage() {
                                     { key: "requiresEligibility", label: "Require eligibility checks to be met before entry", type: "boolean" },
                                 ]}
                             />
-                        </TabsContent>
-
-                        <TabsContent value="checklists">
+                        ) : (
                             <CatalogEntityManager
+                                key="application-checklists"
                                 entityKey="application-checklists"
                                 parentId={selectedProgram.id}
-                                title="Document Checklist"
-                                emptyDescription="Add a required or optional document applicants must submit for this program."
+                                title="Document checklist"
+                                emptyDescription="Add a document applicants must or may submit for this program."
+                                summary={(item) => joined(item.isRequired ? "Required" : "Optional", item.description)}
                                 fields={[
                                     { key: "name", label: "Name", type: "text" },
                                     { key: "description", label: "Description", type: "textarea" },
@@ -226,10 +259,10 @@ export default function CatalogSettingsPage() {
                                     { key: "isActive", label: "Active", type: "boolean", defaultValue: true },
                                 ]}
                             />
-                        </TabsContent>
-                    </Tabs>
-                </Card>
-            ) : null}
+                        )}
+                    </div>
+                </>
+            )}
         </div>
     );
 }

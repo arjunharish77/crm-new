@@ -239,25 +239,25 @@ export interface CommunicationOutboxItem {
 
 export const IMPORT_FIELDS = {
     LEAD: [
-        { key: 'name', label: 'Lead Name', required: true },
+        { key: 'name', label: 'Lead name', required: true },
         { key: 'email', label: 'Email' },
         { key: 'phone', label: 'Phone' },
         { key: 'company', label: 'Company' },
         { key: 'source', label: 'Source' },
         { key: 'status', label: 'Status' },
         // P3 WP-3M: true/false, yes/no or 1/0; blank = unchanged (false for a new lead). Imports only turn a flag on.
-        { key: 'doNotEmail', label: 'Do not Email' },
-        { key: 'doNotCall', label: 'Do not Call' },
+        { key: 'doNotEmail', label: 'Do not email' },
+        { key: 'doNotCall', label: 'Do not call' },
         { key: 'doNotSms', label: 'Do not SMS' },
         { key: 'doNotWhatsapp', label: 'Do not WhatsApp' },
     ],
     OPPORTUNITY: [
-        { key: 'title', label: 'Opportunity Title', required: true },
+        { key: 'title', label: 'Opportunity title', required: true },
         { key: 'leadId', label: 'Lead ID', required: true },
-        { key: 'opportunityTypeId', label: 'Opportunity Type ID', required: true },
+        { key: 'opportunityTypeId', label: 'Opportunity type ID', required: true },
         { key: 'stageId', label: 'Stage ID' },
         { key: 'amount', label: 'Amount' },
-        { key: 'expectedCloseDate', label: 'Expected Close Date' },
+        { key: 'expectedCloseDate', label: 'Expected close date' },
         { key: 'priority', label: 'Priority' },
         // The flags live on the lead: these columns are applied to the opportunity's linked lead.
         { key: 'doNotEmail', label: 'Do not Email (linked lead)' },
@@ -266,12 +266,12 @@ export const IMPORT_FIELDS = {
         { key: 'doNotWhatsapp', label: 'Do not WhatsApp (linked lead)' },
     ],
     ACTIVITY: [
-        { key: 'typeId', label: 'Activity Type ID', required: true },
+        { key: 'typeId', label: 'Activity type ID', required: true },
         { key: 'leadId', label: 'Lead ID' },
         { key: 'opportunityId', label: 'Opportunity ID' },
         { key: 'outcome', label: 'Outcome' },
         { key: 'notes', label: 'Notes' },
-        { key: 'dueAt', label: 'Due At' },
+        { key: 'dueAt', label: 'Due at' },
     ],
 };
 
@@ -367,7 +367,7 @@ export function ApiBox({ value, onCopy }: { value: string; onCopy: (text: string
     return (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md bg-muted p-3">
             <span className="break-all font-mono text-[0.8rem]">{value}</span>
-            <Button variant="ghost" size="icon" onClick={() => onCopy(value)}>
+            <Button aria-label="Copy" variant="ghost" size="icon" onClick={() => onCopy(value)}>
                 <Copy className="size-4" />
             </Button>
         </div>

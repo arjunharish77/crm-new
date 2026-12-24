@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireCurrentUser, requireTenantAdmin } from "@/lib/server/auth";
+import { requireTenantAdmin } from "@/lib/server/auth";
 import {
   deleteOpportunityTypeConfigForTenant,
+  OpportunityTypeInUseError,
   updateOpportunityTypeConfigForTenant,
 } from "@/lib/server/admin-modules";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
@@ -32,6 +33,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden("Only admins can do this");
+    // USER_MESSAGE: shown as written. The counts let the page offer Deactivate instead.
+    if (error instanceof OpportunityTypeInUseError) return NextResponse.json({ code: "USER_MESSAGE", message: error.message, usage: error.usage }, { status: 409 });
     return serverError("Failed to delete opportunity type", error);
   }
 }

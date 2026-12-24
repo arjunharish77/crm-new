@@ -1,5 +1,6 @@
 "use client";
 import { Plus, Trash2 } from "lucide-react";
+import { Section } from "@/components/common/section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,7 +23,8 @@ export function TeamsTab({ draft, onChange, settings }: PhoneSystemTabProps) {
   const canAdd = rows.length < teams.length;
   const setRows = (teamTelephony: typeof rows) => onChange({ teamTelephony });
   return (
-    <div data-slot="phone-tab-teams" className="min-w-0 space-y-4">
+    <div data-slot="phone-tab-teams" className="min-w-0">
+      <Section layout="split" title="Team numbers" description="A team can call from its own caller ID and have its own incoming number.">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Switch id="team-assignment" checked={draft.enableTeamAssignment} onCheckedChange={(enableTeamAssignment) => onChange({ enableTeamAssignment })} />
         <Label htmlFor="team-assignment">Give teams their own numbers</Label>
@@ -40,7 +42,7 @@ export function TeamsTab({ draft, onChange, settings }: PhoneSystemTabProps) {
           ) : rows.length === 0 ? (
             <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">No team numbers added. Teams without a row use the workspace numbers.</p>
           ) : (
-            <Table className="block md:table">
+            <Table exportName="Phone system teams" className="block md:table">
               <TableHeader className="hidden md:table-header-group">
                 <TableRow>
                   <TableHead>Team</TableHead>
@@ -110,6 +112,7 @@ export function TeamsTab({ draft, onChange, settings }: PhoneSystemTabProps) {
           ) : null}
         </>
       )}
+      </Section>
     </div>
   );
 }

@@ -48,6 +48,11 @@ vi.mock("@/lib/db/query", () => ({
   queryOne: dbMocks.queryOne,
   execute: dbMocks.execute,
 }));
+// The first-response query runs in a transaction of its own; it goes through the mocked query above.
+vi.mock("@/lib/db/transaction", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/db/transaction")>()),
+  withTransaction: async (_user: unknown, run: (tx: unknown) => Promise<unknown>) => run({ query: async () => ({ rows: [], rowCount: 0 }) }),
+}));
 
 import { getPartnerDashboardForTenant, getPartnerProfileForTenant } from "@/lib/server/partners";
 import { listPayoutsForPartnerAsAdmin } from "@/lib/server/payouts";
@@ -159,25 +164,17 @@ describe("getTeamForTenant", () => {
 
 describe("getTeamPerformanceForTenant", () => {
   it("filters the tenant-wide rep-performance rows down to only the given member ids, and sums their totals", async () => {
-    // Reports read every matching record through report-scope.ts (round-2 plan wave 3).
-    vi.doMock("@/lib/server/report-scope", async (importOriginal) => ({
-      ...(await importOriginal<typeof import("@/lib/server/report-scope")>()),
-      listAllLeadsForReport: vi.fn(async () => [
-        { id: "lead-1", ownerId: "user-1", source: "Website", status: "NEW", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "lead-2", ownerId: "user-2", source: "Website", status: "NEW", createdAt: "2026-01-01T00:00:00.000Z" },
-        { id: "lead-3", ownerId: "user-3", source: "Website", status: "NEW", createdAt: "2026-01-01T00:00:00.000Z" },
-      ]),
-      listAllOpportunitiesForReport: vi.fn(async () => []),
-      listAllActivitiesForReport: vi.fn(async () => []),
-    }));
     dbMocks.state.User.push(
       { id: "user-1", tenantId: TENANT, name: "Alice", managerId: null, teamId: "team-1" },
       { id: "user-2", tenantId: TENANT, name: "Carol", managerId: null, teamId: "team-1" },
       { id: "user-3", tenantId: TENANT, name: "Dave", managerId: null, teamId: "team-2" },
     );
     dbMocks.query.mockImplementation(async (sql: string, params: unknown[]) => {
-      if (sql.includes('from "User" where "tenantId" = $1')) {
+      if (sql.includes('from "User" u left join "Team"')) {
         return dbMocks.state.User.filter((user) => user.tenantId === params[0]);
+      }
+      if (sql.includes('select id, name, source, "ownerId", "createdAt" from "Lead"')) {
+        return ["user-1", "user-2", "user-3"].map((ownerId, index) => ({ id: `lead-${index + 1}`, name: null, ownerId, source: "Website", createdAt: "2026-01-01T00:00:00.000Z" }));
       }
       return [];
     });
@@ -187,6 +184,5 @@ describe("getTeamPerformanceForTenant", () => {
 
     expect(result.rows.map((row) => row.repId).sort()).toEqual(["user-1", "user-2"]);
     expect(result.totals.leadsOwned).toBe(2);
-    vi.doUnmock("@/lib/server/report-scope");
   });
 });

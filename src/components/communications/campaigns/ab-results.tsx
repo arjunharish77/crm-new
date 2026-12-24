@@ -19,7 +19,7 @@ import { formatNumber, formatPercent, type AbTestResultView } from "@/components
 export function AbResultsTable({ test }: { test: AbTestResultView }) {
   return (
     <div className="min-w-0 overflow-x-auto rounded-xl border bg-card">
-      <Table>
+      <Table exportName="Test results">
         <caption className="sr-only">A/B results: {test.metricLabel}</caption>
         <TableHeader>
           <TableRow>
@@ -117,7 +117,7 @@ export function AbResults({ tests, canManage, onChoose, busyRunId }: {
 }) {
   if (!tests.length) return <p className="text-sm text-muted-foreground">No A/B results yet: they appear once a test send starts.</p>;
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {tests.map((test) => (
         <section key={test.runId} aria-label={`A/B test of the send on ${test.window.startsAt ? formatWorkspaceDateTime(test.window.startsAt) : "this campaign"}`} className="space-y-3" data-ab-test={test.runId}>
           <div className="flex flex-wrap items-center gap-2 text-sm">

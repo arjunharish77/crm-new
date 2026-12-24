@@ -123,14 +123,14 @@ export function FeaturesDialog({
             <Dialog open={isOpen} onOpenChange={setIsOpen}>
                 <DialogContent className="sm:max-w-[420px]">
                     <DialogHeader>
-                        <DialogTitle>Manage Features</DialogTitle>
+                        <DialogTitle>Manage features</DialogTitle>
                         <DialogDescription>
                             Toggle features for <strong>{tenantName}</strong>.
                         </DialogDescription>
                     </DialogHeader>
 
                     {loading ? (
-                        <div className="flex justify-center py-8">
+                        <div className="flex justify-center py-5">
                             <Loader2 className="h-5 w-5 animate-spin text-primary" />
                         </div>
                     ) : (
@@ -152,7 +152,7 @@ export function FeaturesDialog({
                         </Button>
                         <Button onClick={handleSave} disabled={saving || loading}>
                             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                            {saving ? "Saving..." : "Save Changes"}
+                            {saving ? "Saving…" : "Save changes"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -165,7 +165,7 @@ function FeatureSwitch({ label, checked, onChange }: { label: string; checked: b
     return (
         <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2">
             <Label className="text-sm font-medium">{label}</Label>
-            <Switch checked={checked} onCheckedChange={onChange} />
+            <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
         </div>
     );
 }

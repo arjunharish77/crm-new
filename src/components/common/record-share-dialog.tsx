@@ -96,7 +96,7 @@ export function RecordShareDialog({ open, onClose, recordType, recordId, recordL
             actions={
                 <>
                     <Button variant="outline" onClick={onClose}>Cancel</Button>
-                    <Button disabled={loading || saving || shareLoadFailed} onClick={save}>{saving ? "Saving..." : "Save"}</Button>
+                    <Button disabled={loading || saving || shareLoadFailed} onClick={save}>{saving ? "Saving…" : "Save"}</Button>
                 </>
             }
         >

@@ -30,7 +30,7 @@ async function main() {
   const out = "ui-audit-2026-09/module-health";
   fs.mkdirSync(out, { recursive: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     let me = { id: "tenant-admin", tenantId: "t1", name: "Tenant Admin", isTenantAdmin: true, role: { name: "Admin", permissions: { modules: { admin: "full" }, recordAccess: "ALL" } }, features: flags, moduleEntitlements: {} };
@@ -93,9 +93,9 @@ async function main() {
     // --- Platform admin: tenant page badges with job detail, recheck, no tenant links.
     me = { id: "platform-fixture", name: "Platform fixture", isPlatformAdmin: true, role: { name: "Platform Admin", permissions: { modules: { admin: "full" } } } };
     await page.goto(`${BASE}/platform-admin/tenants/fixture`);
-    const section = page.getByRole("combobox", { name: "Tenant section", exact: true });
+    const section = page.getByRole("combobox", { name: "Workspace section", exact: true });
     if (await section.isVisible().catch(() => false)) await section.selectOption("modules");
-    else await page.getByRole("group", { name: "Tenant section" }).getByRole("button", { name: "Modules", exact: true }).click();
+    else await page.getByRole("tab", { name: "Modules", exact: true }).click();
     await page.getByText("Work backed up", { exact: true }).waitFor();
     assert.ok(await page.getByText("(Processed by automation.processDue)", { exact: true }).isVisible());
     assert.equal(await page.getByRole("link", { name: "Check messaging providers" }).count(), 0);
@@ -117,11 +117,12 @@ async function main() {
     await page.goto(`${BASE}/platform-admin/module-health`);
     await page.getByRole("heading", { name: "Module health" }).waitFor();
     await page.getByText(/the worker may be stopped/).waitFor({ timeout: 10000 });
-    assert.ok(await page.getByText("1 tenant has not been checked yet.").isVisible());
+    assert.ok(await page.getByText("1 workspace has not been checked yet.").isVisible());
     assert.equal(await page.getByRole("list", { name: "Module problems" }).locator(":scope > li").count(), 3);
     assert.equal(await page.getByRole("link", { name: "Existing tenant" }).first().getAttribute("href"), "/platform-admin/tenants/fixture");
     await page.getByLabel("Show").click();
     await page.getByRole("option", { name: "Connector failing (1)" }).click();
+    await page.waitForTimeout(400); // the list is hidden from assistive tech until the menu has closed
     assert.equal(await page.getByRole("list", { name: "Module problems" }).locator(":scope > li").count(), 1);
     checks.push("Module Health lists problems across tenants, filters by state, links to the tenant, warns when checks are not running");
     await page.getByLabel("Show").click();

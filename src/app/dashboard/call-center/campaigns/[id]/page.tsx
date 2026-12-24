@@ -1,6 +1,9 @@
 "use client";
 import { ModuleGate } from "@/components/common/module-gate";
 
+import { PAGE_NARROW } from "@/components/layout/page-width";
+import { cn } from "@/lib/utils";
+import { humanizeEnum } from "@/lib/display/status";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 
@@ -59,7 +62,7 @@ function CallCampaignWorkspacePageContent() {
             }
             setCurrent(next);
         } catch (error: any) {
-            setFetchError(error?.message || "Failed to fetch next call.");
+            setFetchError(error?.message || "The next call couldn't be loaded.");
         } finally {
             setLoading(false);
         }
@@ -72,7 +75,7 @@ function CallCampaignWorkspacePageContent() {
         call(phone, { leadId: current.member.leadId ?? undefined, opportunityId: current.member.opportunityId ?? undefined, label: current.record?.name || current.record?.title || null, track: false });
     };
 
-    const recordLabel = current?.record?.name || current?.record?.title || "Unknown";
+    const recordLabel = current?.record?.name || current?.record?.title || "Unknown record";
     const recordHref = current?.member.leadId
         ? `/dashboard/leads/${current.member.leadId}`
         : current?.member.opportunityId
@@ -80,12 +83,12 @@ function CallCampaignWorkspacePageContent() {
             : null;
 
     return (
-        <div className="space-y-4">
+        <div className={cn(PAGE_NARROW, "space-y-4")}>
             {/* The campaign's name and status (UI/UX plan §5.14; the title was always "Call Campaign Workspace"). */}
             <PageHeader
                 title={campaign?.name ?? "Calling campaign"}
                 description={campaign?.description || "Get the next record due, call, then log the outcome."}
-                meta={campaign ? <Badge tone={campaign.status === "ACTIVE" ? "success" : "neutral"}>{campaign.status === "ACTIVE" ? "Active" : campaign.status.charAt(0) + campaign.status.slice(1).toLowerCase()}</Badge> : undefined}
+                meta={campaign ? <Badge tone={campaign.status === "ACTIVE" ? "success" : "neutral"}>{humanizeEnum(campaign.status)}</Badge> : undefined}
                 backHref="/dashboard/call-center"
                 backLabel="Call center"
             />
@@ -95,7 +98,7 @@ function CallCampaignWorkspacePageContent() {
 
             {fetchError && <ErrorState description={fetchError} onRetry={getNext} />}
             {!current ? (
-                <Card className="p-6 text-center">
+                <Card className="p-4 text-center">
                     <p className="mb-3 text-sm text-muted-foreground">Get the next record that&apos;s due for a call in this campaign.</p>
                     <Button isLoading={loading} disabled={campaign?.status !== undefined && campaign.status !== "ACTIVE"} onClick={getNext}>
                         <SkipForward className="size-4" />
@@ -106,11 +109,11 @@ function CallCampaignWorkspacePageContent() {
                 <Card className="p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         {recordHref ? (
-                            <Link href={recordHref} className="min-w-0 break-words text-lg font-bold text-primary hover:underline">
+                            <Link href={recordHref} className="min-w-0 break-words text-lg font-semibold hover:underline">
                                 {recordLabel}
                             </Link>
                         ) : (
-                            <span className="min-w-0 break-words text-lg font-bold">{recordLabel}</span>
+                            <span className="min-w-0 break-words text-lg font-semibold">{recordLabel}</span>
                         )}
                         <Badge variant="outline">Attempt {current.member.attempts}</Badge>
                     </div>

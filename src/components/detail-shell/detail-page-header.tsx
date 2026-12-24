@@ -1,10 +1,10 @@
 "use client";
 
-// Sticky record header (UI/UX plan §10.5, decision 7): back · name · status · owner on the left,
-// the record's quick actions on the right, and everything else in "More". It stays opaque, so
-// the timeline never shows through it when scrolled.
-import { Fragment, useId, useState } from "react";
-import { ArrowLeft, ChevronDown, MoreHorizontal } from "lucide-react";
+// Sticky record header (UI/UX plan §10.5, decision 7; one line since 23 Dec 2026): back · name ·
+// status · owner · company on the left; the quick actions, "+ Add" and "…" on the right. It stays
+// opaque, so the timeline never shows through it when scrolled.
+import { Fragment } from "react";
+import { ArrowLeft, ChevronDown, MoreHorizontal, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
@@ -17,88 +17,64 @@ export type DetailMenuItem = {
   hidden?: boolean;
 };
 
-export function DetailPageHeader({
-  title,
-  subtitle,
-  statusBadge,
-  meta,
-  onBack,
-  backLabel = "Back",
-  actions,
-  primaryAction,
-  quickActions,
-  menuItems,
-  mobileActionBar,
-}: {
+export function DetailMenuItems({ items }: { items: DetailMenuItem[] }) {
+  return items.filter((item) => !item.hidden).map((item, index) => (
+    <Fragment key={item.label}>
+      {item.separatorBefore && index > 0 ? <DropdownMenuSeparator /> : null}
+      <DropdownMenuItem variant={item.destructive ? "destructive" : "default"} onSelect={item.onSelect}>
+        {item.icon}
+        {item.label}
+      </DropdownMenuItem>
+    </Fragment>
+  ));
+}
+
+export function DetailPageHeader({ title, subtitle, meta, onBack, backLabel = "Back", quickActions, addItems = [], menuItems = [] }: {
   title: string;
+  // Short facts after the name, e.g. the company; cut off before anything else when space is short.
   subtitle?: React.ReactNode;
-  statusBadge?: React.ReactNode;
   // Inline controls next to the name: status and owner pickers.
   meta?: React.ReactNode;
   onBack: () => void;
   backLabel?: string;
-  // Older pages: a row of extra actions behind "More actions". New pages use menuItems.
-  actions?: React.ReactNode;
-  primaryAction?: React.ReactNode;
+  // Phones use the record's bottom action bar instead of these three (decision 10).
   quickActions?: React.ReactNode;
+  addItems?: DetailMenuItem[];
   menuItems?: DetailMenuItem[];
-  // The page shows its own bottom action bar on phones; quick actions and "More" hide there.
-  mobileActionBar?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const actionsId = useId();
-  const visibleItems = (menuItems ?? []).filter((item) => !item.hidden);
   return (
     <div className="sticky top-[var(--app-header-offset,56px)] z-20 -mx-2.5 mb-4 border-b bg-background px-2.5 py-2 md:-mx-4 md:px-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 xl:flex-nowrap">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label={backLabel} className="shrink-0 text-muted-foreground">
             <ArrowLeft className="size-4" />
           </Button>
-          <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <h1 title={title} className="truncate text-lg font-semibold leading-tight">{title}</h1>
-              {statusBadge}
-              {meta}
-            </div>
-            {subtitle ? <p className="truncate text-xs text-muted-foreground">{subtitle}</p> : null}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 md:flex-nowrap">
+            <h1 title={title} className="min-w-0 max-w-full truncate text-lg font-semibold leading-tight">{title}</h1>
+            {meta ? <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-1 md:flex-nowrap">{meta}</div> : null}
+            {subtitle ? <p className="min-w-0 shrink-[999] truncate text-sm text-muted-foreground max-md:w-full max-md:text-xs">{subtitle}</p> : null}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {primaryAction}
-          {/* Phones use the record's bottom action bar instead (decision 10). */}
-          {quickActions ? <div className={mobileActionBar ? "hidden flex-wrap items-center gap-2 md:flex" : "contents"}>{quickActions}</div> : null}
-          {visibleItems.length ? (
-            <div className={mobileActionBar ? "hidden md:block" : "contents"}>
+        <div className="hidden shrink-0 flex-wrap items-center gap-2 md:flex">
+          {quickActions}
+          {addItems.some((item) => !item.hidden) ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" aria-label="More actions">
-                  <MoreHorizontal className="size-4" />
-                  <span className="hidden sm:inline">More</span>
-                </Button>
+                <Button variant="outline" size="sm"><Plus className="size-4" />Add<ChevronDown className="size-3.5 opacity-70" aria-hidden /></Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-52">
-                {visibleItems.map((item) => (
-                  <Fragment key={item.label}>
-                    {item.separatorBefore ? <DropdownMenuSeparator /> : null}
-                    <DropdownMenuItem variant={item.destructive ? "destructive" : "default"} onSelect={item.onSelect}>
-                      {item.icon}
-                      {item.label}
-                    </DropdownMenuItem>
-                  </Fragment>
-                ))}
-              </DropdownMenuContent>
+              <DropdownMenuContent align="end" className="min-w-48"><DetailMenuItems items={addItems} /></DropdownMenuContent>
             </DropdownMenu>
-            </div>
           ) : null}
-          {actions ? (
-            <Button variant="outline" size="sm" aria-expanded={expanded} aria-controls={actionsId} onClick={() => setExpanded(!expanded)}>
-              More actions <ChevronDown className="size-4" />
-            </Button>
+          {menuItems.some((item) => !item.hidden) ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button data-record-menu="" variant="outline" size="icon-sm" aria-label="More actions" title="More actions"><MoreHorizontal className="size-4" /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-52"><DetailMenuItems items={menuItems} /></DropdownMenuContent>
+            </DropdownMenu>
           ) : null}
         </div>
       </div>
-      {actions ? <div id={actionsId} className={expanded ? "mt-2 flex flex-wrap items-center gap-2 border-t pt-3" : "hidden"}>{actions}</div> : null}
     </div>
   );
 }

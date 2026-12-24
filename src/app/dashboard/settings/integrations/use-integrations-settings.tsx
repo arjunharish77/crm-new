@@ -2,7 +2,7 @@
 
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Phone } from "lucide-react";
 import { useArchiveActions } from "@/hooks/use-archive-actions";
 import { apiFetch } from "@/lib/api";
@@ -49,8 +49,7 @@ export function useIntegrationsSettings() {
     });
     const [savingCommunication, setSavingCommunication] = useState(false);
     const [loading, setLoading] = useState(true);
-    const [loadError, setLoadError] = useState(false);
-    const [sectionState, setSectionState] = useState<Record<string, 'loading' | 'ready' | 'error'>>({ telephony: 'loading', messaging: 'loading', external: 'loading', inbound: 'loading', health: 'loading' });
+    const [sectionState, setSectionState] = useState<Record<string, 'loading' | 'ready' | 'error'>>({ webhooks: 'loading', imports: 'loading', telephony: 'loading', messaging: 'loading', external: 'loading', inbound: 'loading', health: 'loading' });
 
     const [isAddingWebhook, setIsAddingWebhook] = useState(false);
     const [newWebhook, setNewWebhook] = useState({ name: '', url: '', events: ['LEAD_CREATED'] as string[], secret: '', rateLimitPerMinute: 60 });
@@ -65,6 +64,7 @@ export function useIntegrationsSettings() {
     // The import targets: built-in fields plus the module's custom fields ("customFields.<key>").
     const [importCustomFields, setImportCustomFields] = useState<Array<{ key: string; label: string; required?: boolean }>>([]);
     useEffect(() => {
+        if (!isImportOpen) return;
         let active = true;
         apiFetch<any[]>(`/custom-fields?objectType=${importModule}`)
             .then((rows) => {
@@ -73,7 +73,7 @@ export function useIntegrationsSettings() {
             })
             .catch(() => { if (active) setImportCustomFields([]); });
         return () => { active = false; };
-    }, [importModule]);
+    }, [importModule, isImportOpen]);
     const importFields: Array<{ key: string; label: string; required?: boolean }> = [...IMPORT_FIELDS[importModule], ...importCustomFields];
     const [duplicateMode, setDuplicateMode] = useState<'SKIP' | 'UPDATE' | 'CREATE'>('SKIP');
     const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
@@ -116,10 +116,6 @@ export function useIntegrationsSettings() {
     const [testingInbound, setTestingInbound] = useState(false);
     const [testResult, setTestResult] = useState<any>(null);
 
-    useEffect(() => {
-        fetchData();
-    }, []);
-
     // Imports run async now (worker-backed) -- poll while any job is still in flight so the
     // status column reflects real progress without a manual refresh.
     // Paused while the tab is hidden (round-2 plan P9).
@@ -159,47 +155,65 @@ export function useIntegrationsSettings() {
                 .catch(() => setSectionState(current => ({ ...current, external: 'error' })));
     };
 
-    const fetchData = async () => {
+    const fetchWebhooks = async () => {
         setLoading(true);
-        setLoadError(false);
+        setSectionState(current => ({ ...current, webhooks: 'loading' }));
         try {
-            const [whData, impData, templateData] = await Promise.all([
-                // Tolerate a disabled Data Platform module (e.g. before the session's module
-                // statuses are known) so it cannot take the whole page -- CSV imports included --
-                // down with it.
-                dataPlatformEnabled
-                    ? apiFetch('/integrations/webhooks').catch((error: any) => (error?.body?.code === 'MODULE_DISABLED' ? [] : Promise.reject(error)))
-                    : Promise.resolve([]),
-                apiFetch('/integrations/csv/jobs'),
-                apiFetch('/integrations/csv/templates'),
-            ]);
-            setWebhooks(whData || []);
-            setImports(impData || []);
-            setImportTemplates(templateData || []);
-            if (telephonyEnabled) {
-                fetchTelephony();
-                apiFetch('/integrations/telephony/call-logs')
-                    .then((data) => setCallLogs(Array.isArray(data) ? data : []))
-                    .catch(() => undefined);
-            }
-            apiFetch('/integrations/telephony/suppress')
-                .then((data) => setDoNotCallList(Array.isArray(data) ? data : []))
-                .catch(() => undefined);
-            apiFetch('/teams')
-                .then((data) => setTeams(Array.isArray(data) ? data : []))
-                .catch(() => undefined);
-            if (telephonyEnabled) {
-                apiFetch('/users')
-                    .then((data) => { setWorkspaceUsers((Array.isArray(data) ? data : []).map((user: any) => ({ id: String(user.id), name: String(user.name ?? ''), email: String(user.email ?? '') }))); setWorkspaceUsersError(false); })
-                    .catch(() => setWorkspaceUsersError(true));
-            }
-            fetchMessaging();
-            if (dataPlatformEnabled) fetchExternal();
-        } catch (err) {
-            setLoadError(true);
+            // Tolerate a disabled Data Platform module (e.g. before the session's module statuses are known).
+            const data = await apiFetch('/integrations/webhooks').catch((error: any) => (error?.body?.code === 'MODULE_DISABLED' ? [] : Promise.reject(error)));
+            setWebhooks(data || []);
+            setSectionState(current => ({ ...current, webhooks: 'ready' }));
+        } catch {
+            setSectionState(current => ({ ...current, webhooks: 'error' }));
         } finally {
             setLoading(false);
         }
+    };
+
+    const fetchImports = async () => {
+        try {
+            const [jobs, templates] = await Promise.all([apiFetch('/integrations/csv/jobs'), apiFetch('/integrations/csv/templates')]);
+            setImports(jobs || []);
+            setImportTemplates(templates || []);
+            setSectionState(current => ({ ...current, imports: 'ready' }));
+        } catch {
+            // A failed refresh keeps the list on screen.
+            setSectionState(current => ({ ...current, imports: current.imports === 'ready' ? 'ready' : 'error' }));
+        }
+    };
+
+    const fetchPhoneSystem = () => {
+        fetchTelephony();
+        apiFetch('/integrations/telephony/call-logs')
+            .then((data) => setCallLogs(Array.isArray(data) ? data : []))
+            .catch(() => undefined);
+        apiFetch('/integrations/telephony/suppress')
+            .then((data) => setDoNotCallList(Array.isArray(data) ? data : []))
+            .catch(() => undefined);
+        apiFetch('/teams')
+            .then((data) => setTeams(Array.isArray(data) ? data : []))
+            .catch(() => undefined);
+        apiFetch('/users')
+            .then((data) => { setWorkspaceUsers((Array.isArray(data) ? data : []).map((user: any) => ({ id: String(user.id), name: String(user.name ?? ''), email: String(user.email ?? '') }))); setWorkspaceUsersError(false); })
+            .catch(() => setWorkspaceUsersError(true));
+    };
+
+    // Each section loads the first time it's opened, not all of them with the page.
+    const openedSections = useRef(new Set<string>());
+    const openSection = (id: string) => {
+        if (openedSections.current.has(id)) return;
+        const load: Record<string, () => unknown> = {
+            webhooks: fetchWebhooks,
+            'lead-capture': fetchInboundWebhookData,
+            imports: fetchImports,
+            'phone-system': fetchPhoneSystem,
+            messaging: fetchMessaging,
+            'external-push': fetchExternal,
+            health: fetchConnectorHealth,
+        };
+        if (!load[id]) return;
+        openedSections.current.add(id);
+        load[id]();
     };
 
     const fetchConnectorHealth = async () => {
@@ -432,7 +446,7 @@ export function useIntegrationsSettings() {
                 method: 'POST',
                 body: JSON.stringify({ module: importModule, duplicateMode, rows: csvRows, mappings: currentImportMappings(), fileName: csvFileName }),
             });
-            toast.success(job.status === 'PENDING_APPROVAL' ? 'Import queued -- awaiting approval (overwrites existing records)' : 'Import queued');
+            toast.success(job.status === 'PENDING_APPROVAL' ? 'Import queued; awaiting approval (overwrites existing records)' : 'Import queued');
             setIsImportOpen(false);
             setCsvHeaders([]);
             setCsvRows([]);
@@ -441,7 +455,7 @@ export function useIntegrationsSettings() {
             setImportPreview(null);
             setSaveAsTemplateName('');
             setSelectedTemplateId('');
-            fetchData();
+            fetchImports();
         } catch {
             toast.error('Failed to queue import');
         } finally {
@@ -470,7 +484,7 @@ export function useIntegrationsSettings() {
         try {
             await apiFetch(`/integrations/csv/jobs/${jobId}/cancel`, { method: 'POST' });
             toast.success('Cancel requested');
-            fetchData();
+            fetchImports();
         } catch {
             toast.error('Failed to cancel import');
         }
@@ -480,7 +494,7 @@ export function useIntegrationsSettings() {
         try {
             await apiFetch(`/integrations/csv/jobs/${jobId}/approve`, { method: 'POST' });
             toast.success('Import approved and queued');
-            fetchData();
+            fetchImports();
         } catch {
             toast.error('Failed to approve import');
         }
@@ -491,7 +505,7 @@ export function useIntegrationsSettings() {
         try {
             await apiFetch(`/integrations/csv/jobs/${jobId}/reject`, { method: 'POST' });
             toast.success('Import rejected');
-            fetchData();
+            fetchImports();
         } catch {
             toast.error('Failed to reject import');
         }
@@ -563,7 +577,7 @@ export function useIntegrationsSettings() {
             toast.success(creating ? 'Webhook signing secret created' : 'Webhook secret rotated');
             return result.webhookSecret;
         } catch (error: any) {
-            toast.error(error?.status === 429 ? 'Too many rotations. Wait a minute and try again.' : creating ? 'Failed to create the webhook secret -- save the phone system once first' : 'Failed to rotate webhook secret');
+            toast.error(error?.status === 429 ? 'Too many rotations. Wait a minute and try again.' : creating ? 'Failed to create the webhook secret; save the phone system once first' : 'Failed to rotate webhook secret');
             return null;
         } finally {
             setRotatingTelephonySecret(false);
@@ -608,10 +622,11 @@ export function useIntegrationsSettings() {
         }
     };
 
-    const handleAddDoNotCallNumber = async () => {
+    // Answers true when the number is on the list, so the window that asked can close.
+    const handleAddDoNotCallNumber = async (): Promise<boolean> => {
         if (!newDoNotCallNumber.trim()) {
             toast.error('Enter a phone number');
-            return;
+            return false;
         }
         try {
             const created = await apiFetch<{ id: string; address: string; reason: string | null; createdAt: string }>('/integrations/telephony/suppress', {
@@ -621,8 +636,10 @@ export function useIntegrationsSettings() {
             setDoNotCallList([created, ...doNotCallList.filter((entry) => entry.address !== created.address)]);
             setNewDoNotCallNumber('');
             toast.success('Number added to do-not-call list');
+            return true;
         } catch {
             toast.error('Failed to add number');
+            return false;
         }
     };
 
@@ -718,11 +735,12 @@ export function useIntegrationsSettings() {
         setExternalIntegrationDraft(DEFAULT_EXTERNAL_INTEGRATION);
     };
 
-    const handleSaveExternalIntegration = async () => {
+    // Answers true when the integration is saved, so the window that asked can close.
+    const handleSaveExternalIntegration = async (): Promise<boolean> => {
         const typedUrl = externalIntegrationDraft.endpointUrl.trim();
         if (!externalIntegrationDraft.name.trim() || (!editingExternalIntegrationId && !typedUrl)) {
             toast.error('Name and endpoint URL are required');
-            return;
+            return false;
         }
         setSavingExternalIntegration(true);
         try {
@@ -740,8 +758,10 @@ export function useIntegrationsSettings() {
             setExternalIntegrations((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
             startEditingExternalIntegration(saved);
             toast.success('Integration saved');
+            return true;
         } catch (error: any) {
             toast.error(error?.message || 'Failed to save integration');
+            return false;
         } finally {
             setSavingExternalIntegration(false);
         }
@@ -808,8 +828,6 @@ export function useIntegrationsSettings() {
         setSavingCommunication,
         loading,
         setLoading,
-        loadError,
-        setLoadError,
         sectionState,
         setSectionState,
         isAddingWebhook,
@@ -902,7 +920,9 @@ export function useIntegrationsSettings() {
         fetchTelephony,
         fetchMessaging,
         fetchExternal,
-        fetchData,
+        fetchWebhooks,
+        fetchImports,
+        openSection,
         fetchConnectorHealth,
         fetchInboundWebhookData,
         handleRotateInboundSecret,

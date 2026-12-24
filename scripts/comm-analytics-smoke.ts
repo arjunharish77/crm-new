@@ -508,7 +508,7 @@ async function serviceChecks(db: Client, mode: "owner" | "restricted") {
   const attribution7 = await datasets.getAnalyticsDataset(adminA, "comm_campaign_attribution", range);
   assert.deepEqual(attribution7.rows.map(r => [r.linkKey, r.conversions, r.leadsConverted, r.opportunitiesWon, r.opportunitiesCreated, r.attributedValue]), [["link-2", 2, 1, 1, 0, 25000]],
     `${label}: 7 days: L1's conversion and won deal credited to its last human click; scanner/burst/old clicks and unclicked leads never`);
-  assert.match(String(attribution7.rows[0].model), /LAST_ELIGIBLE_COMMUNICATION_CLICK v1 \(7 days\): Attributed, not caused/);
+  assert.match(String(attribution7.rows[0].model), /^Last campaign email clicked in the 7 days before$/);
   // WP-3I: per-variant tallies of the run now carry attributed conversions (and opens/clicks from the timeline).
   const followups = await import("../src/lib/server/communication-campaign-followups");
   const tallies = await analyticsTenantScope(w.a, t => followups.loadVariantTallies(t, w.a, w.run, ["A"], new Date()));

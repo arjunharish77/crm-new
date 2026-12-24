@@ -1,11 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plus, X } from "lucide-react";
+import Link from "next/link";
+import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
-import { Section } from "@/components/common/section";
+import { PAGE_NARROW } from "@/components/layout/page-width";
+import { EmptyState } from "@/components/common/empty-state";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { TableSkeleton } from "@/components/common/skeletons";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatWorkspaceDate } from "@/lib/date-format";
 import { ErrorState } from "@/components/common/error-state";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { Button } from "@/components/ui/button";
@@ -13,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { humanizeEnum } from "@/lib/display/status";
+import { UnsavedGuard } from "../../components/unsaved-guard";
 
 type SensitiveFieldRule = { id: string; moduleName: string; fieldKey: string; createdAt: string };
 const MODULES = ["LEADS", "OPPORTUNITIES", "ACTIVITIES", "TASKS", "PARTNERS", "PAYOUTS", "REPORTS", "FORMS", "USERS"];
@@ -28,6 +35,7 @@ export default function ExportRulesPage() {
     const [fieldKey, setFieldKey] = useState("");
     const [error, setError] = useState("");
     const [adding, setAdding] = useState(false);
+    const [addOpen, setAddOpen] = useState(false);
 
     const load = useCallback(async () => {
         setFailed(false);
@@ -49,6 +57,7 @@ export default function ExportRulesPage() {
         try {
             await apiFetch("/exports/sensitive-fields", { method: "POST", body: JSON.stringify({ moduleName, fieldKey: key }) });
             setFieldKey("");
+            setAddOpen(false);
             toast.success(`${humanizeEnum(moduleName)} › ${key} now needs approval to export`);
             load();
         } catch (caught: any) {
@@ -70,42 +79,76 @@ export default function ExportRulesPage() {
         }
     };
 
+    const openAdd = () => { setModuleName(MODULES[0]); setFieldKey(""); setError(""); setAddOpen(true); };
+
     return (
-        <div className="min-w-0 max-w-4xl">
-            <PageHeader title="Export rules" description="Fields that make an export wait for an admin's approval before it runs. Leads and opportunities exports always include every built-in and custom field, so a rule here applies to every export of that data. A rule on Reports or Forms applies to every report or form export." />
-            <Section layout="split" id="add-rule" title="Add a field" description="Use the field's key as it appears in the field editor or the API (for example email, phone, dateOfBirth). Upper and lower case don't matter.">
-                <form onSubmit={add} className="flex flex-wrap items-end gap-2" noValidate>
-                    <div className="space-y-1.5">
+        <div className={PAGE_NARROW}>
+            <PageHeader
+                title="Export rules"
+                description="Fields that make an export wait for an admin's approval."
+                primaryAction={<Button onClick={openAdd}><Plus className="size-4" />Add field</Button>}
+            />
+            {failed ? <ErrorState variant="inline" description="The rules couldn't be loaded." onRetry={load} /> : rules === null ? (
+                <TableSkeleton rows={3} columns={3} hasToolbar={false} />
+            ) : rules.length === 0 ? (
+                <EmptyState title="No fields need approval yet" description="Add a field, such as phone or date of birth, and exports that include it wait for an admin." action={<Button variant="outline" onClick={openAdd}><Plus className="size-4" />Add field</Button>} />
+            ) : (
+                <div className="overflow-hidden rounded-xl border bg-card">
+                    <Table data-phone-cards>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Data</TableHead>
+                                <TableHead>Field key</TableHead>
+                                <TableHead>Added</TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {rules.map((rule) => (
+                                <TableRow key={rule.id}>
+                                    <TableCell className="font-medium">{humanizeEnum(rule.moduleName)}</TableCell>
+                                    <TableCell data-label="Field key"><code className="font-mono">{rule.fieldKey}</code></TableCell>
+                                    <TableCell data-label="Added" className="text-muted-foreground">{formatWorkspaceDate(rule.createdAt)}</TableCell>
+                                    <TableCell className="text-right"><Button variant="ghost" size="icon-sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" aria-label={`Remove the rule for ${rule.fieldKey}`} onClick={() => remove(rule)}><Trash2 className="size-4" /></Button></TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </div>
+            )}
+            <p className="mt-3 text-sm text-muted-foreground">
+                A rule on leads or opportunities applies to every export of that data, because those exports always hold every field. A rule on reports or forms applies to every report or form export. Approve or reject waiting exports in <Link href="/dashboard/approvals" className="text-primary hover:underline">My work › Approvals</Link>.
+            </p>
+
+            <StandardDialog
+                open={addOpen}
+                onClose={() => { if (!adding) setAddOpen(false); }}
+                title="Add a field that needs approval"
+                maxWidth="xs"
+                actions={
+                    <>
+                        <Button variant="outline" onClick={() => setAddOpen(false)} disabled={adding}>Cancel</Button>
+                        <Button type="submit" form="export-rule-form" isLoading={adding}>Add field</Button>
+                    </>
+                }
+            >
+                <form id="export-rule-form" onSubmit={add} className="space-y-3" noValidate>
+                    <UnsavedGuard dirty={!!fieldKey.trim()} pending={adding} />
+                    <div className="space-y-1">
                         <Label htmlFor="rule-module">Data</Label>
                         <Select value={moduleName} onValueChange={setModuleName}>
-                            <SelectTrigger id="rule-module" className="w-44"><SelectValue /></SelectTrigger>
+                            <SelectTrigger id="rule-module" className="w-full"><SelectValue /></SelectTrigger>
                             <SelectContent>{MODULES.map((value) => <SelectItem key={value} value={value}>{humanizeEnum(value)}</SelectItem>)}</SelectContent>
                         </Select>
                     </div>
-                    <div className="min-w-48 flex-1 space-y-1.5">
+                    <div className="space-y-1">
                         <Label htmlFor="rule-field">Field key</Label>
-                        <Input id="rule-field" className="font-mono" value={fieldKey} onChange={(event) => setFieldKey(event.target.value)} aria-invalid={!!error || undefined} aria-describedby={error ? "rule-field-error" : undefined} />
+                        <Input id="rule-field" className="font-mono" value={fieldKey} onChange={(event) => setFieldKey(event.target.value)} aria-invalid={!!error || undefined} aria-describedby={error ? "rule-field-error rule-field-help" : "rule-field-help"} />
+                        {error ? <p id="rule-field-error" role="alert" className="text-xs text-destructive">{error}</p> : null}
+                        <p id="rule-field-help" className="text-xs text-muted-foreground">The key as it shows in the field editor or the API, for example email, phone or dateOfBirth. Upper and lower case don&apos;t matter.</p>
                     </div>
-                    <Button type="submit" variant="outline" isLoading={adding}><Plus className="size-4" />Add rule</Button>
-                    {error ? <p id="rule-field-error" role="alert" className="w-full text-sm text-destructive">{error}</p> : null}
                 </form>
-            </Section>
-            <Section layout="split" id="rules" title="Fields that need approval" description="Approve or reject waiting exports in My work › Approvals.">
-                {failed ? <ErrorState variant="inline" description="The rules couldn't be loaded." onRetry={load} /> : rules === null ? (
-                    <p role="status" className="text-sm text-muted-foreground">Loading…</p>
-                ) : rules.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No fields need approval yet. Other approval policies may still apply.</p>
-                ) : (
-                    <ul className="divide-y rounded-lg border">
-                        {rules.map((rule) => (
-                            <li key={rule.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-                                <span><span className="text-muted-foreground">{humanizeEnum(rule.moduleName)} › </span><code className="font-mono">{rule.fieldKey}</code></span>
-                                <Button variant="ghost" size="icon-sm" aria-label={`Remove the rule for ${rule.fieldKey}`} onClick={() => remove(rule)}><X className="size-4" /></Button>
-                            </li>
-                        ))}
-                    </ul>
-                )}
-            </Section>
+            </StandardDialog>
         </div>
     );
 }

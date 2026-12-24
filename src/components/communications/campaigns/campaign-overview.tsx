@@ -40,9 +40,9 @@ export function overviewTiles(row: Row | null | undefined): Array<{ key: string;
   const delivered = num(row?.delivered);
   const accepted = num(row?.accepted);
   return [
-    { key: "delivered", label: "Delivered", value: delivered === null ? "N/A" : formatNumber(delivered), caption: accepted === null ? "Accepted by the provider: N/A" : `of ${formatNumber(accepted)} accepted by the provider` },
+    { key: "delivered", label: "Delivered", value: formatDatasetCell(delivered, "count"), caption: accepted === null ? "No emails accepted by the provider yet" : `of ${formatNumber(accepted)} accepted by the provider` },
     { key: "open", label: "Open rate", value: formatDatasetCell(row?.openRateEstimate, "rate"), caption: "Estimate: privacy features open some emails automatically" },
-    { key: "click", label: "Click rate", value: formatDatasetCell(row?.clickRate, "rate"), caption: "Clicked / delivered with click tracking" },
+    { key: "click", label: "Click rate", value: formatDatasetCell(row?.clickRate, "rate"), caption: "Of delivered emails with click tracking" },
     { key: "conversions", label: "Conversions", value: formatDatasetCell(row?.attributedConversions, "count"), caption: "Attributed, not caused: credited to the last email click" },
   ];
 }
@@ -75,44 +75,48 @@ export function CampaignOverview({ params, title = "At a glance" }: { params: Re
     : "No emails sent in this period.";
 
   return (
-    <section className="space-y-4" aria-label={title} data-campaign-overview>
+    // Where there is room (about 900 px) the four numbers sit beside the trend, two by two, instead of
+    // above it (owner, 24 Dec 2026: use the width). Sized by the box it is in, not by the screen.
+    <section className="@container space-y-2" aria-label={title} data-campaign-overview>
       <h3 className="text-sm font-semibold">{title}</h3>
-      {overview.error ? <p role="alert" className="text-sm text-destructive">{overview.error}</p> : (
-        <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-busy={overview.loading}>
-          {tiles.map((tile) => (
-            <div key={tile.key} className="rounded-xl border bg-card p-4">
-              <dt className="text-xs font-medium text-muted-foreground">{tile.label}</dt>
-              <dd className="mt-1 text-2xl font-semibold tabular-nums">{overview.loading ? "…" : tile.value}</dd>
-              <dd className="mt-1 text-xs text-muted-foreground">{tile.caption}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <div className="rounded-xl border bg-card p-4">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm font-medium">Emails delivered per day</p>
-          {days.length ? <Button type="button" size="xs" variant="ghost" aria-pressed={asTable} onClick={() => setAsTable((value) => !value)}>{asTable ? "Show the chart" : "Show as a table"}</Button> : null}
+      <div className="grid gap-3 @4xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        {overview.error ? <p role="alert" className="text-sm text-destructive">{overview.error}</p> : (
+          <dl className="grid gap-3 @md:grid-cols-2 @2xl:grid-cols-4 @4xl:grid-cols-2" aria-busy={overview.loading}>
+            {tiles.map((tile) => (
+              <div key={tile.key} className="rounded-xl border bg-card px-4 py-2.5">
+                <dt className="text-xs font-medium text-muted-foreground">{tile.label}</dt>
+                <dd className="text-lg font-semibold leading-7 tabular-nums">{overview.loading ? "…" : tile.value}</dd>
+                <dd className="text-xs text-muted-foreground">{tile.caption}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <div className="min-w-0 rounded-xl border bg-card px-4 py-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">Emails delivered per day</p>
+            {days.length ? <Button type="button" size="xs" variant="ghost" aria-pressed={asTable} onClick={() => setAsTable((value) => !value)}>{asTable ? "Show the chart" : "Show as a table"}</Button> : null}
+          </div>
+          {daily.error ? <p role="alert" className="text-sm text-destructive">{daily.error}</p>
+            : daily.loading ? <p role="status" className="text-sm text-muted-foreground">Loading…</p>
+              : !days.length ? <p className="text-sm text-muted-foreground">No emails sent in this period.</p>
+                : asTable && daily.result ? <DatasetTable result={daily.result} caption="Emails per day" />
+                  : (
+                    <div role="img" aria-label={chartLabel} className="h-40 w-full text-[#1f6fb2] dark:text-[#4d9ad6]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={days} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} barCategoryGap={2}>
+                          <CartesianGrid vertical={false} stroke="var(--border)" />
+                          <XAxis dataKey="day" tickLine={false} axisLine={false} fontSize={11} stroke="var(--muted-foreground)" minTickGap={24}
+                            tickFormatter={(value: string) => formatWorkspaceDate(value).replace(/,?\s*\d{4}$/, "")} />
+                          <YAxis tickLine={false} axisLine={false} fontSize={11} stroke="var(--muted-foreground)" width={44} allowDecimals={false}
+                            tickFormatter={(value: number) => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value)} />
+                          <Tooltip content={(props) => <TrendTooltip {...(props as TooltipContentProps<number, string>)} />} cursor={{ fill: "var(--muted)", opacity: 0.5 }} />
+                          <Bar dataKey="delivered" name="Delivered" fill="currentColor" radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+          <p className="mt-2 text-xs text-muted-foreground">Each email counts on the day it was sent, in the workspace time zone.</p>
         </div>
-        {daily.error ? <p role="alert" className="text-sm text-destructive">{daily.error}</p>
-          : daily.loading ? <p role="status" className="text-sm text-muted-foreground">Loading…</p>
-            : !days.length ? <p className="text-sm text-muted-foreground">No emails sent in this period.</p>
-              : asTable && daily.result ? <DatasetTable result={daily.result} caption="Emails per day" />
-                : (
-                  <div role="img" aria-label={chartLabel} className="h-56 w-full text-[#1f6fb2] dark:text-[#4d9ad6]">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={days} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} barCategoryGap={2}>
-                        <CartesianGrid vertical={false} stroke="var(--border)" />
-                        <XAxis dataKey="day" tickLine={false} axisLine={false} fontSize={11} stroke="var(--muted-foreground)" minTickGap={24}
-                          tickFormatter={(value: string) => formatWorkspaceDate(value).replace(/,?\s*\d{4}$/, "")} />
-                        <YAxis tickLine={false} axisLine={false} fontSize={11} stroke="var(--muted-foreground)" width={44} allowDecimals={false}
-                          tickFormatter={(value: number) => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value)} />
-                        <Tooltip content={(props) => <TrendTooltip {...(props as TooltipContentProps<number, string>)} />} cursor={{ fill: "var(--muted)", opacity: 0.5 }} />
-                        <Bar dataKey="delivered" name="Delivered" fill="currentColor" radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                )}
-        <p className="mt-2 text-xs text-muted-foreground">Each email counts on the day it was sent, in the workspace time zone.</p>
       </div>
     </section>
   );

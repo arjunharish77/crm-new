@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Stamp } from "lucide-react";
+import { Plus, Stamp } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -128,7 +128,7 @@ function PolicyDialog({ open, policy, roles, users, onClose, onSaved }: { open: 
       actions={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={save} isLoading={busy}>Save rule</Button></>}>
       <div className="space-y-4">
         <FormField id="policy-name" label="Name" required error={nameError}>
-          <Input value={draft.name} maxLength={120} onChange={(event) => { setDraft({ ...draft, name: event.target.value }); setNameError(null); }} />
+          <Input aria-label="Name" value={draft.name} maxLength={120} onChange={(event) => { setDraft({ ...draft, name: event.target.value }); setNameError(null); }} />
         </FormField>
         <label className="flex items-center justify-between gap-3 text-sm">
           <span>Turned on</span>
@@ -146,10 +146,10 @@ function PolicyDialog({ open, policy, roles, users, onClose, onSaved }: { open: 
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <FormField id="policy-min-recipients" label="At least this many recipients" help="An unknown count counts as a match.">
-              <Input inputMode="numeric" value={draft.minRecipients} onChange={(event) => setDraft({ ...draft, minRecipients: event.target.value.replace(/[^0-9]/g, "") })} />
+              <Input aria-label="At least this many recipients" inputMode="numeric" value={draft.minRecipients} onChange={(event) => setDraft({ ...draft, minRecipients: event.target.value.replace(/[^0-9]/g, "") })} />
             </FormField>
             <FormField id="policy-min-budget" label="A budget of at least (credits)">
-              <Input inputMode="numeric" value={draft.minBudgetCredits} onChange={(event) => setDraft({ ...draft, minBudgetCredits: event.target.value.replace(/[^0-9]/g, "") })} />
+              <Input aria-label="A budget of at least (credits)" inputMode="numeric" value={draft.minBudgetCredits} onChange={(event) => setDraft({ ...draft, minBudgetCredits: event.target.value.replace(/[^0-9]/g, "") })} />
             </FormField>
           </div>
           <label className="inline-flex items-center gap-2 text-sm">
@@ -189,7 +189,7 @@ function PolicyDialog({ open, policy, roles, users, onClose, onSaved }: { open: 
           <p className="text-xs text-muted-foreground">Nobody approves a campaign they created or submitted, and one person can&apos;t approve both levels.</p>
         </fieldset>
         <FormField id="policy-priority" label="Priority (0–1000, lower first)" help="When several rules match, the one with more levels wins, then the lower priority number.">
-          <Input inputMode="numeric" value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value.replace(/[^0-9]/g, "") })} />
+          <Input aria-label="Priority (0–1000, lower first)" inputMode="numeric" value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value.replace(/[^0-9]/g, "") })} />
         </FormField>
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       </div>
@@ -206,21 +206,21 @@ export function PolicyList({ policies, roles, users, onEdit, onToggle, onArchive
   onArchive: (policy: PolicyView) => void;
 }) {
   return (
-    <ul className="divide-y rounded-xl border bg-card" aria-label="Approval rules">
+    <ul className="divide-y border-y" aria-label="Approval rules">
       {policies.map((policy) => (
-        <li key={policy.id} className="flex flex-wrap items-center justify-between gap-3 p-3" data-policy={policy.id}>
+        <li key={policy.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5" data-policy={policy.id}>
           <div className="min-w-0 flex-1 basis-64">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium">{policy.name}</span>
               {policy.archivedAt ? <StatusBadge tone="neutral" label="Removed" /> : policy.enabled ? <StatusBadge tone="success" label="On" /> : <StatusBadge tone="neutral" label="Off" />}
             </div>
-            <p className="text-sm text-muted-foreground">{conditionsText(policy)}. {levelsText(policy, roles, users)}.</p>
+            <p className="text-xs text-muted-foreground">{conditionsText(policy)}. {levelsText(policy, roles, users)}.</p>
           </div>
           {!policy.archivedAt ? (
             <div className="flex flex-wrap items-center gap-2">
               <Switch checked={policy.enabled} onCheckedChange={(checked) => onToggle(policy, checked)} aria-label={`${policy.name}: turned ${policy.enabled ? "on" : "off"}`} />
-              <Button type="button" size="sm" variant="outline" onClick={() => onEdit(policy)} aria-label={`Edit ${policy.name}`}>Edit</Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => onArchive(policy)} aria-label={`Remove ${policy.name}`}>Remove</Button>
+              <Button type="button" size="xs" variant="outline" onClick={() => onEdit(policy)} aria-label={`Edit ${policy.name}`}>Edit</Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => onArchive(policy)} aria-label={`Remove ${policy.name}`}>Remove</Button>
             </div>
           ) : null}
         </li>
@@ -277,13 +277,13 @@ export function ApprovalPoliciesManager() {
   const live = policies.filter((policy) => !policy.archivedAt);
   const removed = policies.filter((policy) => policy.archivedAt);
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">{live.some((policy) => policy.enabled) ? "Campaigns that match a rule that's on go for review." : "No rule is on: submitted campaigns are approved without review."}</p>
-        <Button type="button" onClick={() => setEditing({ policy: null })}>New rule</Button>
+        {live.length ? <Button type="button" size="sm" onClick={() => setEditing({ policy: null })}><Plus className="size-4" aria-hidden />New rule</Button> : null}
       </div>
       {live.length ? <PolicyList policies={live} roles={roles} users={users} onEdit={(policy) => setEditing({ policy })} onToggle={toggle} onArchive={archive} />
-        : <EmptyState variant="inline" icon={<Stamp />} title="No approval rules" description="Add one to send some campaigns for review, for example those with more than 10,000 recipients." />}
+        : <EmptyState variant="inline" icon={<Stamp />} title="No approval rules" description="Add one to send some campaigns for review, for example those with more than 10,000 recipients." action={<Button type="button" onClick={() => setEditing({ policy: null })}><Plus className="size-4" aria-hidden />New rule</Button>} />}
       {removed.length ? (
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground">Removed rules ({removed.length})</summary>

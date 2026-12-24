@@ -33,6 +33,9 @@ import { processCommunicationAnalytics, processCommunicationAnalyticsRetention, 
 import { processLowCreditAlerts, processMessageHistoryRetention, syncMessageTimelines } from "@/lib/server/comm-timeline";
 import { processEmailRoutingRollbackExpiry } from "@/lib/server/comm-email-routing";
 import { projectProviderEvents } from "@/lib/server/comm-projection";
+import { fetchReceivedFiles } from "@/lib/server/whatsapp/files";
+import { processWebhookEvents } from "@/lib/server/whatsapp/inbound";
+import { sendDueMessages } from "@/lib/server/whatsapp/messages";
 import { expireCommIntents, reconcileCommAttempts } from "@/lib/server/comm-intent-jobs";
 import { purgeAllExpiredCommNonces } from "@/lib/server/comm-internal-nonce";
 import { runCreditReconciliation } from "@/lib/server/comm-credit-reconcile";
@@ -104,6 +107,8 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "communications.projectProviderEvents": () => projectProviderEvents({ limit: 500, timeBudgetMs: 4_500, unmatchedWindowMs: commUnmatchedWindowMs() }),
   "communications.expirePlatformIntents": () => expireCommIntents({ limit: 200 }),
   "communications.syncMessageTimelines": () => syncMessageTimelines({ limit: 200 }),
+  "whatsapp.sendDue": () => sendDueMessages({ limit: 50 }),
+  "whatsapp.processEvents": async () => ({ ...(await processWebhookEvents({ limit: 100 })), files: await fetchReceivedFiles({ limit: 5 }) }),
   "webhooks.processOutbox": () => processWebhookOutbox(25),
   "tasks.processReminders": () => processDueTaskReminders(),
   "tasks.processReminderEscalations": () => processTaskReminderEscalations(),
@@ -217,6 +222,20 @@ function redisConnection() {
 // Recurring ticks don't retry (B16): the next tick is the retry, and three attempts of a failing
 // tick only tripled the noise.
 async function registerRepeatableJobs(queue: Queue, queueClass: JobQueueClass) {
+  // A schedule stays in Redis when the release that added it is rolled back. Its ticks would then fail
+  // as "Unknown job" every few seconds, each one a dead-letter row (release review 24 Dec 2026, r6 F1).
+  // So a worker removes the schedules of its queue that its own registry doesn't have. Every schedule is
+  // registered here and nowhere else, so nothing another part of the app made can be removed.
+  const known = new Set<string>(recurringJobNamesForClass(queueClass));
+  try {
+    for (const scheduled of await queue.getRepeatableJobs()) {
+      if (known.has(scheduled.name)) continue;
+      await queue.removeRepeatableByKey(scheduled.key);
+      console.log(`[worker] removed the schedule of a job this version doesn't have: ${scheduled.name}`);
+    }
+  } catch (error) {
+    console.warn("[worker] couldn't check for leftover schedules", redactForLog(error));
+  }
   for (const name of recurringJobNamesForClass(queueClass)) {
     await queue.add(
       name,

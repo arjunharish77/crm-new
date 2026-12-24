@@ -5,7 +5,7 @@ const history = vi.hoisted(() => vi.fn());
 const legacy = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/server/auth", () => ({ requireCurrentUser: vi.fn(async () => ({ id: "u1", tenantId: "t1" })) }));
 vi.mock("@/lib/server/record-feed", () => ({ getRecordFeedForUser: feed }));
-vi.mock("@/lib/server/record-history", () => ({ getRecordHistoryForUser: history }));
+vi.mock("@/lib/server/record-history", () => ({ getRecordHistoryForUser: history, RECORD_HISTORY_TYPES: ["LEAD", "OPPORTUNITY", "CASE", "APPLICATION", "TASK"] }));
 vi.mock("@/lib/server/crm", () => ({ getGovernanceHistoryForTenant: legacy }));
 
 import { GET as getFeed } from "@/app/api/records/[entityType]/[entityId]/feed/route";
@@ -32,12 +32,12 @@ describe("record feed routes", () => {
     expect((await getFeed(new Request("http://x/api"), params("task"))).status).toBe(400);
   });
 
-  it("history: leads and opportunities use the paged builder, hidden record is 404, other types keep the old reader", async () => {
+  it("history: records with a history tab use the paged builder, hidden record is 404, other types keep the old reader", async () => {
     await getHistory(new Request("http://x/api?cursor=c1"), params("LEAD"));
     expect(history).toHaveBeenCalledWith(expect.anything(), "LEAD", "x1", "c1");
     history.mockRejectedValue(new Error("HISTORY_NOT_FOUND"));
     expect((await getHistory(new Request("http://x/api"), params("opportunity"))).status).toBe(404);
-    await getHistory(new Request("http://x/api"), params("TASK"));
+    await getHistory(new Request("http://x/api"), params("PARTNER"));
     expect(legacy).toHaveBeenCalledTimes(1);
   });
 });

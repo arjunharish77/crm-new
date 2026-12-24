@@ -26,6 +26,29 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 
 ## 2. P1 — In progress and ready to finish
 
+### Current work: UI, usability and reports (owner, 23 Dec 2026)
+- **Review done, fixes built and locally tested, not committed; next = the owner's commit and release:** [UI_REVIEW_2026-12-23.md](UI_REVIEW_2026-12-23.md). Order: (1) right numbers and access, (2) readable reports, (3) everyday work, (4) navigation and names, (5) email, marketing, settings and Super Admin, (6) phone, dark mode, accessibility and speed. Owner decisions Q1–Q4 are answered.
+- **Second review (layout, density, windows, speed), 23 Dec 2026 evening: owner 23 Dec 2026 (B): build it before the release, so the release planned for that night waits; all seven steps are built and locally tested (24 Dec 2026, early hours). Owner, 24 Dec 2026: finish everything now, nothing pending, settings decluttered (windows, sections, tabs; email and WhatsApp in one place each), release only after all UI parts are done, then a full review of the whole release. **Done 24 Dec 2026 (locally tested and reviewed, uncommitted):** settings in one layout with Messaging & AI cut to six entries, one kind of tabs, smaller downloads, the remaining long pages, the loose ends, phone widths and dark mode, a full review of the release with fixes, and the design system in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). **Next = the owner's look at the review copy, the open questions in the LEDGER entry of 24 Dec 2026 (partners and WhatsApp, unread after reassignment, older items), then the release:** [UI_REVIEW_2_2026-12-23.md](UI_REVIEW_2_2026-12-23.md). Suggested order: one compact scale in the shared components, three window sizes, one settings layout, the long pages one by one, one toolbar/tabs/export/delete, speed, Super Admin. The lead page stays as it is (owner).
+- **New reports for calls, dispositions and counsellor performance (owner, 23 Dec 2026; locally tested, browser checked):** 12 reports with drill-down (CP1–CP12) — [reports-analytics](modules/reports-analytics.md).
+- **Built and checked locally 23 Dec 2026, in the browser as well:** report numbers, access and screens; cases; lead and opportunity pages; navigation, campaigns, tasks and call center; settings, email setup, Super Admin, forms, audit log. Also built: list filters, exports, widget data; CP1–CP12. Also built: report builder and dashboards; seven more reports. Details and release notes: [LEDGER](../LEDGER.md), 23 Dec.
+- **Hidden fields, drill-down window, exports everywhere (owner, 23 Dec 2026; locally tested, browser checked, not committed):** hidden values never leave the server, drill-downs open in a window, and lists, reports and drill-downs can be exported — [access-permissions](modules/access-permissions.md), [data-import-export](modules/data-import-export.md). Left: check the AI assistant with hidden fields once a workspace with AI is available.
+- **Decided 23 Dec 2026:** first-response limit per workspace, from 2 working hours (locally tested); scheduled reports of people who left are paused and handed over by an admin (locally tested, browser checked); a scheduled file of any report goes only to the person who set it up (locally tested, browser checked) — [reports-analytics](modules/reports-analytics.md).
+- **UI and report items: all built that need no owner decision, new table or new content (23 Dec 2026; locally tested, browser checked, not committed).** What is left:
+  - **UI and usability:** Help content, a check with Safari, Firefox, tablet width, 200% zoom and a screen reader (UI-24), fewer requests on record pages — [ui-design-system](modules/ui-design-system.md#pending).
+  - **Reports:** targets and quotas (MH-19, new tables); the unused `ReportDefinition` table (H5) — [reports-analytics](modules/reports-analytics.md#pending).
+  - **One to-do list (planned, after the release):** tasks for work to do, activities for what happened (UX-18; owner 23 Dec 2026: A) — [core-records](modules/core-records.md#pending).
+  - **Records (planned, after the release):** recycle bin for deleted leads and opportunities, 30 days, admins restore (B13, BE-31; owner 23 Dec 2026: A; new migration) — [core-records](modules/core-records.md#pending). The audit line for deletes is built (local).
+  - **Saved filters on every device (planned, after the release):** kept in the CRM instead of the browser; Views stay separate (UX-48; owner 23 Dec 2026: B) — [core-records](modules/core-records.md#pending).
+  - **Housekeeping:** unused `src/components/common/notes-panel.tsx`; four outdated browser check scripts.
+- **Owner questions open (asked one at a time):** education fields (UI-23); what to do with `ReportDefinition` (H5); Help content.
+
+### Parked by the owner while the UI is fixed (23 Dec 2026, "park and note other things")
+- **WhatsApp release** with migration 0209 (0210, metric versions, goes out with it), then the pilot on Meta's test number (built and locally tested, not committed); Engati, team inbox and bulk campaigns after it — [whatsapp](modules/whatsapp.md).
+- **Communications failure alerts** (G-10) — [communications-email](modules/communications-email.md).
+- **Data erasure and consent** (B4, erasure first; DPDP date 13 May 2027) — [security-secrets](modules/security-secrets.md).
+- **Voice bot:** phone test and recognition comparison — [voice-bot](modules/voice-bot.md).
+- **Not parked, has a date:** the Unnati Vidya SES check, before 29 Dec 2026 23:39 IST (§1).
+
 ### Uncommitted work (deployed in `05c5c97` (22 Dec))
 - **CI red on `0804b8c` — fixes released in `e557fa0` (22 Dec 2026; CI result on `e557fa0` not yet reported):** demo-seed smoke (`DISPOSITION_SUB_OUTCOME_REQUIRED`: demo "Interested" now has an optional sub-outcome) and the secret scan (four made-up test keys allowlisted by file + exact value in `.gitleaks.toml`); plus the fourth v8.24.3-only finding (fake AWS key id in `tenant-pause-scope.test.ts`); confirm CI green after the next push — [security-secrets](modules/security-secrets.md), [OPERATIONS](../ops/OPERATIONS.md).
 - **Lead Details / Opportunity Details + Disposition form context (deployed `sha-e557fa0`, production accepted 22 Dec 2026)** — owner set UNext fields (MUJ Course first in Lead Details; Email + MUJ Course above Outcome). Still to check: a masked-phone sales user sees "Hidden" — [core-records](modules/core-records.md), [telephony](modules/telephony.md).
@@ -37,11 +60,11 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 
 - **CI dependency scan red on `089d65a` (fixed locally, locally tested, 22 Dec 2026):** critical Vite advisory GHSA-p4f5-76q4-ffq7, Vite 8.3.5 → 8.3.8 — goes out with the next commit; the owner refreshes node_modules with the move-aside install. **Left (moderate, below CI's limit):** `cron-parser` and `semver` inside BullMQ 5.81.4; the fix is BullMQ 6 (breaking), plan it separately — [security-secrets](modules/security-secrets.md).
 
-- **Voice bot: silence, slow start and two goodbyes (implemented locally, locally tested, 22 Dec 2026)** — release CRM + voice-bot container, then one phone test and the recognition comparison — [voice-bot](modules/voice-bot.md).
-- **WhatsApp (Communications P4/P5) started by the owner 22 Dec 2026 — design in progress, nothing built:** Meta directly **and** Engati; first release = approved templates + two-way replies on the lead + a chat button on every page (unread count, notifications, templates, free text, number choice, file upload, 24-hour timer). Shared team inbox and campaigns after — [communications-email](modules/communications-email.md).
+- **Voice bot: silence, slow start and two goodbyes (deployed in `dfa57c8`, container rebuilt and healthy 23 Dec 2026)** — owner will test later: one phone test and the recognition comparison — [voice-bot](modules/voice-bot.md).
+- **WhatsApp through Meta (implemented locally, locally tested, 23 Dec 2026; admin chat list, voice messages and an x on every notification added the same day)** — release with migration 0209, then a pilot on Meta's free test number before any customer is messaged; Engati template sending waits for an Engati account; team inbox and campaigns after — [whatsapp](modules/whatsapp.md), [setup guide](WHATSAPP_SETUP.md).
 
 ### Owner actions and checks
-- **Email health false "Slow" for domain setup jobs (implemented locally, locally tested, 22 Dec 2026):** only due jobs count now, aged from when they became due — goes out with the next CRM release (no migration) — [communications-email](modules/communications-email.md).
+- **Email health false "Slow" for domain setup jobs (deployed in `dfa57c8`, reported 23 Dec 2026):** only due jobs count now, aged from when they became due — [communications-email](modules/communications-email.md).
 - **Call attribution fix (deployed `f771274`, 22 Dec):** C3 done 22 Dec (4 UNext missed calls moved to Nikhil Behera, owner decision "Only move the 4 to Nikhil"); still owed: C2 — check the next UNext inbound call shows the right agent — [telephony](modules/telephony.md).
 - **Opens and clicks on every workspace email to leads (deployed `f771274`, migration 0208 applied, 22 Dec; open + click verified in production)** — fast-open fix deployed `sha-a169e20` and production accepted 22 Dec (owner test 17:53 IST: scanner open "Opened automatically (not counted)", own open and click 17:54) — [communications-email](modules/communications-email.md).
 - **Email message history shows only what matters + Latest activity fix (deployed `sha-0804b8c`, production accepted 22 Dec 2026)** — owner's 19:33 test email: Latest activity "Clicked"; history Queued, Delivered, Opened ×2, Link clicked, no brackets — [communications-email](modules/communications-email.md).
@@ -62,7 +85,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 ## 3. P2 — Before more customers (launch line, phase B rest, phase C)
 
 ### Communications hardening — [communications-email](modules/communications-email.md)
-- **Independent review done 22 Dec** (see LEDGER): 3 important findings — SES events lost to the DLQ after a ~10-min Postgres/SNS outage (+ no redrive runbook); one workspace's SES configuration error pauses all workspaces (and platform mail) until restart; transient CRM/S3 failures burn the attempt budget → FAILED without a send — and 3 minor (stuck SENDING workspace rows keep credits reserved; bulk endpoint doesn't de-duplicate; no final payload size check). **All six fixed 22 Dec (implemented locally, locally tested, not committed)** — release CRM first, then the Communications image (deploy-communications.sh) — [communications-email](modules/communications-email.md).
+- **Independent review done 22 Dec** (see LEDGER): 3 important findings — SES events lost to the DLQ after a ~10-min Postgres/SNS outage (+ no redrive runbook); one workspace's SES configuration error pauses all workspaces (and platform mail) until restart; transient CRM/S3 failures burn the attempt budget → FAILED without a send — and 3 minor (stuck SENDING workspace rows keep credits reserved; bulk endpoint doesn't de-duplicate; no final payload size check). **All six fixed and deployed 22 Dec (`f99273c`)** — [communications-email](modules/communications-email.md).
 - G-10 service alerts beyond log lines (`comm.service_alert` + CRM job, "before go-live"); G-4 SHA256-only SNS verifier; G-11 auth-reserve read-back; G-17 separate comm DB roles (decide); keyed HMAC recipient hashes (owner, later) (P1 runbook gaps).
 - Group 4 capacity: measured limits for comm containers and `comm_service`; measure the F6 runtime-role check on the VPS (P0 handoff; P3-22).
 - Reputation enforcement (`COMM_REPUTATION_ENFORCE`) stays observe until the owner switches it; risk from Q4+Q7+Q11+Q14 (P3-01).
@@ -90,30 +113,30 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 - Admin safety ADM-3 to ADM-5 (last-admin guard, reactivate users + handover, role deletion errors, customer security policy) — [access-permissions](modules/access-permissions.md).
 - Per-workspace plan limits for AI, voice and API spend (decision 3; PA-5) — [platform-admin](modules/platform-admin.md).
 - Rest of full white-label (colours, platform mail from customer domains, invoice branding, favicons, own domains for form redirects) — [branding-domains](modules/branding-domains.md).
-- Scale items that hurt even one larger customer: BE-6 campaign throughput on the legacy path, BE-7 "all time" reports, BE-8 O(n²) fuzzy duplicate scan, BE-14 journey enrolment — [marketing](modules/marketing.md), [reports-analytics](modules/reports-analytics.md), [core-records](modules/core-records.md).
+- Scale items that hurt even one larger customer: BE-6 campaign throughput on the legacy path, ~~BE-7 "all time" reports~~ (locally tested, 23 Dec 2026), BE-8 O(n²) fuzzy duplicate scan, BE-14 journey enrolment — [marketing](modules/marketing.md), [reports-analytics](modules/reports-analytics.md), [core-records](modules/core-records.md).
 - Connector framework + Channels phases 1–3 (round-2 wave 5) — [marketing](modules/marketing.md), [integrations-api](modules/integrations-api.md).
 
 ## 4. P3 — After launch and later phases
 
 ### Phase D — everyday usability — [ui-design-system](modules/ui-design-system.md), [core-records](modules/core-records.md)
-- UI packages UI-04 … UI-24 from the 14 Dec review (list context, typed lead form + live duplicate preview, mobile action parity, search breadth, related records, feed corrections, merge field choices, keyboard/landmarks, responsive tables, dashboard edit, settings IA, cases/applications patterns, quick tasks, truthful AI, reports surfaces, public form a11y, platform-admin clarity, copy/typography, performance budgets, education config, final acceptance).
+- UI packages UI-04 to UI-24: built except UI-17 (with the ML fix), UI-23 (owner decision), the last checks of UI-24 and single open points. Exact state per package: [ui-design-system](modules/ui-design-system.md#pending).
 - Counsellor top 15 (audit §4.5) and the old wave-4 list; student lead model (guardian, course of interest, terminology) (UX-73/74/75).
 - Frontend foundations: TanStack Query, typed APIs, lint ratchet, stale-response guards, server rendering for public forms, workspace time zone (FE-2…FE-16) (audit §4.6; round-2 wave 6).
-- Lead page loads the lead (`/api/leads/:id`) and the email composer data (`/api/communications/compose/email`) twice each: 4 of its ~23 requests (rate-limit investigation, 22 Dec 2026).
-- Hard-coded statuses in builders (UX-46); email normalisation (BE-27); bulk delete audit/undo (BE-31); last record-creation paths outside `createLeadForTenant` (phase A §7).
+- Lead page: the lead and the email composer data load once now (23 Dec 2026, local); it still makes about 28 requests.
+- Email normalisation (BE-27); undo for bulk delete (BE-31; the audit line is built, 23 Dec 2026); last record-creation paths outside `createLeadForTenant` (phase A §7).
 
 ### Phase E — admissions suite — [applications-catalog](modules/applications-catalog.md)
-- MH-4 applicant portal; MH-5 fee payments (Razorpay first; Cashfree, PayU, Stripe, Juspay per round-2 Q12b); MH-7 lifecycle wiring and admissions funnel reports; MH-14 offer letters with e-sign; MH-12 counselling workspace; G5 applicant uploads; stage prerequisites (tasks, fees, approvals, SLA); document workflow (permissions, scanning, versions, retention); advanced eligibility conditions and snapshots; application sharing.
+- MH-4 applicant portal; MH-5 fee payments (Razorpay first; Cashfree, PayU, Stripe, Juspay per round-2 Q12b); MH-7 lifecycle wiring (the admissions funnel report is built, 23 Dec 2026); MH-14 offer letters with e-sign; MH-12 counselling workspace; G5 applicant uploads; stage prerequisites (tasks, fees, approvals, SLA); document workflow (permissions, scanning, versions, retention); advanced eligibility conditions and snapshots; application sharing.
 
 ### Phase F — scale and foundations — [security-secrets](modules/security-secrets.md), [CRM](CRM.md)
-- RLS enforcement only after a full staging test (prerequisites: F2 normalised email column, `processDueAutomationJobs` tenant context, MfaBackupCode bypass) (audit; P2/P3 handoffs).
+- RLS enforcement only after a full staging test (prerequisites: F2 normalised email column, `processDueAutomationJobs` tenant context, scheduled reports (`processDueReportSchedules` and its retry write without a tenant context, so with isolation enforced nothing would be sent), MfaBackupCode bypass) (audit; P2/P3 handoffs).
 - §4.1 scale items as customers grow: BE-15 marketplace sync window, BE-16 stuck sweeps, BE-19 overlapping ticks, BE-20 indexes, BE-22 one worker container, BE-23 pool/idle timeouts, BE-28 NBA refresh stuck, BE-32 automation rate, BE-37 hot message counter, FE-5/FE-6, PA-6 platform overview counts, ML-6 recompute, VB-3/VB-5 voice-bot capacity (audit §4.1).
 - Code quality: shared route wrapper, zod validation (305 of 315 JSON routes unvalidated), 531 swallowed errors (110 audit writes), unused code (22 tables, 23 exports, 19 files, 6 packages), duplicated normalisers/HTTP delivery/claim mechanisms/audit writers, cron routes duplicating worker jobs (BE-3) (audit §5).
 - Off-boarding a workspace (BE-26/PA-2); WP15 measured scale (500 users / 2M leads / 250-user tenant) (Sep audit plan).
 
 ### Phase G — general SMB and delighters
 - MH-13 Google/Microsoft sign-in then SAML; MH-15 calendar and email sync + `.ics` invites (G3); MH-19 targets, quotas, forecasting; MH-21 products/quotes/invoices (CPQ-lite) — [access-permissions](modules/access-permissions.md), [reports-analytics](modules/reports-analytics.md).
-- P1 must-haves: MH-11 counsellor Android app with SIM call logging; MH-16 email/push/digest notifications and @mentions (G2, H2); MH-17 partner lead registration and performance (G6) — [rewards](modules/rewards.md); MH-18 dependent picklists, validation rules, education starter pack; MH-20 OpenAPI reference (G7), Zapier/Pabbly/Make apps — [integrations-api](modules/integrations-api.md).
+- P1 must-haves: MH-11 counsellor Android app with SIM call logging; MH-16 email/push/digest notifications (G2, H2; @mentions in notes with an in-app notification are built, 23 Dec 2026); MH-17 partner lead registration and performance (G6) — [rewards](modules/rewards.md); MH-18 dependent picklists, validation rules, education starter pack; MH-20 OpenAPI reference (G7), Zapier/Pabbly/Make apps — [integrations-api](modules/integrations-api.md).
 - P2 must-haves: Hindi interface, multi-currency, custom objects, landing pages, public help centre (G11), ISO 27001, entrance test and interview scheduling.
 - Delighters (audit §7.3): WhatsApp-first counsellor inbox; AI summaries of human calls; speed-to-lead autopilot + missed-call number; AI chat widget / WhatsApp bot from the knowledge base (G10); counselling booking links; power/progressive dialler; ROI to enrolment with conversions back to Google/Meta; publisher scorecard; student referral programme; per-rep email sequences.
 - Not this round (round-2 §7.7): G4 Counseling workspace, G8 languages, G9 offline/installable app, H5 unused ReportDefinition table.
@@ -135,33 +158,32 @@ The 301 unticked items of the old checklist were checked against the code on 22 
 - Counselling operations (#80–#99; partial bases: task playbooks, call-script objections, reassignment history, document checklist) = G4/MH-12, phase E — [applications-catalog](modules/applications-catalog.md).
 - Quality management and supervisor coaching (#129–#147) — [service-desk](modules/service-desk.md).
 - MCP server for AI agents (#180–#198) — [integrations-api](modules/integrations-api.md).
-- Partner Portal 2.0 rest (#60, #63, #65–#68, #72, #76–#78: onboarding/KYC, deal registration = MH-17, tiers, content hub, co-marketing, preferences, partner triggers, partner API, channel reports) — [rewards](modules/rewards.md).
+- Partner Portal 2.0 rest (#60, #63, #65–#68, #72, #76–#78: onboarding/KYC, deal registration = MH-17, tiers, content hub, co-marketing, preferences, partner triggers, partner API; channel reports partly built 23 Dec 2026) — [rewards](modules/rewards.md).
 
 **Rewards and payouts** — [rewards](modules/rewards.md)
-- Payout risk controls: duplicate-payout detection, cycle lock, recalculation preview, approver ≠ creator (#23, #256); reconciliation workflow (#24); clawbacks and rule simulation (#254, #257); dispute analytics (#258).
-- Gamification economy, analytics and governance (#25, #251, #252), seasons/missions (#249), team/partner-org competitions (#253).
+- Payout risk controls: duplicate-payout detection, cycle lock, recalculation preview, approver ≠ creator (#23, #256); reconciliation workflow (#24); clawbacks and rule simulation (#254, #257).
+- Gamification economy and governance (#25, #252), seasons/missions (#249), team/partner-org competitions (#253).
 - Partner: branch/finance contacts (#61), finance/referral-only role templates (#62), field-level sharing (#64), partner Views/scorecards (#73), document expiry/verification (#74), lead-ownership disputes (#71).
 
 **Applications** (most = phase E MH-4/5/7/14) — [applications-catalog](modules/applications-catalog.md)
-- Offers (#50), fee milestones (#51), application triggers/actions/reports (#54–#56), import/export (#58), granular permissions (#57), detail-page payments and communications (#52), conversion flow and Applications tab on leads (#53, UI-08), eligibility and stage gates (#48, #49).
+- Offers (#50), fee milestones (#51), application triggers and actions (#54, #55), import/export (#58), granular permissions (#57), detail-page payments and communications (#52), conversion flow (#53), eligibility and stage gates (#48, #49).
 
 **Forms** — [integrations-api](modules/integrations-api.md)
-- Submission review queue / approval before record creation (#30); submission→version link and per-version embed (#26); field analytics beyond drop-off (#241). Dynamic fields, signed context, file limits, consent = MH-6 and B4-4 above (#27, #29, #240, #242).
+- Submission review queue / approval before record creation (#30); submission→version link and per-version embed (#26); the exact question where people leave a form (#241). Dynamic fields, signed context, file limits, consent = MH-6 and B4-4 above (#27, #29, #240, #242).
 
 **Platform, entitlements and admin** — [platform-admin](modules/platform-admin.md)
-- Module-aware workers, seeders, report/export datasets, demo data, retention, packaging and contract tests (#170, #173–#176, #178, #179); module usage telemetry (#171); per-module set-up checklist (#177); tenant wizard limits/connectors (#168).
+- Module-aware workers, seeders, imports and Views (report datasets are done), demo data, retention, packaging and contract tests (#170, #173–#176, #178, #179); module usage telemetry (#171); per-module set-up checklist (#177); tenant wizard limits/connectors (#168).
 - Settings change management (#262) and dependency map (#263); scored tenant readiness (#264); one readiness/health dashboard (#19, #260); sandbox/live separation (#40, #281 = PA-7/H3).
 
 **Security and compliance** — [security-secrets](modules/security-secrets.md), [access-permissions](modules/access-permissions.md)
 - Permission review centre / effective permissions (#120); automated RBAC matrix test (#20, #213) and isolation tests per route family (#214); login-failure and export-activity dashboards (#38, #121); retention purge approval and exceptions (#122); field classification (#125); field-level encryption (#124, decide if needed). SSO (#39, #119) = MH-13; erasure engine (#123) = B4.
 
 **Core records and data** — [core-records](modules/core-records.md), [data-import-export](modules/data-import-export.md)
-- Opportunity stage governance: required-before-stage rules, lost reasons, stage SLA (#232); lead status transition rules / required fields by status (#226); custom-field lifecycle (#212); activities calendar mode and edit history (#234, #235); approval-task type (#238); task-productivity report (#239).
+- Opportunity stage governance: required-before-stage rules, lost reasons, stage SLA (#232); lead status transition rules / required fields by status (#226); custom-field lifecycle (#212); activities calendar mode and edit history (#234, #235); approval-task type (#238).
 - Import rollback/cancel and approval (#33, #273); bulk field update with preview and undo (#275); data-quality rule engine (#35, #227); lineage view (#276); unified request history (#270).
 
 **Automations, reports, connectors** — [automations](modules/automations.md), [reports-analytics](modules/reports-analytics.md), [integrations-api](modules/integrations-api.md)
 - Sub-automations and re-enrolment rules (#284); destructive-action approval (#287).
-- Report joins/drill-down (#288); dashboard-level filters (#289); report gallery favourites/preview (#290); formula versioning (#292); per-widget budgets (#294).
 - Marketplace: tenant quotas (#114), permission diff on upgrade (#115), uninstall dependency scan (#116); connector OAuth/sync engine (#32, connector framework above); telephony credential-expiry alerts (#280); general event replay (#282); API reference (#269 = G7/MH-20).
 
 **Telephony** — [telephony](modules/telephony.md)

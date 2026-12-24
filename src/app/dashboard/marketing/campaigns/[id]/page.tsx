@@ -1,6 +1,6 @@
-import { CampaignComposerPage } from "@/components/marketing/campaign-composer-page";
+import { MessageCampaignPage } from "@/components/marketing/message-campaign-page";
 
-export default async function EditCampaignPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CampaignPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
-    return <CampaignComposerPage campaignId={id} />;
+    return <MessageCampaignPage key={id} campaignId={id} />;
 }

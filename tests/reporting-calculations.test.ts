@@ -12,21 +12,41 @@ import {
   fillDailySeries,
   projectLinearTrend,
 } from "@/lib/server/inbuilt-reports";
+import { comparisonRanges } from "@/lib/server/reports/period";
 
 const NOW = new Date("2026-07-07T12:00:00.000Z");
 
 describe("reporting calculations", () => {
-  it("handles empty activity ranges without fabricating buckets", () => {
-    const report = calculateActivityCallVolumeTrendReport([], "day", "2026-07-01", "2026-07-07", NOW);
-    expect(report.rows).toEqual([]);
+  it("returns every day of the chosen range, the empty ones too, and nothing without dates or data (R7)", () => {
+    const report = calculateActivityCallVolumeTrendReport([], "day", "2026-07-01", "2026-07-31", NOW);
+    expect(report.rows.map((row) => row.periodStart)).toEqual([
+      "2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04", "2026-07-05", "2026-07-06", "2026-07-07",
+    ]); // up to today, not days that haven't happened
+    expect(calculateActivityCallVolumeTrendReport([], "day", null, null, NOW).rows).toEqual([]);
+  });
+
+  it("puts an activity on the workspace's day and keeps calls, dispositions and bot calls apart (R1, R7)", () => {
+    const base = { createdBy: "u1", completedAt: null, dueAt: null };
+    const report = calculateActivityCallVolumeTrendReport(
+      [
+        // 20:00 UTC on 5 July is 01:30 on 6 July in India.
+        { ...base, createdAt: "2026-07-05T20:00:00.000Z", typeName: "Call", kind: "CALL" },
+        { ...base, createdAt: "2026-07-05T20:01:00.000Z", typeName: "Call Disposition", kind: "DISPOSITION" },
+        { ...base, createdAt: "2026-07-05T20:02:00.000Z", typeName: "Voice Bot Call", kind: "BOT_CALL" },
+      ],
+      "day", null, null, NOW, "Asia/Kolkata",
+    );
+    expect(report.rows.map((row) => row.periodStart)).toEqual(["2026-07-06", "2026-07-07"]);
+    expect(report.rows[0]).toMatchObject({ activities: 3, calls: 1, dispositions: 1, botCalls: 1 });
+    expect(report.totals).toMatchObject({ activities: 3, calls: 1, dispositions: 1, botCalls: 1 });
   });
 
   it("buckets activity volume into partial periods and counts calls/overdue rows", () => {
     const report = calculateActivityCallVolumeTrendReport(
       [
-        { id: "a1", createdAt: "2026-07-01T10:00:00.000Z", type: { name: "Call" }, dueAt: "2026-07-02T10:00:00.000Z", completedAt: null },
-        { id: "a2", createdAt: "2026-07-03T10:00:00.000Z", type: { name: "Email" }, completedAt: "2026-07-03T11:00:00.000Z" },
-        { id: "a3", createdAt: "2026-08-01T10:00:00.000Z", type: { name: "Call" } },
+        { createdBy: null, createdAt: "2026-07-01T10:00:00.000Z", typeName: "Call", kind: "CALL", dueAt: "2026-07-02T10:00:00.000Z", completedAt: null },
+        { createdBy: null, createdAt: "2026-07-03T10:00:00.000Z", typeName: "Email", kind: "EMAIL", completedAt: "2026-07-03T11:00:00.000Z" },
+        { createdBy: null, createdAt: "2026-08-01T10:00:00.000Z", typeName: "Call", kind: "CALL" },
       ],
       "month",
       "2026-07-01",
@@ -42,20 +62,20 @@ describe("reporting calculations", () => {
   it("keeps leads with no activity in the reassignment baseline and marks response breaches", () => {
     const report = calculateReassignmentImpactReport(
       [
-        { id: "l1", createdAt: "2026-07-01T00:00:00.000Z" },
-        { id: "l2", createdAt: "2026-07-01T00:00:00.000Z" },
+        { id: "l1", name: null, source: null, ownerId: null, createdAt: "2026-07-01T00:00:00.000Z" },
+        { id: "l2", name: null, source: null, ownerId: null, createdAt: "2026-07-01T00:00:00.000Z" },
       ],
-      [{ id: "o1", leadId: "l2", stage: { isWon: true } }],
-      [{ id: "a1", leadId: "l2", createdAt: "2026-07-01T01:00:00.000Z" }],
+      [{ id: "o1", leadId: "l2", ownerId: null, source: null, amount: 10, isWon: true, isClosed: true, createdInPeriod: true, closedInPeriod: true }],
       [
         { entityType: "LEAD", entityId: "l2" },
         { entityType: "LEAD", entityId: "l2" },
       ],
       24,
-      NOW
+      NOW,
+      { responses: new Map([["l2", { at: "2026-07-01T01:00:00.000Z", kind: "CALL" as const }]]), hoursByUser: new Map() },
     );
 
-    expect(report.rows.find((row) => row.bucket === "Never or initial assignment")).toMatchObject({
+    expect(report.rows.find((row) => row.bucket === "Never reassigned")).toMatchObject({
       leads: 1,
       responseBreaches: 1,
     });
@@ -165,53 +185,26 @@ describe("reporting calculations", () => {
     ]);
   });
 
-  it("compares two arbitrary date ranges' leads/opportunities/win-rate with percent change (gap checklist Module 17, item 8 -- period comparison)", () => {
-    const stageWon = { isWon: true };
-    const stageOpen = { isWon: false };
+  describe("period comparison (gap checklist Module 17, item 8; R2, R6)", () => {
+    const ranges = comparisonRanges("THIS_MONTH_VS_LAST", NOW, "UTC");
+    const none = { leadsCreated: 0, opportunitiesCreated: 0, opportunitiesWon: 0, opportunitiesLost: 0, wonValue: 0 };
 
-    const report = calculatePeriodComparisonReport(
-      [
-        { createdAt: "2026-06-15T00:00:00.000Z" },
-        { createdAt: "2026-06-20T00:00:00.000Z" },
-        { createdAt: "2026-07-03T00:00:00.000Z" },
-      ],
-      [
-        { createdAt: "2026-06-10T00:00:00.000Z", amount: 1000, stage: stageWon },
-        { createdAt: "2026-06-12T00:00:00.000Z", amount: 500, stage: stageOpen },
-        { createdAt: "2026-07-02T00:00:00.000Z", amount: 2000, stage: stageWon },
-      ],
-      { start: new Date("2026-07-01T00:00:00.000Z"), end: NOW },
-      { start: new Date("2026-06-01T00:00:00.000Z"), end: new Date("2026-07-01T00:00:00.000Z") },
-      NOW
-    );
-
-    expect(report.current).toMatchObject({ leadsCreated: 1, opportunitiesCreated: 1, opportunitiesWon: 1, wonValue: 2000, winRate: 1 });
-    expect(report.previous).toMatchObject({ leadsCreated: 2, opportunitiesCreated: 2, opportunitiesWon: 1, wonValue: 1000, winRate: 0.5 });
-    expect(report.percentChange).toEqual({
-      leadsCreated: -50,
-      opportunitiesCreated: -50,
-      opportunitiesWon: 0,
-      wonValue: 100,
-      winRate: 100,
+    it("compares the same number of days and returns the whole previous period too", () => {
+      const report = calculatePeriodComparisonReport("THIS_MONTH_VS_LAST", ranges, {
+        current: { leadsCreated: 1, opportunitiesCreated: 1, opportunitiesWon: 1, opportunitiesLost: 0, wonValue: 2000 },
+        previous: { leadsCreated: 2, opportunitiesCreated: 2, opportunitiesWon: 1, opportunitiesLost: 1, wonValue: 1000 },
+        previousFull: { leadsCreated: 9, opportunitiesCreated: 9, opportunitiesWon: 3, opportunitiesLost: 1, wonValue: 9000 },
+      }, NOW);
+      expect(report.elapsedDays).toBe(7);
+      expect(report.previous).toMatchObject({ start: "2026-06-01T00:00:00.000Z", end: "2026-06-07T12:00:00.000Z", winRate: 0.5 });
+      expect(report.previousFull).toMatchObject({ end: "2026-07-01T00:00:00.000Z", leadsCreated: 9, winRate: 0.75 });
+      expect(report.percentChange).toEqual({ leadsCreated: -50, opportunitiesCreated: -50, opportunitiesWon: 0, opportunitiesLost: -100, wonValue: 100, winRate: 100 });
     });
-  });
 
-  it("returns null percent change (not a fabricated or infinite rate) when the previous period's value was zero", () => {
-    const report = calculatePeriodComparisonReport(
-      [{ createdAt: "2026-07-03T00:00:00.000Z" }],
-      [],
-      { start: new Date("2026-07-01T00:00:00.000Z"), end: NOW },
-      { start: new Date("2026-06-01T00:00:00.000Z"), end: new Date("2026-07-01T00:00:00.000Z") },
-      NOW
-    );
-
-    expect(report.previous).toMatchObject({ leadsCreated: 0, opportunitiesCreated: 0, winRate: null });
-    expect(report.percentChange).toEqual({
-      leadsCreated: null,
-      opportunitiesCreated: null,
-      opportunitiesWon: null,
-      wonValue: null,
-      winRate: null,
+    it("returns null percent change (not a fabricated or infinite rate) when the previous period's value was zero", () => {
+      const report = calculatePeriodComparisonReport("THIS_MONTH_VS_LAST", ranges, { current: { ...none, leadsCreated: 1 }, previous: none, previousFull: none }, NOW);
+      expect(report.previous.winRate).toBeNull();
+      expect(Object.values(report.percentChange)).toEqual([null, null, null, null, null, null]);
     });
   });
 
@@ -339,7 +332,7 @@ describe("reporting calculations", () => {
       NOW,
     );
     expect(report.byAgent).toEqual([
-      { agentId: null, agentName: "Unassigned", totalCalls: 1, answered: 1, answerRate: 100, avgDurationSeconds: 30 },
+      { agentId: null, agentName: "Unassigned", totalCalls: 1, answered: 1, answerRate: 100, avgDurationSeconds: 30, goodConversations: 0, talkSeconds: 30 },
     ]);
   });
 

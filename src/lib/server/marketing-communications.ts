@@ -12,6 +12,7 @@ import { toServerQuery } from "@/components/views/smart-view-server-query";
 import { assertTemplatesSendableForTenant, expandSnippetsForTenant, queueCommunicationForTenant, renderTemplate } from "@/lib/server/communications";
 import { PHONE_TOKEN_ALIASES, withAliases } from "@/lib/phone-token-names";
 import { recordPhoneTokens } from "@/lib/server/phone-tokens";
+import { maskLinkedLead, visibleAddress } from "@/lib/server/record-privacy";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { withTransaction } from "@/lib/db/transaction";
 import { EMAIL_ROUTING_SQL, emailRoutingFromRow } from "@/lib/server/comm-email-routing-read";
@@ -145,17 +146,24 @@ async function campaignStats(tenantId: string, campaignIds: string[]) {
     `select
        r."campaignId",
        count(*)::int as recipients,
-       count(*) filter (where r.status = 'QUEUED')::int as queued,
-       count(*) filter (where r.status = 'SENT')::int as sent,
-       count(*) filter (where r.status = 'FAILED')::int as failed,
-       count(*) filter (where r.status = 'SUPPRESSED')::int as suppressed,
-       count(e.*) filter (where e."eventType" in ('OPENED', 'OPEN'))::int as opened,
-       count(e.*) filter (where e."eventType" in ('CLICKED', 'CLICK'))::int as clicked,
-       count(e.*) filter (where e."eventType" in ('REPLIED', 'REPLY'))::int as replied,
-       count(e.*) filter (where e."eventType" in ('BOUNCED', 'BOUNCE'))::int as bounced,
-       count(e.*) filter (where e."eventType" in ('UNSUBSCRIBED', 'OPTED_OUT'))::int as unsubscribed
+       count(*) filter (where s.status not in ('SENT', 'FAILED', 'SUPPRESSED', 'CANCELLED'))::int as queued,
+       count(*) filter (where s.status = 'SENT')::int as sent,
+       count(*) filter (where s.status = 'FAILED')::int as failed,
+       count(*) filter (where s.status = 'SUPPRESSED')::int as suppressed,
+       count(*) filter (where e.types && array['OPENED', 'OPEN'])::int as opened,
+       count(*) filter (where e.types && array['CLICKED', 'CLICK'])::int as clicked,
+       count(*) filter (where e.types && array['REPLIED', 'REPLY'])::int as replied,
+       count(*) filter (where e.types && array['BOUNCED', 'BOUNCE'])::int as bounced,
+       count(*) filter (where e.types && array['UNSUBSCRIBED', 'OPTED_OUT'])::int as unsubscribed
      from "MarketingCampaignRecipient" r
-     left join "CommunicationDeliveryEvent" e on e."tenantId" = r."tenantId" and e."outboxId" = r."outboxId"
+     -- The recipient row stays QUEUED once its message is handed over; the message says what happened.
+     left join "CommunicationOutbox" o on o."tenantId" = r."tenantId" and o.id = r."outboxId"
+     cross join lateral (select coalesce(o.status, r.status)::text as status) s
+     -- One row per recipient, however many events their message had.
+     left join lateral (
+       select array_agg(distinct event."eventType"::text) as types from "CommunicationDeliveryEvent" event
+       where event."tenantId" = r."tenantId" and event."outboxId" = r."outboxId"
+     ) e on true
      where r."tenantId" = $1 and r."campaignId" = any($2::text[])
      group by r."campaignId"`,
     [tenantId, campaignIds],
@@ -485,7 +493,7 @@ export async function previewMarketingCampaignAudienceForTenant(user: TenantUser
   // recordId -- not a bespoke summary-only substitute. The tenant-wide aggregate
   // (recipientsWithPendingNba/sampledLeadCount) stays too, for an at-a-glance read before
   // expanding anything.
-  const sample = records.items.slice(0, 10);
+  const sample = records.items.slice(0, 10).map((item: any) => ({ ...item, recipient: visibleAddress(user as any, item.recipient), record: maskLinkedLead(user as any, item.record) }));
   const leadIds = records.items.filter((item: any) => item.entityType === "LEAD").map((item: any) => String(item.entityId));
   const pendingNbaMap = leadIds.length ? await getPendingNbaCountMap(user.tenantId, leadIds) : new Map<string, number>();
   const recipientsWithPendingNba = leadIds.filter((id: string) => (pendingNbaMap.get(id) ?? 0) > 0).length;

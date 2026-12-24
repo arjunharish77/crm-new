@@ -1,12 +1,11 @@
 "use client";
 
-import { RecordSummary } from "@/components/detail-shell/record-summary";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { SlaBadge } from "@/components/cases/sla-badge";
-import { ArrowLeft, BookOpen, History, LifeBuoy, Lock, MessageSquare, Pause, Paperclip, Play, Sparkles, ThumbsDown, ThumbsUp, UserCog } from "lucide-react";
+import { reassignWarning } from "@/components/cases/case-visibility";
+import { BookOpen, History, LifeBuoy, Lock, MessageSquare, Pause, Paperclip, Play, Sparkles, ThumbsDown, ThumbsUp, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
@@ -17,21 +16,42 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { ListPager, usePagedList } from "@/components/common/list-pager";
 import { PageSkeleton } from "@/components/common/skeletons";
 import { ErrorState } from "@/components/common/error-state";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
+import { DetailPageHeader } from "@/components/detail-shell/detail-page-header";
+import { HistoryCard } from "@/components/governance/history-card";
+import { CaseRatingCard } from "@/components/cases/case-rating-card";
+import { useBackToList } from "@/hooks/use-back-to-list";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { PhoneText } from "@/components/common/phone-text";
 import type { CaseCreateOptions } from "@/lib/case-defaults";
+import { humanizeEnum, statusLabel } from "@/lib/display/status";
+import { useAuth } from "@/providers/auth-provider";
+
+const NOT_FOUND_STATUS = new Set([403, 404]);
+// A long conversation shows ten comments at a time (owner, 23 Dec 2026: no list should be a long scroll).
+const COMMENTS_PER_PAGE = 10;
+const SIDE_LIST_PAGE = 5;
+const NONE: any[] = [];
+
+function channelLabel(channel: unknown) {
+    return String(channel ?? "").toUpperCase() === "WHATSAPP" ? "WhatsApp" : humanizeEnum(channel);
+}
 
 export default function CaseDetailPage() {
     const params = useParams<{ id: string }>();
     const router = useRouter();
+    const goBack = useBackToList("/dashboard/cases");
+    const { user } = useAuth();
     const [record, setRecord] = useState<any>(null);
     useRecordTitle(record ? [record.caseNumber ? `#${record.caseNumber}` : "", record.subject].filter(Boolean).join(" ") : null);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
+    // Missing and not theirs look the same (the server doesn't say which).
+    const [unavailable, setUnavailable] = useState(false);
 
     const [statuses, setStatuses] = useState<any[]>([]);
     const [priorities, setPriorities] = useState<any[]>([]);
@@ -65,13 +85,11 @@ export default function CaseDetailPage() {
         setFetchError(null);
         try {
             const data = await apiFetch<any>(`/cases/${params.id}`);
-            if (!data) {
-                setFetchError("Case not found.");
-                return;
-            }
-            setRecord(data);
+            setUnavailable(!data);
+            setRecord(data ?? null);
         } catch (error: any) {
-            setFetchError(error?.message || "Failed to load case.");
+            if (NOT_FOUND_STATUS.has(error?.status)) { setUnavailable(true); setRecord(null); }
+            else setFetchError("The case couldn't be loaded.");
         } finally {
             setLoading(false);
         }
@@ -92,7 +110,10 @@ export default function CaseDetailPage() {
     const loadHistory = () => {
         setHistoryOpen((open) => !open);
         if (!history) {
-            apiFetch<any>(`/cases/${params.id}/communication-history`).then(setHistory).catch(() => toast.error("Failed to load communication history"));
+            apiFetch<any>(`/cases/${params.id}/communication-history`).then(setHistory).catch(() => {
+                setHistoryOpen(false);
+                toast.error("The communication history couldn't be loaded");
+            });
         }
     };
 
@@ -103,7 +124,7 @@ export default function CaseDetailPage() {
             setRecord((prev: any) => ({ ...prev, ...updated }));
             toast.success(record.slaPausedAt ? "SLA resumed" : "SLA paused");
         } catch (error: any) {
-            toast.error(error?.message || "Failed to update SLA state");
+            toast.error(error?.message || "The SLA couldn't be updated");
         } finally {
             setSlaBusy(false);
         }
@@ -114,10 +135,10 @@ export default function CaseDetailPage() {
         setMacroApplying(true);
         try {
             const outcome = await apiFetch<any>(`/cases/${params.id}/apply-macro`, { method: "POST", body: JSON.stringify({ macroId: selectedMacroId }) });
-            toast.success(outcome?.sent?.pendingApproval ? "Macro applied -- reply submitted for approval" : "Macro applied");
-            fetchCase();
+            toast.success(outcome?.sent?.pendingApproval ? "Macro applied. The reply is waiting for approval." : "Macro applied");
+            fetchCase().then(() => setShowNewest(true));
         } catch (error: any) {
-            toast.error(error?.message || "Failed to apply macro");
+            toast.error(error?.message || "The macro couldn't be applied");
         } finally {
             setMacroApplying(false);
         }
@@ -137,15 +158,28 @@ export default function CaseDetailPage() {
                 body: JSON.stringify({ filename: file.name, contentType: file.type, base64 }),
             });
             setAttachments((prev) => [{ ...created, createdAt: new Date().toISOString() }, ...prev]);
-            toast.success("Attachment uploaded");
+            toast.success("File added");
         } catch (error: any) {
-            toast.error(error?.message || "Failed to upload attachment");
+            toast.error(error?.message || "The file couldn't be uploaded");
         } finally {
             setAttachmentUploading(false);
         }
     };
 
     const userById = new Map(users.map((u) => [u.id, u]));
+
+    const comments: any[] = record?.comments ?? NONE;
+    const assignmentLog: any[] = record?.assignmentLog ?? NONE;
+    const commentPages = usePagedList(comments, COMMENTS_PER_PAGE, params.id);
+    const attachmentPages = usePagedList(attachments, SIDE_LIST_PAGE, params.id);
+    const assignmentPages = usePagedList(assignmentLog, SIDE_LIST_PAGE, params.id);
+    // Comments read oldest to newest, so the list opens on its last page, and goes there again when
+    // a comment was just added. (Adjusting state while rendering: nothing is painted in between.)
+    const [showNewest, setShowNewest] = useState(true);
+    if (showNewest && record) {
+        setShowNewest(false);
+        if (commentPages.page !== commentPages.pages - 1) commentPages.setPage(commentPages.pages - 1);
+    }
 
     // Status and priority change as soon as they're picked; the toast offers Undo (UI/UX plan §5.15).
     const handleFieldChange = async (patch: Record<string, unknown>, undo = true) => {
@@ -193,9 +227,9 @@ export default function CaseDetailPage() {
         try {
             await apiFetch(`/cases/${params.id}/comments`, { method: "POST", body: JSON.stringify({ body: commentBody.trim(), isInternal: commentInternal }) });
             setCommentBody("");
-            fetchCase();
+            fetchCase().then(() => setShowNewest(true));
         } catch (error: any) {
-            toast.error(error?.message || "Failed to add comment");
+            toast.error(error?.message || "The comment couldn't be added");
         } finally {
             setCommentSubmitting(false);
         }
@@ -203,7 +237,7 @@ export default function CaseDetailPage() {
 
     const handleAssign = async () => {
         if (!assignUserId || !assignReason.trim()) {
-            toast.error("Select a user and enter a reason");
+            toast.error("Choose a person and enter a reason");
             return;
         }
         setAssignSubmitting(true);
@@ -212,100 +246,190 @@ export default function CaseDetailPage() {
                 method: "POST",
                 body: JSON.stringify({ newOwnerId: assignUserId, reason: assignReason.trim() }),
             });
-            setRecord((prev: any) => ({ ...prev, ...updated }));
-            toast.success("Case reassigned");
             setAssignOpen(false);
             setAssignUserId("");
             setAssignReason("");
+            const newOwner = userById.get(assignUserId);
+            const name = newOwner?.name ?? newOwner?.email;
+            if (updated?.viewerCanOpen === false) {
+                toast.success(name ? `Case reassigned to ${name}` : "Case reassigned", { description: "It isn't in your list any more." });
+                router.push("/dashboard/cases");
+                return;
+            }
+            toast.success(name ? `Case reassigned to ${name}` : "Case reassigned");
             fetchCase();
         } catch (error: any) {
-            toast.error(error?.message || "Failed to reassign case");
+            toast.error(error?.message || "The case couldn't be reassigned");
         } finally {
             setAssignSubmitting(false);
         }
     };
 
-    if (loading) return <div className="p-4"><PageSkeleton /></div>;
-    if (fetchError || !record) {
+    if (loading && !record) return <div className="p-4"><PageSkeleton /></div>;
+    if (unavailable) {
         return (
-            <div className="mx-auto max-w-[900px] p-4">
-                <ErrorState description={fetchError ?? "Case not found."} onRetry={fetchCase} />
-            </div>
+            <ErrorState
+                kind="permission"
+                title="Case not found"
+                description="It may have been deleted, or you may not have access to it. A case is open to its owner, its queue, people who can open its lead, and admins."
+                action={<Button variant="outline" asChild><Link href="/dashboard/cases">Back to cases</Link></Button>}
+            />
         );
     }
+    if (!record) return <ErrorState description={fetchError ?? "The case couldn't be loaded."} onRetry={fetchCase} />;
 
+    const ownershipWarning = reassignWarning(record.viewerAccess, assignUserId, user?.id, userById.get(assignUserId)?.name);
+    const authorName = (authorId: string | null) => userById.get(authorId)?.name ?? userById.get(authorId)?.email ?? (authorId ? "Former user" : "System");
 
     return (
         <div className="mx-auto min-w-0 max-w-[1400px]">
-            <div className="mb-4 flex min-w-0 items-start gap-2">
-                <Button variant="ghost" size="icon-sm" aria-label="Back to cases" onClick={() => router.push("/dashboard/cases")}>
-                    <ArrowLeft className="size-4" />
-                </Button>
-                <div className="min-w-0 flex-1">
-                    <h1 className="[overflow-wrap:anywhere] break-words text-2xl font-semibold">{record.subject}</h1>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><span>Case #{record.caseNumber}</span><Badge tone="neutral">{statuses.find(status => status.id === record.statusId)?.name || "Status unavailable"}</Badge></div>
-                </div>
-            </div>
+            <DetailPageHeader
+                onBack={goBack}
+                backLabel="Back to cases"
+                title={record.subject}
+                subtitle={`Case #${record.caseNumber}`}
+                meta={<Badge tone="neutral">{statuses.find((status) => status.id === record.statusId)?.name || "Status unavailable"}</Badge>}
+                quickActions={<Button variant="outline" size="sm" onClick={() => setAssignOpen(true)}><UserCog className="size-4" />Reassign</Button>}
+            />
+                    {/* The requester and what the case is about, in one place and never folded away on a phone. */}
+                    {record.requesterName || record.requesterEmail || record.requesterPhone || record.relatedLeadId || record.relatedOpportunityId ? (
+                        <dl aria-label="Requester" className="mb-4 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                            {record.requesterName ? <div className="flex min-w-0 gap-1.5"><dt className="text-muted-foreground">Requester</dt><dd className="break-words font-medium">{record.requesterName}</dd></div> : null}
+                            {record.requesterPhone ? <div className="flex gap-1.5"><dt className="text-muted-foreground">Phone</dt><dd><PhoneText value={record.requesterPhone} /></dd></div> : null}
+                            {record.requesterEmail ? <div className="flex min-w-0 gap-1.5"><dt className="text-muted-foreground">Email</dt><dd className="break-all">{record.requesterEmail}</dd></div> : null}
+                            {record.openLeadId ? <div><dt className="sr-only">Lead</dt><dd><Link href={`/dashboard/leads/${record.openLeadId}`} className="text-primary hover:underline">Open lead</Link></dd></div> : null}
+                            {record.relatedOpportunityId ? <div><dt className="sr-only">Opportunity</dt><dd><Link href={`/dashboard/opportunities/${record.relatedOpportunityId}`} className="text-primary hover:underline">Open opportunity</Link></dd></div> : null}
+                        </dl>
+                    ) : null}
 
-            <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-                <RecordSummary>
-                    <Card className="min-w-0 space-y-3 p-4">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="case-status">Status</Label>
-                            <Select value={record.statusId} onValueChange={(value) => handleFieldChange({ statusId: value })}>
-                                <SelectTrigger id="case-status" className="w-full"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                    {statuses.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
-                                </SelectContent>
-                            </Select>
+            {/* Status, priority, owner and the deadlines as one block across the page (UI review 23 Dec 2026, L9). */}
+            <Card className="mb-4 flex min-w-0 flex-row flex-wrap items-start gap-x-6 gap-y-3 p-3">
+                <div className="w-full space-y-1 sm:w-44">
+                    <Label htmlFor="case-status" className="text-xs text-muted-foreground">Status</Label>
+                    <Select value={record.statusId} onValueChange={(value) => handleFieldChange({ statusId: value })}>
+                        <SelectTrigger id="case-status" className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                            {statuses.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
+                </div>
+                <div className="w-full space-y-1 sm:w-40">
+                    <Label htmlFor="case-priority" className="text-xs text-muted-foreground">Priority</Label>
+                    <Select value={record.priorityId} onValueChange={(value) => handleFieldChange({ priorityId: value })}>
+                        <SelectTrigger id="case-priority" className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                            {priorities.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
+                </div>
+                <div className="min-w-0 max-w-full space-y-1 sm:max-w-52">
+                    <p className="text-xs text-muted-foreground">Owner</p>
+                    <div className="flex min-h-8 flex-wrap items-center gap-2">
+                        <span className="min-w-0 break-words text-sm font-medium">{userById.get(record.ownerId)?.name ?? userById.get(record.ownerId)?.email ?? "Unassigned"}</span>
+                        {/* Wider screens have Reassign in the header. */}
+                        <Button variant="outline" size="sm" className="md:hidden" onClick={() => setAssignOpen(true)}>
+                            <UserCog className="size-4" />
+                            Reassign
+                        </Button>
+                    </div>
+                </div>
+                <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-xs">
+                    <dt className="text-muted-foreground">First response</dt>
+                    <dd className="flex min-h-6 items-center"><SlaBadge due={record.firstResponseDueAt} resolvedAt={record.firstRespondedAt ?? record.resolvedAt} /></dd>
+                    <dt className="text-muted-foreground">Resolution</dt>
+                    <dd className="flex min-h-6 items-center"><SlaBadge due={record.resolutionDueAt} resolvedAt={record.resolvedAt} /></dd>
+                </dl>
+                <div className="min-w-0 space-y-1 text-xs">
+                    <div className="flex min-h-6 flex-wrap items-center gap-2">
+                        {record.slaPausedAt ? (
+                            <Badge variant="outline" className="gap-1"><Pause className="size-3" />SLA paused</Badge>
+                        ) : (
+                            <span className="text-muted-foreground">SLA running</span>
+                        )}
+                        <Button variant="outline" size="xs" onClick={toggleSla} disabled={slaBusy}>
+                            {record.slaPausedAt ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+                            {record.slaPausedAt ? "Resume" : "Pause"}
+                        </Button>
+                    </div>
+                    {record.escalatedAt && <p className="text-destructive">Escalated {formatWorkspaceRelativeTime(record.escalatedAt)}</p>}
+                </div>
+            </Card>
+
+            <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+                <div className="min-w-0 space-y-4">
+                    {record.description && (
+                        <Card className="gap-1 p-4">
+                            <p className="text-sm font-bold">Description</p>
+                            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{record.description}</p>
+                        </Card>
+                    )}
+
+                    <Card className="gap-0 p-4">
+                        <div className="mb-2 flex flex-wrap items-center gap-2">
+                            <MessageSquare className="size-4 text-muted-foreground" />
+                            <p className="text-sm font-bold">Comments</p>
+                            {comments.length ? <span className="text-xs text-muted-foreground tabular-nums">{comments.length}</span> : null}
+                            {macros.length > 0 && (
+                                <div className="ml-auto flex min-w-0 items-center gap-2">
+                                    <Select value={selectedMacroId} onValueChange={setSelectedMacroId}>
+                                        <SelectTrigger aria-label="Macro" className="w-52 max-w-full"><SelectValue placeholder="Apply a macro…" /></SelectTrigger>
+                                        <SelectContent>
+                                            {macros.map((macro) => <SelectItem key={macro.id} value={macro.id}>{macro.name}</SelectItem>)}
+                                        </SelectContent>
+                                    </Select>
+                                    <Button variant="outline" size="sm" onClick={applyMacro} disabled={!selectedMacroId || macroApplying}>
+                                        <Sparkles className="size-3.5" />
+                                        Apply
+                                    </Button>
+                                </div>
+                            )}
                         </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="case-priority">Priority</Label>
-                            <Select value={record.priorityId} onValueChange={(value) => handleFieldChange({ priorityId: value })}>
-                                <SelectTrigger id="case-priority" className="w-full"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                    {priorities.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label>Owner</Label>
+                        {comments.length === 0 ? (
+                            <p className="text-sm text-muted-foreground">No comments yet.</p>
+                        ) : (
+                            <>
+                                {/* Oldest to newest, ten at a time; the page opens on the newest. */}
+                                <ListPager paging={commentPages} label="Comments" className="mb-2" />
+                                <ul className="divide-y rounded-md border">
+                                    {commentPages.items.map((comment: any) => (
+                                        <li key={comment.id} className={cn("px-3 py-1.5", comment.isInternal && "bg-muted/40")}>
+                                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                                <span className="text-xs font-bold">{authorName(comment.authorId)}</span>
+                                                <span className="text-xs text-muted-foreground" title={formatWorkspaceDateTime(comment.createdAt)}>{formatWorkspaceRelativeTime(comment.createdAt)}</span>
+                                                {comment.isInternal && (
+                                                    <Badge variant="outline" className="ml-auto gap-1 text-xs">
+                                                        <Lock className="size-3" />
+                                                        Internal
+                                                    </Badge>
+                                                )}
+                                            </div>
+                                            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{comment.body}</p>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </>
+                        )}
+                        <div className="mt-3 space-y-2">
+                            <Textarea id="case-comment" aria-label="Comment" rows={2} placeholder="Add a comment…" value={commentBody} onChange={(e) => setCommentBody(e.target.value)} />
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="min-w-0 break-words text-sm">{userById.get(record.ownerId)?.name ?? userById.get(record.ownerId)?.email ?? "Unassigned"}</span>
-                                <Button variant="outline" size="sm" onClick={() => setAssignOpen(true)}>
-                                    <UserCog className="size-4" />
-                                    Reassign
+                                <label className="flex items-center gap-2 text-sm">
+                                    <Checkbox checked={commentInternal} onCheckedChange={(checked) => setCommentInternal(!!checked)} />
+                                    Internal note (not visible to requester)
+                                </label>
+                                <Button size="sm" onClick={handleAddComment} disabled={commentSubmitting || !commentBody.trim()}>
+                                    {commentSubmitting ? "Posting…" : "Post"}
                                 </Button>
                             </div>
                         </div>
-                        <div className="space-y-2 border-t pt-3 text-xs">
-                            <div>
-                                <p className="text-muted-foreground">First response</p>
-                                <SlaBadge due={record.firstResponseDueAt} resolvedAt={record.firstRespondedAt ?? record.resolvedAt} />
-                            </div>
-                            <div>
-                                <p className="text-muted-foreground">Resolution</p>
-                                <SlaBadge due={record.resolutionDueAt} resolvedAt={record.resolvedAt} />
-                            </div>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between border-t pt-3">
-                            <div className="text-xs">
-                                {record.slaPausedAt ? (
-                                    <Badge variant="outline" className="gap-1"><Pause className="size-3" />SLA paused</Badge>
-                                ) : (
-                                    <span className="text-muted-foreground">SLA running</span>
-                                )}
-                                {record.escalatedAt && <p className="mt-1 text-destructive">Escalated {formatWorkspaceRelativeTime(record.escalatedAt)}</p>}
-                            </div>
-                            <Button variant="outline" size="sm" onClick={toggleSla} disabled={slaBusy}>
-                                {record.slaPausedAt ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
-                                {record.slaPausedAt ? "Resume" : "Pause"}
-                            </Button>
-                        </div>
                     </Card>
+                </div>
+
+                {/* Looked at now and then: beside the conversation on a wide screen, under it on a narrow one. */}
+                <div className="flex min-w-0 flex-col gap-3">
+                    <CaseRatingCard caseId={record.id} />
 
                     {suggestedArticles.length > 0 && (
-                        <Card className="space-y-2 p-4">
+                        <Card className="gap-2 p-4">
                             <div className="flex items-center gap-2">
                                 <BookOpen className="size-4 text-muted-foreground" />
                                 <p className="text-sm font-bold">Suggested articles</p>
@@ -348,129 +472,14 @@ export default function CaseDetailPage() {
                         </Card>
                     )}
 
-                    <Card className="space-y-2 p-4">
-                        <button type="button" aria-expanded={historyOpen} className="flex w-full items-center justify-between rounded-sm text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={loadHistory}>
-                            <span className="flex items-center gap-2"><History className="size-4 text-muted-foreground" />Communication history</span>
-                            <span className="text-xs font-normal text-muted-foreground">{historyOpen ? "Hide" : "Show"}</span>
-                        </button>
-                        {historyOpen && (
-                            history ? (
-                                <div className="space-y-2 text-xs">
-                                    {history.previousCases?.length > 0 && (
-                                        <div>
-                                            <p className="font-semibold text-muted-foreground">Previous cases from this requester</p>
-                                            {history.previousCases.map((prev: any) => (
-                                                <Link key={prev.id} href={`/dashboard/cases/${prev.id}`} className="block text-primary hover:underline">Case #{prev.caseNumber} — {prev.subject}</Link>
-                                            ))}
-                                        </div>
-                                    )}
-                                    {[...(history.events ?? []), ...(history.outbox ?? [])].length === 0 ? (
-                                        <p className="text-muted-foreground">No prior communications found.</p>
-                                    ) : (
-                                        [...(history.events ?? []), ...(history.outbox ?? [])].slice(0, 20).map((item: any, index: number) => (
-                                            <div key={item.id ?? index} className="flex flex-wrap items-center justify-between border-b pb-1">
-                                                <span>{item.channel} — {item.subject || item.eventType || item.status}</span>
-                                                <span className="text-muted-foreground">{formatWorkspaceRelativeTime(item.createdAt ?? item.occurredAt)}</span>
-                                            </div>
-                                        ))
-                                    )}
-                                </div>
-                            ) : (
-                                <p className="text-xs text-muted-foreground">Loading...</p>
-                            )
-                        )}
-                    </Card>
-
-                    {(record.requesterName || record.requesterEmail || record.requesterPhone) && (
-                        <Card className="space-y-1 p-4 text-sm">
-                            <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Requester</p>
-                            {record.requesterName && <p>{record.requesterName}</p>}
-                            {record.requesterEmail && <p className="break-all text-muted-foreground">{record.requesterEmail}</p>}
-                            {record.requesterPhone && <p className="text-muted-foreground"><PhoneText value={record.requesterPhone} /></p>}
-                        </Card>
-                    )}
-
-                    {(record.relatedLeadId || record.relatedOpportunityId) && (
-                        <Card className="space-y-1.5 p-4 text-sm">
-                            <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Related records</p>
-                            {record.relatedLeadId && <Link href={`/dashboard/leads/${record.relatedLeadId}`} className="block text-primary hover:underline">View Lead</Link>}
-                            {record.relatedOpportunityId && <Link href={`/dashboard/opportunities/${record.relatedOpportunityId}`} className="block text-primary hover:underline">View Opportunity</Link>}
-                        </Card>
-                    )}
-                </RecordSummary>
-
-                <div className="min-w-0 space-y-4">
-                    {record.description && (
-                        <Card className="p-4">
-                            <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Description</p>
-                            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{record.description}</p>
-                        </Card>
-                    )}
-
-                    <Card className="p-4">
-                        <div className="mb-3 flex items-center gap-2">
-                            <MessageSquare className="size-4 text-muted-foreground" />
-                            <p className="text-sm font-bold">Comments</p>
-                        </div>
-                        <div className="space-y-3">
-                            {(record.comments ?? []).length === 0 ? (
-                                <p className="text-sm text-muted-foreground">No comments yet.</p>
-                            ) : (
-                                record.comments.map((comment: any) => (
-                                    <div key={comment.id} className={cn("rounded-lg border p-3", comment.isInternal ? "bg-muted/40" : "bg-background")}>
-                                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                                            <span className="text-xs font-bold">{userById.get(comment.authorId)?.name ?? userById.get(comment.authorId)?.email ?? "Unknown"}</span>
-                                            <div className="flex items-center gap-2">
-                                                {comment.isInternal && (
-                                                    <Badge variant="outline" className="gap-1 text-xs">
-                                                        <Lock className="size-3" />
-                                                        Internal
-                                                    </Badge>
-                                                )}
-                                                <span className="text-xs text-muted-foreground">{formatWorkspaceRelativeTime(comment.createdAt)}</span>
-                                            </div>
-                                        </div>
-                                        <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{comment.body}</p>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                        {macros.length > 0 && (
-                            <div className="mt-3 flex items-center gap-2 border-t pt-3">
-                                <Select value={selectedMacroId} onValueChange={setSelectedMacroId}>
-                                    <SelectTrigger className="w-full"><SelectValue placeholder="Apply a macro..." /></SelectTrigger>
-                                    <SelectContent>
-                                        {macros.map((macro) => <SelectItem key={macro.id} value={macro.id}>{macro.name}</SelectItem>)}
-                                    </SelectContent>
-                                </Select>
-                                <Button variant="outline" size="sm" onClick={applyMacro} disabled={!selectedMacroId || macroApplying}>
-                                    <Sparkles className="size-3.5" />
-                                    Apply
-                                </Button>
-                            </div>
-                        )}
-                        <div className="mt-4 space-y-2 border-t pt-3">
-                            <Textarea id="case-comment" aria-label="Comment" rows={3} placeholder="Add a comment…" value={commentBody} onChange={(e) => setCommentBody(e.target.value)} />
-                            <div className="flex flex-wrap items-center justify-between">
-                                <label className="flex items-center gap-2 text-sm">
-                                    <Checkbox checked={commentInternal} onCheckedChange={(checked) => setCommentInternal(!!checked)} />
-                                    Internal note (not visible to requester)
-                                </label>
-                                <Button size="sm" onClick={handleAddComment} disabled={commentSubmitting || !commentBody.trim()}>
-                                    {commentSubmitting ? "Posting..." : "Post"}
-                                </Button>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card className="p-4">
-                        <div className="mb-3 flex flex-wrap items-center justify-between">
+                    <Card className="gap-2 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                                 <Paperclip className="size-4 text-muted-foreground" />
                                 <p className="text-sm font-bold">Attachments</p>
                             </div>
                             {/* A real button that opens the file picker, so it works from the keyboard (UI/UX plan §5.15). */}
-                            <Button size="sm" variant="outline" isLoading={attachmentUploading} onClick={() => attachmentInput.current?.click()}>
+                            <Button size="xs" variant="outline" isLoading={attachmentUploading} onClick={() => attachmentInput.current?.click()}>
                                 <Paperclip className="size-3.5" />Add file
                             </Button>
                             <input
@@ -487,39 +496,76 @@ export default function CaseDetailPage() {
                             <p className="text-sm text-muted-foreground">No attachments yet.</p>
                         ) : (
                             <div className="space-y-1">
-                                {attachments.map((attachment) => (
+                                {attachmentPages.items.map((attachment) => (
                                     <a
                                         key={attachment.id}
                                         href={`/api/case-attachments/${attachment.id}/download`}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="flex flex-wrap items-center justify-between text-sm text-primary hover:underline"
+                                        className="block break-words text-sm text-primary [overflow-wrap:anywhere] hover:underline"
                                     >
-                                        <span>{attachment.filename}</span>
+                                        {attachment.filename}
                                     </a>
                                 ))}
+                                <ListPager paging={attachmentPages} label="Attachments" className="pt-1" />
                             </div>
                         )}
                     </Card>
 
-                    <Card className="p-4">
-                        <p className="mb-3 text-sm font-bold">Assignment history</p>
-                        {(record.assignmentLog ?? []).length === 0 ? (
+                    <Card className="gap-2 p-4">
+                        <p className="text-sm font-bold">Assignment history</p>
+                        {assignmentLog.length === 0 ? (
                             <p className="text-sm text-muted-foreground">No assignment history yet.</p>
                         ) : (
-                            <div className="space-y-2 text-sm">
-                                {record.assignmentLog.map((entry: any) => (
-                                    <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                        <span>
-                                            Assigned to <span className="font-semibold">{userById.get(entry.assignedToId)?.name ?? userById.get(entry.assignedToId)?.email ?? "Unknown"}</span>
+                            <div className="space-y-1.5">
+                                {assignmentPages.items.map((entry: any) => (
+                                    <div key={entry.id} className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs">
+                                        <span className="min-w-0 break-words">
+                                            Assigned to <span className="font-semibold">{authorName(entry.assignedToId)}</span>
                                             {entry.reason ? ` — ${entry.reason}` : ""}
                                         </span>
                                         <span className="text-muted-foreground">{formatWorkspaceRelativeTime(entry.assignedAt)}</span>
                                     </div>
                                 ))}
+                                <ListPager paging={assignmentPages} label="Assignment history" className="pt-1" />
                             </div>
                         )}
                     </Card>
+
+                    <Card className="gap-2 p-4">
+                        <button type="button" aria-expanded={historyOpen} className="flex w-full items-center justify-between rounded-sm text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={loadHistory}>
+                            <span className="flex items-center gap-2"><History className="size-4 text-muted-foreground" />Communication history</span>
+                            <span className="text-xs font-normal text-muted-foreground">{historyOpen ? "Hide" : "Show"}</span>
+                        </button>
+                        {historyOpen && (
+                            history ? (
+                                <div className="space-y-2 text-xs">
+                                    {history.previousCases?.length > 0 && (
+                                        <div>
+                                            <p className="font-semibold text-muted-foreground">Previous cases from this requester</p>
+                                            {history.previousCases.map((prev: any) => (
+                                                <Link key={prev.id} href={`/dashboard/cases/${prev.id}`} className="block text-primary hover:underline">#{prev.caseNumber} · {prev.subject}</Link>
+                                            ))}
+                                        </div>
+                                    )}
+                                    {[...(history.events ?? []), ...(history.outbox ?? [])].length === 0 ? (
+                                        <p className="text-muted-foreground">No earlier messages found.</p>
+                                    ) : (
+                                        [...(history.events ?? []), ...(history.outbox ?? [])].slice(0, 20).map((item: any, index: number) => (
+                                            <div key={item.id ?? index} className="flex flex-wrap items-center justify-between border-b pb-1">
+                                                <span>{channelLabel(item.channel)} · {item.subject || statusLabel("delivery", item.eventType ?? item.status)}</span>
+                                                <span className="text-muted-foreground">{formatWorkspaceRelativeTime(item.createdAt ?? item.occurredAt)}</span>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            ) : (
+                                <p className="text-xs text-muted-foreground">Loading…</p>
+                            )
+                        )}
+                    </Card>
+
+                    <HistoryCard entityType="CASE" entityId={record.id} refreshKey={record.updatedAt} />
                 </div>
             </div>
 
@@ -533,24 +579,25 @@ export default function CaseDetailPage() {
                     <>
                         <Button variant="ghost" onClick={() => setAssignOpen(false)}>Cancel</Button>
                         <Button onClick={handleAssign} disabled={assignSubmitting || !assignUserId || !assignReason.trim()}>
-                            {assignSubmitting ? "Saving..." : "Reassign"}
+                            {assignSubmitting ? "Saving…" : "Reassign"}
                         </Button>
                     </>
                 }
             >
                 <div className="space-y-3">
                     <div className="space-y-1.5">
-                        <Label>New Owner</Label>
+                        <Label htmlFor="case-new-owner">New owner</Label>
                         <Select value={assignUserId} onValueChange={setAssignUserId}>
-                            <SelectTrigger className="w-full"><SelectValue placeholder="Select a user" /></SelectTrigger>
+                            <SelectTrigger id="case-new-owner" className="w-full" aria-describedby={ownershipWarning ? "case-new-owner-warning" : undefined}><SelectValue placeholder="Choose a person" /></SelectTrigger>
                             <SelectContent>
                                 {users.map((u) => <SelectItem key={u.id} value={u.id}>{u.name || u.email || "User"}</SelectItem>)}
                             </SelectContent>
                         </Select>
+                        {ownershipWarning ? <p id="case-new-owner-warning" role="status" className="rounded-md bg-status-warning px-3 py-2 text-xs text-status-warning-foreground">{ownershipWarning}</p> : null}
                     </div>
                     <div className="space-y-1.5">
-                        <Label>Reason</Label>
-                        <Textarea rows={2} value={assignReason} onChange={(e) => setAssignReason(e.target.value)} placeholder="Why is this case being reassigned?" />
+                        <Label htmlFor="case-reassign-reason">Reason</Label>
+                        <Textarea id="case-reassign-reason" rows={2} value={assignReason} onChange={(e) => setAssignReason(e.target.value)} placeholder="Why is this case being reassigned?" />
                     </div>
                 </div>
             </StandardDialog>

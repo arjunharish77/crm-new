@@ -8,21 +8,20 @@ import { Plus, Pencil, Trash2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-    Dialog,
-    DialogContent,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EmptyState } from "@/components/common/empty-state";
+import { TableSkeleton } from "@/components/common/skeletons";
+import { StatusBadge } from "@/components/common/status-badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { moveRadio } from "@/components/common/page-tabs";
 import { cn } from "@/lib/utils";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { humanizeEnum } from "@/lib/display/status";
 
 type FieldAccess = "editable" | "readonly" | "hidden";
 type ActionKey = "view" | "create" | "edit" | "delete" | "import" | "export";
@@ -59,7 +58,7 @@ const ACTIONS: { key: ActionKey; label: string }[] = [
 
 const BASE_FIELDS: Record<string, FieldDef[]> = {
     lead: [
-        { key: "name", label: "Lead Name", type: "Text" },
+        { key: "name", label: "Lead name", type: "Text" },
         { key: "email", label: "Email", type: "Email" },
         { key: "phone", label: "Phone", type: "Phone" },
         { key: "company", label: "Company", type: "Text" },
@@ -69,32 +68,34 @@ const BASE_FIELDS: Record<string, FieldDef[]> = {
         { key: "ownerId", label: "Owner", type: "User" },
         // Do-not-contact flags (owner decision 14 Dec 2026): hidden / read-only here governs the lead and
         // opportunity cards and the bulk update in Manage Leads / Manage Opportunities.
-        { key: "doNotEmail", label: "Do not Email", type: "Checkbox" },
-        { key: "doNotCall", label: "Do not Call", type: "Checkbox" },
+        { key: "doNotEmail", label: "Do not email", type: "Checkbox" },
+        { key: "doNotCall", label: "Do not call", type: "Checkbox" },
         { key: "doNotSms", label: "Do not SMS", type: "Checkbox" },
         { key: "doNotWhatsapp", label: "Do not WhatsApp", type: "Checkbox" },
     ],
     opportunity: [
-        { key: "title", label: "Opportunity Title", type: "Text" },
+        { key: "title", label: "Opportunity title", type: "Text" },
         { key: "amount", label: "Amount", type: "Number" },
         { key: "stageId", label: "Stage", type: "Dropdown" },
         { key: "priority", label: "Priority", type: "Dropdown" },
-        { key: "expectedCloseDate", label: "Expected Close", type: "Date" },
+        { key: "expectedCloseDate", label: "Expected close", type: "Date" },
         { key: "ownerId", label: "Owner", type: "User" },
     ],
     activity: [
         { key: "outcome", label: "Outcome", type: "Dropdown" },
         { key: "notes", label: "Notes", type: "Long Text" },
-        { key: "dueAt", label: "Due At", type: "Date" },
-        { key: "completedAt", label: "Completed At", type: "Date" },
-        { key: "createdBy", label: "Created By", type: "User" },
+        { key: "dueAt", label: "Due at", type: "Date" },
+        { key: "completedAt", label: "Completed at", type: "Date" },
+        { key: "createdBy", label: "Created by", type: "User" },
     ],
 };
 
 const defaultPermissions = (): TemplatePermissions => ({ actions: {}, fieldPermissions: {} });
 
+const FIELD_ACCESS: FieldAccess[] = ["editable", "readonly", "hidden"];
+
 function accessLabel(value: FieldAccess) {
-    if (value === "readonly") return "Read Only";
+    if (value === "readonly") return "Read only";
     if (value === "hidden") return "Hidden";
     return "Editable";
 }
@@ -124,6 +125,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
     const [isActive, setIsActive] = useState(true);
     const [permissions, setPermissions] = useState<TemplatePermissions>(defaultPermissions());
     const [selectedScope, setSelectedScope] = useState("lead");
+    const [fieldSearch, setFieldSearch] = useState("");
 
     const loadData = useCallback(async () => {
         setLoading(true);
@@ -172,6 +174,9 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
     }, [activityTypes, opportunityTypes, customFields]);
 
     const activeScope = scopes.find((scope) => scope.key === selectedScope) ?? scopes[0];
+    const fieldQuery = fieldSearch.trim().toLowerCase();
+    const visibleFields = (activeScope?.fields ?? []).filter((field) => !fieldQuery || field.label.toLowerCase().includes(fieldQuery));
+    const restrictedCount = (activeScope?.fields ?? []).filter((field) => (permissions.fieldPermissions?.[activeScope.key]?.[field.key] ?? "editable") !== "editable").length;
 
     const openCreate = () => {
         setEditing(null);
@@ -180,6 +185,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
         setIsActive(true);
         setPermissions(defaultPermissions());
         setSelectedScope("lead");
+        setFieldSearch("");
         setDialogOpen(true);
     };
 
@@ -190,6 +196,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
         setIsActive(template.isActive);
         setPermissions(normalizePermissions(template.permissions));
         setSelectedScope("lead");
+        setFieldSearch("");
         setDialogOpen(true);
     };
 
@@ -228,7 +235,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
         try {
             if (editing) {
                 const result = await apiFetch<{ pendingApproval?: boolean }>(`/permission-templates/${editing.id}`, { method: "PATCH", body: JSON.stringify(payload) });
-                toast.success(result?.pendingApproval ? "Change submitted -- a different admin must approve it before it takes effect." : "Permission template updated");
+                toast.success(result?.pendingApproval ? "Change submitted; a different admin must approve it before it takes effect." : "Permission template updated");
             } else {
                 await apiFetch("/permission-templates", { method: "POST", body: JSON.stringify(payload) });
                 toast.success("Permission template created");
@@ -254,87 +261,71 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
     return (
         <div className="min-w-0">
             <PanelHeader embedded={embedded} title="Permission templates" description="Add finer rules on top of a role: actions per module, which fields are visible or read-only, and access by opportunity or activity type." actions={<Button onClick={openCreate}><Plus className="size-4" />Create template</Button>} />
-            <div className="overflow-hidden rounded-xl border bg-card">
-                <div className="divide-y">
-                    {loading ? <p className="p-4 text-sm text-muted-foreground">Loading templates…</p> : loadError ? <ErrorState description={loadError} onRetry={loadData} /> : templates.length === 0 ? (
-                        <div className="p-10 text-center">
-                            <ShieldCheck className="mx-auto mb-2 size-10 text-muted-foreground opacity-40" />
-                            <p className="font-semibold">No permission templates yet</p>
-                            <p className="mb-4 text-sm text-muted-foreground">
-                                Create a template to control module actions and field masking outside role setup.
-                            </p>
-                            <Button variant="outline" onClick={openCreate}>
-                                <Plus className="size-4" />
-                                Create First Template
-                            </Button>
-                        </div>
-                    ) : templates.map((template) => {
-                        const actionCount = Object.values(template.permissions.actions ?? {}).reduce((count, actions) => count + Object.values(actions).filter((enabled) => enabled === true).length, 0);
-                        const fieldCount = Object.values(template.permissions.fieldPermissions ?? {}).reduce((count, fields) => count + Object.values(fields).filter((value) => value !== "editable").length, 0);
-                        return (
-                            <div key={template.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-                                <div className="min-w-0">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <p className="font-semibold">{template.name}</p>
-                                        <Badge
-                                            variant="outline"
-                                            className={cn(
-                                                template.isActive && "border-status-success bg-status-success text-status-success-foreground"
-                                            )}
-                                        >
-                                            {template.isActive ? "Active" : "Inactive"}
-                                        </Badge>
-                                    </div>
-                                    {template.description && <p className="text-sm text-muted-foreground">{template.description}</p>}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <Badge variant="outline">{actionCount} actions</Badge>
-                                    <Badge variant="outline">{fieldCount} field rules</Badge>
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <Button variant="ghost" size="icon-sm" onClick={() => openEdit(template)}>
-                                                <Pencil className="size-4" />
-                                            </Button>
-                                        </TooltipTrigger>
-                                        <TooltipContent>Edit</TooltipContent>
-                                    </Tooltip>
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon-sm"
-                                                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                                onClick={() => handleDelete(template)}
-                                            >
-                                                <Trash2 className="size-4" />
-                                            </Button>
-                                        </TooltipTrigger>
-                                        <TooltipContent>Delete</TooltipContent>
-                                    </Tooltip>
-                                </div>
-                            </div>
-                        );
-                    })}
-                    {loading && <div className="p-6 text-sm text-muted-foreground">Loading templates...</div>}
+            {loading ? <TableSkeleton rows={3} columns={5} hasToolbar={false} /> : loadError ? <ErrorState variant="inline" description={loadError} onRetry={loadData} /> : templates.length === 0 ? (
+                <EmptyState icon={<ShieldCheck />} title="No permission templates yet" description="A template hides fields or limits actions for the roles and sales groups that use it." action={<Button variant="outline" onClick={openCreate}><Plus className="size-4" />Create template</Button>} />
+            ) : (
+                <div className="overflow-hidden rounded-xl border bg-card">
+                    <Table exportName="Permission templates" data-phone-cards>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Template</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead>Actions allowed</TableHead>
+                                <TableHead>Fields limited</TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {templates.map((template) => {
+                                const actionCount = Object.values(template.permissions.actions ?? {}).reduce((count, actions) => count + Object.values(actions).filter((enabled) => enabled === true).length, 0);
+                                const fieldCount = Object.values(template.permissions.fieldPermissions ?? {}).reduce((count, fields) => count + Object.values(fields).filter((value) => value !== "editable").length, 0);
+                                return (
+                                    <TableRow key={template.id} className="cursor-pointer" onClick={() => openEdit(template)}>
+                                        <TableCell className="max-w-[26rem] whitespace-normal">
+                                            <button type="button" className="break-words rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={(event) => { event.stopPropagation(); openEdit(template); }}>{template.name}</button>
+                                            {template.description ? <p className="line-clamp-1 text-xs text-muted-foreground" title={template.description}>{template.description}</p> : null}
+                                        </TableCell>
+                                        <TableCell data-label="Status"><StatusBadge tone={template.isActive ? "success" : "neutral"} label={template.isActive ? "Active" : "Inactive"} /></TableCell>
+                                        <TableCell data-label="Actions allowed">{actionCount}</TableCell>
+                                        <TableCell data-label="Fields limited">{fieldCount}</TableCell>
+                                        <TableCell className="text-right" onClick={(event) => event.stopPropagation()}>
+                                            <div className="flex justify-end gap-1">
+                                                <Button aria-label={`Edit ${template.name}`} variant="ghost" size="icon-sm" onClick={() => openEdit(template)}><Pencil className="size-4" /></Button>
+                                                <Button aria-label={`Delete ${template.name}`} variant="ghost" size="icon-sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => handleDelete(template)}><Trash2 className="size-4" /></Button>
+                                            </div>
+                                        </TableCell>
+                                    </TableRow>
+                                );
+                            })}
+                        </TableBody>
+                    </Table>
                 </div>
-            </div>
+            )}
 
-            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-                <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl">
-                    <DialogHeader>
-                        <DialogTitle>{editing ? "Edit Permission Template" : "Create Permission Template"}</DialogTitle>
-                    </DialogHeader>
-
-                    <div className="flex flex-col gap-4">
-                        <div className="flex flex-col gap-3 md:flex-row md:items-end">
-                            <div className="flex-1 space-y-1.5">
-                                <Label htmlFor="pt-name">Template Name</Label>
+            <StandardDialog
+                open={dialogOpen}
+                onClose={() => setDialogOpen(false)}
+                title={editing ? "Edit permission template" : "Create permission template"}
+                subtitle="Choose a module or type, then set what people can do there and which fields they see."
+                maxWidth="md"
+                actions={
+                    <>
+                        <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
+                        <Button onClick={handleSave}>Save template</Button>
+                    </>
+                }
+            >
+                <div className="space-y-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-2">
+                            <div className="space-y-1.5">
+                                <Label htmlFor="pt-name">Template name</Label>
                                 <Input id="pt-name" value={name} onChange={(e) => setName(e.target.value)} />
                             </div>
-                            <label className="flex min-w-[130px] items-center gap-2 pb-2 text-sm font-medium">
-                                <Switch checked={isActive} onCheckedChange={setIsActive} />
-                                Active
-                            </label>
+                            <div className="flex items-center gap-2">
+                                <Switch id="pt-active" checked={isActive} onCheckedChange={setIsActive} />
+                                <Label htmlFor="pt-active">Active</Label>
+                            </div>
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="pt-description">Description</Label>
@@ -342,29 +333,30 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
                                 id="pt-description"
                                 value={description}
                                 onChange={(e) => setDescription(e.target.value)}
-                                rows={2}
+                                rows={3}
                             />
                         </div>
+                    </div>
 
-                        <div className="grid min-w-0 overflow-hidden rounded-lg border">
-                            <div className="space-y-1 border-b bg-muted/40 p-3">
+                    <div className="min-w-0 rounded-lg border">
+                        <div className="flex flex-wrap items-end gap-x-6 gap-y-3 border-b bg-muted/40 p-3">
+                            <div className="w-full space-y-1.5 sm:w-64">
                                 <Label htmlFor="permission-scope">Module or type</Label>
-                                <select id="permission-scope" value={selectedScope} onChange={event => setSelectedScope(event.target.value)} className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring">
-                                    {scopes.map(scope => <option key={scope.key} value={scope.key}>{scope.label} — {scope.subtitle}</option>)}
-                                </select>
+                                <Select value={activeScope?.key ?? selectedScope} onValueChange={(value) => { setSelectedScope(value); setFieldSearch(""); }}>
+                                    <SelectTrigger id="permission-scope" className="w-full bg-card"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        {scopes.map((scope) => (
+                                            <SelectItem key={scope.key} value={scope.key}>{scope.key === "lead" ? scope.label : `${scope.label} (${scope.subtitle.toLowerCase()})`}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
-
                             {activeScope && (
-                                <div className="min-w-0 p-4">
-                                    <div className="mb-3">
-                                        <p className="font-black">{activeScope.label}</p>
-                                        <p className="text-sm text-muted-foreground">{activeScope.subtitle}</p>
-                                    </div>
-
-                                    <p className="mb-2 text-sm font-semibold">Actions</p>
-                                    <div className="mb-4 flex flex-wrap gap-3">
+                                <div role="group" aria-labelledby="pt-actions-heading" className="min-w-0 space-y-1.5">
+                                    <p id="pt-actions-heading" className="text-sm font-medium">Actions allowed</p>
+                                    <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
                                         {ACTIONS.map((action) => (
-                                            <label key={action.key} className="flex flex-wrap items-center gap-2 text-sm">
+                                            <label key={action.key} className="flex items-center gap-1.5 text-sm">
                                                 <Switch
                                                     size="sm"
                                                     checked={Boolean(permissions.actions?.[activeScope.key]?.[action.key])}
@@ -374,29 +366,52 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
                                             </label>
                                         ))}
                                     </div>
+                                </div>
+                            )}
+                        </div>
 
-                                    <div className="mb-4 h-px bg-border" />
-                                    <p className="mb-2 text-sm font-semibold">Fields</p>
-                                    <div className="flex flex-col gap-2">
-                                        {activeScope.fields.map((field) => {
+                        {activeScope && (
+                            <div className="min-w-0 space-y-2 p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <p id="pt-fields-heading" className="text-sm font-medium">
+                                        Fields
+                                        <span className="ml-2 font-normal text-muted-foreground">
+                                            {restrictedCount === 0 ? "All editable" : `${restrictedCount} of ${activeScope.fields.length} restricted`}
+                                        </span>
+                                    </p>
+                                    <Input
+                                        type="search"
+                                        aria-label="Search fields"
+                                        placeholder="Search fields"
+                                        className="w-full sm:w-56"
+                                        value={fieldSearch}
+                                        onChange={(e) => setFieldSearch(e.target.value)}
+                                    />
+                                </div>
+                                {visibleFields.length === 0 ? (
+                                    <p className="py-2 text-sm text-muted-foreground">No fields match that search.</p>
+                                ) : (
+                                    <div role="group" aria-labelledby="pt-fields-heading" className="grid gap-x-6 md:grid-cols-2">
+                                        {visibleFields.map((field) => {
                                             const value = permissions.fieldPermissions?.[activeScope.key]?.[field.key] ?? "editable";
                                             return (
-                                                <div
-                                                    key={field.key}
-                                                    className="flex flex-col justify-between gap-2 rounded-md border p-2 sm:flex-row sm:items-center"
-                                                >
-                                                    <div>
-                                                        <p className="text-sm font-semibold">{field.label}</p>
-                                                        <p className="text-xs text-muted-foreground">{field.key} · {field.type}</p>
-                                                    </div>
-                                                    <div className="inline-flex self-stretch overflow-hidden rounded-md border sm:self-center">
-                                                        {(["editable", "readonly", "hidden"] as FieldAccess[]).map((access) => (
+                                                <div key={field.key} className="flex min-w-0 items-center justify-between gap-2 border-b py-1">
+                                                    <p className="min-w-0 truncate text-sm" title={field.label}>
+                                                        {field.label}
+                                                        {field.type && <span className="ml-1.5 text-xs text-muted-foreground">{humanizeEnum(field.type)}</span>}
+                                                    </p>
+                                                    <div role="radiogroup" aria-label={`Access to ${field.label}`} className="inline-flex shrink-0 overflow-hidden rounded-md border">
+                                                        {FIELD_ACCESS.map((access, index) => (
                                                             <button
                                                                 key={access}
                                                                 type="button"
+                                                                role="radio"
+                                                                aria-checked={value === access}
+                                                                tabIndex={value === access ? 0 : -1}
                                                                 onClick={() => setFieldAccess(activeScope.key, field.key, access)}
+                                                                onKeyDown={(event) => moveRadio(event, index, FIELD_ACCESS.length, (next) => setFieldAccess(activeScope.key, field.key, FIELD_ACCESS[next]))}
                                                                 className={cn(
-                                                                    "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                                                    "px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                                                                     value === access
                                                                         ? "bg-primary text-primary-foreground"
                                                                         : "bg-transparent hover:bg-accent"
@@ -410,17 +425,12 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
                                             );
                                         })}
                                     </div>
-                                </div>
-                            )}
-                        </div>
+                                )}
+                            </div>
+                        )}
                     </div>
-
-                    <DialogFooter>
-                        <Button variant="ghost" onClick={() => setDialogOpen(false)}>Cancel</Button>
-                        <Button onClick={handleSave}>Save Template</Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+                </div>
+            </StandardDialog>
         </div>
     );
 }

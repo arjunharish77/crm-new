@@ -10,6 +10,7 @@ import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { codeWithDetail } from "@/lib/communication-copy/codes";
 import { humanizeEnum } from "@/lib/display/status";
 import { DomainStatusBadge } from "./domain-status-badge";
+import { Section } from "@/components/common/section";
 import { WorkspaceFilterBar, filterWorkspaceRows, type WorkspaceFilterMode } from "@/components/communications/shared/workspace-filter";
 
 // Super Admin view (p2-1 task 1.8, reduced for the slice): every workspace's switch and limit (Q4,
@@ -78,15 +79,13 @@ export function PlatformDomainList({ tenants: allTenants, domains: allDomains, o
         text: (domain) => domain.displayDomain,
     });
     return (
-        <div className="min-w-0 space-y-8">
-            <section aria-labelledby="domain-workspaces" className="min-w-0 space-y-2">
-                <h2 id="domain-workspaces" className="text-base font-semibold">Workspaces</h2>
-                <p className="text-sm text-muted-foreground">Email domains are off for every workspace until turned on here. Every change is audited.</p>
+        <div className="min-w-0">
+            <Section id="domain-workspaces" title="Workspaces" description="Email domains are off for every workspace until turned on here. Every change is kept in the audit log.">
                 <WorkspaceFilterBar id="domain-workspaces" search={search} onSearch={setSearch} mode={mode} onMode={setMode} enabledLabel="With email domains on" problemsLabel="With a domain problem" shown={tenants.length} total={allTenants.length} />
                 <div className="overflow-x-auto">
-                    <Table>
+                    <Table exportName="Email domain limits" data-phone-cards>
                         <TableHeader>
-                            <TableRow><TableHead>Workspace</TableHead><TableHead>Email domains</TableHead><TableHead>Domain limit</TableHead><TableHead>Domains</TableHead><TableHead><span className="sr-only">Save</span></TableHead></TableRow>
+                            <TableRow><TableHead>Workspace</TableHead><TableHead>Email domains</TableHead><TableHead>Domain limit</TableHead><TableHead>Domains added</TableHead><TableHead><span className="sr-only">Save</span></TableHead></TableRow>
                         </TableHeader>
                         <TableBody>
                             {tenants.map((tenant) => (
@@ -95,15 +94,15 @@ export function PlatformDomainList({ tenants: allTenants, domains: allDomains, o
                         </TableBody>
                     </Table>
                 </div>
-            </section>
-            <section aria-labelledby="domain-list" className="min-w-0 space-y-2">
-                <h2 id="domain-list" className="text-base font-semibold">Domains (read only)</h2>
+                {allTenants.length > 0 && !tenants.length ? <p className="text-sm text-muted-foreground">No workspaces match.</p> : null}
+            </Section>
+            <Section id="domain-list" title="Domains (read only)" description="Each domain's checks, as the workspace's admins see them. Nothing here can be changed.">
                 {allDomains.length && !domains.length ? <p className="text-sm text-muted-foreground">No domains match.</p> : null}
                 {domains.length ? (
                     <div className="overflow-x-auto">
-                        <Table>
+                        <Table exportName="Email domains" data-phone-cards>
                             <TableHeader>
-                                <TableRow><TableHead>Domain</TableHead><TableHead>Workspace</TableHead><TableHead>Status</TableHead><TableHead>DKIM</TableHead><TableHead>MAIL FROM</TableHead><TableHead>SES tenant</TableHead><TableHead>Last checked</TableHead><TableHead>Problem</TableHead></TableRow>
+                                <TableRow><TableHead>Domain</TableHead><TableHead>Workspace</TableHead><TableHead>Status</TableHead><TableHead>DKIM (signing)</TableHead><TableHead>MAIL FROM (bounces)</TableHead><TableHead>Name in Amazon SES</TableHead><TableHead>Last checked</TableHead><TableHead>Problem</TableHead></TableRow>
                             </TableHeader>
                             <TableBody>
                                 {domains.map((domain) => (
@@ -130,7 +129,7 @@ export function PlatformDomainList({ tenants: allTenants, domains: allDomains, o
                 ) : !allDomains.length ? (
                     <p className="text-sm text-muted-foreground">No domains have been added yet.</p>
                 ) : null}
-            </section>
+            </Section>
         </div>
     );
 }

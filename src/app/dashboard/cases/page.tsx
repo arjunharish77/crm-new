@@ -1,13 +1,17 @@
 "use client";
 
+import { QueueExportButton } from "@/components/exports/queue-export-button";
+import { tableExportRequest } from "@/lib/table-export-keys";
 import { PageHeader } from "@/components/layout/page-header";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import { LifeBuoy, Plus } from "lucide-react";
 import { SlaBadge } from "@/components/cases/sla-badge";
+import { CASE_NONE, CASE_PAGE_SIZES, NO_CASE_FILTERS, caseListNarrowed, caseListRequest, caseListUrlSearch, parseCaseListUrl, type CaseListUrl } from "@/components/cases/case-list-url";
+import { newCaseQueueWarning, type CaseQueueOption } from "@/components/cases/case-visibility";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
@@ -20,11 +24,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DataTable } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
-import { ListToolbar } from "@/components/common/list-toolbar";
-import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { ListToolbar, type FilterChip } from "@/components/common/list-toolbar";
+import { useTeams } from "@/components/records/use-teams";
+import { canFilterByOwnerTeam } from "@/lib/owner-team-filter";
+import { formatReportDay } from "@/lib/report-format";
 import { StandardDialog } from "@/components/common/standard-dialog";
-import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { useAuth } from "@/providers/auth-provider";
+import { PageSkeleton } from "@/components/common/skeletons";
 import type { CaseCreateOptions } from "@/lib/case-defaults";
 
 const ALL = "__all__";
@@ -36,34 +43,44 @@ const PRIORITY_TONE: Record<string, "neutral" | "info" | "warning" | "danger"> =
     Urgent: "danger",
 };
 
-
+// The address holds the search, filters, order and page; useSearchParams needs a Suspense boundary.
 export default function CasesPage() {
+    return <Suspense fallback={<PageSkeleton />}><CasesList /></Suspense>;
+}
+
+function CasesList() {
     const router = useRouter();
+    const { user } = useAuth();
+    const query = useSearchParams().toString();
+    const list = useMemo(() => parseCaseListUrl(query), [query]);
+    const updateList = useCallback((patch: Partial<CaseListUrl>) => {
+        window.history.replaceState(null, "", `${window.location.pathname}${caseListUrlSearch(window.location.search, patch)}`);
+    }, []);
+    const setSearch = useCallback((q: string) => updateList({ q }), [updateList]);
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
 
     const [data, setData] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
+    const [accessDenied, setAccessDenied] = useState(false);
     const [totalItems, setTotalItems] = useState(0);
-    const [paginationModel, setPaginationModel] = useState({ page: 0, pageSize: 25 });
+    const lastRequest = useRef(0);
 
     const [statuses, setStatuses] = useState<any[]>([]);
     const [priorities, setPriorities] = useState<any[]>([]);
-    const [queues, setQueues] = useState<any[]>([]);
+    const [queues, setQueues] = useState<CaseQueueOption[]>([]);
     const [types, setTypes] = useState<any[]>([]);
     const [users, setUsers] = useState<any[]>([]);
 
-    const [statusFilter, setStatusFilter] = useState(ALL);
-    const [priorityFilter, setPriorityFilter] = useState(ALL);
-    const [queueFilter, setQueueFilter] = useState(ALL);
-    const [search, setSearch] = useState("");
-    const debouncedSearch = useDebouncedValue(search.trim(), 300);
     const [configError, setConfigError] = useState(false);
     const [subjectError, setSubjectError] = useState<string | null>(null);
 
     const [createOpen, setCreateOpen] = useState(false);
     const [createSubmitting, setCreateSubmitting] = useState(false);
     const [form, setForm] = useState({ subject: "", description: "", typeId: "", priorityId: "", queueId: "", requesterName: "", requesterEmail: "" });
+
+    const teamFilterOn = canFilterByOwnerTeam(user);
+    const teams = useTeams(teamFilterOn && serviceDeskEnabled);
 
     const fetchConfig = useCallback(async () => {
         setConfigError(false);
@@ -85,25 +102,30 @@ export default function CasesPage() {
     }, []);
 
     const fetchData = useCallback(async () => {
+        const request = ++lastRequest.current;
         setLoading(true);
         setFetchError(null);
         try {
-            const params = new URLSearchParams();
-            params.set("page", String(paginationModel.page + 1));
-            params.set("limit", String(paginationModel.pageSize));
-            if (statusFilter !== ALL) params.set("statusId", statusFilter);
-            if (priorityFilter !== ALL) params.set("priorityId", priorityFilter);
-            if (queueFilter !== ALL) params.set("queueId", queueFilter);
-            if (debouncedSearch) params.set("q", debouncedSearch);
-            const response = await apiFetch<{ data: any[]; meta: { total: number } }>(`/cases?${params.toString()}`);
-            setData(Array.isArray(response?.data) ? response.data : []);
-            setTotalItems(response?.meta?.total ?? 0);
-        } catch {
-            setFetchError("The cases couldn't be loaded.");
+            const response = await apiFetch<{ data: any[]; meta: { total: number } }>(caseListRequest(list));
+            if (request !== lastRequest.current) return;
+            const rows = Array.isArray(response?.data) ? response.data : [];
+            const total = response?.meta?.total ?? 0;
+            // A page past the end (cases moved on, or an old link): show the last one there is.
+            if (!rows.length && total > 0 && list.page > 0) {
+                updateList({ page: Math.max(0, Math.ceil(total / list.size) - 1) });
+                return;
+            }
+            setAccessDenied(false);
+            setData(rows);
+            setTotalItems(total);
+        } catch (error: any) {
+            if (request !== lastRequest.current) return;
+            if (error?.status === 403) setAccessDenied(true);
+            else setFetchError("The cases couldn't be loaded.");
         } finally {
-            setLoading(false);
+            if (request === lastRequest.current) setLoading(false);
         }
-    }, [paginationModel, statusFilter, priorityFilter, queueFilter, debouncedSearch]);
+    }, [list, updateList]);
 
     useEffect(() => {
         fetchConfig();
@@ -124,6 +146,7 @@ export default function CasesPage() {
             accessorKey: "caseNumber",
             header: "Case",
             size: 260,
+            enableSorting: true,
             cell: ({ row }) => (
                 <Link href={`/dashboard/cases/${row.original.id}`} className="font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
                     #{row.original.caseNumber} · {row.original.subject}
@@ -134,12 +157,14 @@ export default function CasesPage() {
             accessorKey: "statusId",
             header: "Status",
             size: 130,
+            enableSorting: true,
             cell: ({ row }) => <Badge tone="neutral">{statusById.get(row.original.statusId)?.name ?? "—"}</Badge>,
         },
         {
             accessorKey: "priorityId",
             header: "Priority",
             size: 120,
+            enableSorting: true,
             cell: ({ row }) => {
                 const name = priorityById.get(row.original.priorityId)?.name ?? "—";
                 return <Badge tone={PRIORITY_TONE[name] ?? "neutral"}>{name}</Badge>;
@@ -149,18 +174,21 @@ export default function CasesPage() {
             accessorKey: "queueId",
             header: "Queue",
             size: 150,
-            cell: ({ row }) => <span className="text-sm text-muted-foreground">{queueById.get(row.original.queueId)?.name ?? "Unassigned"}</span>,
+            enableSorting: true,
+            cell: ({ row }) => <span className="text-sm text-muted-foreground">{queueById.get(row.original.queueId)?.name ?? "No queue"}</span>,
         },
         {
             accessorKey: "ownerId",
             header: "Owner",
             size: 160,
+            enableSorting: true,
             cell: ({ row }) => <span className="text-sm">{userById.get(row.original.ownerId)?.name ?? userById.get(row.original.ownerId)?.email ?? "Unassigned"}</span>,
         },
         {
             accessorKey: "resolutionDueAt",
             header: "Resolve by",
             size: 200,
+            enableSorting: true,
             cell: ({ row }) => <SlaBadge due={row.original.resolutionDueAt} resolvedAt={row.original.resolvedAt} />,
         },
     ], [statusById, priorityById, queueById, userById]);
@@ -185,11 +213,14 @@ export default function CasesPage() {
                     requesterEmail: form.requesterEmail || null,
                 }),
             });
-            toast.success(`Case #${created.caseNumber} created`);
+            const queueName = queueById.get(form.queueId)?.name;
+            toast.success(`Case #${created.caseNumber} created`, created.viewerCanOpen === false
+                ? { description: queueName ? `It's with the ${queueName} queue now, so it isn't in your list.` : "It isn't in your list, because you're not its owner." }
+                : undefined);
             setCreateOpen(false);
             setForm({ subject: "", description: "", typeId: "", priorityId: "", queueId: "", requesterName: "", requesterEmail: "" });
-            fetchData();
-            router.push(`/dashboard/cases/${created.id}`);
+            if (created.viewerCanOpen === false) fetchData();
+            else router.push(`/dashboard/cases/${created.id}`);
         } catch (error: any) {
             toast.error(error?.message || "The case couldn't be created");
         } finally {
@@ -209,38 +240,73 @@ export default function CasesPage() {
         );
     }
 
+    if (accessDenied) {
+        return <ErrorState kind="permission" title="You don't have access to cases" description="Ask an admin if you need them." />;
+    }
+
+    const filtered = caseListNarrowed(list);
+    // Filters a link can carry that have no box of their own (case-list-url.ts).
+    const chips: FilterChip[] = [];
+    if (list.state) chips.push({ id: "state", label: list.state === "open" ? "Open cases" : "Closed cases", onRemove: () => updateList({ state: "" }) });
+    if (list.owner) {
+        const owner = userById.get(list.owner);
+        chips.push({ id: "owner", label: list.owner === CASE_NONE ? "No owner" : `Owner: ${list.owner === "me" ? "me" : owner?.name ?? owner?.email ?? "a user"}`, onRemove: () => updateList({ owner: "" }) });
+    }
+    if (list.team && !teamFilterOn) chips.push({ id: "team", label: "One team's cases (your access doesn't include team filters)", onRemove: () => updateList({ team: "" }) });
+    if (list.type) chips.push({ id: "type", label: `Type: ${types.find((type) => type.id === list.type)?.name ?? "a type"}`, onRemove: () => updateList({ type: "" }) });
+    if (list.from || list.to) {
+        const days = list.from && list.to ? `from ${formatReportDay(list.from)} to ${formatReportDay(list.to)}` : list.from ? `on or after ${formatReportDay(list.from)}` : `on or before ${formatReportDay(list.to)}`;
+        chips.push({ id: "created", label: `Created ${days}`, onRemove: () => updateList({ from: "", to: "" }) });
+    }
+    const openCreate = () => { setSubjectError(null); setCreateOpen(true); };
+    const isAdmin = !!(user?.isTenantAdmin || user?.isPlatformAdmin);
+    const queueWarning = newCaseQueueWarning(queueById.get(form.queueId), isAdmin);
+
     return (
         <div className="min-w-0">
-            <PageHeader title="Cases" description="Track and resolve support cases." actions={
-                <Button onClick={() => { setSubjectError(null); setCreateOpen(true); }}><Plus className="size-4" />New case</Button>
-            } />
+            <PageHeader title="Cases" description="Track and resolve support cases." actions={<>
+                <QueueExportButton moduleName="REPORTS" filters={tableExportRequest("CASES", new URLSearchParams(caseListRequest(list).split("?")[1]))} />
+                <Button onClick={openCreate}><Plus className="size-4" />New case</Button>
+            </>} />
             {configError ? <ErrorState variant="inline" description="Statuses, priorities and queues couldn't be loaded, so filtering and new cases are limited." onRetry={fetchConfig} className="mb-3" /> : null}
             <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Case filters">
                     <ListToolbar
                         className="min-w-0 flex-1 basis-64"
-                        search={{ value: search, onChange: (value) => { setSearch(value); setPaginationModel((current) => ({ ...current, page: 0 })); }, placeholder: "Search subject, requester or #number", label: "Search cases", inputId: "cases-search" }}
+                        search={{ value: list.q, onChange: setSearch, placeholder: "Search subject, requester or #number", label: "Search cases", inputId: "cases-search" }}
+                        chips={chips}
+                        onClearAll={() => updateList({ state: "", owner: "", type: "", from: "", to: "", ...(teamFilterOn ? {} : { team: "" }) })}
                     />
-                    <Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value); setPaginationModel(current => ({ ...current, page: 0 })); }}>
-                        <SelectTrigger aria-label="Status filter" className="w-full sm:w-40"><SelectValue placeholder="Status" /></SelectTrigger>
+                    <Select value={list.status || ALL} onValueChange={(value) => updateList({ status: value === ALL ? "" : value })}>
+                        <SelectTrigger aria-label="Status filter" className="w-[calc(50%-0.25rem)] sm:w-40"><SelectValue placeholder="Status" /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value={ALL}>All statuses</SelectItem>
                             {statuses.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
                         </SelectContent>
                     </Select>
-                    <Select value={priorityFilter} onValueChange={(value) => { setPriorityFilter(value); setPaginationModel(current => ({ ...current, page: 0 })); }}>
-                        <SelectTrigger aria-label="Priority filter" className="w-full sm:w-40"><SelectValue placeholder="Priority" /></SelectTrigger>
+                    <Select value={list.priority || ALL} onValueChange={(value) => updateList({ priority: value === ALL ? "" : value })}>
+                        <SelectTrigger aria-label="Priority filter" className="w-[calc(50%-0.25rem)] sm:w-40"><SelectValue placeholder="Priority" /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value={ALL}>All priorities</SelectItem>
                             {priorities.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
                         </SelectContent>
                     </Select>
-                    <Select value={queueFilter} onValueChange={(value) => { setQueueFilter(value); setPaginationModel(current => ({ ...current, page: 0 })); }}>
-                        <SelectTrigger aria-label="Queue filter" className="w-full sm:w-40"><SelectValue placeholder="Queue" /></SelectTrigger>
+                    <Select value={list.queue || ALL} onValueChange={(value) => updateList({ queue: value === ALL ? "" : value })}>
+                        <SelectTrigger aria-label="Queue filter" className="w-[calc(50%-0.25rem)] sm:w-40"><SelectValue placeholder="Queue" /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value={ALL}>All queues</SelectItem>
+                            <SelectItem value={CASE_NONE}>No queue</SelectItem>
                             {queues.map((q) => <SelectItem key={q.id} value={q.id}>{q.name}</SelectItem>)}
                         </SelectContent>
                     </Select>
+                    {teamFilterOn && (teams.length || list.team) ? (
+                        <Select value={list.team || ALL} onValueChange={(value) => updateList({ team: value === ALL ? "" : value })}>
+                            <SelectTrigger aria-label="Owner's team filter" className="w-[calc(50%-0.25rem)] sm:w-40"><SelectValue placeholder="Team" /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={ALL}>All teams</SelectItem>
+                                {teams.map((team) => <SelectItem key={team.id} value={team.id}>{team.name}</SelectItem>)}
+                            </SelectContent>
+                        </Select>
+                    ) : null}
             </div>
 
             <Card className="overflow-hidden rounded-xl">
@@ -254,19 +320,40 @@ export default function CasesPage() {
                     getRowId={(row) => row.id}
                     onRowClick={(row) => router.push(`/dashboard/cases/${row.id}`)}
                     totalItems={totalItems}
-                    pageIndex={paginationModel.page}
-                    pageSize={paginationModel.pageSize}
-                    onPaginationChange={({ pageIndex, pageSize }) => setPaginationModel({ page: pageIndex, pageSize })}
-                    emptyState={debouncedSearch || statusFilter !== ALL || priorityFilter !== ALL || queueFilter !== ALL ? {
+                    pageIndex={list.page}
+                    pageSize={list.size}
+                    pageSizeOptions={[...CASE_PAGE_SIZES]}
+                    onPaginationChange={({ pageIndex, pageSize }) => updateList({ page: pageSize === list.size ? pageIndex : 0, size: pageSize })}
+                    sort={list.sort}
+                    onSortChange={(sort) => updateList({ sort })}
+                    mobileCard={(row) => {
+                        const priority = priorityById.get(row.priorityId)?.name;
+                        const owner = userById.get(row.ownerId);
+                        return (
+                            <div className="space-y-1">
+                                <div className="flex items-start justify-between gap-2">
+                                    <span className="min-w-0 break-words font-medium [overflow-wrap:anywhere]">#{row.caseNumber} · {row.subject}</span>
+                                    <Badge tone="neutral">{statusById.get(row.statusId)?.name ?? "—"}</Badge>
+                                </div>
+                                {row.requesterName ? <div className="truncate text-sm text-muted-foreground">{row.requesterName}</div> : null}
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                                    {priority ? <Badge tone={PRIORITY_TONE[priority] ?? "neutral"}>{priority}</Badge> : null}
+                                    <span>{owner?.name ?? owner?.email ?? "Unassigned"}</span>
+                                    {row.resolutionDueAt ? <SlaBadge due={row.resolutionDueAt} resolvedAt={row.resolvedAt} /> : null}
+                                </div>
+                            </div>
+                        );
+                    }}
+                    emptyState={filtered ? {
                         kind: "no-match",
                         title: "No cases match",
                         description: "Try another search or filter.",
-                        action: <Button variant="outline" onClick={() => { setSearch(""); setStatusFilter(ALL); setPriorityFilter(ALL); setQueueFilter(ALL); }}>Clear search and filters</Button>,
+                        action: <Button variant="outline" onClick={() => updateList({ ...NO_CASE_FILTERS })}>Clear search and filters</Button>,
                     } : {
                         icon: <LifeBuoy />,
                         title: "No cases yet",
-                        description: "Create a case to start tracking a support request.",
-                        action: <Button onClick={() => { setSubjectError(null); setCreateOpen(true); }}><Plus className="size-4" />New case</Button>,
+                        description: isAdmin ? "Create a case to start tracking a support request." : "You see the cases you own, your queues' cases and the ones for leads you can open.",
+                        action: <Button onClick={openCreate}><Plus className="size-4" />New case</Button>,
                     }}
                 />
             </Card>
@@ -324,11 +411,17 @@ export default function CasesPage() {
                     <div className="space-y-1.5">
                         <Label htmlFor="case-queue">Queue</Label>
                         <Select value={form.queueId} onValueChange={(value) => setForm({ ...form, queueId: value })}>
-                            <SelectTrigger id="case-queue" className="w-full"><SelectValue placeholder="No queue (unassigned)" /></SelectTrigger>
+                            <SelectTrigger id="case-queue" className="w-full"><SelectValue placeholder="No queue" /></SelectTrigger>
                             <SelectContent>
                                 {queues.map((q) => <SelectItem key={q.id} value={q.id}>{q.name}</SelectItem>)}
                             </SelectContent>
                         </Select>
+                        {queueWarning ? (
+                            <div role="status" className="flex flex-wrap items-center gap-2 rounded-md bg-status-warning px-3 py-2 text-xs text-status-warning-foreground">
+                                <span className="min-w-0 flex-1">{queueWarning}</span>
+                                <Button type="button" size="xs" variant="outline" onClick={() => setForm({ ...form, queueId: "" })}>Clear queue</Button>
+                            </div>
+                        ) : null}
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div className="space-y-1.5">

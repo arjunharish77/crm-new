@@ -121,6 +121,7 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   RETENTION_POLICY_CHANGED: tenantAdmin(RETENTION_FIELDS),
   TENANT_ENVIRONMENT_CHANGED: tenantAdmin(["environment"]),
   TENANT_MAINTENANCE_BANNER_CHANGED: tenantAdmin(["maintenanceActive", "maintenanceMessage"]),
+  TENANT_BRANDING_CHANGED: tenantAdmin(["displayName", "hasLogo", "hasIcon", "domain", "domainState"]),
   DEMO_DATA_SEEDED: tenantAdmin([]),
   DEMO_DATA_RESET: tenantAdmin([]),
   // Global platform state.

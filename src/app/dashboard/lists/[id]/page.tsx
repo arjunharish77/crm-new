@@ -2,28 +2,32 @@
 
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
+import { TableSkeleton } from "@/components/common/skeletons";
 
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { LeadStatusBadge } from "@/components/leads/lead-status";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
+import { ListToolbar } from "@/components/common/list-toolbar";
+import { StatusBadge } from "@/components/common/status-badge";
+import { IconButton } from "@/components/ui/icon-button";
+import { PAGE_WIDE } from "@/components/layout/page-width";
 import { ColumnDef } from "@tanstack/react-table";
-import { ArrowLeft, AudioLines, ExternalLink, Plus, RefreshCw, Search, SearchX, Trash2, X } from "lucide-react";
+import { AudioLines, Check, Plus, RefreshCw, SearchX, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useRecordAccess } from "@/hooks/use-record-access";
+import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { DataTable } from "@/components/ui/data-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card } from "@/components/ui/card";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { BulkActionsToolbar } from "@/components/bulk-actions/bulk-toolbar";
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
-import { fetchMatchingIds } from "@/lib/bulk-selection";
+import { fetchMatchingIds, plural } from "@/lib/bulk-selection";
 import { formatWorkspaceDate } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { useRecordTitle } from "@/components/app-states/page-title";
@@ -61,8 +65,8 @@ type LeadListDetail = {
 export default function LeadListDetailPage() {
     const confirm = useConfirm();
     const params = useParams<{ id: string }>();
-    const router = useRouter();
     const listId = params.id;
+    const { can } = useRecordAccess();
     const [list, setList] = useState<LeadListDetail | null>(null);
     useRecordTitle(list?.name);
     const [leadsLoading, setLeadsLoading] = useState(false);
@@ -88,7 +92,7 @@ export default function LeadListDetailPage() {
             const data = await apiFetch<LeadListDetail>(`/lead-lists/${listId}?${params.toString()}`);
             setList(data);
         } catch {
-            setFetchError("Failed to load this list.");
+            setFetchError("This list couldn't be loaded.");
         } finally {
             setLoading(false);
         }
@@ -132,7 +136,7 @@ export default function LeadListDetailPage() {
     const addLeads = async () => {
         const leadIds = selectedToAdd.map((lead) => lead.id);
         if (leadIds.length === 0) {
-            toast.error("Select at least one lead");
+            toast.error("Choose at least one lead");
             return;
         }
         try {
@@ -147,7 +151,7 @@ export default function LeadListDetailPage() {
             setSelectedToAdd([]);
             fetchList();
         } catch {
-            toast.error("Failed to add leads");
+            toast.error("The leads couldn't be added");
         }
     };
 
@@ -159,7 +163,7 @@ export default function LeadListDetailPage() {
             setSelectedRows((current) => current.filter((id) => id !== leadId));
             fetchList();
         } catch {
-            toast.error("Failed to remove lead");
+            toast.error("The lead couldn't be removed");
         }
     };
 
@@ -172,22 +176,22 @@ export default function LeadListDetailPage() {
             setSelectedRows([]);
             fetchList();
         } catch {
-            toast.error("Failed to remove selected leads");
+            toast.error("The selected leads couldn't be removed");
         }
     };
 
     const columns = useMemo<ColumnDef<LeadRecord, any>[]>(() => [
         {
             accessorKey: "name",
-            header: "Lead Name",
+            header: "Name",
             size: 240,
             cell: ({ row }) => (
                 <Link
                     href={`/dashboard/leads/${row.original.id}`}
-                    className="font-semibold text-primary hover:underline"
+                    className="font-medium hover:underline"
                     onClick={(event) => event.stopPropagation()}
                 >
-                    {row.original.name || "Untitled Lead"}
+                    {row.original.name || "Unnamed lead"}
                 </Link>
             ),
         },
@@ -195,19 +199,19 @@ export default function LeadListDetailPage() {
             accessorKey: "email",
             header: "Email",
             size: 210,
-            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.email || "-"}</span>,
+            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.email || "—"}</span>,
         },
         {
             accessorKey: "phone",
             header: "Phone",
             size: 150,
-            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.phone ? <PhoneText value={row.original.phone} /> : "-"}</span>,
+            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.phone ? <PhoneText value={row.original.phone} /> : "—"}</span>,
         },
         {
             accessorKey: "company",
             header: "Company",
             size: 160,
-            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.company || "-"}</span>,
+            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.company || "—"}</span>,
         },
         {
             accessorKey: "status",
@@ -219,102 +223,67 @@ export default function LeadListDetailPage() {
             accessorKey: "source",
             header: "Source",
             size: 130,
-            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.source || "-"}</span>,
+            cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.source || "—"}</span>,
         },
         {
             accessorKey: "createdAt",
-            header: "Created On",
+            header: "Created",
             size: 160,
             cell: ({ row }) => (
                 <span className="text-sm text-muted-foreground">
-                    {row.original.createdAt ? formatWorkspaceDate(row.original.createdAt) : "-"}
+                    {row.original.createdAt ? formatWorkspaceDate(row.original.createdAt) : "—"}
                 </span>
             ),
         },
-        {
-            id: "actions",
-            header: "",
-            size: 120,
-            cell: ({ row }) => (
-                <div className="flex gap-1">
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <Button variant="ghost" size="icon-sm" asChild onClick={(event) => event.stopPropagation()}>
-                                <Link href={`/dashboard/leads/${row.original.id}`}>
-                                    <ExternalLink className="size-4" />
-                                </Link>
-                            </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Open lead</TooltipContent>
-                    </Tooltip>
-                    {list?.type === "STATIC" ? (
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <Button
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                    onClick={(event) => {
-                                        event.stopPropagation();
-                                        removeLead(row.original.id);
-                                    }}
-                                >
-                                    <Trash2 className="size-4" />
-                                </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Remove from list</TooltipContent>
-                        </Tooltip>
-                    ) : null}
-                </div>
-            ),
-        },
-    ], [list?.type, removeLead]);
+    ], []);
 
-    if (fetchError && !list) return <div><PageHeader title="Lead List" actions={<Button variant="outline" onClick={() => router.push("/dashboard/lists")}>Back to lists</Button>} /><ErrorState description={fetchError} onRetry={fetchList} /></div>;
+    if (fetchError && !list) return (
+        <div className={PAGE_WIDE}>
+            <PageHeader title="List" backHref="/dashboard/lists" backLabel="Lists" />
+            <ErrorState description={fetchError} onRetry={fetchList} />
+        </div>
+    );
 
     // Everyone in the list this person can see (the bot calls them all, not just this page).
     const visibleCount = Math.max(0, (list?.count ?? 0) - (list?.hiddenCount ?? 0));
 
+    const removeButton = (lead: LeadRecord) => list?.type === "STATIC" ? (
+        <IconButton label={`Remove ${lead.name || "this lead"} from the list`} variant="ghost" size="icon-sm" onClick={() => removeLead(lead.id)}>
+            <X className="size-4" />
+        </IconButton>
+    ) : null;
+
     return (
-        <div className="min-w-0">
+        <div className={PAGE_WIDE}>
             <div className="space-y-3">
-                <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <Button variant="ghost" size="icon-sm" aria-label="Back to lists" onClick={() => router.push("/dashboard/lists")}>
-                            <ArrowLeft className="size-4" />
-                        </Button>
-                        <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <h1 className="[overflow-wrap:anywhere] break-words text-2xl font-semibold">{list?.name ?? "Lead List"}</h1>
-                                <Badge className={list?.type === "SMART" ? "font-semibold" : "font-semibold"} variant={list?.type === "SMART" ? "default" : "secondary"}>
-                                    {list?.type === "SMART" ? "Smart list" : "Static list"}
-                                </Badge>
-                                <Badge variant="outline" className="font-semibold">{loading || fetchError ? "— leads" : `${list?.count ?? 0} leads`}</Badge>
-                            </div>
-                            <p className="break-words text-sm text-muted-foreground">
-                                {list?.description || "Search, review, and manage leads in this list."}
-                            </p>
-                        </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                        <Button variant="outline" onClick={fetchList}>
-                            <RefreshCw className="size-4" />
-                            Refresh
-                        </Button>
+                <PageHeader
+                    title={list?.name ?? "List"}
+                    description={list?.description || undefined}
+                    backHref="/dashboard/lists"
+                    backLabel="Lists"
+                    meta={list ? (
+                        <>
+                            <StatusBadge tone={list.type === "SMART" ? "info" : "neutral"} label={list.type === "SMART" ? "Smart" : "Static"} />
+                            <span>{plural(list.count ?? 0, "lead", "leads")}</span>
+                            <span>{list.type === "SMART" ? "Fills itself from its filters" : "Holds the leads you add"}</span>
+                        </>
+                    ) : undefined}
+                    secondaryActions={<>
                         {voiceBotCalling.canBulkCall && visibleCount > 0 ? (
                             <Button variant="outline" onClick={() => setVoiceBotOpen(true)}>
                                 <AudioLines className="size-4" />
                                 Call with voice bot
                             </Button>
                         ) : null}
-                        {list?.type === "STATIC" ? (
-                            <Button onClick={() => setAddOpen(true)}>
-                                <Plus className="size-4" />
-                                Add Leads
-                            </Button>
-                        ) : null}
-                    </div>
-                </div>
+                        {can("leads", "export") && visibleCount > 0 ? <QueueExportButton moduleName="LEADS" filters={{ leadListId: listId, q: debouncedSearch || null }} /> : null}
+                    </>}
+                    primaryAction={list?.type === "STATIC" ? (
+                        <Button onClick={() => setAddOpen(true)}>
+                            <Plus className="size-4" />
+                            Add leads
+                        </Button>
+                    ) : null}
+                />
 
                 {/* The count covers every member; say why some aren't listed (never look complete when it isn't). */}
                 {list?.hiddenCount ? (
@@ -323,20 +292,13 @@ export default function LeadListDetailPage() {
                     </p>
                 ) : null}
 
-                <Card className="rounded-xl p-2.5">
-                    <div className="relative">
-                        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            aria-label="Search leads in this list" placeholder="Search leads in this list"
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                            className="pl-9"
-                        />
-                    </div>
-                </Card>
-
-                <Card className="overflow-hidden rounded-xl">
+                {/* Until the list first arrives a placeholder stands in for the table. The heading above
+                    grows when the name, description and counts come in; a table already on screen
+                    would be pushed down by that (UI review 23 Dec 2026, S2). Later reloads (search,
+                    paging, Refresh) keep the table and its toolbar in place. */}
+                {!list ? <TableSkeleton rows={10} columns={8} /> : (
                     <DataTable
+                        className="border"
                         storageKey="lead-list-detail-table"
                         data={list?.leads ?? []}
                         columns={columns}
@@ -352,13 +314,44 @@ export default function LeadListDetailPage() {
                         pageSize={pagination.pageSize}
                         pageSizeOptions={[25, 50, 100]}
                         onPaginationChange={setPagination}
-                        emptyState={{
+                        rowActions={list?.type === "STATIC" ? removeButton : undefined}
+                        toolbarActions={
+                            <ListToolbar
+                                search={{ value: search, onChange: setSearch, placeholder: "Search leads in this list", label: "Search leads in this list" }}
+                                actions={
+                                    <Button variant="outline" size="sm" onClick={fetchList} disabled={loading}>
+                                        <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+                                        Refresh
+                                    </Button>
+                                }
+                            />
+                        }
+                        mobileCard={(lead) => (
+                            <div className="space-y-1">
+                                <div className="flex items-start justify-between gap-2">
+                                    <Link href={`/dashboard/leads/${lead.id}`} className="min-w-0 break-words font-medium hover:underline">{lead.name || "Unnamed lead"}</Link>
+                                    <span className="shrink-0"><LeadStatusBadge value={lead.status} /></span>
+                                </div>
+                                <div className="truncate text-sm text-muted-foreground">
+                                    {lead.company}{lead.company && lead.phone ? " · " : ""}{lead.phone ? <PhoneText value={lead.phone} /> : lead.company ? null : lead.email || "—"}
+                                </div>
+                            </div>
+                        )}
+                        emptyState={debouncedSearch ? {
                             icon: <SearchX className="size-10 text-muted-foreground opacity-50" />,
-                            title: "No leads found",
-                            description: "Add leads to this list or adjust your search.",
+                            title: "No leads match this search",
+                            kind: "no-match",
+                            action: <Button variant="outline" onClick={() => setSearch("")}>Clear search</Button>,
+                        } : list?.type === "STATIC" ? {
+                            title: "No leads in this list yet",
+                            description: "Add the leads you want to work on together.",
+                            action: <Button onClick={() => setAddOpen(true)}>Add leads</Button>,
+                        } : {
+                            title: "No leads match this list's filters",
+                            description: "Leads appear here as soon as they match.",
                         }}
                     />
-                </Card>
+                )}
             </div>
 
             <CallWithVoiceBotDialog
@@ -384,7 +377,7 @@ export default function LeadListDetailPage() {
                 actions={
                     <>
                         <Button variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button>
-                        <Button onClick={addLeads} disabled={selectedToAdd.length === 0 || leadsLoading || !!leadsError}>Add To List</Button>
+                        <Button onClick={addLeads} disabled={selectedToAdd.length === 0 || leadsLoading || !!leadsError}>{selectedToAdd.length ? `Add ${plural(selectedToAdd.length, "lead", "leads")}` : "Add leads"}</Button>
                     </>
                 }
             >
@@ -409,7 +402,7 @@ export default function LeadListDetailPage() {
                                                 setSelectedToAdd((current) => current.filter((item) => item.id !== lead.id));
                                             }}
                                         >
-                                            {lead.name || "Untitled Lead"}
+                                            {lead.name || "Unnamed lead"}
                                             <X className="size-3" />
                                         </Badge>
                                     ))
@@ -427,7 +420,7 @@ export default function LeadListDetailPage() {
                                             return (
                                                 <CommandItem
                                                     key={lead.id}
-                                                    value={`${lead.name || "Untitled Lead"} ${lead.email ?? ""}`}
+                                                    value={`${lead.name || "Unnamed lead"} ${lead.email ?? ""}`}
                                                     onSelect={() => {
                                                         setSelectedToAdd((current) =>
                                                             isSelected
@@ -437,9 +430,9 @@ export default function LeadListDetailPage() {
                                                     }}
                                                 >
                                                     <div className={cn("flex size-4 items-center justify-center rounded-sm border", isSelected ? "border-primary bg-primary text-primary-foreground" : "border-input")}>
-                                                        {isSelected ? <X className="size-3" /> : null}
+                                                        {isSelected ? <Check className="size-3" /> : null}
                                                     </div>
-                                                    {lead.name || "Untitled Lead"}{lead.email ? ` (${lead.email})` : ""}
+                                                    {lead.name || "Unnamed lead"}{lead.email ? ` (${lead.email})` : ""}
                                                 </CommandItem>
                                             );
                                         })}
@@ -448,9 +441,6 @@ export default function LeadListDetailPage() {
                             </Command>
                         </PopoverContent>
                     </Popover>
-                    <p className="block text-xs text-muted-foreground">
-                        Smart lists are filter-based; manual additions are available for static lists only.
-                    </p>
                 </div>
             </StandardDialog>
         </div>

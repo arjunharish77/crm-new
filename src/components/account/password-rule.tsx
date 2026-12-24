@@ -5,6 +5,7 @@ import type { FieldValues, Resolver } from "react-hook-form";
 import { Check, Circle } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Skeleton } from "@/components/ui/skeleton";
 
 // The workspace's password rule (UI/UX plan Phase 3, "one password rule"): the same list, checked
 // as you type, everywhere a password is set (My account, an expired password at sign-in, a reset
@@ -22,16 +23,22 @@ export type PasswordRule = {
 // can't be loaded; the server still checks it on save). Loads when \`enabled\` turns true, e.g. a
 // dialog opening.
 export function useWorkspacePasswordRule(enabled = true) {
-    const [rule, setRule] = useState<PasswordRule | null>(null);
+    return useWorkspacePasswordRuleState(enabled).rule;
+}
+
+// The same, and whether it is still on its way: `loading` is true until the rule has arrived or
+// couldn't be loaded, so a form can keep room for the list instead of jumping when it appears.
+export function useWorkspacePasswordRuleState(enabled = true) {
+    const [state, setState] = useState<{ rule: PasswordRule | null; loading: boolean }>({ rule: null, loading: true });
     useEffect(() => {
         if (!enabled) return;
         let cancelled = false;
         apiFetch<PasswordRule>("/auth/password-policy")
-            .then((loaded) => { if (!cancelled) setRule(loaded); })
-            .catch(() => { if (!cancelled) setRule(null); });
+            .then((loaded) => { if (!cancelled) setState({ rule: loaded, loading: false }); })
+            .catch(() => { if (!cancelled) setState({ rule: null, loading: false }); });
         return () => { cancelled = true; };
     }, [enabled]);
-    return rule;
+    return state;
 }
 
 export const PASSWORD_RULE_NOT_MET = "The password doesn't meet your workspace's password rule yet.";
@@ -66,7 +73,16 @@ export function passwordMeetsRule(rule: PasswordRule | null, password: string) {
     return rule ? passwordChecks(rule, password).every((check) => check.met) : password.length > 0;
 }
 
-export function PasswordRuleList({ rule, password, id }: { rule: PasswordRule | null; password: string; id: string }) {
+// The usual rule has four lines (length, uppercase, lowercase, number); the placeholder keeps their room.
+const USUAL_RULE_LINES = 4;
+
+export function PasswordRuleList({ rule, password, id, loading = false }: { rule: PasswordRule | null; password: string; id: string; loading?: boolean }) {
+    if (!rule && loading) return (
+        <div id={id} className="space-y-0.5 pt-1">
+            <span className="sr-only">It must meet your workspace&apos;s password rule.</span>
+            {Array.from({ length: USUAL_RULE_LINES }).map((_, index) => <Skeleton key={index} aria-hidden className="h-5" style={{ width: `${9 + ((index * 3) % 5)}rem` }} />)}
+        </div>
+    );
     if (!rule) return <p id={id} className="text-sm text-muted-foreground">It must meet your workspace&apos;s password rule.</p>;
     return (
         <ul id={id} aria-label="Password rule" className="space-y-0.5 pt-1 text-sm">

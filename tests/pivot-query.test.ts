@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const queryMock = vi.fn();
 const queryOneMock = vi.fn();
 const executeMock = vi.fn();
 
+// The report engine reads its tables in one transaction; the tables themselves go through `query`.
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: (_context: unknown, run: (tx: unknown) => unknown) => run({ query: vi.fn(async () => ({ rows: [] })) }) }));
 vi.mock("@/lib/db/query", () => ({
   query: queryMock,
   queryOne: queryOneMock,
@@ -18,6 +20,9 @@ vi.mock("@/lib/db/access-mode", () => ({
 // the exact fetchDataSets/buildJoinContexts/matchesFilters helpers executeMetricQueryForTenant
 // already reuses -- this exercises the join engine with two simultaneous group-by dimensions
 // (row + column) rather than the metric layer's single groupBy.
+// The first import of the engine takes seconds on a busy computer; it isn't part of any test's time.
+beforeAll(() => import("@/lib/server/reporting-query"), 30_000);
+
 describe("executePivotQueryForTenant", () => {
   beforeEach(() => {
     queryMock.mockReset();

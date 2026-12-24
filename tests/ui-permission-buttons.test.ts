@@ -24,7 +24,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-import { useCanCreateAnyType, useRecordAccess } from "@/hooks/use-record-access";
+import { useCanAnyType, useCanCreateAnyType, useRecordAccess } from "@/hooks/use-record-access";
 import { phoneForImport, PhoneValidationError } from "@/lib/phone";
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -93,6 +93,9 @@ describe("useRecordAccess (what the screens hide)", () => {
     expect(useCanCreateAnyType("activities")).toBe(false); // system types aren't pickable in the form
     auth.state = [{ id: "call" }, { id: "meet" }, { id: "note" }];
     expect(useCanCreateAnyType("activities")).toBe(true); // "note" isn't configured: unlimited
+    expect(useCanAnyType("activities", "export")).toBe(true);
+    auth.state = [{ id: "call" }, { id: "meet" }];
+    expect(useCanAnyType("activities", "export")).toBe(false); // every type's Export is off: the file would be empty
     auth.user = rep({ role: { permissions: { modules: { opportunities: "read" } } } });
     expect(useCanCreateAnyType("opportunities")).toBe(false);
   });
@@ -125,7 +128,8 @@ describe("screens use the checks", () => {
     expect(lead).toContain("disabled={savingStatus || !canEditLead}");
     expect(lead).toContain('readOnly={!canChangeOwner("leads")}');
     expect(lead).toContain("hidden: !canCreateOpportunity");
-    expect(lead).toContain("{canAddNote ? <Button");
+    expect(lead).toContain("hidden: !canAddNote");
+    expect(lead).toContain("canWriteNotes={canAddNote}");
     expect(lead).toContain('const canLogActivity = useCanCreateAnyType("activities")');
     expect(lead).toContain('const canCreateOpportunity = useCanCreateAnyType("opportunities")');
     // Disposition needs only phone calling (the server's rule), not Activities create.

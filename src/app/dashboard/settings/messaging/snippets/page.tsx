@@ -24,7 +24,7 @@ function tokenFor(key: string) {
     return `{{snippet:${key}}}`;
 }
 
-// Settings › Messaging & AI › Message snippets (UI/UX plan decision 33): reusable blocks of text,
+// Settings › Messaging & AI › Snippets (UI/UX plan decision 33): reusable blocks of text,
 // such as a signature or a legal footer. A template that contains {{snippet:key}} gets the
 // snippet's current text when the message is sent.
 export default function MessageSnippetsPage() {
@@ -127,8 +127,8 @@ export default function MessageSnippetsPage() {
         // UI audit 2026-12-16 (X-02/X-03): the standard page wrapper and list skeleton.
         <div className="min-w-0 space-y-4">
             <PageHeader
-                title="Message snippets"
-                description="Reusable text, such as a signature or a legal footer. Put {{snippet:key}} in an email, SMS or WhatsApp template and the snippet's current text is sent in its place."
+                title="Snippets"
+                description="Reusable text, such as a signature or a legal footer, for message templates."
                 primaryAction={<Button onClick={openNew} disabled={snippets === null}><Plus className="size-4" />New snippet</Button>}
             />
 
@@ -139,13 +139,14 @@ export default function MessageSnippetsPage() {
             ) : snippets.length === 0 ? (
                 <EmptyState icon={<TextQuote />} title="No snippets yet" description="Add a snippet once and reuse it in any template." action={<Button variant="outline" onClick={openNew}><Plus className="size-4" />New snippet</Button>} />
             ) : (
-                <ul className="divide-y rounded-lg border">
+                <>
+                <p className="text-sm text-muted-foreground">Put a snippet&apos;s code, such as <code className="font-mono">{tokenFor("signature")}</code>, in an email, SMS or WhatsApp template and its current text is sent in its place.</p>
+                <ul className="divide-y border-y">
                     {snippets.map((snippet) => (
-                        <li key={snippet.id} className="flex flex-wrap items-start justify-between gap-3 px-3 py-3">
-                            <div className="min-w-0 flex-1 basis-64 space-y-1">
-                                <code className="font-mono text-sm font-medium">{tokenFor(snippet.key)}</code>
-                                <p className="line-clamp-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{snippet.body}</p>
-                                <p className="text-xs text-muted-foreground">Updated {formatWorkspaceDateTime(snippet.updatedAt)}</p>
+                        <li key={snippet.id} className="flex flex-wrap items-center justify-between gap-3 py-1.5">
+                            <div className="min-w-0 flex-1 basis-64">
+                                <p className="flex min-w-0 flex-wrap items-baseline gap-x-3"><code className="font-mono text-sm font-medium">{tokenFor(snippet.key)}</code><span className="text-xs text-muted-foreground">Updated {formatWorkspaceDateTime(snippet.updatedAt)}</span></p>
+                                <p className="line-clamp-1 break-words text-sm text-muted-foreground">{snippet.body}</p>
                             </div>
                             <div className="flex shrink-0 gap-1">
                                 <Button variant="ghost" size="icon-sm" aria-label={`Copy ${tokenFor(snippet.key)}`} onClick={() => copyToken(snippet)}><Copy className="size-4" /></Button>
@@ -155,6 +156,7 @@ export default function MessageSnippetsPage() {
                         </li>
                     ))}
                 </ul>
+                </>
             )}
 
             <StandardDialog

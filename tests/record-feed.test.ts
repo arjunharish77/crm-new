@@ -15,7 +15,7 @@ vi.mock("@/lib/repositories/custom-field-values-postgres", () => ({
 }));
 vi.mock("@/lib/repositories/activities-postgres", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/repositories/activities-postgres")>()),
-  listActivityTypesForTenant: vi.fn(async () => [{ id: "type-call", name: "Call", icon: "Phone", color: "#3b82f6", isSystem: true, systemKey: "CALL" }]),
+  listActivityTypesForTenant: vi.fn(async () => [{ id: "type-call", name: "Call", icon: "Phone", color: "#3b82f6", isSystem: true, systemKey: "CALL" }, { id: "type-disp", name: "Call Disposition", icon: "ClipboardCheck", isSystem: true, systemKey: "CALL_DISPOSITION" }]),
 }));
 
 import { buildFeedQuery, decodeFeedCursor, encodeFeedCursor, getRecordFeedForUser, userNotes } from "@/lib/server/record-feed";
@@ -85,8 +85,8 @@ describe("getRecordFeedForUser", () => {
     route([{ kind: "activity", id: "act-1", at: "2026-12-03T08:30:00.000Z" }]);
     const page = await getRecordFeedForUser(admin, "LEAD", "lead-1", {});
     const [item] = page.items;
-    // One-line summary (16 Dec 2026): status, direction, agent and talk time; no separate outcome badge.
-    expect(item).toMatchObject({ kind: "activity", title: "Successful Outbound Call with Priya Nair for 3m 12s", outcome: null, excerpt: "Asked about hostel fees", addedBy: { text: "Plivo (call)" } });
+    // One-line summary (23 Dec 2026): direction and talk time, then the result in words.
+    expect(item).toMatchObject({ kind: "activity", title: "Outgoing call · 3 min 12 s", outcome: { label: "Successful" }, excerpt: "Asked about hostel fees", addedBy: { text: "Plivo (call)" } });
     const labels = item.details.map((field) => field.label);
     expect(labels).toEqual(["Notes", "Direction", "From", "To", "Agent", "Duration", "Recording", "Completed", "SLA", "Course", "Added", "Last modified"]);
     expect(item.details.find((field) => field.label === "To")).toMatchObject({ value: "+91-9876543210" });
@@ -153,5 +153,35 @@ describe("getRecordFeedForUser", () => {
   it("answers not found when the record isn't visible", async () => {
     visible.mockRejectedValue(new Error("RECORD_NOT_FOUND"));
     await expect(getRecordFeedForUser(admin, "LEAD", "lead-1", {})).rejects.toThrow("RECORD_NOT_FOUND");
+  });
+
+  it("shows a disposition as its own entry with its outcome, apart from the call", async () => {
+    const disposition = { ...callActivity, id: "act-2", typeId: "type-disp", outcome: null, notes: "Outcome: Follow up > Old name\nNotes: Call after exams", createdSource: null, slaStatus: null };
+    queryMock.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes("union all")) return [{ kind: "activity", id: "act-2", at: "2026-12-03T08:40:00.000Z" }, { kind: "activity", id: "act-1", at: "2026-12-03T08:30:00.000Z" }];
+      if (text.includes('from "Activity"')) return [callActivity, disposition];
+      if (text.includes('from "TelephonyCallLog"')) return [{ id: "call-1", activityId: "act-1", direction: "OUTBOUND", duration: 91, recordingUrl: null, agentId: "u-priya", status: "no-answer" }];
+      if (text.includes('from "CallDisposition"')) return [{ activityId: "act-2", name: "Call back later", parentName: "Follow up" }];
+      return [];
+    });
+    const page = await getRecordFeedForUser(admin, "LEAD", "lead-1", {});
+    expect(page.items.map((item) => [item.title, item.outcome?.label, item.excerpt])).toEqual([
+      ["Disposition", "Follow up › Call back later", "Notes: Call after exams"],
+      ["Outgoing call · 1 min 31 s", "Successful", "Asked about hostel fees"],
+    ]);
+    const hidden = { ...admin, isTenantAdmin: false, role: { permissions: { recordAccess: "ALL", fieldPermissions: { activities: { outcome: "hidden", notes: "hidden" } } } } };
+    expect(JSON.stringify(await getRecordFeedForUser(hidden, "LEAD", "lead-1", {}))).not.toContain("Call back later");
+  });
+
+  it("puts pinned notes on the unfiltered first page and says who may edit each note", async () => {
+    const note = (id: string, authorId: string) => ({ id, tenantId: "t1", entityType: "LEAD", entityId: "lead-1", content: `Text ${id}`, authorId, isPinned: true, createdAt: "2026-12-01T08:00:00.000Z", updatedAt: "2026-12-01T08:00:00.000Z", updatedBy: null, updatedSource: null });
+    queryMock.mockImplementation(async (sql: string) => (String(sql).includes('"isPinned" order by') ? [note("n1", "u-priya"), note("n2", "u-ravi")] : []));
+    const first = await getRecordFeedForUser(admin, "LEAD", "lead-1", {});
+    expect(first.pinned?.map((item) => item.note)).toEqual([
+      { content: "Text n1", isPinned: true, canEdit: true }, { content: "Text n2", isPinned: true, canEdit: false },
+    ]);
+    const cursor = encodeFeedCursor({ at: "2026-12-03T08:30:00.000Z", id: "x" });
+    for (const options of [{ cursor }, { kind: "type-call" }, { since: "2026-12-01T00:00:00.000Z" }]) expect(await getRecordFeedForUser(admin, "LEAD", "lead-1", options)).not.toHaveProperty("pinned");
   });
 });

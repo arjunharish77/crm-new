@@ -4,19 +4,24 @@ import { storageGet, storageSet } from "@/lib/storage";
 import * as React from "react"
 import {
   type ColumnDef,
+  type RowData,
   type RowSelectionState,
   type SortingState,
   type VisibilityState,
   flexRender,
   getCoreRowModel,
+  getPaginationRowModel,
   getSortedRowModel,
   useReactTable,
 } from "@tanstack/react-table"
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Columns3, Rows3, Rows4 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 
+import { segmentedItemClass, segmentedListClass } from "@/components/ui/segmented"
 import { cn } from "@/lib/utils"
-import { getCachedPersonalization } from "@/lib/personalization-cache"
+import { ownSelectionOffer, pageAfterRowsChange, sameRowIds } from "@/lib/table-paging"
+import { usePhoneWidth } from "@/hooks/use-phone-width"
+import { useCachedPersonalization } from "@/lib/personalization-cache"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -96,24 +101,33 @@ export interface DataTableProps<TData> {
   maxHeight?: string
   // Per-row actions in a last column; clicks there never open the row.
   rowActions?: (row: TData) => React.ReactNode
-  // Below the md breakpoint, rows render as these cards instead of a table.
+  // Below the md breakpoint, rows render as these cards instead of a table. The selection box and
+  // `rowActions` are added beside each card, so a card doesn't repeat them.
   mobileCard?: (row: TData) => React.ReactNode
   // Columns hidden until the user chooses otherwise in the column picker, e.g. { email: false }.
   defaultColumnVisibility?: VisibilityState
+  // Columns take exactly their `size` (shared out over any spare width) and long text is cut with an
+  // ellipsis, so the default columns fit the page; more columns than fit scroll sideways as before.
+  fixedLayout?: boolean
+  // A download of the rows on screen, with this file name. Only for lists of settings (see Table);
+  // lists of records use QueueExportButton.
+  exportName?: string
 }
+
+const NO_ROW_IDS: string[] = [];
 
 // Row actions stay visible at the right edge when the table scrolls sideways.
 const STICKY_ACTIONS_HEAD = "sticky right-0 z-[1] bg-card shadow-[inset_1px_0_0_var(--border)]"
 const STICKY_ACTIONS_CELL = "sticky right-0 z-[1] bg-card shadow-[inset_1px_0_0_var(--border)] group-hover:bg-muted group-data-[state=selected]:bg-selected"
 
-// Rows are 40px, or 32px compact (UI/UX plan decision 20): about 16 rows at 1440x900.
+// Rows are 36px, or 32px compact (second UI review, 23 Dec 2026): 18 to 20 rows at 1440x900.
 const DENSITY_ROW_CLASS: Record<Density, string> = {
   compact: "h-8",
-  comfortable: "h-10",
+  comfortable: "h-9",
 };
 const DENSITY_CELL_CLASS: Record<Density, string> = {
-  compact: "py-1",
-  comfortable: "py-2",
+  compact: "py-0.5",
+  comfortable: "py-1",
 };
 
 // Gap checklist Module 10's "user workspace personalization" item, "compact/comfortable
@@ -122,23 +136,48 @@ const DENSITY_CELL_CLASS: Record<Density, string> = {
 // populates (no extra network round-trip per table). A table's own explicit per-table choice
 // (data-table-density:<storageKey>) always wins once it exists -- this default only applies
 // before the user has ever touched this specific table's own toggle.
-function useDensity(storageKey: string | undefined, defaultDensity: Density) {
-  const [density, setDensity] = React.useState<Density>(defaultDensity);
+//
+// The saved value is read while rendering (UI review 23 Dec 2026, K12), not in an effect after the
+// first paint, so rows don't change height once they are on screen. useSyncExternalStore keeps that
+// safe for server rendering: the server and the hydrating render both get "nothing saved" (the
+// default), and a table that mounts in the browser reads the saved value straight away.
+const isDensity = (value: unknown): value is Density => value === "compact" || value === "comfortable";
+// Choices made where browser storage is blocked, so the toggle still works for the session.
+const unsavedTableDensity = new Map<string, Density>();
+const tableDensityListeners = new Set<() => void>();
 
-  React.useEffect(() => {
-    if (!storageKey) return;
-    const stored = storageGet(`data-table-density:${storageKey}`);
-    if (stored === "compact" || stored === "comfortable") {
-      setDensity(stored);
-      return;
-    }
-    const globalDefault = getCachedPersonalization()?.density;
-    if (globalDefault === "compact" || globalDefault === "comfortable") setDensity(globalDefault);
-  }, [storageKey]);
+function subscribeTableDensity(onChange: () => void) {
+  tableDensityListeners.add(onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    tableDensityListeners.delete(onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+function readTableDensity(storageKey: string | undefined): Density | null {
+  if (!storageKey) return null;
+  const saved = unsavedTableDensity.get(storageKey) ?? storageGet(`data-table-density:${storageKey}`);
+  return isDensity(saved) ? saved : null;
+}
+
+const noSavedDensity = () => null;
+
+function useDensity(storageKey: string | undefined, defaultDensity: Density) {
+  const ownChoice = React.useSyncExternalStore(subscribeTableDensity, () => readTableDensity(storageKey), noSavedDensity);
+  // The person's own default (null on the server and while hydrating, like the choice above).
+  const personalDefault = useCachedPersonalization()?.density;
+  // A table without a storage key keeps its choice in memory only, and takes the screen's default.
+  const [unkeyedChoice, setUnkeyedChoice] = React.useState<Density | null>(null);
+  const density = storageKey
+    ? ownChoice ?? (isDensity(personalDefault) ? personalDefault : defaultDensity)
+    : unkeyedChoice ?? defaultDensity;
 
   const update = React.useCallback((next: Density) => {
-    setDensity(next);
-    if (storageKey) storageSet(`data-table-density:${storageKey}`, next);
+    if (!storageKey) { setUnkeyedChoice(next); return; }
+    if (storageSet(`data-table-density:${storageKey}`, next)) unsavedTableDensity.delete(storageKey);
+    else unsavedTableDensity.set(storageKey, next);
+    tableDensityListeners.forEach((listener) => listener());
   }, [storageKey]);
 
   return [density, update] as const;
@@ -203,17 +242,17 @@ export function DataTable<TData>({
   enableRowSelection,
   rowSelectionIds,
   onRowSelectionIdsChange,
-  totalItems,
+  totalItems: totalItemsProp,
   isAllSelected,
   onSelectAllFiltered,
   onClearSelection,
   manualPagination = true,
-  pageIndex = 0,
-  pageSize = 10,
+  pageIndex: pageIndexProp = 0,
+  pageSize: pageSizeProp = 10,
   pageSizeOptions = [10, 25, 50, 100],
-  onPaginationChange,
+  onPaginationChange: onPaginationChangeProp,
   storageKey,
-  defaultDensity = "comfortable",
+  defaultDensity = "compact",
   toolbarActions,
   className,
   sort,
@@ -224,6 +263,8 @@ export function DataTable<TData>({
   rowActions,
   mobileCard,
   defaultColumnVisibility,
+  fixedLayout,
+  exportName,
 }: DataTableProps<TData>) {
   const [clientSorting, setClientSorting] = React.useState<SortingState>([])
   const [density, setDensity] = useDensity(storageKey, defaultDensity);
@@ -243,6 +284,8 @@ export function DataTable<TData>({
     });
     return state;
   }, [rowSelectionIds, data, resolveRowId]);
+
+  const onPhone = usePhoneWidth()
 
   const columnsWithSelection = React.useMemo<ColumnDef<TData, any>[]>(() => {
     if (!enableRowSelection) return columns;
@@ -280,25 +323,52 @@ export function DataTable<TData>({
             {rowActions(row.original)}
           </div>
         ),
-        size: 56,
+        // Fixed columns can't grow, so they need the real width of two icon buttons.
+        size: fixedLayout ? 92 : 56,
         enableSorting: false,
       },
     ];
-  }, [columnsWithSelection, rowActions]);
+  }, [columnsWithSelection, rowActions, fixedLayout]);
 
   const sortingState: SortingState = clientSort ? clientSorting : sort ? [sort] : [];
+
+  // A list whose caller doesn't page it is paged here, 25 rows at a time, so no table turns into
+  // a long scroll (owner, 23 Dec 2026). The footer only shows when there is more than one page.
+  const ownPaging = !onPaginationChangeProp;
+  const [ownPage, setOwnPage] = React.useState({ pageIndex: 0, pageSize: 25 });
+  // Another list (a search, a filter) starts on its first page; a row changed on the page being looked
+  // at keeps the page (lib/table-paging). Adjusted while rendering, so no frame shows the old page.
+  const rowIds = ownPaging ? data.map(resolveRowId) : NO_ROW_IDS;
+  const [shownRowIds, setShownRowIds] = React.useState(rowIds);
+  let ownPageStart = ownPage.pageIndex;
+  if (!sameRowIds(shownRowIds, rowIds)) {
+    setShownRowIds(rowIds);
+    ownPageStart = pageAfterRowsChange(shownRowIds, rowIds, ownPage.pageIndex, ownPage.pageSize);
+    if (ownPageStart !== ownPage.pageIndex) setOwnPage((current) => ({ ...current, pageIndex: ownPageStart }));
+  }
+  const ownPageIndex = Math.min(ownPageStart, Math.max(0, Math.ceil(data.length / ownPage.pageSize) - 1));
+  const pageIndex = ownPaging ? ownPageIndex : pageIndexProp;
+  const pageSize = ownPaging ? ownPage.pageSize : pageSizeProp;
+  const totalItems = ownPaging ? data.length : totalItemsProp;
+  const onPaginationChange = ownPaging ? (data.length > Math.min(ownPage.pageSize, 25) ? setOwnPage : undefined) : onPaginationChangeProp;
 
   const table = useReactTable({
     data,
     columns: allColumns,
     getRowId: resolveRowId,
-    state: { rowSelection, columnVisibility, sorting: sortingState },
+    state: { rowSelection, columnVisibility, sorting: sortingState, ...(ownPaging ? { pagination: { pageIndex: ownPageIndex, pageSize: ownPage.pageSize } } : {}) },
+    getPaginationRowModel: ownPaging ? getPaginationRowModel() : undefined,
+    autoResetPageIndex: false,
     manualSorting: !clientSort,
     enableSorting: !!clientSort || !!onSortChange,
     enableSortingRemoval: true,
     onSortingChange: (updater) => {
       const next = typeof updater === "function" ? updater(sortingState) : updater;
-      if (clientSort) setClientSorting(next);
+      if (clientSort) {
+        setClientSorting(next);
+        // Another order is another list: it is read from its first page.
+        if (ownPaging) setOwnPage((current) => (current.pageIndex ? { ...current, pageIndex: 0 } : current));
+      }
       else onSortChange?.(next[0] ? { id: next[0].id, desc: next[0].desc } : null);
     },
     getSortedRowModel: clientSort ? getSortedRowModel() : undefined,
@@ -310,17 +380,19 @@ export function DataTable<TData>({
     },
     onColumnVisibilityChange: setColumnVisibility,
     getCoreRowModel: getCoreRowModel(),
-    manualPagination,
-    pageCount: manualPagination && totalItems !== undefined ? Math.max(1, Math.ceil(totalItems / pageSize)) : undefined,
+    manualPagination: ownPaging ? false : manualPagination,
+    pageCount: !ownPaging && manualPagination && totalItems !== undefined ? Math.max(1, Math.ceil(totalItems / pageSize)) : undefined,
   });
 
   const currentCount = data.length;
+  const shownCount = ownPaging ? Math.min(pageSize, Math.max(0, data.length - pageIndex * pageSize)) : data.length;
   const selectedCount = rowSelectionIds?.length ?? 0;
   const showSelectAllBanner =
     !!enableRowSelection &&
     !isAllSelected &&
     selectedCount >= currentCount &&
     currentCount > 0 &&
+    !ownPaging &&
     !!totalItems &&
     totalItems > currentCount;
 
@@ -328,6 +400,11 @@ export function DataTable<TData>({
   const visibleColumnCount = table.getVisibleLeafColumns().length
   const rows = table.getRowModel().rows
   const showRows = !loading && !error && currentCount > 0
+  // A table that pages itself: the header box ticks one page, so the rest is offered once a page is
+  // ticked (lib/table-paging). Lists paged by the server use the banner below, with their own handlers.
+  const ownSelection = ownPaging && enableRowSelection && onRowSelectionIdsChange
+    ? ownSelectionOffer(rows.map((row) => row.id), rowIds, rowSelectionIds ?? [])
+    : null
 
   // Toolbar and column headers stay in place while loading and on empty or error states (UI/UX
   // plan item 4), so search, filters and "clear" are always reachable and the layout doesn't jump.
@@ -336,30 +413,26 @@ export function DataTable<TData>({
       {toolbarActions}
       {/* Density and columns only change the table, so they hide where rows show as cards.
           ml-auto (not a grow spacer) so the toolbar content gets all the free width. */}
-      <div className={cn("ml-auto flex items-center rounded-md border p-0.5", mobileCard && "hidden md:flex")}>
+      <div role="group" aria-label="Row height" className={cn(segmentedListClass, "ml-auto", mobileCard && "hidden md:inline-flex")}>
         <button
           type="button"
           aria-label="Compact density"
           aria-pressed={density === "compact"}
           onClick={() => setDensity("compact")}
-          className={cn(
-            "rounded-sm p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            density === "compact" ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted"
-          )}
+          title="Compact rows"
+          className={segmentedItemClass(density === "compact", { iconOnly: true })}
         >
-          <Rows4 className="size-3.5" />
+          <Rows4 aria-hidden />
         </button>
         <button
           type="button"
           aria-label="Comfortable density"
           aria-pressed={density === "comfortable"}
           onClick={() => setDensity("comfortable")}
-          className={cn(
-            "rounded-sm p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            density === "comfortable" ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted"
-          )}
+          title="Comfortable rows"
+          className={segmentedItemClass(density === "comfortable", { iconOnly: true })}
         >
-          <Rows3 className="size-3.5" />
+          <Rows3 aria-hidden />
         </button>
       </div>
       <DropdownMenu>
@@ -376,7 +449,7 @@ export function DataTable<TData>({
               onCheckedChange={(value) => column.toggleVisibility(!!value)}
               onSelect={(e) => e.preventDefault()}
             >
-              {typeof column.columnDef.header === "string" ? column.columnDef.header : column.id}
+              {columnPickerLabel(column.id, column.columnDef)}
             </DropdownMenuCheckboxItem>
           ))}
         </DropdownMenuContent>
@@ -385,7 +458,7 @@ export function DataTable<TData>({
   )
 
   const header = (
-    <TableHeader className={cn(stickyHeader && "sticky top-0 z-10 bg-card shadow-[inset_0_-1px_0_var(--border)]")}>
+    <TableHeader className={cn(mobileCard && "max-md:hidden", stickyHeader && "sticky top-0 z-10 bg-card shadow-[inset_0_-1px_0_var(--border)]")}>
       {table.getHeaderGroups().map((headerGroup) => (
         <TableRow key={headerGroup.id} className="hover:bg-transparent">
           {headerGroup.headers.map((header) => {
@@ -394,7 +467,7 @@ export function DataTable<TData>({
             return (
               <TableHead
                 key={header.id}
-                style={{ width: header.column.columnDef.size }}
+                style={{ width: fixedLayout ? header.column.getSize() : header.column.columnDef.size }}
                 className={cn(header.column.id === "__actions__" && STICKY_ACTIONS_HEAD)}
                 aria-sort={sortable ? (direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none") : undefined}
               >
@@ -417,7 +490,7 @@ export function DataTable<TData>({
   )
 
   const body = loading ? (
-    <TableBody aria-busy="true">
+    <TableBody autoPage={false} aria-busy="true">
       {Array.from({ length: Math.min(pageSize, 10) }).map((_, rowIndex) => (
         <TableRow key={`loading-${rowIndex}`} className={cn(DENSITY_ROW_CLASS[density], "hover:bg-transparent")}>
           {Array.from({ length: visibleColumnCount }).map((__, cellIndex) => (
@@ -429,12 +502,15 @@ export function DataTable<TData>({
       ))}
     </TableBody>
   ) : showRows ? (
-    <TableBody>
+    <TableBody autoPage={false}>
       {rows.map((row) => (
         <TableRow
           key={row.id}
           data-state={row.getIsSelected() ? "selected" : undefined}
-          onClick={() => onRowClick?.(row.original)}
+          onClick={(event) => {
+            // Clicks in a menu or pop-up opened from the row reach it too, though they're drawn elsewhere.
+            if (event.currentTarget.contains(event.target as Node)) onRowClick?.(row.original)
+          }}
           // Keyboard row open: focus a row with Tab and press Enter (UI/UX plan item 4, rule A2).
           tabIndex={onRowClick ? 0 : undefined}
           onKeyDown={onRowClick ? (event) => {
@@ -446,7 +522,7 @@ export function DataTable<TData>({
           className={cn("group", DENSITY_ROW_CLASS[density], onRowClick && "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring")}
         >
           {row.getVisibleCells().map((cell) => (
-            <TableCell key={cell.id} className={cn(DENSITY_CELL_CLASS[density], cell.column.id === "__actions__" && STICKY_ACTIONS_CELL)}>
+            <TableCell key={cell.id} className={cn(DENSITY_CELL_CLASS[density], fixedLayout && "overflow-hidden text-ellipsis", cell.column.id === "__actions__" && STICKY_ACTIONS_CELL)}>
               {flexRender(cell.column.columnDef.cell, cell.getContext())}
             </TableCell>
           ))}
@@ -474,12 +550,19 @@ export function DataTable<TData>({
       {mobileCard && showRows ? (
         <ul className="divide-y md:hidden">
           {rows.map((row) => (
-            <li key={row.id}>
+            <li key={row.id} className={cn("flex items-start", row.getIsSelected() && "bg-selected")}>
+              {enableRowSelection ? (
+                // The label makes the whole corner a finger-sized target.
+                <label className="flex h-12 w-11 shrink-0 cursor-pointer items-center justify-center">
+                  <Checkbox checked={row.getIsSelected()} onCheckedChange={(value) => row.toggleSelected(!!value)} aria-label="Select row" />
+                </label>
+              ) : null}
               {onRowClick ? (
-                <button type="button" onClick={() => onRowClick(row.original)} className="block w-full px-3 py-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                <button type="button" onClick={() => onRowClick(row.original)} className={cn("block min-w-0 flex-1 px-3 py-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", enableRowSelection && "pl-0", rowActions && "pr-1")}>
                   {mobileCard(row.original)}
                 </button>
-              ) : <div className="px-3 py-3">{mobileCard(row.original)}</div>}
+              ) : <div className={cn("min-w-0 flex-1 px-3 py-3", enableRowSelection && "pl-0", rowActions && "pr-1")}>{mobileCard(row.original)}</div>}
+              {rowActions && onPhone ? <div className="flex shrink-0 items-center gap-0.5 py-1.5 pr-1.5">{rowActions(row.original)}</div> : null}
             </li>
           ))}
         </ul>
@@ -489,7 +572,7 @@ export function DataTable<TData>({
         className={cn(mobileCard && showRows && "hidden md:block", (stickyHeader || maxHeight) && "overflow-auto")}
         style={maxHeight ? { maxHeight } : undefined}
       >
-        <Table>
+        <Table exportName={showRows ? exportName : undefined} exportPart={!!onPaginationChange && totalItems !== undefined && totalItems > shownCount} className={cn(fixedLayout && "table-fixed")} style={fixedLayout ? { minWidth: table.getVisibleLeafColumns().reduce((sum, column) => sum + column.getSize(), 0) } : undefined}>
           {header}
           {body}
         </Table>
@@ -504,6 +587,22 @@ export function DataTable<TData>({
           </button>
         </div>
       )}
+      {showRows && ownSelection && onRowSelectionIdsChange && (
+        <div className="flex flex-wrap justify-center gap-1 border-t bg-selected px-3 py-2 text-sm" data-slot="data-table-select-all">
+          {ownSelection === "select-all" ? `All ${rows.length.toLocaleString()} rows on this page are selected.` : `All ${rowIds.length.toLocaleString()} rows are selected.`}
+          <button
+            type="button"
+            onClick={() => {
+              const listed = new Set(rowIds)
+              const others = (rowSelectionIds ?? []).filter((id) => !listed.has(id))
+              onRowSelectionIdsChange(ownSelection === "select-all" ? [...others, ...rowIds] : others)
+            }}
+            className="ml-1 rounded-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {ownSelection === "select-all" ? `Select all ${rowIds.length.toLocaleString()} rows` : "Clear selection"}
+          </button>
+        </div>
+      )}
       {showRows && isAllSelected && (
         <div className="flex flex-wrap justify-center gap-1 border-t bg-selected px-3 py-2 text-sm font-medium">
           All {totalItems?.toLocaleString()} matching items are selected.
@@ -514,9 +613,9 @@ export function DataTable<TData>({
       )}
 
       {onPaginationChange && !error && (loading || currentCount > 0) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 sm:gap-3">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <span>Rows per page</span>
+            <span className="max-sm:hidden">Rows per page</span>
             <Select
               value={String(pageSize)}
               onValueChange={(value) => onPaginationChange({ pageIndex: 0, pageSize: Number(value) })}
@@ -531,7 +630,7 @@ export function DataTable<TData>({
               </SelectContent>
             </Select>
           </div>
-          <nav aria-label="Pages" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <nav aria-label="Pages" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground sm:gap-3">
             <span className="tabular-nums">
               {totalItems ? `${(pageIndex * pageSize + 1).toLocaleString()}–${Math.min((pageIndex + 1) * pageSize, totalItems).toLocaleString()} of ${totalItems.toLocaleString()}` : ""}
             </span>
@@ -545,7 +644,8 @@ export function DataTable<TData>({
               >
                 <ChevronLeft className="size-4" />
               </Button>
-              {pageCount ? pageWindow(pageIndex, pageCount).map((page, index) => page === null ? (
+              {/* On a phone the page numbers would push this onto a second row; the range says where you are. */}
+              {pageCount ? <div className="flex items-center gap-1 max-sm:hidden">{pageWindow(pageIndex, pageCount).map((page, index) => page === null ? (
                 <span key={`gap-${index}`} aria-hidden className="px-1">…</span>
               ) : (
                 <Button
@@ -560,7 +660,7 @@ export function DataTable<TData>({
                 >
                   {page + 1}
                 </Button>
-              )) : null}
+              ))}</div> : null}
               <Button
                 variant="outline"
                 size="icon-sm"
@@ -589,4 +689,39 @@ function pageWindow(current: number, count: number): Array<number | null> {
     out.push(page)
   })
   return out
+}
+
+declare module "@tanstack/react-table" {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the names must match the library's own declaration
+  interface ColumnMeta<TData extends RowData, TValue> {
+    /** The column's name in the column picker, for a column whose heading is drawn rather than plain
+     *  text and whose id isn't the heading's words (id "amount", heading "Value"). */
+    label?: string
+  }
+}
+
+// What the column picker calls a column: the name the column gives itself (meta.label), else its
+// plain-text heading, else its id put into words.
+export function columnPickerLabel(id: string, column: { header?: unknown; meta?: { label?: string } }): string {
+  const label = column.meta?.label?.trim()
+  if (label) return label
+  if (typeof column.header === "string" && column.header.trim()) return column.header
+  return columnIdInWords(id)
+}
+
+// The name for a column whose heading is drawn, not plain text (a right-aligned or sortable
+// heading): "attemptsMade" reads "Attempts made", never the raw id. An id that is already words is
+// kept as written, and a word in capitals stays in capitals ("API key", "leadID" reads "Lead ID").
+export function columnIdInWords(id: string): string {
+  const trimmed = id.trim()
+  if (/\s/.test(trimmed)) return trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
+  const words = trimmed
+    .replace(/[_.-]+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(" ")
+    .filter(Boolean)
+    .map((word) => (word.length > 1 && word === word.toUpperCase() && /[A-Z]/.test(word) ? word : word.toLowerCase()))
+    .join(" ")
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : id
 }

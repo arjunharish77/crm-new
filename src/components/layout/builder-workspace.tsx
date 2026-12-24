@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
+import { segmentedItemClass, segmentedListClass } from "@/components/ui/segmented";
+import { cn } from "@/lib/utils";
 
 /** Panels remain mounted so switching workspace views never discards an editor draft. */
 export function BuilderWorkspace({ children, activePanel, onPanelChange, panels, actions, layout = "form" }: {
@@ -29,8 +30,8 @@ export function BuilderWorkspace({ children, activePanel, onPanelChange, panels,
     }, []);
     return <div ref={ref} data-layout={layout} className="builder-workspace" style={{ height: height ?? "65dvh" }}>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-background p-2">
-            <div className="builder-panel-switch flex flex-wrap gap-1" role="group" aria-label="Editor panels">
-                {panels.map(panel => <Button key={panel.id} size="sm" variant={activePanel === panel.id ? "secondary" : "ghost"} aria-pressed={activePanel === panel.id} onClick={() => onPanelChange(panel.id)}>{panel.label}</Button>)}
+            <div className={cn("builder-panel-switch", segmentedListClass)} role="group" aria-label="Editor panels">
+                {panels.map(panel => <button key={panel.id} type="button" aria-pressed={activePanel === panel.id} onClick={() => onPanelChange(panel.id)} className={segmentedItemClass(activePanel === panel.id)}>{panel.label}</button>)}
             </div>
             {actions}
         </div>

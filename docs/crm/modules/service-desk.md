@@ -8,9 +8,11 @@ Cases (Module 11, `SERVICE_DESK`): cases linked to leads/opportunities, queues, 
 
 - Repositories `cases-postgres.ts`, `case-macros-postgres.ts`, `case-survey-postgres.ts`, `case-inbound-postgres.ts`, `knowledge-base-postgres.ts`; UI `/dashboard/cases`.
 - System-originated messages (survey, inbound case + auto-ack, worker fallbacks) act as the system actor and never write the fake "system" user into User FK columns (B17; inbound case capture was broken in production before).
-- Case visibility follows lead scope; Cases list works for non-admins (phase A extra fixes).
+- Linking a new case checks that the user can open the lead or opportunity; the Cases list works for non-admins (phase A extra fixes). **Reading cases is not limited (found 23 Dec 2026):** every staff member can read every case and its requester's contact details; see Pending.
 
 ## Owner decisions
+
+- **23 Dec 2026 (review Q1): a case is visible to its owner, its queue's members, people who can open the linked lead, and admins**; nobody else. Extended the same day: also the managers above the owner (the hierarchy applies in every module, see [access-permissions](access-permissions.md#how-it-works)). Built locally, locally tested.
 
 No service-desk-specific owner rulings recorded beyond the general ones: Communications P3-Q4 approvals, phase A decision 22 (suspension holds messages), and the case requester phone following the E.164 standard (A9).
 
@@ -21,15 +23,18 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 | Service desk cases (0038), macros, surveys, inbound capture, knowledge base | deployed | Sep 2026 |
 | Case lead visibility, Cases list for non-admins, SLA pause/resume fix | deployed | `c606f5e` |
 | B17 inbound case capture, survey marker atomic, worker fallback via system actor | deployed | `c606f5e` |
+| **Service desk settings rebuilt (24 Dec 2026):** eight tabs, each a table with Add at the top right and windows for add and edit (`settings/service/desk/`). New: items can be edited (the PATCH routes existed), Delete asks first, queue members save once on Save, the inbound email instructions are a "How to connect" window. Case page: status, priority, owner and deadlines in one strip, comments ten at a time (2.6 → 1.4 screens) | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status), [DESIGN_SYSTEM](../DESIGN_SYSTEM.md) |
 
 ## Pending
 
-- UI-15: case list without the common sorting/selection/mobile-card contract and URL filter restoration; case detail keeps its own header/assignment history pattern (UX-54, UX-55, R2-U15) (UI review).
-- B10 CSAT response/comment review screen and B11 knowledge feedback summary in the author UI — acceptance targets (parity, UI review).
-- H4 change-history tab on cases (and applications, tasks) (round-2 §7.7).
+- **Who can read a case (review B1, Q1):** locally tested, browser checked, 23 Dec 2026; list, page, actions, search, reports and exports follow the rule in Owner decisions. Waits for the release.
+
+- UI-15: the case list now sorts, filters, keeps its state in the address, shows cards on phones and exports (locally tested, browser checked, 23 Dec 2026). The case page uses the shared record header and has the change history (UX-54, R2-U15; same day, same status).
+- B10 and B11, locally tested and browser checked, 23 Dec 2026: the case page and the Cases report show each customer rating with its comment; article authors see how many people found an article helpful.
+- H4 change history on cases, applications and tasks: locally tested, browser checked, 23 Dec 2026.
 - Case steps other than `escalate_case` run on their own connections outside the automation run's transaction; `escalate_case` followed by another case step can self-wait (FIX-A parked).
 - `caseRequesterPhone`'s bare catch swallows DB errors inside a transaction (messaging M-15, unverified).
-- Search by case number (UX-13) (UI-07).
+- The Cases list and the top search find a case by number and by subject, for cases the person can open (UX-13, UI-07; locally tested, 23 Dec 2026).
 - Public help centre (G11) — later.
 - Old checklist Module 19 Quality Management and Supervisor Coaching (19 items; verified 22 Dec 2026: module not built, needs an owner go-ahead) — see [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md).
 

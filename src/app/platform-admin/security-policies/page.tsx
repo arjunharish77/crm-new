@@ -4,10 +4,11 @@ import { PageHeader } from "@/components/layout/page-header";
 
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
-import { Edit, Loader2, Lock, Network, Save, Shield, X } from "lucide-react";
+import { Edit, Lock, Network, Save, Shield, ShieldCheck, UserCheck, Users, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
 import {
     Card,
@@ -68,7 +69,7 @@ interface NumberFieldProps {
 function NumberField({ label, value, disabled, onChange }: NumberFieldProps) {
     const id = useId();
     return (
-        <div className="space-y-2">
+        <div className="flex min-w-0 flex-col justify-end gap-1">
             <Label htmlFor={id}>{label}</Label>
             <Input
                 id={id}
@@ -91,7 +92,7 @@ interface PolicySwitchProps {
 function PolicySwitch({ label, checked, disabled, onCheckedChange }: PolicySwitchProps) {
     const id = useId();
     return (
-        <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2">
+        <div className="flex min-w-0 items-center justify-between gap-3 rounded-md border border-border px-3 py-1.5">
             <Label htmlFor={id} className="min-w-0 text-sm font-medium leading-5">{label}</Label>
             <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
         </div>
@@ -140,11 +141,11 @@ export default function SecurityPolicyPage() {
                 method: "PATCH",
                 body: JSON.stringify(selectedPolicy),
             });
-            toast.success("Security policy updated!");
+            toast.success("Security policy saved");
             fetchPolicies();
             setEditing(false);
         } catch (error) {
-            toast.error("Failed to save policy");
+            toast.error("The policy couldn't be saved");
         } finally {
             setSaving(false);
         }
@@ -191,49 +192,41 @@ export default function SecurityPolicyPage() {
         }
     };
 
-    if (!isPlatformAdmin) {
-        return (
-            <div className="px-4 py-10 text-center text-sm font-medium text-destructive">
-                You do not have permission to view this page.
-            </div>
-        );
-    }
+    if (!isPlatformAdmin) return <ErrorState kind="permission" title="Only Super Admins can see this page" />;
 
-    if (loading) {
-        return (
-            <div className="flex justify-center py-16">
-                <Loader2 className="h-6 w-6 animate-spin text-primary" />
-            </div>
-        );
-    }
+    const cardTitle = "flex items-center gap-2 text-sm";
+    const cardIcon = "size-4 text-primary";
 
     return (
         <div className="min-w-0">
-            <PageHeader title="Security policies" description="Password rules, sessions, two-factor and approval rules, per workspace." actions={
-                selectedPolicy && !loadError && (editing ? (
-                    <div className="flex flex-wrap gap-2">
-                        <Button variant="outline" disabled={saving} onClick={() => { setSelectedPolicy(policies.find((policy) => (policy.tenantId || "global") === (selectedPolicy?.tenantId || "global")) ?? null); setEditing(false); }}>
-                            <X className="h-4 w-4" />
-                            Cancel
-                        </Button>
-                        <Button onClick={savePolicy} disabled={saving}>
-                            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                            {saving ? "Saving..." : "Save Changes"}
-                        </Button>
-                    </div>
+            <PageHeader
+                title="Security policies"
+                description="Password rules, sessions, two-factor and approval rules, per workspace."
+                secondaryActions={selectedPolicy && !loadError && !loading && editing ? (
+                    <Button variant="outline" disabled={saving} onClick={() => { setSelectedPolicy(policies.find((policy) => (policy.tenantId || "global") === (selectedPolicy?.tenantId || "global")) ?? null); setEditing(false); }}>
+                        <X className="size-4" />
+                        Cancel
+                    </Button>
+                ) : undefined}
+                primaryAction={selectedPolicy && !loadError && !loading ? (editing ? (
+                    <Button onClick={savePolicy} disabled={saving} isLoading={saving}>
+                        {saving ? null : <Save className="size-4" />}
+                        {saving ? "Saving…" : "Save changes"}
+                    </Button>
                 ) : (
                     <Button onClick={() => setEditing(true)}>
-                        <Edit className="h-4 w-4" />
-                        Edit Policy
+                        <Edit className="size-4" />
+                        Edit policy
                     </Button>
-                ))
-            } />
-            {loadError && <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load security policies. <Button variant="outline" size="sm" onClick={fetchPolicies}>Retry</Button></div>}
-            {!loadError && !selectedPolicy && <p className="text-sm text-muted-foreground">No security policies found.</p>}
+                )) : undefined}
+            />
+            {loading && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
+            {!loading && loadError && <ErrorState description="The security policies couldn't be loaded." onRetry={fetchPolicies} />}
+            {!loading && !loadError && !selectedPolicy && <p className="text-sm text-muted-foreground">No security policies found.</p>}
 
-            {policies.length > 1 && (
-                <div className="mt-4 max-w-xs space-y-1.5">
-                    <Label htmlFor="security-policy" className="text-xs font-normal text-muted-foreground">Policy</Label>
+            {!loading && policies.length > 1 && (
+                <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2">
+                    <Label htmlFor="security-policy" className="text-sm font-normal text-muted-foreground">Policy for</Label>
                     <Select
                         disabled={editing || saving}
                         value={selectedPolicy?.tenantId || "global"}
@@ -242,69 +235,71 @@ export default function SecurityPolicyPage() {
                             if (next) { setSelectedPolicy(next); setEditing(false); }
                         }}
                     >
-                        <SelectTrigger id="security-policy" className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectTrigger id="security-policy" className="w-full sm:w-72"><SelectValue /></SelectTrigger>
                         <SelectContent>
                             {policies.map((p) => (
                                 <SelectItem key={p.tenantId || "global"} value={p.tenantId || "global"}>
-                                    {p.tenantId ? (p.tenantName || p.tenantId) : "Global Default"}
+                                    {p.tenantId ? (p.tenantName || p.tenantId) : "Default for every workspace"}
                                 </SelectItem>
                             ))}
                         </SelectContent>
                     </Select>
+                    {!editing && <span className="text-xs text-muted-foreground">Choose Edit policy to change these.</span>}
                 </div>
             )}
 
-            {selectedPolicy && !loadError && (
-                <div className="mt-4 grid gap-4 2xl:grid-cols-2">
-                    <Card className="h-full gap-4 rounded-lg py-5">
-                        <CardHeader className="gap-1 px-5">
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <Lock className="h-5 w-5 text-primary" />
-                                Password Policy
+            {!loading && selectedPolicy && !loadError && (
+                <div className="grid gap-3 xl:grid-cols-2">
+                    <Card className="gap-3 xl:col-span-2">
+                        <CardHeader className="gap-1">
+                            <CardTitle className={cardTitle}>
+                                <Lock className={cardIcon} aria-hidden />
+                                Password rules
                             </CardTitle>
-                            <CardDescription>Enforced at account creation, self-service password change, and login (expiry) -- see Settings &gt; Password and the admin Users page&apos;s reset-link action.</CardDescription>
+                            <CardDescription>Checked when an account is made, when someone changes their password, and at sign-in.</CardDescription>
                         </CardHeader>
-                        <CardContent className="space-y-4 px-5">
-                            <NumberField
-                                label="Minimum Password Length"
-                                value={selectedPolicy.minPasswordLength}
-                                onChange={(value) => updateField("minPasswordLength", value)}
-                                disabled={!editing}
-                            />
-                            <NumberField
-                                label="Password Expiry (days, 0=never)"
-                                value={selectedPolicy.passwordExpiryDays}
-                                onChange={(value) => updateField("passwordExpiryDays", value)}
-                                disabled={!editing}
-                            />
-                            <NumberField
-                                label="Prevent Reuse (last N passwords)"
-                                value={selectedPolicy.preventPasswordReuse}
-                                onChange={(value) => updateField("preventPasswordReuse", value)}
-                                disabled={!editing}
-                            />
-
-                            <div className="space-y-2 border-t border-border pt-4">
+                        <CardContent className="space-y-3">
+                            <div className="grid gap-3 sm:grid-cols-3">
+                                <NumberField
+                                    label="Shortest password allowed"
+                                    value={selectedPolicy.minPasswordLength}
+                                    onChange={(value) => updateField("minPasswordLength", value)}
+                                    disabled={!editing}
+                                />
+                                <NumberField
+                                    label="Password expires after (days, 0 = never)"
+                                    value={selectedPolicy.passwordExpiryDays}
+                                    onChange={(value) => updateField("passwordExpiryDays", value)}
+                                    disabled={!editing}
+                                />
+                                <NumberField
+                                    label="Old passwords that can't be used again"
+                                    value={selectedPolicy.preventPasswordReuse}
+                                    onChange={(value) => updateField("preventPasswordReuse", value)}
+                                    disabled={!editing}
+                                />
+                            </div>
+                            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                                 <PolicySwitch
-                                    label="Require Uppercase Letters"
+                                    label="Needs a capital letter"
                                     checked={selectedPolicy.requireUppercase}
                                     onCheckedChange={(checked) => updateField("requireUppercase", checked)}
                                     disabled={!editing}
                                 />
                                 <PolicySwitch
-                                    label="Require Lowercase Letters"
+                                    label="Needs a small letter"
                                     checked={selectedPolicy.requireLowercase}
                                     onCheckedChange={(checked) => updateField("requireLowercase", checked)}
                                     disabled={!editing}
                                 />
                                 <PolicySwitch
-                                    label="Require Numbers"
+                                    label="Needs a number"
                                     checked={selectedPolicy.requireNumbers}
                                     onCheckedChange={(checked) => updateField("requireNumbers", checked)}
                                     disabled={!editing}
                                 />
                                 <PolicySwitch
-                                    label="Require Special Characters"
+                                    label="Needs a special character"
                                     checked={selectedPolicy.requireSpecialChars}
                                     onCheckedChange={(checked) => updateField("requireSpecialChars", checked)}
                                     disabled={!editing}
@@ -313,45 +308,44 @@ export default function SecurityPolicyPage() {
                         </CardContent>
                     </Card>
 
-                    <Card className="h-full gap-4 rounded-lg py-5">
-                        <CardHeader className="gap-1 px-5">
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <Shield className="h-5 w-5 text-primary" />
-                                Login & Session
+                    <Card className="gap-3 xl:col-span-2">
+                        <CardHeader className="gap-1">
+                            <CardTitle className={cardTitle}>
+                                <Shield className={cardIcon} aria-hidden />
+                                Sign-in and sessions
                             </CardTitle>
-                            <CardDescription>Session timeouts, concurrent-session limits, and login lockout are enforced live at login and on every request.</CardDescription>
+                            <CardDescription>Applied at sign-in and on every page.</CardDescription>
                         </CardHeader>
-                        <CardContent className="space-y-4 px-5">
-                            <div className="grid gap-4 sm:grid-cols-2">
+                        <CardContent className="space-y-3">
+                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                 <NumberField
-                                    label="Session Timeout (min)"
+                                    label="Sign out after no activity for (minutes)"
                                     value={selectedPolicy.sessionTimeoutMinutes}
                                     onChange={(value) => updateField("sessionTimeoutMinutes", value)}
                                     disabled={!editing}
                                 />
                                 <NumberField
-                                    label="Max Concurrent Sessions"
+                                    label="Devices signed in at once"
                                     value={selectedPolicy.maxConcurrentSessions}
                                     onChange={(value) => updateField("maxConcurrentSessions", value)}
                                     disabled={!editing}
                                 />
                                 <NumberField
-                                    label="Max Login Attempts"
+                                    label="Wrong passwords before a lockout"
                                     value={selectedPolicy.maxLoginAttempts}
                                     onChange={(value) => updateField("maxLoginAttempts", value)}
                                     disabled={!editing}
                                 />
                                 <NumberField
-                                    label="Lockout Duration (min)"
+                                    label="Lockout lasts (minutes)"
                                     value={selectedPolicy.lockoutDurationMinutes}
                                     onChange={(value) => updateField("lockoutDurationMinutes", value)}
                                     disabled={!editing}
                                 />
                             </div>
-
-                            <div className="space-y-2 border-t border-border pt-4">
+                            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                                 <PolicySwitch
-                                    label="Enforce Session Timeout"
+                                    label="Sign people out after no activity"
                                     checked={selectedPolicy.enforceSessionTimeout}
                                     onCheckedChange={(checked) => updateField("enforceSessionTimeout", checked)}
                                     disabled={!editing}
@@ -360,83 +354,63 @@ export default function SecurityPolicyPage() {
                         </CardContent>
                     </Card>
 
-                    <Card className="h-full gap-4 rounded-lg py-5">
-                        <CardHeader className="gap-1 px-5">
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <Shield className="h-5 w-5 text-primary" />
-                                Multi-Factor Authentication
+                    <Card className="gap-3">
+                        <CardHeader className="gap-1">
+                            <CardTitle className={cardTitle}>
+                                <ShieldCheck className={cardIcon} aria-hidden />
+                                Two-factor sign-in
                             </CardTitle>
                             <CardDescription>
-                                Enforced live at login. Users always keep the option to enroll in MFA voluntarily
-                                regardless of this setting -- this controls whether it&apos;s required.
+                                Whether people must confirm their sign-in with a second step.
                             </CardDescription>
                         </CardHeader>
-                        <CardContent className="space-y-4 px-5">
-                            <div className="space-y-1.5">
-                                <Label htmlFor="security-mfa-mode" className="text-sm">Enforcement Mode</Label>
-                                <Select
-                                    value={selectedPolicy.mfaEnforcementMode}
-                                    onValueChange={(value) => updateField("mfaEnforcementMode", value as SecurityPolicy["mfaEnforcementMode"])}
+                        <CardContent className="space-y-2">
+                            <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                                <div className="flex min-w-0 flex-col justify-end gap-1">
+                                    <Label htmlFor="security-mfa-mode">Who needs it</Label>
+                                    <Select
+                                        value={selectedPolicy.mfaEnforcementMode}
+                                        onValueChange={(value) => updateField("mfaEnforcementMode", value as SecurityPolicy["mfaEnforcementMode"])}
+                                        disabled={!editing}
+                                    >
+                                        <SelectTrigger id="security-mfa-mode" className="w-full"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="DISABLED">Off: nobody can use it</SelectItem>
+                                            <SelectItem value="OPTIONAL">Optional: people can turn it on themselves</SelectItem>
+                                            <SelectItem value="REQUIRED_NEW_USERS">Required for new users (created after this is turned on)</SelectItem>
+                                            <SelectItem value="REQUIRED_ALL">Required for all users</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                <NumberField
+                                    label="Days to set it up"
+                                    value={selectedPolicy.mfaGracePeriodDays}
+                                    onChange={(value) => updateField("mfaGracePeriodDays", value)}
                                     disabled={!editing}
-                                >
-                                    <SelectTrigger id="security-mfa-mode" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="DISABLED">Disabled -- MFA cannot be enabled by users</SelectItem>
-                                        <SelectItem value="OPTIONAL">Optional -- users may enroll if they choose</SelectItem>
-                                        <SelectItem value="REQUIRED_NEW_USERS">Required for new users (created after this is turned on)</SelectItem>
-                                        <SelectItem value="REQUIRED_ALL">Required for all users</SelectItem>
-                                    </SelectContent>
-                                </Select>
+                                />
                             </div>
-                            <NumberField
-                                label="Enrollment Grace Period (days)"
-                                value={selectedPolicy.mfaGracePeriodDays}
-                                onChange={(value) => updateField("mfaGracePeriodDays", value)}
-                                disabled={!editing}
-                            />
                             <p className="text-xs text-muted-foreground">
-                                When a required mode is turned on, affected users can still log in without MFA for this many
-                                days (to enroll); after that, login is blocked until they enroll or an admin resets their MFA.
+                                When it is required, people can still sign in without it for this many days while they set it up.
+                                After that they can&apos;t sign in until they set it up or an admin resets it.
                                 {selectedPolicy.mfaEnforcedSince && (
-                                    <> Currently anchored to {formatWorkspaceDateTime(selectedPolicy.mfaEnforcedSince)}.</>
+                                    <> Counted from {formatWorkspaceDateTime(selectedPolicy.mfaEnforcedSince)}.</>
                                 )}
                             </p>
                         </CardContent>
                     </Card>
 
-                    {selectedPolicy.tenantId && networks && (
-                        <Card className="gap-4 rounded-lg py-5 2xl:col-span-2">
-                            <CardHeader className="gap-1 px-5">
-                                <CardTitle className="flex items-center gap-2 text-base">
-                                    <Network className="h-5 w-5 text-primary" />
-                                    Sign-in networks
-                                </CardTitle>
-                                <CardDescription>
-                                    Set by the workspace&apos;s admins in Settings &gt; Security &amp; compliance &gt; Sign-in networks.
-                                    Platform admins are never restricted.
-                                </CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-2 px-5 text-sm">
-                                <p>{networks.enforceIpRestrictions ? "Restricted to approved networks." : "Not restricted."}</p>
-                                <p>{networks.ipRestrictionsApplyToPartners ? "Also applies to partner users." : "Partner users are exempt."}</p>
-                                {networks.allowedIpRanges.length > 0 && <p className="break-words">Approved: <span className="font-mono">{networks.allowedIpRanges.join(", ")}</span></p>}
-                                {networks.blockedIpRanges.length > 0 && <p className="break-words">Blocked: <span className="font-mono">{networks.blockedIpRanges.join(", ")}</span></p>}
-                                {networks.enforceIpRestrictions && (
-                                    <Button variant="outline" size="sm" onClick={turnOffNetworks} isLoading={turningOff}>Turn off restrictions</Button>
-                                )}
-                            </CardContent>
-                        </Card>
-                    )}
-
-                    <Card className="gap-4 rounded-lg py-5 2xl:col-span-2">
-                        <CardHeader className="gap-1 px-5">
-                            <CardTitle className="text-base">Privileged Action Controls</CardTitle>
+                    <Card className="gap-3">
+                        <CardHeader className="gap-1">
+                            <CardTitle className={cardTitle}>
+                                <UserCheck className={cardIcon} aria-hidden />
+                                Approval rules
+                            </CardTitle>
                             <CardDescription>
-                                When on, a different tenant admin must approve a permission template change or API key
-                                rotation before it takes effect -- see Settings &gt; Privileged Actions for the approval queue.
+                                When on, a different workspace admin must approve a permission template change or API key
+                                rotation before it takes effect; see Security › Approvals for the approval queue.
                             </CardDescription>
                         </CardHeader>
-                        <CardContent className="px-5">
+                        <CardContent>
                             <PolicySwitch
                                 label="Require a second admin's approval for sensitive changes"
                                 checked={selectedPolicy.privilegedActionApprovalRequired}
@@ -446,37 +420,64 @@ export default function SecurityPolicyPage() {
                         </CardContent>
                     </Card>
 
-                    <Card className="gap-4 rounded-lg py-5 2xl:col-span-2">
-                        <CardHeader className="gap-1 px-5">
-                            <CardTitle className="text-base">Reassignment Governance</CardTitle>
+                    <Card className="gap-3 xl:col-span-2">
+                        <CardHeader className="gap-1">
+                            <CardTitle className={cardTitle}>
+                                <Users className={cardIcon} aria-hidden />
+                                Changing a record&apos;s owner
+                            </CardTitle>
                             <CardDescription>
-                                Controls on manual/bulk record reassignment (Assign owner) -- a dedicated toggle from
-                                Privileged Action Controls above, since it gates a different, higher-frequency action.
+                                Limits on moving records to another owner, one at a time or in bulk.
                             </CardDescription>
                         </CardHeader>
-                        <CardContent className="space-y-4 px-5">
-                            <PolicySwitch
-                                label="Require a second admin's approval before a reassignment takes effect"
-                                checked={selectedPolicy.reassignmentApprovalRequired}
-                                onCheckedChange={(checked) => updateField("reassignmentApprovalRequired", checked)}
-                                disabled={!editing}
-                            />
-                            <div className="border-t border-border pt-4">
+                        <CardContent>
+                            <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                 <NumberField
-                                    label="Max reassignments per record in the window below (0 = no limit)"
+                                    label="Most times one record can change owner (0 = no limit)"
                                     value={selectedPolicy.reassignmentLimitCount ?? 0}
                                     onChange={(value) => updateField("reassignmentLimitCount", value > 0 ? value : null)}
                                     disabled={!editing}
                                 />
                                 <NumberField
-                                    label="Reassignment limit window (days)"
+                                    label="Counted over (days)"
                                     value={selectedPolicy.reassignmentLimitWindowDays ?? 7}
                                     onChange={(value) => updateField("reassignmentLimitWindowDays", value > 0 ? value : null)}
                                     disabled={!editing}
                                 />
+                                <div className="sm:col-span-2">
+                                    <PolicySwitch
+                                        label="Require a second admin's approval before a reassignment takes effect"
+                                        checked={selectedPolicy.reassignmentApprovalRequired}
+                                        onCheckedChange={(checked) => updateField("reassignmentApprovalRequired", checked)}
+                                        disabled={!editing}
+                                    />
+                                </div>
                             </div>
                         </CardContent>
                     </Card>
+
+                    {selectedPolicy.tenantId && networks && (
+                        <Card className="gap-3 xl:col-span-2">
+                            <CardHeader className="gap-1">
+                                <CardTitle className={cardTitle}>
+                                    <Network className={cardIcon} aria-hidden />
+                                    Sign-in networks
+                                </CardTitle>
+                                <CardDescription>
+                                    Set by the workspace&apos;s admins in Settings › Security &amp; compliance › Sign-in networks.
+                                    Platform admins are never restricted.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="space-y-1.5 text-sm">
+                                <p>{networks.enforceIpRestrictions ? "Restricted to approved networks." : "Not restricted."} {networks.ipRestrictionsApplyToPartners ? "Also applies to partner users." : "Partner users are exempt."}</p>
+                                {networks.allowedIpRanges.length > 0 && <p className="break-words">Approved: <span className="font-mono">{networks.allowedIpRanges.join(", ")}</span></p>}
+                                {networks.blockedIpRanges.length > 0 && <p className="break-words">Blocked: <span className="font-mono">{networks.blockedIpRanges.join(", ")}</span></p>}
+                                {networks.enforceIpRestrictions && (
+                                    <Button variant="outline" size="sm" onClick={turnOffNetworks} isLoading={turningOff}>Turn off restrictions</Button>
+                                )}
+                            </CardContent>
+                        </Card>
+                    )}
                 </div>
             )}
         </div>

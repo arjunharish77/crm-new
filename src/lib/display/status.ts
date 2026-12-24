@@ -57,6 +57,7 @@ const SLA: Map = {
 
 const DELIVERY: Map = {
   PENDING: { label: "Pending", tone: "neutral" },
+  WAITING_APPROVAL: { label: "Waiting for approval", tone: "warning" },
   QUEUED: { label: "Queued", tone: "info" },
   SENDING: { label: "Sending", tone: "info" },
   SENT: { label: "Sent", tone: "info" },

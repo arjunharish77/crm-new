@@ -8,7 +8,8 @@ import { Lead } from "@/types/leads";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { NbaCountChip } from "@/components/next-best-action/nba-count-chip";
 import { LeadStatusBadge, LeadStatusSelect } from "@/components/leads/lead-status";
-import { formatWorkspaceDate, formatWorkspaceRelativeTime, isPastDate } from "@/lib/date-format";
+import { formatWorkspaceDate, formatWorkspaceDateParts, formatWorkspaceDateTime, isPastDate } from "@/lib/date-format";
+import { shortTimeAgo } from "@/components/leads/lead-times";
 import { statusDisplay } from "@/lib/display/status";
 import { leadScoreDisplay } from "@/lib/display/score";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,7 @@ function StatusCell({ lead, onStatusChange }: { lead: Lead; onStatusChange: NonN
             value={status}
             disabled={saving}
             ariaLabel={`Status for ${lead.name}`}
+            className="max-w-full overflow-hidden"
             onChange={(next) => {
                 const previous = status;
                 setStatus(next);
@@ -106,7 +108,7 @@ function NextTaskCell({ lead }: { lead: Lead }) {
     const due = task.dueAt ? new Date(task.dueAt) : null;
     const overdue = isPastDate(task.dueAt);
     return (
-        <div className="min-w-0 max-w-44">
+        <div className="min-w-0">
             <Link
                 href={`/dashboard/tasks?taskId=${task.id}`}
                 onClick={(event) => event.stopPropagation()}
@@ -115,14 +117,17 @@ function NextTaskCell({ lead }: { lead: Lead }) {
                 {task.title}
             </Link>
             {due ? (
-                <span className={cn("text-xs", overdue ? "text-destructive" : "text-muted-foreground")}>
-                    {overdue ? "Overdue · " : ""}{formatWorkspaceDate(task.dueAt)}
+                // "Overdue · 21 Dec": the full date is wider than the column, so it is in the tooltip.
+                <span className={cn("block truncate text-xs", overdue ? "text-destructive" : "text-muted-foreground")} title={formatWorkspaceDate(task.dueAt)}>
+                    {overdue ? "Overdue · " : ""}{formatWorkspaceDateParts(task.dueAt, { day: "numeric", month: "short" })}
                 </span>
             ) : null}
         </div>
     );
 }
 
+// The sizes of the eight default columns (decision 5) with the checkbox and the row actions add up to
+// under 1,130 px: the room a 1440 px screen has with the sidebar open. tests/lead-list-page.test.ts checks it.
 export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, any>[] {
     return [
         {
@@ -130,9 +135,9 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             id: "name",
             header: "Name",
             enableSorting: true,
-            size: 210,
+            size: 160,
             cell: ({ row }) => (
-                <div className="min-w-0 max-w-52">
+                <div className="min-w-0">
                     {/* The first cell is a real link (§11.6 F): middle-click and keyboard work. */}
                     <Link
                         href={`/dashboard/leads/${row.original.id}`}
@@ -149,10 +154,10 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             accessorKey: "phone",
             id: "phone",
             header: "Phone",
-            size: 150,
+            size: 164,
             cell: ({ row }) => {
                 const lead = row.original;
-                if (lead.phoneReviewReason) return <span title={lead.phoneReviewReason} className="text-status-warning-foreground">{lead.phone} · Needs review</span>;
+                if (lead.phoneReviewReason) return <span title={lead.phoneReviewReason} className="text-status-warning-foreground">Needs review · {lead.phone}</span>;
                 if (!lead.phone && !lead.phoneHidden) return <span className="text-muted-foreground">—</span>;
                 const shown = lead.phone ? <PhoneText value={lead.phone} /> : <span className="text-muted-foreground">Hidden</span>;
                 if (!actions.onCall) return <span className="tabular-nums">{shown}</span>;
@@ -174,7 +179,7 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             id: "status",
             header: "Status",
             enableSorting: true,
-            size: 130,
+            size: 163,
             // Read-only badge for people who can't edit leads (21 Dec 2026).
             cell: ({ row }) => actions.onStatusChange
                 ? <StatusCell lead={row.original} onStatusChange={actions.onStatusChange} />
@@ -185,9 +190,9 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             id: "owner",
             header: "Owner",
             enableSorting: true,
-            size: 150,
+            size: 106,
             cell: ({ row }) => row.original.ownerName
-                ? <span className="block max-w-32 truncate">{row.original.ownerName}</span>
+                ? <span className="block truncate" title={row.original.ownerName}>{row.original.ownerName}</span>
                 : <span className="text-muted-foreground">Unassigned</span>,
         },
         {
@@ -195,15 +200,15 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             id: "lastActivityAt",
             header: "Last activity",
             enableSorting: true,
-            size: 120,
+            size: 112,
             cell: ({ row }) => row.original.lastActivityAt
-                ? <span className="text-muted-foreground" title={formatWorkspaceDate(row.original.lastActivityAt)}>{formatWorkspaceRelativeTime(row.original.lastActivityAt)}</span>
+                ? <span className="text-muted-foreground" title={formatWorkspaceDateTime(row.original.lastActivityAt)}>{shortTimeAgo(row.original.lastActivityAt)}</span>
                 : <span className="text-muted-foreground">None yet</span>,
         },
         {
             id: "nextTask",
             header: "Next task",
-            size: 180,
+            size: 126,
             cell: ({ row }) => <NextTaskCell lead={row.original} />,
         },
         {
@@ -211,7 +216,7 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             id: "score",
             header: "Score",
             enableSorting: true,
-            size: 80,
+            size: 76,
             cell: ({ row }) => <ScoreCell lead={row.original} />,
         },
         {
@@ -219,8 +224,8 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             id: "source",
             header: "Source",
             enableSorting: true,
-            size: 130,
-            cell: ({ row }) => row.original.source ? <span className="text-muted-foreground">{row.original.source}</span> : <span className="text-muted-foreground">—</span>,
+            size: 98,
+            cell: ({ row }) => row.original.source ? <span className="block truncate text-muted-foreground" title={row.original.source}>{row.original.source}</span> : <span className="text-muted-foreground">—</span>,
         },
         {
             accessorKey: "email",

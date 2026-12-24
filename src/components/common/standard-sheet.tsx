@@ -3,7 +3,8 @@
 import React from "react";
 import { X as CloseIcon } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { EditorDismissContext } from "@/hooks/use-editor-dismiss-guard";
+import { EditorDismissContext, type DismissGuard } from "@/hooks/use-editor-dismiss-guard";
+import { currentFocusReturnTargets, returnFocus } from "@/components/common/focus-return";
 import { cn } from "@/lib/utils";
 
 type SheetSize = "md" | "lg" | "xl";
@@ -26,14 +27,15 @@ export function StandardSheet({ open, onClose, title, description, actions, size
     size?: SheetSize;
     children: React.ReactNode;
 }) {
-    const openerRef = React.useRef<HTMLElement | null>(null);
-    const guards = React.useRef(new Set<() => boolean>());
-    const register = React.useCallback((guard: () => boolean) => {
+    // What had the focus when the window opened (and, for a menu item, its menu's button): focus-return.
+    const openers = React.useRef<ReturnType<typeof currentFocusReturnTargets>>([]);
+    const guards = React.useRef(new Set<DismissGuard>());
+    const register = React.useCallback((guard: DismissGuard) => {
         guards.current.add(guard);
         return () => { guards.current.delete(guard); };
     }, []);
     const requestClose = () => {
-        for (const guard of guards.current) if (!guard()) return;
+        for (const guard of guards.current) if (!guard(requestClose)) return;
         onClose();
     };
     return (
@@ -43,13 +45,10 @@ export function StandardSheet({ open, onClose, title, description, actions, size
                     side="right"
                     showCloseButton={false}
                     onOpenAutoFocus={() => {
-                        openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                        openers.current = currentFocusReturnTargets();
                     }}
                     onCloseAutoFocus={(event) => {
-                        if (openerRef.current?.isConnected) {
-                            event.preventDefault();
-                            openerRef.current.focus();
-                        }
+                        if (returnFocus(openers.current)) event.preventDefault();
                     }}
                     className={cn("flex w-full flex-col gap-0 p-0", SIZE_CLASS[size])}
                 >

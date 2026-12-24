@@ -19,6 +19,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EmptyState } from "@/components/common/empty-state";
+import { humanizeEnum } from "@/lib/display/status";
 
 // The one custom-field editor (UI/UX plan §11.7): Settings › Objects & fields for fields on every
 // lead, opportunity or activity, and the opportunity-type and activity-type pages for fields on
@@ -58,7 +61,7 @@ const HAS_OPTIONS = new Set(["DROPDOWN", "MULTI_SELECT"]);
 
 function typeLabel(field: Field) {
     const stored = field.type === "SELECT" ? "DROPDOWN" : field.type === "CHECKBOX" ? "BOOLEAN" : field.type;
-    return FIELD_TYPES.find((item) => item.value === stored)?.label ?? stored;
+    return FIELD_TYPES.find((item) => item.value === stored)?.label ?? humanizeEnum(stored);
 }
 
 function keyFromLabel(label: string) {
@@ -129,33 +132,46 @@ export function FieldsEditor({ objectType, scope }: { objectType: ObjectType; sc
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm text-muted-foreground">
                     {scope
-                        ? `Fields only on ${scope.typeName}. Fields on every ${NOUN[objectType]} are in Settings › Objects & fields. Drag to change the order.`
-                        : `Fields on every ${NOUN[objectType]}. Drag to change their order on forms and records.`}
+                        ? `Fields only on ${scope.typeName}. Fields on every ${NOUN[objectType]} are in Settings › Objects & fields.`
+                        : `Fields on every ${NOUN[objectType]}. Drag a row to change the order on forms and records.`}
                 </p>
                 <Button size="sm" onClick={() => setEditing("new")}><Plus className="size-4" />Add field</Button>
             </div>
             {failed ? (
                 <ErrorState variant="inline" description="The fields couldn't be loaded." onRetry={load} />
             ) : fields === null ? (
-                <div className="space-y-2" aria-busy="true">{Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="h-12" />)}</div>
+                <Skeleton className="h-28 w-full" aria-busy="true" />
             ) : fields.length === 0 ? (
-                <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">No custom fields yet.</p>
+                <EmptyState variant="inline" title="No custom fields yet" action={<Button size="sm" variant="outline" onClick={() => setEditing("new")}><Plus className="size-4" />Add field</Button>} />
             ) : (
-                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-                    <SortableContext items={fields.map((field) => field.id)} strategy={verticalListSortingStrategy}>
-                        <ul className="divide-y rounded-lg border">
-                            {fields.map((field) => (
-                                <FieldRow
-                                    key={field.id}
-                                    field={field}
-                                    appliesTo={field.entityTypeId && !scope ? `Only for ${typeNames[field.entityTypeId] ?? "one type"}` : null}
-                                    onEdit={() => setEditing(field)}
-                                    onDelete={() => remove(field)}
-                                />
-                            ))}
-                        </ul>
-                    </SortableContext>
-                </DndContext>
+                <div className="overflow-hidden rounded-lg border bg-card">
+                    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead className="w-8 pr-0"><span className="sr-only">Order</span></TableHead>
+                                    <TableHead>Field</TableHead>
+                                    <TableHead>Type</TableHead>
+                                    <TableHead>Key</TableHead>
+                                    <TableHead><span className="sr-only">Actions</span></TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <SortableContext items={fields.map((field) => field.id)} strategy={verticalListSortingStrategy}>
+                                <TableBody autoPage={false}>
+                                    {fields.map((field) => (
+                                        <FieldRow
+                                            key={field.id}
+                                            field={field}
+                                            appliesTo={field.entityTypeId && !scope ? `Only for ${typeNames[field.entityTypeId] ?? "one type"}` : null}
+                                            onEdit={() => setEditing(field)}
+                                            onDelete={() => remove(field)}
+                                        />
+                                    ))}
+                                </TableBody>
+                            </SortableContext>
+                        </Table>
+                    </DndContext>
+                </div>
             )}
             {editing ? (
                 <FieldDialog
@@ -171,26 +187,32 @@ export function FieldsEditor({ objectType, scope }: { objectType: ObjectType; sc
     );
 }
 
+// One line per field (settings standard, 24 Dec 2026): the name, what it holds and its key side by side.
 function FieldRow({ field, appliesTo, onEdit, onDelete }: { field: Field; appliesTo: string | null; onEdit: () => void; onDelete: () => void }) {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: field.id });
     return (
-        <li ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={isDragging ? "relative z-10 bg-card shadow-menu" : "bg-card"}>
-            <div className="flex min-w-0 items-center gap-2 px-2 py-2">
-                <button type="button" className="cursor-grab rounded-sm p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Move ${field.label}`} {...attributes} {...listeners}>
+        <TableRow ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={isDragging ? "relative z-10 bg-card shadow-menu" : "bg-card"}>
+            <TableCell className="w-8 pr-0">
+                <button type="button" className="flex cursor-grab items-center rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Move ${field.label}`} {...attributes} {...listeners}>
                     <GripVertical className="size-4" aria-hidden />
                 </button>
-                <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="truncate text-sm font-medium">{field.label}</span>
-                        {field.required ? <Badge tone="neutral">Required</Badge> : null}
-                        {appliesTo ? <Badge tone="info">{appliesTo}</Badge> : null}
-                    </div>
-                    <p className="truncate text-xs text-muted-foreground">{typeLabel(field)} · <code className="font-mono">{field.key}</code>{field.options?.length ? ` · ${field.options.length} options` : ""}</p>
+            </TableCell>
+            <TableCell className="w-full max-w-0">
+                <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 truncate font-medium">{field.label}</span>
+                    {field.required ? <Badge tone="neutral">Required</Badge> : null}
+                    {appliesTo ? <Badge tone="info">{appliesTo}</Badge> : null}
                 </div>
-                <IconButton label={`Edit ${field.label}`} onClick={onEdit}><Pencil className="size-4" /></IconButton>
-                <IconButton label={`Delete ${field.label}`} onClick={onDelete} className="text-muted-foreground hover:text-destructive"><Trash2 className="size-4" /></IconButton>
-            </div>
-        </li>
+            </TableCell>
+            <TableCell className="text-muted-foreground">{typeLabel(field)}{field.options?.length ? ` · ${field.options.length} options` : ""}</TableCell>
+            <TableCell className="text-muted-foreground"><code className="font-mono text-xs">{field.key}</code></TableCell>
+            <TableCell className="py-0.5">
+                <div className="flex items-center justify-end gap-0.5">
+                    <IconButton label={`Edit ${field.label}`} onClick={onEdit}><Pencil className="size-4" /></IconButton>
+                    <IconButton label={`Delete ${field.label}`} onClick={onDelete} className="text-muted-foreground hover:text-destructive"><Trash2 className="size-4" /></IconButton>
+                </div>
+            </TableCell>
+        </TableRow>
     );
 }
 

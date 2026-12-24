@@ -63,7 +63,7 @@ async function main() {
       await save.waitFor();
       const panels = page.getByRole('group', { name: 'Editor panels' });
       await panels.getByRole('button', { name: 'Fields', exact: true }).click();
-      const textField = page.locator('.builder-library').getByRole('button', { name: 'Short Text', exact: true });
+      const textField = page.locator('.builder-library').getByRole('button', { name: 'Short text', exact: true });
       await textField.focus();
       await page.keyboard.press('Enter');
       assert.equal(await panels.getByRole('button', { name: 'Properties', exact: true }).getAttribute('aria-pressed'), 'true');

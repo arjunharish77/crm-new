@@ -50,15 +50,17 @@ export function OnboardingChecklistBanner() {
 
   return (
     <Card className="mb-4 gap-3 rounded-xl border-primary/20 bg-primary/[0.03] p-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="flex items-start gap-2 sm:items-center">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0">
           <h2 className="text-base font-semibold">Get your workspace ready</h2>
           <p className="text-xs text-muted-foreground">
             {readiness.completedCount} of {readiness.totalCount} steps complete
           </p>
         </div>
         <Button variant="outline" size="sm" aria-expanded={expanded} aria-controls="onboarding-steps" onClick={() => setExpanded(!expanded)}>{expanded ? "Hide steps" : "Setup steps"}</Button>
-        <Button variant="ghost" size="icon-sm" onClick={dismiss} disabled={dismissing} aria-label="Dismiss setup checklist">
+        </div>
+        <Button variant="ghost" size="icon-sm" className="shrink-0" onClick={dismiss} disabled={dismissing} aria-label="Dismiss setup checklist">
           <X className="size-4" />
         </Button>
       </div>

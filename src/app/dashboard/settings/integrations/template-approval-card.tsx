@@ -2,19 +2,17 @@
 import Link from "next/link";
 
 import { useState, useEffect } from "react";
-import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/providers/auth-provider";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/common/dialogs-provider";
-import { isDesignedTemplate, CHANNELS, CommunicationTemplate, TemplateApprovalStatus } from "./integrations-shared";
+import { isDesignedTemplate, CommunicationTemplate, TemplateApprovalStatus } from "./integrations-shared";
 import { TEMPLATE_APPROVAL_STATUS } from "@/lib/communication-copy/template-copy";
 
 
@@ -23,35 +21,18 @@ import { TEMPLATE_APPROVAL_STATUS } from "@/lib/communication-copy/template-copy
 // approval" on (decided 2026-10-03; off by default) only Approved versions send, and the author
 // of a version can't approve it -- the server enforces both.
 // Shared with the template builder (src/lib/communication-copy/template-copy.ts).
+// Settings standard (24 Dec 2026): this was one card for every channel. It is now two parts:
+//   - TemplateApprovalSetting: the one workspace switch, in Settings › Messaging & AI › Email › Approvals;
+//   - PlainTemplateList: a channel's plain-text templates as plain rows (Email › Own mail server,
+//     WhatsApp › Campaign provider, SMS › Templates), with a line that links to the switch.
 export const TEMPLATE_APPROVAL = TEMPLATE_APPROVAL_STATUS as Record<TemplateApprovalStatus, { label: string; tone: 'neutral' | 'warning' | 'success' | 'danger' }>;
 
+/** Where the "Send only approved templates" switch lives. */
+export const TEMPLATE_APPROVAL_SETTING_HREF = "/dashboard/settings/messaging/email?section=approvals";
 
-export function TemplateApprovalCard({ templates, onUpdated, onEdit }: {
-    templates: CommunicationTemplate[];
-    onUpdated: (template: CommunicationTemplate) => void;
-    onEdit: (template: CommunicationTemplate) => void;
-}) {
-    const confirm = useConfirm();
-    const { user } = useAuth();
-    const [busyId, setBusyId] = useState<string | null>(null);
+/** Whether only approved templates send (null while it loads). Any error reads as off, as before. */
+export function useRequireTemplateApproval(): [boolean | null, (next: boolean) => void] {
     const [requireApproval, setRequireApproval] = useState<boolean | null>(null);
-    const [savingSetting, setSavingSetting] = useState(false);
-    const [versionsFor, setVersionsFor] = useState<CommunicationTemplate | null>(null);
-    const [versions, setVersions] = useState<CommunicationTemplate[] | null>(null);
-    const [versionsFailed, setVersionsFailed] = useState(false);
-
-    const loadVersions = async (template: CommunicationTemplate) => {
-        setVersions(null);
-        setVersionsFailed(false);
-        try {
-            const params = new URLSearchParams({ channel: template.channel, name: template.name, locale: template.locale || 'en' });
-            const data = await apiFetch<CommunicationTemplate[]>(`/communications/templates/versions?${params.toString()}`);
-            setVersions(Array.isArray(data) ? data : []);
-        } catch {
-            setVersionsFailed(true);
-        }
-    };
-
     useEffect(() => {
         let cancelled = false;
         apiFetch<{ requireTemplateApproval: boolean }>('/communications/settings')
@@ -59,9 +40,19 @@ export function TemplateApprovalCard({ templates, onUpdated, onEdit }: {
             .catch(() => { if (!cancelled) setRequireApproval(false); });
         return () => { cancelled = true; };
     }, []);
+    return [requireApproval, setRequireApproval];
+}
+
+/** The workspace switch "Send only approved templates", for every channel's templates. */
+export function TemplateApprovalSetting() {
+    const confirm = useConfirm();
+    const [requireApproval, setRequireApproval] = useRequireTemplateApproval();
+    const [savingSetting, setSavingSetting] = useState(false);
 
     const changeRequireApproval = async (next: boolean) => {
         if (next) {
+            // Counted when asked, so the warning names today's number.
+            const templates = await apiFetch<CommunicationTemplate[]>('/communications/templates').then((rows) => (Array.isArray(rows) ? rows : [])).catch(() => [] as CommunicationTemplate[]);
             const unapproved = templates.filter((template) => template.approvalStatus !== 'APPROVED').length;
             const ok = await confirm({
                 title: 'Send only approved templates?',
@@ -81,6 +72,52 @@ export function TemplateApprovalCard({ templates, onUpdated, onEdit }: {
             toast.error(error?.message || 'The setting couldn\'t be saved');
         } finally {
             setSavingSetting(false);
+        }
+    };
+
+    return (
+        <div className="flex max-w-xl items-center justify-between gap-4">
+            <div className="min-w-0 space-y-0.5">
+                <Label htmlFor="require-template-approval">Send only approved templates</Label>
+                <p className="text-xs text-muted-foreground">
+                    {requireApproval
+                        ? 'On: a template version sends only once approved, and its author can\'t approve it.'
+                        : 'Off: approval is a review record; any template can be sent.'}
+                </p>
+            </div>
+            <Switch
+                id="require-template-approval"
+                checked={!!requireApproval}
+                disabled={requireApproval === null || savingSetting}
+                onCheckedChange={changeRequireApproval}
+            />
+        </div>
+    );
+}
+
+/** One channel's plain-text templates: the current version of each, its review status and its actions. */
+export function PlainTemplateList({ templates, onUpdated, onEdit }: {
+    templates: CommunicationTemplate[];
+    onUpdated: (template: CommunicationTemplate) => void;
+    onEdit: (template: CommunicationTemplate) => void;
+}) {
+    const confirm = useConfirm();
+    const { user } = useAuth();
+    const [busyId, setBusyId] = useState<string | null>(null);
+    const [requireApproval] = useRequireTemplateApproval();
+    const [versionsFor, setVersionsFor] = useState<CommunicationTemplate | null>(null);
+    const [versions, setVersions] = useState<CommunicationTemplate[] | null>(null);
+    const [versionsFailed, setVersionsFailed] = useState(false);
+
+    const loadVersions = async (template: CommunicationTemplate) => {
+        setVersions(null);
+        setVersionsFailed(false);
+        try {
+            const params = new URLSearchParams({ channel: template.channel, name: template.name, locale: template.locale || 'en' });
+            const data = await apiFetch<CommunicationTemplate[]>(`/communications/templates/versions?${params.toString()}`);
+            setVersions(Array.isArray(data) ? data : []);
+        } catch {
+            setVersionsFailed(true);
         }
     };
 
@@ -113,79 +150,57 @@ export function TemplateApprovalCard({ templates, onUpdated, onEdit }: {
         const status = template.approvalStatus ?? 'DRAFT';
         const busy = busyId === template.id;
         if (status === 'DRAFT' || status === 'REJECTED') {
-            return <Button size="sm" variant="outline" disabled={busy} onClick={() => setApproval(template, 'PENDING_APPROVAL')}>Request approval</Button>;
+            return <Button size="xs" variant="outline" disabled={busy} onClick={() => setApproval(template, 'PENDING_APPROVAL')}>Request approval</Button>;
         }
         if (status === 'PENDING_APPROVAL') {
             const ownVersion = !!requireApproval && !!user?.id && template.createdBy === user.id;
             return <>
                 {ownVersion
                     ? <span className="text-xs text-muted-foreground">Another admin approves your version</span>
-                    : <Button size="sm" variant="outline" disabled={busy} onClick={() => setApproval(template, 'APPROVED')}>Approve</Button>}
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setApproval(template, 'REJECTED')}>Reject</Button>
+                    : <Button size="xs" variant="outline" disabled={busy} onClick={() => setApproval(template, 'APPROVED')}>Approve</Button>}
+                <Button size="xs" variant="ghost" disabled={busy} onClick={() => setApproval(template, 'REJECTED')}>Reject</Button>
             </>;
         }
         return null;
     };
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>Templates</CardTitle>
-                <CardDescription>The current version of each template and its review status. Saving a template adds a new version in Draft. Designed email templates are edited and approved in <Link className="underline underline-offset-2" href="/dashboard/communications/templates">Communications › Templates</Link>.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-                <div className="flex flex-wrap items-start gap-3 rounded-lg border p-3">
-                    <Switch
-                        id="require-template-approval"
-                        checked={!!requireApproval}
-                        disabled={requireApproval === null || savingSetting}
-                        onCheckedChange={changeRequireApproval}
-                    />
-                    <div className="min-w-0 flex-1 basis-60 space-y-0.5">
-                        <Label htmlFor="require-template-approval">Send only approved templates</Label>
-                        <p className="text-xs text-muted-foreground">
-                            {requireApproval
-                                ? 'On: a template version sends only once approved, and its author can\'t approve it.'
-                                : 'Off: approval is a review record; any template can be sent.'}
-                        </p>
-                    </div>
-                </div>
-                {templates.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No templates yet. Save one below to add it here.</p>
-                ) : (
-                    <ul className="divide-y rounded-lg border">
-                        {templates.map((template) => {
-                            const approval = TEMPLATE_APPROVAL[template.approvalStatus ?? 'DRAFT'] ?? TEMPLATE_APPROVAL.DRAFT;
-                            const channel = CHANNELS.find((item) => item.value === template.channel);
-                            return (
-                                <li key={template.id ?? `${template.channel}-${template.name}`} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
-                                    <div className="min-w-0 flex-1 basis-60 space-y-0.5">
-                                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                            <span className="min-w-0 break-words text-sm font-medium">{template.name}</span>
-                                            <Badge tone={approval.tone}>{approval.label}</Badge>
-                                        </div>
-                                        <p className="text-xs text-muted-foreground">
-                                            {[channel?.label ?? template.channel, template.version ? `Version ${template.version}` : null, template.locale && template.locale !== 'en' ? template.locale : null, template.approvalStatus === 'APPROVED' && template.approvedAt ? `Approved ${formatWorkspaceDateTime(template.approvedAt)}` : null].filter(Boolean).join(' · ')}
-                                        </p>
+        <div className="min-w-0 space-y-2">
+            {templates.length === 0 ? null : (
+                <ul className="divide-y border-y" aria-label="Templates">
+                    {templates.map((template) => {
+                        const approval = TEMPLATE_APPROVAL[template.approvalStatus ?? 'DRAFT'] ?? TEMPLATE_APPROVAL.DRAFT;
+                        return (
+                            <li key={template.id ?? `${template.channel}-${template.name}`} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5">
+                                <div className="min-w-0 flex-1 basis-60">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                        <span className="min-w-0 break-words text-sm font-medium">{template.name}</span>
+                                        <Badge tone={approval.tone}>{approval.label}</Badge>
                                     </div>
-                                    {isDesignedTemplate(template) ? (
-                                        // IN-02: designed in the builder; its approval is there too.
-                                        <Button size="sm" variant="outline" asChild>
-                                            <Link href={template.id ? `/dashboard/communications/templates/${encodeURIComponent(template.id)}` : "/dashboard/communications/templates"}>Open in Communications</Link>
-                                        </Button>
-                                    ) : (
-                                        <div className="flex flex-wrap items-center gap-1">
-                                            {approvalActions(template)}
-                                            <Button size="sm" variant="ghost" onClick={() => onEdit(template)}>Edit</Button>
-                                            <Button size="sm" variant="ghost" onClick={() => openVersions(template)}>Versions</Button>
-                                        </div>
-                                    )}
-                                </li>
-                            );
-                        })}
-                    </ul>
-                )}
-            </CardContent>
+                                    <p className="text-xs text-muted-foreground">
+                                        {[template.version ? `Version ${template.version}` : null, template.locale && template.locale !== 'en' ? template.locale : null, template.approvalStatus === 'APPROVED' && template.approvedAt ? `Approved ${formatWorkspaceDateTime(template.approvedAt)}` : null].filter(Boolean).join(' · ')}
+                                    </p>
+                                </div>
+                                {isDesignedTemplate(template) ? (
+                                    // IN-02: designed in the builder; its approval is there too.
+                                    <Button size="xs" variant="outline" asChild>
+                                        <Link href={template.id ? `/dashboard/communications/templates/${encodeURIComponent(template.id)}` : "/dashboard/communications/templates"}>Open in Communications</Link>
+                                    </Button>
+                                ) : (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                        {approvalActions(template)}
+                                        <Button size="xs" variant="outline" aria-label={`Edit ${template.name}`} onClick={() => onEdit(template)}>Edit</Button>
+                                        <Button size="xs" variant="ghost" aria-label={`Versions of ${template.name}`} onClick={() => openVersions(template)}>Versions</Button>
+                                    </div>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+            <p className="text-xs text-muted-foreground">
+                Saving a template adds a new version in Draft. {requireApproval ? 'Only approved templates send.' : 'Templates send without approval.'} Set in <Link className="underline underline-offset-2" href={TEMPLATE_APPROVAL_SETTING_HREF}>Email › Approvals</Link>.
+            </p>
 
             <StandardDialog
                 open={!!versionsFor}
@@ -224,6 +239,6 @@ export function TemplateApprovalCard({ templates, onUpdated, onEdit }: {
                     </ol>
                 )}
             </StandardDialog>
-        </Card>
+        </div>
     );
 }

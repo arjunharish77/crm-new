@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
+import { SettingsSections } from "@/components/layout/settings-sections";
 import { ErrorState } from "@/components/common/error-state";
+import { TableSkeleton } from "@/components/common/skeletons";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -90,54 +93,88 @@ export default function WorkspaceModulesPage() {
         }
     };
 
-    if (loadError) return <ErrorState title="Modules unavailable" description={loadError} onRetry={load} />;
-    if (!modules) return <p role="status" className="p-4 text-sm">Loading modules…</p>;
+    if (loadError) return <><PageHeader title="Modules" /><ErrorState title="Modules unavailable" description={loadError} onRetry={load} /></>;
 
-    const optional = modules.filter((module) => !module.isCore);
-    const core = modules.filter((module) => module.isCore);
+    const optional = (modules ?? []).filter((module) => !module.isCore);
+    const core = (modules ?? []).filter((module) => module.isCore);
 
-    return (
-        <div className="min-w-0 space-y-4">
-            <PageHeader title="Modules" description="What your workspace includes. Ask for another module here; your CRM provider adds it to your plan." />
+    // One line per module: what it is, its state, and what is missing with the link that fixes it.
+    const list = !modules ? <TableSkeleton rows={16} columns={4} hasToolbar={false} /> : (
+        <div className="min-w-0 space-y-3">
             {healthError && (
                 <div role="alert" className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-destructive">
                     <span className="min-w-0 break-words">Module health: {healthError}</span>
                     <Button size="sm" variant="outline" onClick={loadHealth}>Retry</Button>
                 </div>
             )}
-            <section aria-label="Optional modules" className="grid min-w-0 gap-3 md:grid-cols-2">
-                {optional.map((module) => (
-                    <div key={module.key} className="flex min-w-0 flex-col gap-2 rounded-xl border p-4">
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                            <h2 className="min-w-0 break-words font-medium">{module.name}</h2>
-                            <Badge variant="outline">{STATUS_LABEL[module.status]}</Badge>
-                            {healthWorthShowing(health[module.key]) && <ModuleHealthBadge health={health[module.key]} />}
-                        </div>
-                        {health[module.key] && <ModuleHealthIssues health={health[module.key]} links />}
-                        {module.description && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{module.description}</p>}
-                        {module.status === "TRIAL" && module.trialEndsAt && <p className="text-sm">Trial ends {formatWorkspaceDate(module.trialEndsAt)}. After that it is suspended (your data is kept) unless it is enabled.</p>}
-                        {module.status === "SUSPENDED" && <p className="text-sm">Suspended: your data is kept and scheduled work is paused until it is enabled again.</p>}
-                        {requiredModules(module.key).length > 0 && <p className="text-xs text-muted-foreground">Requires {requiredModules(module.key).map((key) => names[key] ?? key).join(" and ")}.</p>}
-                        {module.status !== "ENABLED" && (
-                            module.pendingRequest ? (
-                                <div className="flex flex-wrap items-center gap-2 text-sm">
-                                    <span>Request pending since {formatWorkspaceDate(module.pendingRequest.createdAt)}.</span>
-                                    <Button size="sm" variant="outline" className="h-auto min-h-9 max-w-full whitespace-normal break-words" onClick={() => withdraw(module)}>Withdraw request</Button>
-                                </div>
-                            ) : (
-                                <Button size="sm" className="h-auto min-h-9 max-w-full self-start whitespace-normal break-words text-left" onClick={() => { setRequesting(module); setMessage(""); setRequestError(""); }}>
-                                    {module.status === "TRIAL" ? `Request to keep ${module.name}` : `Request ${module.name}`}
-                                </Button>
-                            )
-                        )}
-                    </div>
-                ))}
-            </section>
+            <div className="overflow-hidden rounded-xl border bg-card">
+                <Table data-phone-cards exportName="Modules">
+                    <TableHeader>
+                        <TableRow>
+                            <TableHead>Module</TableHead>
+                            <TableHead>State</TableHead>
+                            <TableHead>Needs attention</TableHead>
+                            <TableHead><span className="sr-only">Actions</span></TableHead>
+                        </TableRow>
+                    </TableHeader>
+                    <TableBody autoPage={false}>
+                        {optional.map((module) => {
+                            const moduleHealth = health[module.key];
+                            const requires = requiredModules(module.key);
+                            const hasIssues = !!moduleHealth && (moduleHealth.issues.length > 0 || moduleHealth.checksFailed > 0);
+                            const notes = module.status === "TRIAL" && module.trialEndsAt ? `Trial ends ${formatWorkspaceDate(module.trialEndsAt)}. After that it is suspended (your data is kept) unless it is enabled.`
+                                : module.status === "SUSPENDED" ? "Suspended: your data is kept and scheduled work is paused until it is enabled again." : "";
+                            return (
+                                <TableRow key={module.key}>
+                                    <TableCell className="max-w-[30rem]">
+                                        {/* One line: the name, then what it is, cut short with the full text on hover. */}
+                                        <div className="flex min-w-0 items-baseline gap-2">
+                                            <span className="shrink-0 font-medium">{module.name}</span>
+                                            {module.description ? <span className="min-w-0 truncate text-xs text-muted-foreground" title={module.description}>{module.description}</span> : null}
+                                        </div>
+                                    </TableCell>
+                                    <TableCell data-label="State">
+                                        <div className="flex flex-wrap items-center gap-1">
+                                            <Badge variant="outline">{STATUS_LABEL[module.status]}</Badge>
+                                            {healthWorthShowing(moduleHealth) && <ModuleHealthBadge health={moduleHealth} />}
+                                        </div>
+                                    </TableCell>
+                                    <TableCell data-label="Needs attention" className="max-w-[30rem] whitespace-normal">
+                                        {hasIssues ? <div className="[&>ul]:mt-0 [&>ul]:text-sm"><ModuleHealthIssues health={moduleHealth} links /></div> : null}
+                                        {notes ? <p className="text-sm">{notes}</p> : null}
+                                        {module.pendingRequest ? <p className="text-sm">Request pending since {formatWorkspaceDate(module.pendingRequest.createdAt)}.</p> : null}
+                                        {requires.length > 0 && module.status !== "ENABLED" ? <p className="text-xs text-muted-foreground">Requires {requires.map((key) => names[key] ?? key).join(" and ")}.</p> : null}
+                                        {!hasIssues && !notes && !module.pendingRequest && !(requires.length > 0 && module.status !== "ENABLED") ? <span className="text-muted-foreground">—</span> : null}
+                                    </TableCell>
+                                    <TableCell className="text-right">
+                                        {module.status === "ENABLED" ? null : module.pendingRequest ? (
+                                            <Button size="sm" variant="outline" aria-label={`Withdraw the request for ${module.name}`} onClick={() => withdraw(module)}>Withdraw request</Button>
+                                        ) : (
+                                            <Button size="sm" variant="outline" aria-label={module.status === "TRIAL" ? `Request to keep ${module.name}` : `Request ${module.name}`} onClick={() => { setRequesting(module); setMessage(""); setRequestError(""); }}>
+                                                {module.status === "TRIAL" ? "Request to keep" : "Request"}
+                                            </Button>
+                                        )}
+                                    </TableCell>
+                                </TableRow>
+                            );
+                        })}
+                    </TableBody>
+                </Table>
+            </div>
             <p className="text-sm text-muted-foreground">Always included: {core.map((module) => module.name).join(", ")}.</p>
-            <section aria-label="Usage and limits" className="min-w-0 space-y-2">
-                <h2 className="font-medium">Usage and limits</h2>
-                <TenantUsageLimits endpoint="/settings/usage" editable={false} />
-            </section>
+        </div>
+    );
+
+    return (
+        <div className="min-w-0">
+            <PageHeader title="Modules" description="What your workspace includes. Ask for another module here; your CRM provider adds it to your plan." />
+            <SettingsSections
+                label="Modules"
+                sections={[
+                    { id: "modules", label: "Modules", content: list },
+                    { id: "usage", label: "Usage and limits", content: <TenantUsageLimits endpoint="/settings/usage" editable={false} /> },
+                ]}
+            />
 
             <StandardDialog
                 open={!!requesting}

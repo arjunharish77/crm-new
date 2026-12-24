@@ -1,5 +1,6 @@
 "use client";
 
+import { useShortcutLabel } from "@/lib/keyboard-shortcuts";
 import { BuilderWorkspace } from "@/components/layout/builder-workspace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -17,6 +18,7 @@ import {
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { formPatternProblem } from "@/lib/forms/form-schema";
+import { moveFieldInSection } from "@/lib/forms/field-order";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { useLeadStatuses } from "@/hooks/use-lead-statuses";
 import { leadStatusOptionLabel, leadStatusOptions } from "@/lib/lead-status-options";
@@ -40,6 +42,8 @@ import {
     Settings as SettingsIcon,
     SlidersHorizontal as TuneIcon,
     X as CloseIcon,
+    ArrowUp as ArrowUpIcon,
+    ArrowDown as ArrowDownIcon,
     Columns2 as WidthIcon,
     History,
     Rocket,
@@ -180,21 +184,21 @@ function summarizeFormChanges(published: any, fields: FormField[], settings: Rec
 }
 
 const FIELD_TYPES = [
-    { type: 'TEXT', label: 'Short Text', icon: TextFieldsIcon },
-    { type: 'TEXTAREA', label: 'Long Text', icon: NotesIcon },
+    { type: 'TEXT', label: 'Short text', icon: TextFieldsIcon },
+    { type: 'TEXTAREA', label: 'Long text', icon: NotesIcon },
     { type: 'NUMBER', label: 'Number', icon: NumbersIcon },
     { type: 'EMAIL', label: 'Email', icon: EmailIcon },
     { type: 'PHONE', label: 'Phone', icon: PhoneIcon },
     { type: 'DATE', label: 'Date', icon: EventIcon },
     { type: 'SELECT', label: 'Dropdown', icon: ListIcon },
     { type: 'CHECKBOX', label: 'Checkboxes', icon: CheckBoxIcon },
-    { type: 'RADIO', label: 'Radio Buttons', icon: RadioButtonCheckedIcon },
-    { type: 'HIDDEN', label: 'Hidden Field', icon: VisibilityOffIcon },
+    { type: 'RADIO', label: 'Radio buttons', icon: RadioButtonCheckedIcon },
+    { type: 'HIDDEN', label: 'Hidden field', icon: VisibilityOffIcon },
 ];
 
 const MODULE_FIELDS = {
     lead: [
-        { key: "name", label: "Lead Name", type: "TEXT" },
+        { key: "name", label: "Lead name", type: "TEXT" },
         { key: "email", label: "Email", type: "EMAIL" },
         { key: "phone", label: "Phone", type: "PHONE" },
         { key: "company", label: "Company", type: "TEXT" },
@@ -202,23 +206,23 @@ const MODULE_FIELDS = {
         { key: "status", label: "Status", type: "SELECT" },
     ],
     opportunity: [
-        { key: "title", label: "Opportunity Title", type: "TEXT" },
+        { key: "title", label: "Opportunity title", type: "TEXT" },
         { key: "amount", label: "Amount", type: "NUMBER" },
-        { key: "expectedCloseDate", label: "Expected Close Date", type: "DATE" },
+        { key: "expectedCloseDate", label: "Expected close date", type: "DATE" },
         { key: "priority", label: "Priority", type: "SELECT", options: ["LOW", "MEDIUM", "HIGH", "URGENT"] },
     ],
     activity: [
-        { key: "outcome", label: "Activity Outcome", type: "TEXT" },
-        { key: "notes", label: "Activity Notes", type: "TEXTAREA" },
-        { key: "dueAt", label: "Due Date", type: "DATE" },
+        { key: "outcome", label: "Activity outcome", type: "TEXT" },
+        { key: "notes", label: "Activity notes", type: "TEXTAREA" },
+        { key: "dueAt", label: "Due date", type: "DATE" },
     ],
     task: [
-        { key: "title", label: "Task Title", type: "TEXT" },
-        { key: "description", label: "Task Description", type: "TEXTAREA" },
-        { key: "status", label: "Task Status", type: "SELECT", options: ["OPEN", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
-        { key: "priority", label: "Task Priority", type: "SELECT", options: ["LOW", "MEDIUM", "HIGH", "URGENT"] },
-        { key: "dueAt", label: "Task Due Date", type: "DATE" },
-        { key: "reminderAt", label: "Task Reminder", type: "DATE" },
+        { key: "title", label: "Task title", type: "TEXT" },
+        { key: "description", label: "Task description", type: "TEXTAREA" },
+        { key: "status", label: "Task status", type: "SELECT", options: ["OPEN", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        { key: "priority", label: "Task priority", type: "SELECT", options: ["LOW", "MEDIUM", "HIGH", "URGENT"] },
+        { key: "dueAt", label: "Task due date", type: "DATE" },
+        { key: "reminderAt", label: "Task reminder", type: "DATE" },
     ],
 } as const;
 
@@ -276,6 +280,7 @@ const DUPLICATE_ACTION_HELP: Record<string, string> = {
 };
 
 export function FormEditor({ initialForm, onSaved }: EditorProps) {
+    const saveKeys = useShortcutLabel({ key: "s", meta: true });
     const confirm = useConfirm();
     const opportunityEnabled = useFeature("opportunityEnabled");
     const [activePanel, setActivePanel] = useState("canvas");
@@ -377,7 +382,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
         // MODULE_FIELDS entry, since it needs live state.
         const opportunityTypeSelector = module === "opportunity" ? [{
             key: OPPORTUNITY_TYPE_FIELD_KEY,
-            label: "Opportunity Type",
+            label: "Opportunity type",
             type: "SELECT",
             options: opportunityTypes.map((type) => ({ value: type.id, label: type.name })),
         }] : [];
@@ -684,6 +689,9 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
         if (selectedFieldId === id) setSelectedFieldId(null);
     };
 
+    // The keyboard and touch way to reorder: one place up or down within its own section.
+    const moveField = (id: string, direction: -1 | 1) => setFields((items) => moveFieldInSection(items, settings.tabs, settings.sections, id, direction));
+
     const toggleFieldWidth = (id: string) => {
         setFields(fields.map((field) => field.id === id ? { ...field, width: field.width === 2 ? 1 : 2 } : field));
     };
@@ -803,22 +811,22 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                     <span className="text-xs text-muted-foreground" aria-live="polite">
                         {saveState === "saving" ? "Saving…"
                             : saveState === "pending" ? "Unsaved changes"
-                            : saveState === "error" ? "Couldn't save · ⌘S to retry"
+                            : saveState === "error" ? `Couldn't save · ${saveKeys} to retry`
                             : publishedVersion === 0 ? "Draft · not published yet"
                             : hasDraft ? `Draft saved · version ${publishedVersion} is public`
                             : `Version ${publishedVersion} is public`}
                     </span>
                     {publishedVersion > 0 ? <Button size="sm" variant="ghost" onClick={openVersions}><History className="size-4" />Versions</Button> : null}
                     {hasDraft && publishedVersion > 0 ? <Button size="sm" variant="ghost" onClick={discardDraft}>Discard changes</Button> : null}
-                    <Button size="sm" variant="outline" onClick={() => handleSave()} isLoading={saving} title="Save the draft (⌘S)"><SaveIcon className="size-4" />Save draft</Button>
+                    <Button size="sm" variant="outline" onClick={() => handleSave()} isLoading={saving} title={`Save the draft (${saveKeys})`}><SaveIcon className="size-4" />Save draft</Button>
                     <Button size="sm" onClick={openPublish} isLoading={publishing} disabled={publishedVersion > 0 && !hasDraft && saveState !== "pending"}><Rocket className="size-4" />Publish</Button>
                 </div>
             }>
                 {/* Left Sidebar: Tools */}
                 <div className="builder-panel builder-library border-r bg-background" data-active={activePanel === "library"}>
                     <div className="border-b p-3.5">
-                        <p className="text-xs font-bold tracking-wide text-muted-foreground uppercase">
-                            Field Library
+                        <p className="text-xs font-semibold text-muted-foreground">
+                            Field library
                         </p>
                         <p className="text-xs text-muted-foreground">
                             Select a field to add it, or drag it into the canvas
@@ -826,9 +834,9 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                     </div>
                     <div className="space-y-2 px-3 pt-3">
                         <div className="space-y-1.5">
-                            <Label className="text-xs">Source Module</Label>
+                            <Label className="text-xs">Source module</Label>
                             <Select value={fieldLibraryModule} onValueChange={(value) => setFieldLibraryModule(value as SourceModule)}>
-                                <SelectTrigger size="sm" className="w-full">
+                                <SelectTrigger aria-label="Source module" size="sm" className="w-full">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -843,9 +851,9 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                         </div>
                         {fieldLibraryModule === "opportunity" && (
                             <div className="space-y-1.5">
-                                <Label className="text-xs">Opportunity Type</Label>
+                                <Label className="text-xs">Opportunity type</Label>
                                 <Select value={selectedOpportunityTypeId} onValueChange={(value) => setSelectedOpportunityTypeId(value)}>
-                                    <SelectTrigger size="sm" className="w-full">
+                                    <SelectTrigger aria-label="Opportunity type" size="sm" className="w-full">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -859,9 +867,9 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                         )}
                         {fieldLibraryModule === "activity" && (
                             <div className="space-y-1.5">
-                                <Label className="text-xs">Activity Type</Label>
+                                <Label className="text-xs">Activity type</Label>
                                 <Select value={selectedActivityTypeId} onValueChange={(value) => setSelectedActivityTypeId(value)}>
-                                    <SelectTrigger size="sm" className="w-full">
+                                    <SelectTrigger aria-label="Activity type" size="sm" className="w-full">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -888,7 +896,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                         ))}
                         <Separator className="my-3" />
                         <p className="mb-2 block text-xs font-bold text-muted-foreground">
-                            Special Fields
+                            Special fields
                         </p>
                         {FIELD_TYPES.map(t => (
                             <DraggableTool key={t.type} type={t.type} label={t.label} icon={t.icon} onAdd={() => addLibraryField({ ...t, isTool: true })} />
@@ -901,8 +909,8 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                     {/* Toolbar */}
                     <div className="flex w-full max-w-[800px] flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3 shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
                         <div>
-                            <p className="text-xs tracking-wider text-muted-foreground uppercase">
-                                Canvas Preview
+                            <p className="text-xs font-semibold text-muted-foreground">
+                                Canvas preview
                             </p>
                             <h2 className="text-[1.1rem] font-bold">{initialForm.name}</h2>
                             {initialForm.description && <p className="text-xs text-muted-foreground">{initialForm.description}</p>}
@@ -936,6 +944,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                         onTabChange={setActiveCanvasTabId}
                         showSectionNames={settings.showSectionNames}
                         onRemoveField={removeField}
+                        onMoveField={moveField}
                         onToggleFieldWidth={toggleFieldWidth}
                         onRemoveTab={removeTab}
                         onRemoveSection={removeSection}
@@ -944,33 +953,24 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
 
                 {/* Right Sidebar: Properties */}
                 <div className="builder-panel builder-inspector border-l" data-active={activePanel === "inspector"}>
-                    <div className="border-b">
+                    <div>
                         <div className="px-4 pt-3">
-                            <p className="text-xs tracking-wider text-muted-foreground uppercase">
+                            <p className="text-xs font-semibold text-muted-foreground">
                                 Inspector
                             </p>
                         </div>
                         <Tabs value={activeTab} onValueChange={setActiveTab}>
-                            <TabsList className="flex h-auto w-full rounded-none bg-transparent p-0">
-                                <TabsTrigger
-                                    value="field"
-                                    className="flex-1 gap-1.5 rounded-none border-b-2 border-transparent py-2.5 text-xs font-semibold text-muted-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none"
-                                >
-                                    <TuneIcon className="size-3.5" />
+                            <TabsList aria-label="Inspector" className="px-1">
+                                <TabsTrigger value="field">
+                                    <TuneIcon aria-hidden />
                                     Field
                                 </TabsTrigger>
-                                <TabsTrigger
-                                    value="design"
-                                    className="flex-1 gap-1.5 rounded-none border-b-2 border-transparent py-2.5 text-xs font-semibold text-muted-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none"
-                                >
-                                    <ColorLensIcon className="size-3.5" />
+                                <TabsTrigger value="design">
+                                    <ColorLensIcon aria-hidden />
                                     Design
                                 </TabsTrigger>
-                                <TabsTrigger
-                                    value="settings"
-                                    className="flex-1 gap-1.5 rounded-none border-b-2 border-transparent py-2.5 text-xs font-semibold text-muted-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none"
-                                >
-                                    <SettingsIcon className="size-3.5" />
+                                <TabsTrigger value="settings">
+                                    <SettingsIcon aria-hidden />
                                     Settings
                                 </TabsTrigger>
                             </TabsList>
@@ -980,9 +980,9 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                     <div className="flex-1 overflow-y-auto p-4">
                         {activeTab === "field" && (
                             selectedField ? (
-                                <div className="space-y-6">
+                                <div className="space-y-4">
                                     <div>
-                                        <p className="mb-2 text-sm font-semibold">Basic Properties</p>
+                                        <p className="mb-2 text-sm font-semibold">Basic properties</p>
                                         <div className="space-y-3">
                                             <div className="space-y-1.5">
                                                 <Label htmlFor="field-editor-label-input">Label</Label>
@@ -1002,7 +1002,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                         updateField(selectedField.id, { tabId, sectionId });
                                                     }}
                                                 >
-                                                    <SelectTrigger className="w-full">
+                                                    <SelectTrigger aria-label="Tab" className="w-full">
                                                         <SelectValue />
                                                     </SelectTrigger>
                                                     <SelectContent>
@@ -1018,7 +1018,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                     value={selectedField.sectionId || ""}
                                                     onValueChange={value => updateField(selectedField.id, { sectionId: value })}
                                                 >
-                                                    <SelectTrigger className="w-full">
+                                                    <SelectTrigger aria-label="Section" className="w-full">
                                                         <SelectValue />
                                                     </SelectTrigger>
                                                     <SelectContent>
@@ -1039,7 +1039,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                 </div>
                                             )}
                                             <div className="space-y-1.5">
-                                                <Label htmlFor="field-editor-help-text-input">Help Text</Label>
+                                                <Label htmlFor="field-editor-help-text-input">Help text</Label>
                                                 <Input
                                                     id="field-editor-help-text-input"
                                                     value={selectedField.helpText || ''}
@@ -1053,7 +1053,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                         checked={selectedField.required}
                                                         onCheckedChange={checked => updateField(selectedField.id, { required: checked })}
                                                     />
-                                                    Required Field
+                                                    Required field
                                                 </label>
                                             )}
                                         </div>
@@ -1103,10 +1103,10 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                     <Separator />
 
                                     <div>
-                                        <p className="mb-2 text-sm font-semibold">Data Mapping</p>
+                                        <p className="mb-2 text-sm font-semibold">Data mapping</p>
                                         <div className="space-y-3">
                                             <div className="space-y-1.5">
-                                                <Label>Source Module</Label>
+                                                <Label>Source module</Label>
                                                 <Select
                                                     value={selectedField.sourceModule || "lead"}
                                                     onValueChange={value => {
@@ -1126,7 +1126,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                         });
                                                     }}
                                                 >
-                                                    <SelectTrigger className="w-full">
+                                                    <SelectTrigger aria-label="Source module" className="w-full">
                                                         <SelectValue />
                                                     </SelectTrigger>
                                                     <SelectContent>
@@ -1140,12 +1140,12 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                 </Select>
                                             </div>
                                             <div className="space-y-1.5">
-                                                <Label>Module Field</Label>
+                                                <Label>Module field</Label>
                                                 <Select
                                                     value={selectedField.mapping || NO_MAPPING}
                                                     onValueChange={value => updateField(selectedField.id, { mapping: value === NO_MAPPING ? "" : value })}
                                                 >
-                                                    <SelectTrigger className="w-full">
+                                                    <SelectTrigger aria-label="Module field" className="w-full">
                                                         <SelectValue />
                                                     </SelectTrigger>
                                                     <SelectContent>
@@ -1171,7 +1171,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                 )}
                                             </div>
                                             <div className="space-y-1.5">
-                                                <Label htmlFor="field-editor-default-value-input">Default Value</Label>
+                                                <Label htmlFor="field-editor-default-value-input">Default value</Label>
                                                 <Input
                                                     id="field-editor-default-value-input"
                                                     value={selectedField.defaultValue || ''}
@@ -1245,7 +1245,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                     <Separator />
 
                                     <div>
-                                        <p className="mb-2 text-sm font-semibold">Conditional Logic</p>
+                                        <p className="mb-2 text-sm font-semibold">Conditional logic</p>
                                         <ConditionalLogicBuilder
                                             fields={fields}
                                             currentFieldId={selectedField.id}
@@ -1262,11 +1262,11 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                         onClick={() => removeField(selectedField.id)}
                                     >
                                         <DeleteIcon className="size-4" />
-                                        Remove Field
+                                        Remove field
                                     </Button>
                                 </div>
                             ) : (
-                                <div className="py-16 text-center opacity-50">
+                                <div className="py-10 text-center opacity-50">
                                     <p className="text-sm">Select a field on the canvas to edit its properties.</p>
                                 </div>
                             )
@@ -1280,9 +1280,9 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                         )}
 
                         {activeTab === "settings" && (
-                            <div className="space-y-6">
+                            <div className="space-y-4">
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="settings-submit-button-text-input">Submit Button Text</Label>
+                                    <Label htmlFor="settings-submit-button-text-input">Submit button text</Label>
                                     <Input
                                         id="settings-submit-button-text-input"
                                         value={settings.submitButtonText}
@@ -1290,12 +1290,12 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                     />
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label>Form Layout</Label>
+                                    <Label>Form layout</Label>
                                     <Select
                                         value={String(settings.layoutColumns)}
                                         onValueChange={value => setSettings({ ...settings, layoutColumns: Number(value) })}
                                     >
-                                        <SelectTrigger className="w-full">
+                                        <SelectTrigger aria-label="Form layout" className="w-full">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -1319,9 +1319,9 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                     Show section names
                                 </label>
                                 <div className="space-y-1.5">
-                                    <Label>Tabs Placement</Label>
+                                    <Label>Tabs placement</Label>
                                     <Select value={settings.tabsPlacement} onValueChange={value => setSettings({ ...settings, tabsPlacement: value })}>
-                                        <SelectTrigger className="w-full">
+                                        <SelectTrigger aria-label="Tabs placement" className="w-full">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -1395,7 +1395,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                     </div>
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="settings-success-message-input">Success Message</Label>
+                                    <Label htmlFor="settings-success-message-input">Success message</Label>
                                     <Textarea
                                         id="settings-success-message-input"
                                         rows={2}
@@ -1418,13 +1418,13 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                 <Separator />
 
                                 <div>
-                                    <p className="mb-2 text-sm font-semibold">Security & Limits</p>
+                                    <p className="mb-2 text-sm font-semibold">Security & limits</p>
                                     <label className="flex items-center gap-2 text-sm font-medium">
                                         <Switch
                                             checked={settings.spamProtection}
                                             onCheckedChange={checked => setSettings({ ...settings, spamProtection: checked })}
                                         />
-                                        Spam Protection
+                                        Spam protection
                                     </label>
                                     <p className="mt-1 text-xs text-muted-foreground">Quietly drops automated sign-ups using a hidden trap field.</p>
                                     <div className="mt-3 space-y-1.5">
@@ -1603,6 +1603,7 @@ function DroppableCanvas({
     onTabChange,
     showSectionNames = true,
     onRemoveField,
+    onMoveField,
     onToggleFieldWidth,
     onRemoveTab,
     onRemoveSection,
@@ -1618,7 +1619,7 @@ function DroppableCanvas({
         <div
             ref={setNodeRef}
             className={cn(
-                "mb-6 min-h-[280px] w-full max-w-[920px] flex-none rounded-xl border bg-card p-5 shadow-md transition-all",
+                "mb-4 min-h-[280px] w-full max-w-[920px] flex-none rounded-xl border bg-card p-5 shadow-md transition-all",
                 fields.length === 0 && "flex items-center justify-center border-dashed"
             )}
         >
@@ -1686,7 +1687,7 @@ function DroppableCanvas({
                                     >
                                         {sectionFields.length === 0 ? (
                                             <p className="text-xs text-muted-foreground">Drop fields into this section</p>
-                                        ) : sectionFields.map((field: FormField) => (
+                                        ) : sectionFields.map((field: FormField, index: number) => (
                                             <SortableField
                                                 key={field.id}
                                                 field={field}
@@ -1694,6 +1695,8 @@ function DroppableCanvas({
                                                 isSelected={selectedId === field.id}
                                                 onSelect={() => onSelect(field.id)}
                                                 onRemove={() => onRemoveField?.(field.id)}
+                                                onMoveUp={index > 0 ? () => onMoveField?.(field.id, -1) : undefined}
+                                                onMoveDown={index < sectionFields.length - 1 ? () => onMoveField?.(field.id, 1) : undefined}
                                                 onToggleWidth={() => onToggleFieldWidth?.(field.id)}
                                             />
                                         ))}
@@ -1708,19 +1711,19 @@ function DroppableCanvas({
     );
 }
 
-function SortableField({ field, columns, isSelected, onSelect, onRemove, onToggleWidth }: any) {
+function SortableField({ field, columns, isSelected, onSelect, onRemove, onMoveUp, onMoveDown, onToggleWidth }: any) {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: field.id });
 
     // Simple render of field based on type
     const renderInput = () => {
         switch (field.type) {
             case 'TEXTAREA':
-                return <Textarea rows={3} disabled placeholder={field.placeholder || "Long text answer"} className="resize-none text-sm" />;
+                return <Textarea aria-label={field.label} rows={3} disabled placeholder={field.placeholder || "Long text answer"} className="resize-none text-sm" />;
             case 'SELECT':
                 return (
                     <Select disabled>
-                        <SelectTrigger size="sm" className="w-full">
-                            <SelectValue placeholder="Select..." />
+                        <SelectTrigger aria-label={field.label} size="sm" className="w-full">
+                            <SelectValue placeholder="Select…" />
                         </SelectTrigger>
                         <SelectContent />
                     </Select>
@@ -1740,18 +1743,18 @@ function SortableField({ field, columns, isSelected, onSelect, onRemove, onToggl
             case 'FILE':
                 return (
                     <div className="rounded border border-dashed p-4 text-center text-sm text-muted-foreground">
-                        File Upload Area
+                        File upload area
                     </div>
                 );
             case 'HIDDEN':
                 return (
                     <div className="flex items-center gap-2 rounded border border-dashed border-yellow-500 bg-yellow-500/10 p-2">
                         <VisibilityOffIcon className="size-4" />
-                        <span className="text-xs">Hidden Field: {field.mapping || 'Unmapped'}</span>
+                        <span className="text-xs">Hidden field: {field.mapping || 'Unmapped'}</span>
                     </div>
                 );
             default:
-                return <Input disabled placeholder={field.placeholder || field.label} className="text-sm" />;
+                return <Input aria-label={field.label} disabled placeholder={field.placeholder || field.label} className="text-sm" />;
         }
     };
 
@@ -1778,7 +1781,7 @@ function SortableField({ field, columns, isSelected, onSelect, onRemove, onToggl
                     : "border-transparent hover:-translate-y-px hover:border-border hover:bg-accent/60 hover:shadow-sm"
             )}
         >
-            <div className="mb-2 flex items-center justify-between gap-2 pr-14">
+            <div className="mb-2 flex items-center justify-between gap-2 pr-28">
                 {/* A real button, so a field can be chosen from the keyboard (UI/UX plan §5.13). */}
                 <button
                     type="button"
@@ -1791,7 +1794,10 @@ function SortableField({ field, columns, isSelected, onSelect, onRemove, onToggl
                 <div
                     {...attributes}
                     {...listeners}
-                    aria-label={`Drag to reorder ${field.label}`}
+                    // Mouse and touch only; the Move buttons do the same from the keyboard.
+                    aria-hidden
+                    tabIndex={-1}
+                    title="Drag to reorder"
                     className="flex cursor-grab rounded-sm text-muted-foreground/60 hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                     <DragIndicatorIcon className="size-4" />
@@ -1804,6 +1810,24 @@ function SortableField({ field, columns, isSelected, onSelect, onRemove, onToggl
                     isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                 )}
             >
+                {([["up", onMoveUp, ArrowUpIcon], ["down", onMoveDown, ArrowDownIcon]] as const).map(([direction, move, Icon]) => (
+                    <Button
+                        key={direction}
+                        variant="outline"
+                        size="icon-xs"
+                        className="size-6 bg-card"
+                        aria-label={`Move ${field.label} ${direction}`}
+                        title={`Move ${direction}`}
+                        disabled={!move}
+                        onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            move?.();
+                        }}
+                    >
+                        <Icon className="size-[15px]" />
+                    </Button>
+                ))}
                 {columns === 2 && (
                     <Button
                         variant="outline"

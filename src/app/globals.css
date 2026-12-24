@@ -15,7 +15,7 @@
   /* The Unnatify logo (components/brand/brand-logo.tsx). Brand colours, the same in every palette. */
   --brand-mark: #1b6c31;
   --brand-ink: #1a1c19;
-  --app-header-offset: 56px;
+  --app-header-offset: 48px;
   --page-gutter: 16px;
   --section-gap: 24px;
   --background: #F6F7F9;
@@ -551,6 +551,27 @@ html.dark[data-color-theme="grape"] {
   --shadow-dialog: 0 12px 32px rgba(16, 24, 40, 0.16);
 }
 
+/* The WhatsApp chat button and window share the bottom right corner with toasts. */
+[data-chat-button="on"] [data-sonner-toaster][data-y-position="bottom"] { bottom: 5.25rem; }
+[data-chat-window="open"] [data-sonner-toaster][data-y-position="bottom"][data-x-position="right"] { bottom: 1.5rem; }
+@media (min-width: 768px) {
+  [data-chat-window="open"] [data-sonner-toaster][data-y-position="bottom"][data-x-position="right"] { right: 440px; }
+}
+@media (max-width: 767px) {
+  [data-chat-button="on"] [data-sonner-toaster][data-y-position="bottom"] { bottom: 9rem; }
+  [data-chat-window="open"] [data-sonner-toaster][data-y-position="bottom"][data-x-position="right"] { bottom: 5rem; }
+}
+
+/* Small tables marked data-phone-cards read as cards on a phone instead of being cut off (UI review
+   M1): each row stacks its cells, and data-label names the value. */
+@media (max-width: 767px) {
+  table[data-phone-cards] thead { display: none; }
+  table[data-phone-cards], table[data-phone-cards] :is(tbody, tr) { display: block; }
+  table[data-phone-cards] tr { padding: 0.75rem 1rem; }
+  table[data-phone-cards] td { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.125rem 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+  table[data-phone-cards] td[data-label]::before { content: attr(data-label); flex-shrink: 0; font-size: 0.75rem; color: var(--muted-foreground); }
+}
+
 @layer base {
   *, ::before, ::after {
     border-color: var(--border);
@@ -633,4 +654,18 @@ body {
 }
 [data-sonner-toast] {
   overflow-wrap: anywhere;
+}
+/* The x that closes a toast sits on its top right corner; the library's own place is the left one. */
+[data-sonner-toaster][data-sonner-toaster][data-sonner-toaster] {
+  --toast-close-button-start: unset;
+  --toast-close-button-end: 0;
+  --toast-close-button-transform: translate(35%, -35%);
+}
+[data-sonner-toast][data-styled="true"] [data-close-button] {
+  height: 24px;
+  width: 24px;
+}
+[data-sonner-toast][data-styled="true"] [data-button][data-action] {
+  background: var(--primary);
+  color: var(--primary-foreground);
 }

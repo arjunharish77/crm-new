@@ -1,515 +1,326 @@
-'use client';
+"use client";
 
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { AlertTriangle, History, ListFilter, Lock, Send, UserCheck } from "lucide-react";
+import { toast } from "sonner";
+import { apiFetch } from "@/lib/api";
+import { formatWorkspaceDate, formatWorkspaceDateTime, workspaceDateInputToIso } from "@/lib/date-format";
+import { auditActionLabel, auditFieldChanges, auditHref, auditSentenceText, auditTypeLabel } from "@/lib/display/audit";
+import { useAuth } from "@/providers/auth-provider";
 import { PageHeader } from "@/components/layout/page-header";
+import { AuditLogTable, REVIEW_LABELS, auditActor, useAuditPage, type AuditEntry, type AuditReviewStatus } from "@/components/audit/audit-log-table";
+import { ListToolbar, type FilterChip } from "@/components/common/list-toolbar";
+import { SavedFiltersMenu } from "@/components/common/saved-filters-menu";
+import { DescriptionList } from "@/components/common/section";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { OptionSelect } from "@/components/communications/shared/option-select";
+import { QueueExportButton } from "@/components/exports/queue-export-button";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 
-import React, { useState, useEffect, useRef } from 'react';
-import { useDebouncedValue } from '@/hooks/use-debounced-value';
-import { History, Search, Eye, Shield, AlertTriangle, Lock, Send, Loader2, UserCheck } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
-import { useAuth } from '@/providers/auth-provider';
-import { formatWorkspaceDateTime } from '@/lib/date-format';
-import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
-import { Label } from '@/components/ui/label';
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table';
-import { StandardDialog } from '@/components/common/standard-dialog';
-import { TableSkeleton } from '@/components/common/skeletons';
-import { EmptyState } from '@/components/common/empty-state';
-import { SavedFiltersMenu } from '@/components/common/saved-filters-menu';
-import { QueueExportButton } from '@/components/exports/queue-export-button';
-import { toast } from 'sonner';
-import { cn } from '@/lib/utils';
+type AuditLogComment = { id: string; body: string; createdAt: string; authorName: string | null; authorEmail: string | null };
+type Filters = { entityType: string; action: string; userId: string; reviewStatus: string; flagged: boolean; legalHold: boolean; privacy: boolean; dateFrom: string; dateTo: string };
+type QuickView = "all" | "privacy" | "flagged" | "hold";
+type Options = { people: Array<{ id: string; name: string }>; actions: string[]; entityTypes: string[] };
 
-interface AuditLog {
-    id: string;
-    action: string;
-    entityType: string;
-    entityId: string;
-    createdAt: string;
-    user: { name: string; email: string };
-    changes: any;
-    metadata: any;
-    reviewStatus: 'UNREVIEWED' | 'IN_REVIEW' | 'RESOLVED';
-    reviewer: { name: string; email: string } | null;
-    reviewedBy: { name: string; email: string } | null;
-    reviewedAt: string | null;
-    reviewNote: string | null;
-    flagged: boolean;
-    flagReason: string | null;
-    legalHold: boolean;
+const DEFAULT_FILTERS: Filters = { entityType: "", action: "", userId: "", reviewStatus: "", flagged: false, legalHold: false, privacy: false, dateFrom: "", dateTo: "" };
+const QUICK_VIEWS: ReadonlyArray<{ value: QuickView; label: string }> = [
+    { value: "all", label: "Everything" },
+    { value: "privacy", label: "Privacy" },
+    { value: "flagged", label: "Unusual" },
+    { value: "hold", label: "Legal hold" },
+];
+const PRIVACY_TYPES = ["EXPORT_REQUEST", "COMMUNICATION_CONSENT", "COMMUNICATION_SUPPRESSION", "PRIVACY_REQUEST"];
+const REVIEW_OPTIONS = (Object.keys(REVIEW_LABELS) as AuditReviewStatus[]).map((value) => ({ value, label: REVIEW_LABELS[value] }));
+
+/** The start of the day after a yyyy-mm-dd day, so "To" includes that whole day. */
+function dayAfterIso(day: string) {
+    const next = new Date(`${day}T00:00:00Z`);
+    if (Number.isNaN(next.getTime())) return null;
+    next.setUTCDate(next.getUTCDate() + 1);
+    return workspaceDateInputToIso(next.toISOString().slice(0, 10));
 }
 
-interface AuditLogComment {
-    id: string;
-    body: string;
-    createdAt: string;
-    authorName: string | null;
-    authorEmail: string | null;
+/** Stored values that read the same ("LEAD", "Lead") are one choice. A saved filter's value stays choosable. */
+function choices(values: string[], label: (value: string) => string, selected: string) {
+    const groups = new Map<string, string[]>();
+    for (const value of values) groups.set(label(value), [...(groups.get(label(value)) ?? []), value]);
+    const options = [...groups].map(([text, stored]) => ({ value: stored.sort().join(","), label: text })).sort((a, b) => a.label.localeCompare(b.label));
+    if (selected && !options.some((option) => option.value === selected)) options.unshift({ value: selected, label: label(selected.split(",")[0]) });
+    return options;
 }
 
-const ACTION_CLASSNAMES: Record<string, string> = {
-    CREATE: 'border-status-success bg-status-success text-status-success-foreground',
-    UPDATE: 'border-status-info bg-status-info text-status-info-foreground',
-    DELETE: 'border-destructive/30 bg-destructive/10 text-destructive',
-    LOGIN_FAILED: 'border-destructive/30 bg-destructive/10 text-destructive',
-    IMPERSONATE: 'border-status-warning bg-status-warning text-status-warning-foreground',
-    DOWNLOAD: 'border-status-warning bg-status-warning text-status-warning-foreground',
-    EXPORT: 'border-status-warning bg-status-warning text-status-warning-foreground',
-};
+function queryFor(filters: Filters) {
+    const params = new URLSearchParams();
+    if (filters.privacy) params.set("category", "privacy");
+    else if (filters.entityType) params.set("entityType", filters.entityType);
+    if (filters.action) params.set("action", filters.action);
+    if (filters.userId) params.set("userId", filters.userId);
+    if (filters.reviewStatus) params.set("reviewStatus", filters.reviewStatus);
+    if (filters.flagged) params.set("flagged", "true");
+    if (filters.legalHold) params.set("legalHold", "true");
+    const from = workspaceDateInputToIso(filters.dateFrom);
+    const before = filters.dateTo ? dayAfterIso(filters.dateTo) : null;
+    if (from) params.set("dateFrom", from);
+    if (before) params.set("dateBefore", before);
+    return params.toString();
+}
 
-const REVIEW_STATUS_CLASSNAMES: Record<string, string> = {
-    UNREVIEWED: 'border-border bg-muted text-muted-foreground',
-    IN_REVIEW: 'border-status-info bg-status-info text-status-info-foreground',
-    RESOLVED: 'border-status-success bg-status-success text-status-success-foreground',
-};
-
-const DEFAULT_FILTERS = { entityType: '', action: '', userId: '', reviewStatus: '', flagged: false, legalHold: false, dateFrom: '', dateTo: '' };
+/** The same filters for the export, in the shape the export reads. */
+function exportFilters(filters: Filters) {
+    const conditions: Array<{ field: string; operator: string; value: unknown }> = [];
+    const types = filters.privacy ? PRIVACY_TYPES : filters.entityType.split(",").filter(Boolean);
+    if (types.length) conditions.push({ field: "entityType", operator: "in", value: types });
+    if (filters.action) conditions.push({ field: "action", operator: "in", value: filters.action.split(",") });
+    if (filters.userId) conditions.push({ field: "userId", operator: "equals", value: filters.userId });
+    if (filters.reviewStatus) conditions.push({ field: "reviewStatus", operator: "equals", value: filters.reviewStatus });
+    const from = workspaceDateInputToIso(filters.dateFrom);
+    const before = filters.dateTo ? dayAfterIso(filters.dateTo) : null;
+    if (from) conditions.push({ field: "createdAt", operator: "gte", value: from });
+    if (before) conditions.push({ field: "createdAt", operator: "less_than", value: before });
+    return { ...(conditions.length ? { logic: "AND", conditions } : {}), flagged: filters.flagged || undefined, legalHold: filters.legalHold || undefined };
+}
 
 export default function AuditLogPage() {
     const { user } = useAuth();
-    const [logs, setLogs] = useState<AuditLog[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [loadError, setLoadError] = useState(false);
-    const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
-    const [filters, setFilters] = useState(DEFAULT_FILTERS);
-    const [category, setCategory] = useState<'' | 'privacy'>('');
-    const [comments, setComments] = useState<AuditLogComment[]>([]);
-    const [loadingComments, setLoadingComments] = useState(false);
-    const [newComment, setNewComment] = useState('');
-    const [postingComment, setPostingComment] = useState(false);
-    const [savingReview, setSavingReview] = useState(false);
-    const [reviewNote, setReviewNote] = useState('');
-    const [savingHold, setSavingHold] = useState(false);
+    const isAdmin = !!(user?.isTenantAdmin || user?.isPlatformAdmin);
+    const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
+    const [paging, setPaging] = useState({ pageIndex: 0, pageSize: 25 });
+    const [options, setOptions] = useState<Options>({ people: [], actions: [], entityTypes: [] });
+    const [selected, setSelected] = useState<AuditEntry | null>(null);
 
-    // Typed filters wait for a pause, and only the newest answer is shown (round-2 plan F8).
-    const appliedFilters = useDebouncedValue(filters, 350);
-    const requestSeq = useRef(0);
-    useEffect(() => {
-        fetchLogs();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [appliedFilters, category]);
+    const query = useMemo(() => queryFor(filters), [filters]);
+    const page = useAuditPage(query, paging.pageIndex, paging.pageSize);
 
     useEffect(() => {
-        if (!selectedLog) return;
-        setReviewNote(selectedLog.reviewNote || '');
-        setLoadingComments(true);
-        apiFetch<AuditLogComment[]>(`/governance/audit-logs/${selectedLog.id}/comments`)
-            .then((data) => setComments(Array.isArray(data) ? data : []))
-            .catch(() => setComments([]))
-            .finally(() => setLoadingComments(false));
-    }, [selectedLog]);
+        apiFetch<Options>("/governance/audit-logs/options").then((data) => setOptions({ people: data?.people ?? [], actions: data?.actions ?? [], entityTypes: data?.entityTypes ?? [] })).catch(() => undefined);
+    }, []);
 
-    const fetchLogs = async () => {
-        const seq = ++requestSeq.current;
-        const filters = appliedFilters;
-        setLoading(true);
-        setLoadError(false);
+    const change = (patch: Partial<Filters>) => {
+        setFilters((current) => ({ ...current, ...patch }));
+        setPaging((current) => ({ ...current, pageIndex: 0 }));
+    };
+    const clear = () => change(DEFAULT_FILTERS);
+    const quickView: QuickView = filters.privacy ? "privacy" : filters.flagged ? "flagged" : filters.legalHold ? "hold" : "all";
+    const updateEntry = (id: string, patch: Partial<AuditEntry>) => {
+        setSelected((current) => (current?.id === id ? { ...current, ...patch } : current));
+        page.update(id, patch);
+    };
+
+    const people = options.people.map((person) => ({ value: person.id, label: person.name }));
+    if (filters.userId && !people.some((person) => person.value === filters.userId)) people.unshift({ value: filters.userId, label: "A former user" });
+    const actionOptions = choices(options.actions, auditActionLabel, filters.action);
+    const typeOptions = choices(options.entityTypes, auditTypeLabel, filters.entityType);
+    const nameOf = (list: Array<{ value: string; label: string }>, value: string) => list.find((option) => option.value === value)?.label ?? value;
+    // What is filtered right now, each removable on its own (the quick views are not repeated here).
+    const chips: FilterChip[] = [
+        ...(filters.userId ? [{ id: "person", label: `Person: ${nameOf(people, filters.userId)}`, onRemove: () => change({ userId: "" }) }] : []),
+        ...(filters.action ? [{ id: "action", label: `Action: ${nameOf(actionOptions, filters.action)}`, onRemove: () => change({ action: "" }) }] : []),
+        ...(filters.entityType && !filters.privacy ? [{ id: "type", label: `Type: ${nameOf(typeOptions, filters.entityType)}`, onRemove: () => change({ entityType: "" }) }] : []),
+        ...(filters.reviewStatus ? [{ id: "review", label: `Review: ${nameOf(REVIEW_OPTIONS, filters.reviewStatus)}`, onRemove: () => change({ reviewStatus: "" }) }] : []),
+        ...(filters.dateFrom ? [{ id: "from", label: `From ${formatWorkspaceDate(workspaceDateInputToIso(filters.dateFrom) ?? filters.dateFrom)}`, onRemove: () => change({ dateFrom: "" }) }] : []),
+        ...(filters.dateTo ? [{ id: "to", label: `To ${formatWorkspaceDate(workspaceDateInputToIso(filters.dateTo) ?? filters.dateTo)}`, onRemove: () => change({ dateTo: "" }) }] : []),
+    ];
+
+    return (
+        <div className="min-w-0">
+            <PageHeader
+                title="Audit log"
+                description="Who changed what, and when."
+                actions={<QueueExportButton moduleName="AUDIT_LOGS" filters={exportFilters(filters)} label="Export" />}
+            />
+            <AuditLogTable
+                page={page}
+                {...paging}
+                onPaginationChange={setPaging}
+                onOpen={setSelected}
+                isAdmin={isAdmin}
+                showActor
+                storageKey="audit-log"
+                filtered={query !== ""}
+                onClearFilters={clear}
+                emptyTitle="Nothing recorded yet"
+                emptyDescription="Changes people make in this workspace show here."
+                toolbar={
+                    // One line: the quick views, what is filtered, and a Filters button whose choices open beside it.
+                    <ListToolbar
+                        quickFilters={QUICK_VIEWS}
+                        quickFilter={quickView}
+                        onQuickFilterChange={(view) => change({ privacy: view === "privacy", flagged: view === "flagged", legalHold: view === "hold", ...(view === "privacy" ? { entityType: "" } : {}) })}
+                        chips={chips}
+                        onClearAll={clear}
+                        actions={<>
+                            <Popover>
+                                <PopoverTrigger asChild>
+                                    <Button variant="outline" size="sm"><ListFilter className="size-4" />Filters{chips.length ? <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums">{chips.length}</span> : null}</Button>
+                                </PopoverTrigger>
+                                <PopoverContent align="end" className="w-[min(30rem,calc(100vw-2rem))] p-3">
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1"><Label htmlFor="audit-filter-person">Person</Label><OptionSelect id="audit-filter-person" className="w-full" emptyLabel="Anyone" value={filters.userId} onValueChange={(userId) => change({ userId })} options={people} /></div>
+                                        <div className="space-y-1"><Label htmlFor="audit-filter-action">Action</Label><OptionSelect id="audit-filter-action" className="w-full" emptyLabel="Any action" value={filters.action} onValueChange={(action) => change({ action })} options={actionOptions} /></div>
+                                        {filters.privacy ? null : <div className="space-y-1"><Label htmlFor="audit-filter-type">Record type</Label><OptionSelect id="audit-filter-type" className="w-full" emptyLabel="Any record type" value={filters.entityType} onValueChange={(entityType) => change({ entityType })} options={typeOptions} /></div>}
+                                        <div className="space-y-1"><Label htmlFor="audit-filter-review">Review</Label><OptionSelect id="audit-filter-review" className="w-full" emptyLabel="Any review status" value={filters.reviewStatus} onValueChange={(reviewStatus) => change({ reviewStatus })} options={REVIEW_OPTIONS} /></div>
+                                        <div className="space-y-1"><Label htmlFor="audit-filter-from">From</Label><Input id="audit-filter-from" type="date" max={filters.dateTo || undefined} value={filters.dateFrom} onChange={(event) => change({ dateFrom: event.target.value })} /></div>
+                                        <div className="space-y-1"><Label htmlFor="audit-filter-to">To</Label><Input id="audit-filter-to" type="date" min={filters.dateFrom || undefined} value={filters.dateTo} onChange={(event) => change({ dateTo: event.target.value })} /></div>
+                                    </div>
+                                </PopoverContent>
+                            </Popover>
+                            <SavedFiltersMenu module="AUDIT_LOGS" activeFilter={query ? filters : {}} onApply={(saved) => change({ ...DEFAULT_FILTERS, ...saved })} onClear={clear} />
+                            {query && chips.length < 2 ? <Button variant="ghost" size="sm" onClick={clear}>Clear filters</Button> : null}
+                        </>}
+                    />
+                }
+            />
+            {selected ? <EntryDialog key={selected.id} entry={selected} isAdmin={isAdmin} me={user} onChange={(patch) => updateEntry(selected.id, patch)} onClose={() => setSelected(null)} /> : null}
+        </div>
+    );
+}
+
+function EntryDialog({ entry, isAdmin, me, onChange, onClose }: { entry: AuditEntry; isAdmin: boolean; me: { id?: string; name?: string | null; email: string } | null; onChange: (patch: Partial<AuditEntry>) => void; onClose: () => void }) {
+    const [note, setNote] = useState(entry.reviewNote || "");
+    const [comments, setComments] = useState<AuditLogComment[] | null>(null);
+    const [newComment, setNewComment] = useState("");
+    const [busy, setBusy] = useState<"" | "review" | "hold" | "comment">("");
+    const open = useRef(true);
+    const changes = auditFieldChanges(entry.changes);
+    const href = auditHref(entry, { isAdmin });
+
+    const loadComments = useCallback(async () => {
+        const data = await apiFetch<AuditLogComment[]>(`/governance/audit-logs/${entry.id}/comments`).catch(() => []);
+        if (open.current) setComments(Array.isArray(data) ? data : []);
+    }, [entry.id]);
+    useEffect(() => {
+        open.current = true;
+        void loadComments();
+        return () => { open.current = false; };
+    }, [loadComments]);
+
+    const review = async (body: Record<string, unknown>, patch: Partial<AuditEntry>, done: string) => {
+        setBusy("review");
         try {
-            const params = new URLSearchParams({ entityType: filters.entityType, action: filters.action });
-            if (filters.userId) params.set('userId', filters.userId);
-            if (category) params.set('category', category);
-            if (filters.reviewStatus) params.set('reviewStatus', filters.reviewStatus);
-            if (filters.flagged) params.set('flagged', 'true');
-            if (filters.legalHold) params.set('legalHold', 'true');
-            if (filters.dateFrom) params.set('dateFrom', new Date(filters.dateFrom).toISOString());
-            if (filters.dateTo) params.set('dateTo', new Date(filters.dateTo).toISOString());
-            const data = await apiFetch(`/governance/audit-logs?${params.toString()}`);
-            if (seq !== requestSeq.current) return;
-            setLogs(data || []);
-        } catch {
-            if (seq === requestSeq.current) setLoadError(true);
-        } finally {
-            if (seq === requestSeq.current) setLoading(false);
-        }
-    };
-
-    const applySavedFilter = (saved: any) => {
-        setFilters({ ...DEFAULT_FILTERS, ...saved });
-    };
-
-    const refreshSelected = (updated: Partial<AuditLog>) => {
-        setSelectedLog((current) => (current ? { ...current, ...updated } : current));
-        setLogs((current) => current.map((log) => (log.id === selectedLog?.id ? { ...log, ...updated } : log)));
-    };
-
-    const updateReviewStatus = async (status: AuditLog['reviewStatus']) => {
-        if (!selectedLog) return;
-        setSavingReview(true);
-        try {
-            await apiFetch(`/governance/audit-logs/${selectedLog.id}/review`, {
-                method: 'PATCH',
-                body: JSON.stringify({ reviewStatus: status, reviewNote: reviewNote || null }),
-            });
-            refreshSelected({ reviewStatus: status, reviewNote });
-            toast.success('Review status updated');
+            await apiFetch(`/governance/audit-logs/${entry.id}/review`, { method: "PATCH", body: JSON.stringify(body) });
+            onChange(patch);
+            toast.success(done);
         } catch (error: any) {
-            toast.error(error?.message || 'Failed to update review status');
+            toast.error(error?.message || "Couldn't save the review");
         } finally {
-            setSavingReview(false);
+            setBusy("");
         }
     };
-
-    const assignToMe = async () => {
-        if (!selectedLog || !user) return;
-        setSavingReview(true);
+    const toggleHold = async () => {
+        const legalHold = !entry.legalHold;
+        setBusy("hold");
         try {
-            await apiFetch(`/governance/audit-logs/${selectedLog.id}/review`, {
-                method: 'PATCH',
-                body: JSON.stringify({ reviewerId: user.id, reviewStatus: 'IN_REVIEW' }),
-            });
-            refreshSelected({ reviewer: { name: user.name || user.email, email: user.email }, reviewStatus: 'IN_REVIEW' });
-            toast.success('Assigned to you');
+            await apiFetch(`/governance/audit-logs/${entry.id}/legal-hold`, { method: "PATCH", body: JSON.stringify({ legalHold }) });
+            onChange({ legalHold });
+            toast.success(legalHold ? "Kept on legal hold" : "Legal hold removed");
         } catch (error: any) {
-            toast.error(error?.message || 'Failed to assign');
+            toast.error(error?.message || "Couldn't change the legal hold");
         } finally {
-            setSavingReview(false);
+            setBusy("");
         }
     };
-
-    const toggleLegalHold = async () => {
-        if (!selectedLog) return;
-        setSavingHold(true);
-        try {
-            const nextHold = !selectedLog.legalHold;
-            await apiFetch(`/governance/audit-logs/${selectedLog.id}/legal-hold`, {
-                method: 'PATCH',
-                body: JSON.stringify({ legalHold: nextHold }),
-            });
-            refreshSelected({ legalHold: nextHold });
-            toast.success(nextHold ? 'Legal hold applied -- excluded from retention purge' : 'Legal hold removed');
-        } catch (error: any) {
-            toast.error(error?.message || 'Failed to update legal hold');
-        } finally {
-            setSavingHold(false);
-        }
-    };
-
     const postComment = async () => {
-        if (!selectedLog || !newComment.trim()) return;
-        setPostingComment(true);
+        if (!newComment.trim() || busy) return;
+        setBusy("comment");
         try {
-            await apiFetch(`/governance/audit-logs/${selectedLog.id}/comments`, {
-                method: 'POST',
-                body: JSON.stringify({ body: newComment.trim() }),
-            });
-            setNewComment('');
-            const data = await apiFetch<AuditLogComment[]>(`/governance/audit-logs/${selectedLog.id}/comments`);
-            setComments(Array.isArray(data) ? data : []);
+            await apiFetch(`/governance/audit-logs/${entry.id}/comments`, { method: "POST", body: JSON.stringify({ body: newComment.trim() }) });
+            setNewComment("");
+            await loadComments();
         } catch (error: any) {
-            toast.error(error?.message || 'Failed to add comment');
+            toast.error(error?.message || "Couldn't add the comment");
         } finally {
-            setPostingComment(false);
+            setBusy("");
         }
     };
 
     return (
-        <div className="min-w-0">
-            <PageHeader title="Audit log" description="Trace actions across your workspace and review evidence." actions={
-                <QueueExportButton
-                    moduleName="AUDIT_LOGS"
-                    filters={{
-                        entityType: filters.entityType || undefined,
-                        action: filters.action || undefined,
-                        reviewStatus: filters.reviewStatus || undefined,
-                        flagged: filters.flagged || undefined,
-                        legalHold: filters.legalHold || undefined,
-                    }}
-                    label="Export Evidence"
-                />
-            } />
+        <StandardDialog
+            open
+            onClose={onClose}
+            title={auditSentenceText(auditActor(entry), entry)}
+            subtitle={formatWorkspaceDateTime(entry.createdAt, { seconds: true })}
+            icon={<History className="size-4" />}
+            maxWidth="md"
+            actions={<>
+                {href ? <Button variant="outline" asChild><Link href={href}>Open {entry.recordName ? "record" : "page"}</Link></Button> : null}
+                <Button variant="outline" onClick={onClose}>Close</Button>
+            </>}
+        >
+            <div className="flex flex-col gap-5 pb-1">
+                {entry.flagged ? (
+                    <div className="flex items-start gap-2 rounded-lg bg-status-warning p-3 text-sm text-status-warning-foreground">
+                        <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
+                        <span>{entry.flagReason || "This looks unusual for this person."}</span>
+                    </div>
+                ) : null}
 
-            <div className="mb-3 flex flex-wrap gap-2">
-                <Button
-                    variant={category === '' ? 'secondary' : 'outline'}
-                    size="sm"
-                    onClick={() => setCategory('')}
-                >
-                    All Activity
-                </Button>
-                <Button
-                    variant={category === 'privacy' ? 'secondary' : 'outline'}
-                    size="sm"
-                    onClick={() => setCategory('privacy')}
-                >
-                    <Shield className="size-3.5" />
-                    Privacy activity
-                </Button>
-                <Button
-                    variant={filters.flagged ? 'secondary' : 'outline'}
-                    size="sm"
-                    onClick={() => setFilters({ ...filters, flagged: !filters.flagged })}
-                >
-                    <AlertTriangle className="size-3.5" />
-                    Flagged
-                </Button>
-                <Button
-                    variant={filters.legalHold ? 'secondary' : 'outline'}
-                    size="sm"
-                    onClick={() => setFilters({ ...filters, legalHold: !filters.legalHold })}
-                >
-                    <Lock className="size-3.5" />
-                    Legal Hold
-                </Button>
-            </div>
+                <section aria-labelledby="audit-changes" className="space-y-2">
+                    <h3 id="audit-changes" className="text-sm font-semibold">What changed</h3>
+                    {changes.length ? (
+                        <DescriptionList items={changes.map((change) => ({
+                            label: change.label,
+                            value: change.before === "—" ? change.after : <><span className="text-muted-foreground line-through">{change.before}</span> <span aria-hidden>→</span><span className="sr-only">changed to</span> {change.after}</>,
+                        }))} />
+                    ) : <p className="text-sm text-muted-foreground">No field changes were saved with this entry.</p>}
+                </section>
 
-            {category === "privacy" && <p className="mb-3 text-sm text-muted-foreground">Exports, consent, suppression and data privacy requests.</p>}
-            <div className="mb-6 flex flex-wrap items-center gap-2">
-                <Input
-                    className="w-full sm:w-56"
-                    aria-label="Filter by entity"
-                    placeholder="Filter by Entity (e.g. LEAD)"
-                    value={filters.entityType}
-                    onChange={(e) => setFilters({ ...filters, entityType: e.target.value })}
-                />
-                <Input
-                    className="w-full sm:w-56"
-                    aria-label="Filter by action"
-                    placeholder="Filter by Action (e.g. UPDATE)"
-                    value={filters.action}
-                    onChange={(e) => setFilters({ ...filters, action: e.target.value })}
-                />
-                <Input
-                    className="w-full sm:w-56"
-                    aria-label="Filter by user ID"
-                    placeholder="Filter by User ID"
-                    value={filters.userId}
-                    onChange={(e) => setFilters({ ...filters, userId: e.target.value })}
-                />
-                <Select value={filters.reviewStatus || '__any'} onValueChange={(v) => setFilters({ ...filters, reviewStatus: v === '__any' ? '' : v })}>
-                    <SelectTrigger aria-label="Review status" className="w-full sm:w-44"><SelectValue placeholder="Review status" /></SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="__any">Any review status</SelectItem>
-                        <SelectItem value="UNREVIEWED">Unreviewed</SelectItem>
-                        <SelectItem value="IN_REVIEW">In Review</SelectItem>
-                        <SelectItem value="RESOLVED">Resolved</SelectItem>
-                    </SelectContent>
-                </Select>
-                <Input
-                    type="date"
-                    className="w-full sm:w-40"
-                    aria-label="From date"
-                    value={filters.dateFrom}
-                    onChange={(e) => setFilters({ ...filters, dateFrom: e.target.value })}
-                />
-                <Input
-                    type="date"
-                    className="w-full sm:w-40"
-                    aria-label="To date"
-                    value={filters.dateTo}
-                    onChange={(e) => setFilters({ ...filters, dateTo: e.target.value })}
-                />
-                <Button variant="outline" onClick={fetchLogs}>
-                    <Search className="size-4" />
-                    Search
-                </Button>
-                <SavedFiltersMenu module="AUDIT_LOGS" activeFilter={filters} onApply={applySavedFilter} onClear={() => setFilters(DEFAULT_FILTERS)} />
-            </div>
-
-            {loading ? (
-                <TableSkeleton rows={8} columns={6} hasToolbar={false} />
-            ) : loadError ? (
-                    <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load audit logs. <Button variant="outline" size="sm" onClick={fetchLogs}>Retry</Button></div>
-                ) : logs.length === 0 ? (
-                <div className="rounded-xl border">
-                    <EmptyState
-                        icon={<History className="size-10 text-muted-foreground opacity-50" />}
-                        title="No audit logs found"
-                    />
-                </div>
-            ) : (
-                <div className="overflow-hidden rounded-xl border">
-                    <Table>
-                        <TableHeader>
-                            <TableRow className="bg-primary/5">
-                                <TableHead>Timestamp</TableHead>
-                                <TableHead>User</TableHead>
-                                <TableHead>Action</TableHead>
-                                <TableHead>Entity</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead>Details</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {logs.map((log) => (
-                                <TableRow
-                                    key={log.id}
-                                    className="cursor-pointer"
-                                    onClick={() => setSelectedLog(log)}
-                                >
-                                    <TableCell>{formatWorkspaceDateTime(log.createdAt, { seconds: true })}</TableCell>
-                                    <TableCell>
-                                        <div className="text-sm">{log.user.name}</div>
-                                        <div className="text-xs text-muted-foreground">{log.user.email}</div>
-                                    </TableCell>
-                                    <TableCell>
-                                        <Badge variant="outline" className={cn(ACTION_CLASSNAMES[log.action])}>
-                                            {log.action}
-                                        </Badge>
-                                    </TableCell>
-                                    <TableCell>
-                                        <div className="text-sm">{log.entityType}</div>
-                                        <div className="text-xs text-muted-foreground">Record change</div>
-                                    </TableCell>
-                                    <TableCell>
-                                        <div className="flex flex-wrap gap-1">
-                                            <Badge variant="outline" className={cn(REVIEW_STATUS_CLASSNAMES[log.reviewStatus])}>
-                                                {log.reviewStatus.replace('_', ' ')}
-                                            </Badge>
-                                            {log.flagged && (
-                                                <Badge variant="outline" className="border-status-warning bg-status-warning text-status-warning-foreground">
-                                                    <AlertTriangle className="size-3" />
-                                                    Flagged
-                                                </Badge>
-                                            )}
-                                            {log.legalHold && (
-                                                <Badge variant="outline" className="border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-400">
-                                                    <Lock className="size-3" />
-                                                    Hold
-                                                </Badge>
-                                            )}
-                                        </div>
-                                    </TableCell>
-                                    <TableCell>
-                                        <Button
-                                            variant="ghost"
-                                            size="icon-sm"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setSelectedLog(log);
-                                            }}
-                                        >
-                                            <Eye className="size-4" />
-                                        </Button>
-                                    </TableCell>
-                                </TableRow>
-                            ))}
-                        </TableBody>
-                    </Table>
-                </div>
-            )}
-
-            <StandardDialog
-                open={!!selectedLog}
-                onClose={() => setSelectedLog(null)}
-                title={selectedLog ? `${selectedLog.action} ${selectedLog.entityType}` : "Audit Detail"}
-                subtitle="Full change record"
-                icon={<History className="size-4" />}
-                maxWidth="md"
-                actions={
-                    <Button variant="outline" onClick={() => setSelectedLog(null)}>Close</Button>
-                }
-            >
-                {selectedLog && (
-                    <div className="flex flex-col gap-4 pb-1">
-                        {selectedLog.flagged && (
-                            <div className="flex items-start gap-2 rounded-lg border border-status-warning bg-status-warning p-3 text-sm text-status-warning-foreground">
-                                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                                <span>{selectedLog.flagReason || 'Flagged as anomalous activity.'}</span>
-                            </div>
-                        )}
-
-                        <div className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
-                            <div>
-                                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Review Status</p>
-                                <Select value={selectedLog.reviewStatus} onValueChange={(v) => updateReviewStatus(v as AuditLog['reviewStatus'])} disabled={savingReview}>
-                                    <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="UNREVIEWED">Unreviewed</SelectItem>
-                                        <SelectItem value="IN_REVIEW">In Review</SelectItem>
-                                        <SelectItem value="RESOLVED">Resolved</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                            <div>
-                                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Reviewer</p>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-sm">{selectedLog.reviewer?.name || 'Unassigned'}</span>
-                                    <Button variant="outline" size="sm" onClick={assignToMe} disabled={savingReview}>
-                                        <UserCheck className="size-3.5" />
-                                        Assign to me
-                                    </Button>
-                                </div>
-                            </div>
-                            <div className="sm:col-span-2 space-y-1.5">
-                                <Label className="text-xs">Review note</Label>
-                                <Textarea value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} rows={2} placeholder="Findings, follow-up, or justification..." />
-                                <Button size="sm" variant="outline" onClick={() => updateReviewStatus(selectedLog.reviewStatus)} disabled={savingReview}>
-                                    {savingReview ? <Loader2 className="size-3.5 animate-spin" /> : 'Save note'}
-                                </Button>
-                            </div>
-                            <div className="sm:col-span-2 flex flex-wrap items-center justify-between border-t pt-3">
-                                <div>
-                                    <p className="text-sm font-medium">Legal Hold</p>
-                                    <p className="text-xs text-muted-foreground">Excludes this entry from the retention-policy purge job.</p>
-                                </div>
-                                <Button variant={selectedLog.legalHold ? 'secondary' : 'outline'} size="sm" onClick={toggleLegalHold} disabled={savingHold}>
-                                    <Lock className="size-3.5" />
-                                    {selectedLog.legalHold ? 'Remove Hold' : 'Apply Hold'}
-                                </Button>
-                            </div>
+                <section aria-labelledby="audit-review" className="space-y-3 border-t pt-4">
+                    <h3 id="audit-review" className="text-sm font-semibold">Review</h3>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="audit-review-status">Status</Label>
+                            <OptionSelect id="audit-review-status" value={entry.reviewStatus} disabled={busy === "review"} options={REVIEW_OPTIONS} onValueChange={(status) => review({ reviewStatus: status, reviewNote: note || null }, { reviewStatus: status as AuditReviewStatus, reviewNote: note }, "Review status saved")} />
                         </div>
-
-                        <div>
-                            <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                Changes (Diff)
-                            </p>
-                            <pre className="max-w-full overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs">
-                                {JSON.stringify(selectedLog.changes, null, 2)}
-                            </pre>
-                        </div>
-                        <div>
-                            <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                Metadata (IP/User Agent)
-                            </p>
-                            <pre className="max-w-full overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs">
-                                {JSON.stringify(selectedLog.metadata, null, 2)}
-                            </pre>
-                        </div>
-
-                        <div>
-                            <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Comments</p>
-                            {loadingComments ? (
-                                <p className="text-sm text-muted-foreground">Loading...</p>
-                            ) : comments.length === 0 ? (
-                                <p className="text-sm text-muted-foreground">No comments yet.</p>
-                            ) : (
-                                <div className="space-y-2">
-                                    {comments.map((comment) => (
-                                        <div key={comment.id} className="min-w-0 break-words rounded-lg border p-2.5 text-sm">
-                                            <div className="mb-1 flex flex-wrap items-center justify-between text-xs text-muted-foreground">
-                                                <span className="font-medium text-foreground">{comment.authorName || comment.authorEmail || 'Unknown'}</span>
-                                                <span>{formatWorkspaceDateTime(comment.createdAt)}</span>
-                                            </div>
-                                            {comment.body}
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                            <div className="mt-2 flex gap-2">
-                                <Input
-                                    value={newComment}
-                                    onChange={(e) => setNewComment(e.target.value)}
-                                    placeholder="Add a comment..."
-                                    onKeyDown={(e) => e.key === 'Enter' && postComment()}
-                                />
-                                <Button size="icon" onClick={postComment} disabled={postingComment || !newComment.trim()}>
-                                    {postingComment ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-                                </Button>
+                        <div className="space-y-1.5">
+                            <p className="text-sm font-medium">Reviewer</p>
+                            <div className="flex min-h-9 flex-wrap items-center gap-2">
+                                <span className="text-sm">{entry.reviewer?.name || "Nobody yet"}</span>
+                                {me?.id ? <Button variant="outline" size="sm" disabled={busy === "review"} onClick={() => review({ reviewerId: me.id, reviewStatus: "IN_REVIEW" }, { reviewer: { name: me.name || me.email, email: me.email }, reviewStatus: "IN_REVIEW" }, "Assigned to you")}><UserCheck className="size-3.5" />Assign to me</Button> : null}
                             </div>
                         </div>
                     </div>
-                )}
-            </StandardDialog>
-        </div>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="audit-review-note">Review note</Label>
+                        <Textarea id="audit-review-note" value={note} onChange={(event) => setNote(event.target.value)} rows={2} placeholder="What you found or decided" />
+                        <Button size="sm" variant="outline" disabled={busy === "review" || note === (entry.reviewNote || "")} onClick={() => review({ reviewStatus: entry.reviewStatus, reviewNote: note || null }, { reviewNote: note }, "Note saved")}>Save note</Button>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <p className="text-sm font-medium">Legal hold</p>
+                            <p className="text-sm text-muted-foreground">Keeps this entry when old audit entries are removed.</p>
+                        </div>
+                        <Button variant="outline" size="sm" onClick={toggleHold} disabled={busy === "hold"}><Lock className="size-3.5" />{entry.legalHold ? "Remove hold" : "Keep on hold"}</Button>
+                    </div>
+                </section>
+
+                <section aria-labelledby="audit-comments" className="space-y-2 border-t pt-4">
+                    <h3 id="audit-comments" className="text-sm font-semibold">Comments</h3>
+                    {comments === null ? <p className="text-sm text-muted-foreground">Loading…</p> : comments.length === 0 ? <p className="text-sm text-muted-foreground">No comments yet.</p> : (
+                        <ul className="divide-y">
+                            {comments.map((comment) => (
+                                <li key={comment.id} className="min-w-0 break-words py-2 text-sm">
+                                    <p className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{comment.authorName || comment.authorEmail || "A former user"}</span><span>{formatWorkspaceDateTime(comment.createdAt)}</span></p>
+                                    {comment.body}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); void postComment(); }}>
+                        <Input aria-label="Add a comment" value={newComment} onChange={(event) => setNewComment(event.target.value)} placeholder="Add a comment" />
+                        <Button type="submit" size="icon" aria-label="Post comment" disabled={busy === "comment" || !newComment.trim()}><Send className="size-4" /></Button>
+                    </form>
+                </section>
+
+                <details className="border-t pt-4 text-sm">
+                    <summary className="cursor-pointer font-medium">Technical details</summary>
+                    <pre className="mt-2 max-w-full overflow-auto rounded-lg bg-muted p-3 font-mono text-xs">{JSON.stringify({ action: entry.action, recordType: entry.entityType, recordId: entry.entityId, changes: entry.changes, metadata: entry.metadata }, null, 2)}</pre>
+                </details>
+            </div>
+        </StandardDialog>
     );
 }

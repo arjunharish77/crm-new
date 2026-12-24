@@ -71,7 +71,7 @@ export default function LeaderboardPage() {
     const isMine = (row: LeaderboardRow) => (scope === "INDIVIDUAL" ? row.userId === user?.id : !!row.teamId && row.teamId === (user as any)?.teamId);
 
     return (
-        <div className="mx-auto min-w-0 max-w-[900px]">
+        <div className="min-w-0 max-w-[1080px]">
             <PageHeader
                 title="Leaderboard"
                 description="Ranked by points earned."

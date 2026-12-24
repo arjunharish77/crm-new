@@ -3,6 +3,7 @@
  *   - a person's activity edit records "updatedBy" and one audit row with core + custom changes;
  *   - a provider's change records "updatedSource", no "updatedBy", and an audit row with the source;
  *   - note edit and delete are audited, and the delete is a tombstone in the feed;
+ *   - a colleague mentioned in a note is told once, only if they can open the record;
  *   - an automation's field write is audited with old/new values and its source;
  *   - the feed pages 25 at a time without repeats, newest first;
  *   - a hidden custom field never appears in either tab for the person it is hidden from.
@@ -86,6 +87,19 @@ async function main() {
     const noteAudit = (await q(`select action, before from "AuditLog" where "entityType" = 'NOTE' and "entityId" = $1 order by "createdAt"`, [note.id])).rows;
     check(noteAudit.map((row: any) => row.action).join(",") === "CREATE,UPDATE,DELETE", "note create, edit and delete are audited");
     check(noteAudit[2].before?.content === "Wants hostel and fee info" && noteAudit[2].before?.entityId === leadId, "the delete keeps the last content");
+
+    // 3b. Mentions: told once, by name of the record; someone who can't open it isn't, and the author is told so.
+    const outsider = await user("outsider", repRole);
+    const told = async (id: string) => (await q(`select title, message, data, category from "Notification" where "tenantId" = $1 and "userId" = $2 and category = 'MENTIONS'`, [tenantId, id])).rows;
+    const mention: any = await createNoteForTenant(rep, "LEAD", leadId, "@Smoke admin and @Smoke outsider please check", [admin.id, outsider.id, rep.id, randomUUID(), 7]);
+    check(mention.notTold.length === 1 && mention.notTold[0] === "Smoke outsider", "someone who can't open the lead isn't told, and the author learns it");
+    const adminTold = await told(admin.id);
+    check(adminTold.length === 1 && adminTold[0].title === "Smoke rep mentioned you" && adminTold[0].message.includes("Smoke Asha") && adminTold[0].data.entityId === leadId, "the mentioned colleague is told, with a link to the lead");
+    check(!(await told(outsider.id)).length && !(await told(rep.id)).length, "nobody else is told");
+    await updateNoteForTenant(rep, mention.id, "@Smoke admin please check the fees", [admin.id]);
+    check((await told(admin.id)).length === 1, "editing the note doesn't tell them again");
+    check((await q(`select mentions from "Note" where id = $1`, [mention.id])).rows[0].mentions.join() === admin.id, "the note keeps who was told");
+    await deleteNoteForTenant(rep, mention.id);
 
     // 4. An automation's write.
     await auditedRecordUpdate({ user: { ...admin, changeSource: { kind: "AUTOMATION", id: randomUUID(), label: "Smoke flow" } }, automationId: null }, "Lead", leadId, { status: "CONTACTED" });

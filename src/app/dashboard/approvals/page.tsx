@@ -5,6 +5,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { CheckCircle2, ExternalLink, Inbox, XCircle } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { PAGE_NARROW } from "@/components/layout/page-width";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +18,9 @@ import { useUrlState } from "@/hooks/use-url-state";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
 import { rejectReasonRequest, reviewHrefFor } from "@/lib/approval-inbox-ui";
+import { canSeeApprovals } from "@/lib/navigation-access";
+import { useAuth } from "@/providers/auth-provider";
+import { MESSAGING_MOVED_HREF, templateReviewHref } from "@/app/dashboard/settings/messaging/channel-pages";
 
 type ApprovalEntityType = "PAYOUT" | "CAMPAIGN" | "TEMPLATE" | "EXPORT_REQUEST" | "SCORING_MODEL_VERSION" | "PARTNER_CHANGE_REQUEST";
 
@@ -35,10 +39,12 @@ type ApprovalInboxItem = {
 
 const TYPES: Record<ApprovalEntityType, { label: string; href: string }> = {
     PAYOUT: { label: "Payout", href: "/dashboard/payouts" },
-    CAMPAIGN: { label: "Campaign", href: "/dashboard/marketing" },
-    TEMPLATE: { label: "Message template", href: "/dashboard/settings/integrations?section=messaging" },
+    CAMPAIGN: { label: "Campaign", href: "/dashboard/communications/campaigns" },
+    // Each channel's templates have their own page; an item's own channel picks it (templateReviewHref below).
+    TEMPLATE: { label: "Message template", href: MESSAGING_MOVED_HREF },
     EXPORT_REQUEST: { label: "Export", href: "/dashboard/exports" },
-    SCORING_MODEL_VERSION: { label: "Scoring model", href: "/dashboard/settings/automation/lead-scoring" },
+    // Model versions are a tab of Lead scoring, which opens on Rules.
+    SCORING_MODEL_VERSION: { label: "Scoring model", href: "/dashboard/settings/automation/lead-scoring?section=models" },
     PARTNER_CHANGE_REQUEST: { label: "Partner change", href: "/dashboard/settings/access/partners" },
 };
 
@@ -54,6 +60,9 @@ export default function ApprovalInboxPage() {
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [busyKey, setBusyKey] = useState<string | null>(null);
     const [type, setType] = useUrlState<string>("type", "all");
+    // The API refuses everyone else, so the request isn't made for them (UI review 23 Dec 2026, B5).
+    const { user } = useAuth();
+    const allowed = canSeeApprovals(user as any);
 
     const fetchItems = async () => {
         setLoading(true);
@@ -67,7 +76,7 @@ export default function ApprovalInboxPage() {
             setLoading(false);
         }
     };
-    useEffect(() => { fetchItems(); }, []);
+    useEffect(() => { if (allowed) fetchItems(); }, [allowed]);
 
     const decide = async (item: ApprovalInboxItem, decision: "APPROVE" | "REJECT") => {
         let comment: string | null = null;
@@ -102,8 +111,11 @@ export default function ApprovalInboxPage() {
     const typesPresent = (Object.keys(TYPES) as ApprovalEntityType[]).filter((key) => counts[key]);
     const visible = type === "all" ? items : items.filter((item) => item.entityType === type);
 
+    if (user && !allowed) {
+        return <div className={PAGE_NARROW}><PageHeader title="Approvals" /><ErrorState kind="permission" description="Approvals are for workspace admins and people who may approve email campaigns. A workspace admin can change this in Settings › Roles & permissions." /></div>;
+    }
     return (
-        <div className="mx-auto min-w-0 max-w-4xl">
+        <div className={PAGE_NARROW}>
             <PageHeader title="Approvals" meta={loading || fetchError ? undefined : <span className="tabular-nums">{formatCount(items.length)} waiting for you</span>} />
 
             {loading ? (
@@ -140,7 +152,7 @@ export default function ApprovalInboxPage() {
                                     </div>
                                     <div className="flex flex-wrap items-center gap-1.5">
                                         {(() => {
-                                            const href = reviewHrefFor(item, TYPES[item.entityType]?.href);
+                                            const href = item.entityType === "CAMPAIGN" && !item.reviewHref ? `/dashboard/marketing/campaigns/${encodeURIComponent(item.entityId)}` : reviewHrefFor(item, item.entityType === "TEMPLATE" ? templateReviewHref(item.summary) : TYPES[item.entityType]?.href);
                                             return href ? <Button variant="ghost" size="sm" asChild><Link href={href} aria-label={`Review ${item.title}`}><ExternalLink className="size-3.5" />Review</Link></Button> : null;
                                         })()}
                                         {item.canReject && (

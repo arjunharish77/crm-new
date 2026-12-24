@@ -29,6 +29,7 @@ describe("registry", () => {
   it("lists the P2_PLAN §7.3 keys; only the domain key lives outside the module catalogue", () => {
     expect(COMMUNICATION_FEATURES.map(f => f.key)).toEqual([
       "COMMUNICATIONS_EMAIL", "COMMUNICATIONS_EMAIL_BULK", "COMMUNICATIONS_EMAIL_WORKFLOW", "COMMUNICATIONS_EMAIL_API", "COMMUNICATIONS_EMAIL_CAMPAIGNS", "COMMUNICATIONS_EMAIL_DOMAINS",
+      "COMMUNICATIONS_WHATSAPP",
     ]);
     expect(COMMUNICATION_MODULE_KEYS).not.toContain("COMMUNICATIONS_EMAIL_DOMAINS");
     // Owner decision Q12: no BYO SES key.
@@ -36,13 +37,15 @@ describe("registry", () => {
   });
 
   it("matches the migration's catalogue rows and the module dependency rules", () => {
-    const sql = readFileSync("migrations/0179_communication_gates.sql", "utf8");
+    const sql = ["0179_communication_gates", "0209_whatsapp_foundation"].map((name) => readFileSync(`migrations/${name}.sql`, "utf8")).join("\n");
     for (const key of COMMUNICATION_MODULE_KEYS) expect(sql).toContain(`('${key}',`);
     for (const feature of COMMUNICATION_FEATURES.filter(f => f.storage === "MODULE" && f.requires.length)) {
       expect(MODULE_DEPENDENCIES[feature.key]).toEqual(feature.requires);
     }
     // Every entry point that needs a feature also needs its parent.
     for (const features of Object.values(COMMUNICATION_ENTRY_POINTS)) expect(features[0]).toBe("COMMUNICATIONS_EMAIL");
+    // WhatsApp stands on its own: a workspace can have it without email.
+    expect(COMMUNICATION_FEATURES.find(f => f.key === "COMMUNICATIONS_WHATSAPP")).toMatchObject({ requires: [], built: true });
   });
 
   it("covers the spec §4 actions and maps each onto an existing permission name", () => {
@@ -159,7 +162,9 @@ describe("action permission (API half)", () => {
   it("evaluateCommunicationAction: unbuilt -> ACTION_UNAVAILABLE; stop blocks sends, not setup; consent always manageable", () => {
     const admin = { kind: "USER" as const, isTenantAdmin: true };
     const snapshot = base({ emergencyStop: true, entitlements: { COMMUNICATIONS_EMAIL: on } });
-    expect(evaluateCommunicationAction("communication.connector.manage", snapshot, admin, { now: NOW })).toEqual({ allowed: false, code: "ACTION_UNAVAILABLE" });
+    expect(evaluateCommunicationAction("communication.inbox.reply", snapshot, admin, { now: NOW, recordModule: "leads" })).toEqual({ allowed: false, code: "ACTION_UNAVAILABLE" });
+    // WhatsApp connections are built; with the WhatsApp key off they are FEATURE_DISABLED.
+    expect(evaluateCommunicationAction("communication.connector.manage", snapshot, admin, { now: NOW })).toMatchObject({ allowed: false, code: "FEATURE_DISABLED" });
     // P3 WP-3A: campaign actions are built; with the campaigns key off they are FEATURE_DISABLED.
     expect(evaluateCommunicationAction("communication.campaign.manage", snapshot, admin, { now: NOW })).toMatchObject({ allowed: false, code: "FEATURE_DISABLED" });
     expect(evaluateCommunicationAction("communication.send", snapshot, admin, { now: NOW })).toEqual({ allowed: false, code: "COMMUNICATIONS_PAUSED" });

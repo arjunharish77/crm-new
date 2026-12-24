@@ -26,7 +26,7 @@ export function FormField({ id, label, required, help, error, children, classNam
         "aria-describedby": describedBy,
     });
     return (
-        <div className={cn("space-y-1.5", className)}>
+        <div className={cn("space-y-1", className)}>
             <Label htmlFor={id}>
                 {label}
                 {required ? <span aria-hidden className="text-destructive"> *</span> : null}

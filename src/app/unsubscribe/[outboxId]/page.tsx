@@ -39,7 +39,7 @@ export default function UnsubscribePage() {
     return (
         <div className="mx-auto flex min-h-dvh w-full min-w-0 max-w-md break-words flex-col items-center justify-center p-6 text-center">
             {loading ? (
-                <p className="text-sm text-muted-foreground">Loading...</p>
+                <p className="text-sm text-muted-foreground">Loading…</p>
             ) : notFound ? (
                 <p className="text-sm text-muted-foreground">This link is no longer valid.</p>
             ) : error ? (

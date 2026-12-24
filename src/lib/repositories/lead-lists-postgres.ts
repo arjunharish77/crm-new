@@ -218,7 +218,7 @@ export async function getLeadListPageForTenant(
     };
   };
   const visibleWhere = inList(pgLeads.buildLeadWhere(user, null));
-  const matchWhere = inList(pgLeads.applyLeadSearch(pgLeads.buildLeadWhere(user, null), search));
+  const matchWhere = inList(pgLeads.applyLeadSearch(pgLeads.buildLeadWhere(user, null), search, user));
   const [visible, matching, rows] = await Promise.all([
     queryOne<{ count: number }>(`select count(*)::int as count from "Lead" ${visibleWhere.sql}`, visibleWhere.values),
     queryOne<{ count: number }>(`select count(*)::int as count from "Lead" ${matchWhere.sql}`, matchWhere.values),
@@ -231,7 +231,7 @@ export async function getLeadListPageForTenant(
   const count = totalMembers?.count ?? 0;
   return {
     ...list,
-    leads: rows.map((lead) => ({ ...lead, assignedUserId: lead.ownerId ?? null })),
+    leads: rows.map((lead) => pgLeads.maskLead(user, { ...lead, assignedUserId: lead.ownerId ?? null })),
     total: matching?.count ?? 0,
     count,
     hiddenCount: Math.max(0, count - (visible?.count ?? 0)),

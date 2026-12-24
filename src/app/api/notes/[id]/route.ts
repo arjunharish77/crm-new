@@ -16,7 +16,7 @@ export async function PATCH(
       return badRequest("content is required");
     }
 
-    const note = await updateNoteForTenant(user, id, body.content.trim());
+    const note = await updateNoteForTenant(user, id, body.content.trim(), body.mentions);
     return NextResponse.json(note);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {

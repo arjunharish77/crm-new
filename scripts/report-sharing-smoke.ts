@@ -25,6 +25,7 @@ const d = require("./db-utils.js");
 
 async function main() {
   const { getPool } = await import("../src/lib/db/pool");
+  const { runWithTenantContext } = await import("../src/lib/db/tenant-context");
   const reports = await import("../src/lib/repositories/reports-dashboards-postgres");
   const { exportCustomReportForTenant } = await import("../src/lib/server/crm");
   const { getExportDownloadForUser, processExportRequest } = await import("../src/lib/server/exports");
@@ -38,7 +39,8 @@ async function main() {
     checks++;
   };
   const tenantId = randomUUID();
-  try {
+  // As a request does: with database isolation on, nothing runs without a workspace.
+  try { await runWithTenantContext({ tenantId, userId: null, roleId: null }, async () => {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Report sharing smoke', now())`, [tenantId]);
     // All record access makes a role a workspace admin in this app, so reps get Own access.
     const roles: Record<string, string> = { OWN: randomUUID(), ALL: randomUUID() };
@@ -85,7 +87,7 @@ async function main() {
     check(csv.includes("Shared report") && !csv.includes("My report"), "and lists only the reports the colleague can see");
 
     console.log(`report-sharing-smoke: ${checks} checks passed`);
-  } finally {
+  }); } finally {
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
     for (let pass = 0; pass < 6; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId"::text = $1`, [tenantId]).catch(() => undefined);
     await q(`delete from "Tenant" where id = $1`, [tenantId]);

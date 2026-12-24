@@ -70,11 +70,11 @@ export function StyleEditor({ values, onChange }: StyleEditorProps) {
     const currentRadius = getCssVariable("--radius");
 
     return (
-        <div className="space-y-6">
+        <div className="space-y-4">
             <div className="space-y-1.5">
-                <Label>Theme Preset</Label>
+                <Label>Theme preset</Label>
                 <Select value={values.theme} onValueChange={(v) => onChange({ ...values, theme: v })}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger aria-label="Theme preset" className="w-full">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -86,8 +86,8 @@ export function StyleEditor({ values, onChange }: StyleEditorProps) {
             </div>
 
             <div className="space-y-3 rounded-3xl border bg-primary/[0.02] p-4">
-                <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                    <PaletteIcon className="size-3.5" /> Color Palette
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                    <PaletteIcon className="size-3.5" /> Color palette
                 </p>
                 <ColorInput
                     label="Primary"
@@ -110,14 +110,14 @@ export function StyleEditor({ values, onChange }: StyleEditorProps) {
             </div>
 
             <div className="space-y-3 rounded-3xl border bg-primary/[0.02] p-4">
-                <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
                     <TypeIcon className="size-3.5" /> Typography
                 </p>
                 <div className="space-y-1.5">
-                    <Label>Font Family</Label>
+                    <Label>Font family</Label>
                     <Select value={getCssVariable("--font-sans")} onValueChange={(v) => updateCssVariable("--font-sans", v)}>
-                        <SelectTrigger className="w-full">
-                            <SelectValue placeholder="Font Family" />
+                        <SelectTrigger aria-label="Font family" className="w-full">
+                            <SelectValue placeholder="Font family" />
                         </SelectTrigger>
                         <SelectContent>
                             {FONTS.map((f) => (
@@ -128,7 +128,7 @@ export function StyleEditor({ values, onChange }: StyleEditorProps) {
                 </div>
 
                 <div>
-                    <p className="mb-1 text-xs font-semibold">Corner Smoothing</p>
+                    <p className="mb-1 text-xs font-semibold">Corner smoothing</p>
                     <div className="grid grid-cols-5 gap-1">
                         {RADII.map((r) => (
                             <Button
@@ -148,7 +148,7 @@ export function StyleEditor({ values, onChange }: StyleEditorProps) {
 
             <div className="space-y-1.5">
                 <Label>Custom CSS</Label>
-                <Textarea
+                <Textarea aria-label="Custom CSS"
                     rows={6}
                     value={values.customCss}
                     onChange={(e) => onChange({ ...values, customCss: e.target.value })}

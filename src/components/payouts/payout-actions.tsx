@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StandardDialog } from "@/components/common/standard-dialog";
-import { formatMoney } from "@/lib/display/format";
+import { currencySymbol, formatMoney } from "@/lib/display/format";
 import { InvoiceHistoryDialog } from "./invoice-list";
 
 export type Payout = {
@@ -36,7 +36,7 @@ export const PAYOUT_STATUS: Record<Payout["status"], { label: string; tone: "neu
 };
 
 export const partnerLabel = (payout: Payout) => payout.partner?.legalBusinessName || payout.partner?.name || payout.partner?.email || "Unknown partner";
-export const formatPayoutAmount = (amount: number) => formatMoney(amount, { currency: "INR" });
+export const formatPayoutAmount = (amount: number) => formatMoney(amount);
 
 // One payout as a row: who, how much, where it stands, and the next steps it allows. The same
 // rules as before: only unheld drafts can be approved; only approved payouts get an invoice;
@@ -262,7 +262,7 @@ export function usePayoutActions(reasons: PayoutReasons, onChanged: () => void) 
                             </Select>
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor="payout-adjust-amount">Amount (₹)</Label>
+                            <Label htmlFor="payout-adjust-amount">Amount ({currencySymbol()})</Label>
                             <Input id="payout-adjust-amount" type="number" inputMode="decimal" min={0} value={adjustmentAmount} onChange={(e) => setAdjustmentAmount(e.target.value)} />
                         </div>
                     </div>

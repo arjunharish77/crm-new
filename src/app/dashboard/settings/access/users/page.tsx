@@ -23,6 +23,9 @@ import { BulkAssignManagerDialog } from "./bulk-assign-manager-dialog";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { PhoneText } from "@/components/common/phone-text";
+import { plainStatus } from "@/lib/display/labels";
+import { StatusBadge } from "@/components/common/status-badge";
+import { ErrorState } from "@/components/common/error-state";
 
 // WP-10: per-user onboarding state for admins (GET /api/users/access-status).
 type InvitationState = { id: string; status: "PENDING" | "EXPIRED" | "ACCEPTED" | "REVOKED" | "SUPERSEDED"; expiresAt: string; invitedAt: string; delivery: "NOT_SENT" | "QUEUED" | "SENT" | "FAILED" | null };
@@ -164,7 +167,7 @@ export default function UsersPage() {
         setResettingMfaId(user.id);
         try {
             await apiFetch(`/admin/users/${user.id}/mfa/reset`, { method: "POST" });
-            toast.success("MFA reset -- the user can log in with just their password and re-enroll");
+            toast.success("Two-factor sign-in reset. They can sign in with their password and set it up again.");
         } catch (error: any) {
             toast.error(error?.message || "Failed to reset MFA");
         } finally {
@@ -210,7 +213,7 @@ export default function UsersPage() {
             if (failedIds.length) {
                 toast.error(`${completed} of ${targets.length} users deactivated. ${failedIds.length} failed and remain selected for retry.`);
             } else {
-                toast.success(`${completed} users deactivated`);
+                toast.success(`${completed} user${completed === 1 ? "" : "s"} deactivated`);
             }
         } finally {
             deactivationPending.current = false;
@@ -229,14 +232,38 @@ export default function UsersPage() {
         setIsAllSelected(false);
     };
 
+    // Edit and the menu, the same in the table and on the phone card.
+    const userActions = (user: User) => (
+        <div className="flex gap-1">
+            <Button variant="ghost" size="sm" onClick={() => handleEdit(user)}><Pencil className="size-4" />Edit</Button>
+            <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${user.name || user.email}`}><MoreHorizontal className="size-4" /></Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => viewSessions(user)}><Laptop className="size-4" />View active sessions</DropdownMenuItem>
+                    <DropdownMenuItem disabled={generatingResetLinkId === user.id} onSelect={() => generatePasswordResetLink(user)}><KeyRound className="size-4" />Generate password reset link</DropdownMenuItem>
+                    {accessStates[user.id]?.invitation && accessStates[user.id]?.invitation?.status !== "ACCEPTED" && user.status === 'ACTIVE' ? (
+                        <DropdownMenuItem disabled={invitationBusyId === user.id} onSelect={() => resendInvitation(user)}><Send className="size-4" />Resend invitation</DropdownMenuItem>
+                    ) : null}
+                    {accessStates[user.id]?.invitation && ["PENDING", "EXPIRED"].includes(accessStates[user.id]?.invitation?.status ?? "") ? (
+                        <DropdownMenuItem disabled={invitationBusyId === user.id} onSelect={() => revokeInvitation(user)}><MailX className="size-4" />Revoke invitation</DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem disabled={resettingMfaId === user.id} onSelect={() => resetUserMfa(user)}><ShieldOff className="size-4" />Reset two-factor sign-in</DropdownMenuItem>
+                    {user.status === 'ACTIVE' && <DropdownMenuItem disabled={deactivating} onSelect={() => handleDeactivate([user.id])}><UserX className="size-4" />Deactivate user</DropdownMenuItem>}
+                </DropdownMenuContent>
+            </DropdownMenu>
+        </div>
+    );
+
     const columns = useMemo<ColumnDef<User, any>[]>(() => [
         {
             accessorKey: 'name',
             header: 'User',
             size: 260,
             cell: ({ row }) => (
-                <div className="flex min-h-14 w-full items-center gap-3 py-1">
-                    <Avatar className="size-8 bg-primary/10 text-sm font-bold text-primary">
+                <div className="flex w-full items-center gap-2.5">
+                    <Avatar className="size-7 bg-primary/10 text-xs font-bold text-primary">
                         <AvatarFallback>
                             {(row.original.name || row.original.email || "?").charAt(0).toUpperCase()}
                         </AvatarFallback>
@@ -245,10 +272,9 @@ export default function UsersPage() {
                         <div className="truncate text-sm font-bold leading-tight text-foreground">
                             {row.original.name || "Unnamed user"}
                         </div>
-                        <div className="mt-1 block truncate text-xs text-muted-foreground opacity-80">
-                            {row.original.email}
+                        <div className="truncate text-xs text-muted-foreground">
+                            {row.original.email}{row.original.phone ? <> · <PhoneText value={row.original.phone} /></> : null}
                         </div>
-                        {row.original.phone ? <div className="truncate text-xs text-muted-foreground"><PhoneText value={row.original.phone} /></div> : null}
                     </div>
                 </div>
             ),
@@ -259,7 +285,7 @@ export default function UsersPage() {
             size: 160,
             cell: ({ row }) => (
                 row.original.role ? (
-                    <Badge variant="outline" className="border-secondary/20 bg-secondary/10 font-bold uppercase text-secondary">
+                    <Badge variant="outline" className="border-secondary/20 bg-secondary/10 text-secondary">
                         <Shield className="size-3.5" />
                         {row.original.role.name}
                     </Badge>
@@ -289,11 +315,11 @@ export default function UsersPage() {
                             variant="outline"
                             className={
                                 isActive
-                                    ? "border-primary/20 bg-primary/10 font-bold uppercase text-primary"
-                                    : "border-border bg-muted font-bold uppercase text-muted-foreground"
+                                    ? "border-primary/20 bg-primary/10 text-primary"
+                                    : "border-border bg-muted text-muted-foreground"
                             }
                         >
-                            {status}
+                            {plainStatus(status)}
                         </Badge>
                         {accessBadges(accessStates[row.original.id]).map((badge) => (
                             <span key={badge.label} title={badge.title} className="text-xs text-muted-foreground">{badge.label}</span>
@@ -304,7 +330,7 @@ export default function UsersPage() {
         },
         {
             accessorKey: 'lastLoginAt',
-            header: 'Last Login',
+            header: 'Last login',
             size: 170,
             cell: ({ row }) => (
                 <span className="text-xs text-muted-foreground">
@@ -316,28 +342,7 @@ export default function UsersPage() {
             id: 'actions',
             header: '',
             size: 110,
-            cell: ({ row }) => (
-                <div className="flex gap-1">
-                    <Button variant="ghost" size="sm" onClick={() => handleEdit(row.original)}><Pencil className="size-4" />Edit</Button>
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${row.original.name || row.original.email}`}><MoreHorizontal className="size-4" /></Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                            <DropdownMenuItem onSelect={() => viewSessions(row.original)}><Laptop className="size-4" />View active sessions</DropdownMenuItem>
-                            <DropdownMenuItem disabled={generatingResetLinkId === row.original.id} onSelect={() => generatePasswordResetLink(row.original)}><KeyRound className="size-4" />Generate password reset link</DropdownMenuItem>
-                            {accessStates[row.original.id]?.invitation && accessStates[row.original.id]?.invitation?.status !== "ACCEPTED" && row.original.status === 'ACTIVE' ? (
-                                <DropdownMenuItem disabled={invitationBusyId === row.original.id} onSelect={() => resendInvitation(row.original)}><Send className="size-4" />Resend invitation</DropdownMenuItem>
-                            ) : null}
-                            {accessStates[row.original.id]?.invitation && ["PENDING", "EXPIRED"].includes(accessStates[row.original.id]?.invitation?.status ?? "") ? (
-                                <DropdownMenuItem disabled={invitationBusyId === row.original.id} onSelect={() => revokeInvitation(row.original)}><MailX className="size-4" />Revoke invitation</DropdownMenuItem>
-                            ) : null}
-                            <DropdownMenuItem disabled={resettingMfaId === row.original.id} onSelect={() => resetUserMfa(row.original)}><ShieldOff className="size-4" />Reset MFA</DropdownMenuItem>
-                            {row.original.status === 'ACTIVE' && <DropdownMenuItem disabled={deactivating} onSelect={() => handleDeactivate([row.original.id])}><UserX className="size-4" />Deactivate user</DropdownMenuItem>}
-                        </DropdownMenuContent>
-                    </DropdownMenu>
-                </div>
-            ),
+            cell: ({ row }) => userActions(row.original),
         },
     ], [handleDeactivate, resettingMfaId, generatingResetLinkId, deactivating, accessStates, invitationBusyId]);
 
@@ -345,13 +350,11 @@ export default function UsersPage() {
 
     return (
         <div className="min-w-0">
-            <PageHeader title="Users" description="Manage access, roles, and team assignments." actions={
-                <>
-                    <QueueExportButton moduleName="USERS" label="Export" variant="outline" selectedIds={selectedRows} totalItems={totalItems} />
-                    <Button onClick={() => setDialogOpen(true)}><UserPlus className="size-4" />Invite User</Button>
-                </>
-            } />
-            {loadError && <div role="alert" className="mb-4 rounded-lg border p-4 text-sm">Unable to load users. <Button variant="outline" size="sm" onClick={fetchUsers}>Retry</Button></div>}
+            <PageHeader title="Users" description="Invite people, change their role and team, and turn off accounts."
+                secondaryActions={<QueueExportButton moduleName="USERS" label="Export" variant="outline" selectedIds={selectedRows} totalItems={totalItems} />}
+                primaryAction={<Button onClick={() => setDialogOpen(true)}><UserPlus className="size-4" />Invite user</Button>}
+            />
+            {loadError && <ErrorState variant="inline" description="The users couldn't be loaded." onRetry={fetchUsers} />}
 
             <div hidden={loadError} className="flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
                 <DataTable
@@ -370,7 +373,20 @@ export default function UsersPage() {
                     isAllSelected={isAllSelected}
                     onSelectAllFiltered={handleSelectAllFiltered}
                     onClearSelection={clearSelection}
-                    defaultDensity="comfortable"
+                    mobileCard={(user) => (
+                        <div className="space-y-1.5">
+                            <div className="flex min-w-0 items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                    <p className="truncate text-sm font-medium">{user.name || "Unnamed user"}</p>
+                                    <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                                </div>
+                                <StatusBadge tone={user.status === "ACTIVE" ? "success" : "neutral"} label={plainStatus(user.status)} />
+                            </div>
+                            <p className="text-xs text-muted-foreground">{[user.role?.name, user.team?.name || "No team", user.lastLoginAt ? `Last sign-in ${formatWorkspaceDateTime(user.lastLoginAt)}` : "Never signed in"].filter(Boolean).join(" · ")}</p>
+                            {accessBadges(accessStates[user.id]).map((badge) => <p key={badge.label} className="text-xs text-muted-foreground">{badge.label}</p>)}
+                            {userActions(user)}
+                        </div>
+                    )}
                     emptyState={{
                         icon: <Users className="size-10 text-muted-foreground opacity-50" />,
                         title: "No users found",
@@ -378,7 +394,7 @@ export default function UsersPage() {
                         action: (
                             <IconButton variant="outline" onClick={() => setDialogOpen(true)}>
                                 <UserPlus className="size-4" />
-                                Invite User
+                                Invite user
                             </IconButton>
                         ),
                     }}
@@ -432,24 +448,24 @@ export default function UsersPage() {
             <StandardDialog
                 open={!!sessionsFor}
                 onClose={() => setSessionsFor(null)}
-                title={`Active Sessions -- ${sessionsFor?.name ?? ""}`}
-                maxWidth="md"
+                title={`Active sessions: ${sessionsFor?.name ?? ""}`}
+                maxWidth="sm"
                 actions={<Button variant="outline" onClick={() => setSessionsFor(null)}>Close</Button>}
             >
-                <div className="space-y-2 py-2">
+                <div className="divide-y">
                     {loadingSessions ? (
-                        <p className="text-sm text-muted-foreground">Loading...</p>
+                        <p className="text-sm text-muted-foreground">Loading…</p>
                     ) : sessionsError ? (
                         <div role="alert" className="text-sm">Unable to load sessions. <Button variant="outline" size="sm" onClick={() => sessionsFor && viewSessions(sessionsFor)}>Retry</Button></div>
                     ) : sessions.length === 0 ? (
                         <p className="text-sm text-muted-foreground">No active sessions.</p>
                     ) : (
                         sessions.map((session) => (
-                            <div key={session.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+                            <div key={session.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
                                 <div className="min-w-0 flex-1 basis-48 break-words">
                                     <p className="text-sm font-medium">{session.userAgent || "Unknown device"}</p>
                                     <p className="text-xs text-muted-foreground">
-                                        {session.ipAddress || "Unknown IP"} -- last active {formatWorkspaceRelativeTime(session.lastActiveAt)}
+                                        {session.ipAddress || "Unknown network"} · last active {formatWorkspaceRelativeTime(session.lastActiveAt)}
                                     </p>
                                 </div>
                                 <Button
@@ -469,14 +485,14 @@ export default function UsersPage() {
             <StandardDialog
                 open={!!resetLink}
                 onClose={() => setResetLink(null)}
-                title={`Password Reset Link -- ${resetLink?.userName ?? ""}`}
+                title={`Password reset link: ${resetLink?.userName ?? ""}`}
                 maxWidth="sm"
                 actions={<Button variant="outline" onClick={() => setResetLink(null)}>Close</Button>}
             >
                 {resetLink && (
                     <div className="space-y-3 py-2">
                         <p className="text-sm text-muted-foreground">
-                            Share this link with the user directly (Slack, in person, etc.) -- this app doesn&apos;t send
+                            Share this link with the user directly (Slack, in person, etc.); this app doesn&apos;t send
                             reset emails. It expires {formatWorkspaceDateTime(resetLink.expiresAt)} and can only be used once.
                         </p>
                         <div className="flex gap-2">

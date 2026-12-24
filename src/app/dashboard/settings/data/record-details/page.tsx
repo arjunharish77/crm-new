@@ -9,7 +9,7 @@ import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { RecordFieldsPicker } from "@/components/admin/record-fields-picker";
+import { RecordFieldsColumns } from "./fields-columns";
 import { forgetRecordLayout } from "@/components/records/record-details";
 import { DEFAULT_DETAIL_KEYS, type RecordLayoutSettings } from "@/lib/record-details";
 
@@ -55,21 +55,18 @@ export default function RecordDetailsSettingsPage() {
     const name = tab === "LEAD" ? "Lead Details" : "Opportunity Details";
     return (
         <div className="min-w-0">
-            <PageHeader title="Record details" description="The fields the Details box shows on lead and opportunity pages, for everyone in the workspace. People still see only the fields their permissions allow." />
+            <PageHeader
+                title="Record details"
+                description="The fields of the Details box on a lead or an opportunity, for everyone. People still see only what their permissions allow."
+                meta={changed ? <span>Unsaved changes</span> : null}
+                secondaryActions={<Button variant="outline" onClick={() => setDraft(DEFAULT_DETAIL_KEYS[tab])} disabled={saving || !saved}>Reset to default</Button>}
+                primaryAction={<Button onClick={save} isLoading={saving} disabled={!changed}>Save</Button>}
+            />
             <PageTabs tabs={TABS} value={tab} onChange={setTab} label="Object" className="mb-4" />
             <div role="tabpanel" aria-labelledby={`tab-${tab}`}>
                 {failed ? <ErrorState description="Couldn't load the settings." onRetry={load} /> : !saved ? <Skeleton className="h-64 w-full" /> : (
-                    <Card className="gap-4 p-4">
-                        <div>
-                            <h2 className="font-bold">{name}</h2>
-                            <p className="text-sm text-muted-foreground">Shown at the top of each {tab === "LEAD" ? "lead" : "opportunity"}&apos;s summary. Custom fields come from Objects &amp; fields.</p>
-                        </div>
-                        <RecordFieldsPicker key={tab} objectType={tab} value={draft} onChange={setDraft} allowPageOnly label={name} />
-                        <div className="flex flex-wrap items-center gap-2">
-                            <Button onClick={save} disabled={saving || !changed}>{saving ? "Saving…" : "Save"}</Button>
-                            <Button variant="outline" onClick={() => setDraft(DEFAULT_DETAIL_KEYS[tab])} disabled={saving}>Reset to default</Button>
-                            {changed ? <span className="text-sm text-muted-foreground">Unsaved changes</span> : null}
-                        </div>
+                    <Card className="max-w-4xl gap-0 overflow-hidden py-0">
+                        <RecordFieldsColumns key={tab} objectType={tab} value={draft} onChange={setDraft} label={name} />
                     </Card>
                 )}
             </div>

@@ -2,10 +2,15 @@
 
 import { PageHeader } from "@/components/layout/page-header";
 import { useEffect, useState } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Loader2, Shield, AlertTriangle, Info } from "lucide-react";
+import { AlertTriangle, Info, Shield } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ErrorState } from "@/components/common/error-state";
+import { Section } from "@/components/common/section";
+import { StatCard } from "@/components/dashboard/stat-card";
 import { useAuth } from "@/providers/auth-provider";
 import { toast } from "sonner";
+import { formatCount } from "@/lib/display/format";
+import { rateLimitLabel } from "@/lib/display/labels";
 
 // F23 fix (WP11): this page previously called an API route that didn't exist at all
 // (/api/platform-admin/rate-limits/stats), silently falling back to 0 for every figure --
@@ -45,150 +50,69 @@ export default function RateLimitsPage() {
                 setUnavailable(!data.scanned);
             } else {
                 setUnavailable(true);
-                toast.error("Failed to fetch rate limit stats");
+                toast.error("The rate limits couldn't be loaded");
             }
         } catch (error) {
             setUnavailable(true);
-            toast.error("Failed to load rate limit stats");
+            toast.error("The rate limits couldn't be loaded");
         } finally {
             setLoading(false);
         }
     };
 
-    if (!user?.isPlatformAdmin) {
-        return <div className="p-8 text-center">You do not have permission to view this page.</div>;
-    }
+    if (!user?.isPlatformAdmin) return <ErrorState kind="permission" title="Only Super Admins can see this page" />;
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-screen">
-                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-            </div>
-        );
-    }
+    const empty = <p className="text-sm text-muted-foreground">{unavailable ? "Not available right now." : "Nobody is over a limit right now."}</p>;
 
     return (
-        <div className="min-w-0 space-y-4">
-            <PageHeader title="Rate limits" description="Requests turned away for going over the limits, by workspace and user." />
-
-            {unavailable && (
-                <Card className="border-status-warning-foreground/30 bg-status-warning">
-                    <CardContent className="flex items-center gap-3 pt-6">
-                        <Info className="size-5 shrink-0 text-status-warning-foreground" aria-hidden />
-                        <p className="text-sm text-muted-foreground">
-                            Live violation data is unavailable right now (Redis unreachable, or not configured in
-                            this environment). This is not the same as zero violations -- the underlying rate
-                            limiter itself still fails safe independently of this dashboard.
-                        </p>
-                    </CardContent>
-                </Card>
-            )}
-
-            {!unavailable && (
-                <Card className="border-status-info">
-                    <CardContent className="flex items-center gap-3 pt-6">
-                        <Info className="h-5 w-5 text-blue-500 shrink-0" />
-                        <p className="text-sm text-muted-foreground">
-                            This is a <strong>live snapshot</strong> of currently-active violation counters
-                            (roughly the last 10 minutes) -- this app does not keep a persistent, longer-term
-                            rate-limit violation log.
-                        </p>
-                    </CardContent>
-                </Card>
-            )}
-
-            {/* Overview Cards */}
-            <div className="grid gap-4 md:grid-cols-2">
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                        <CardTitle className="text-sm font-medium">Active Violations</CardTitle>
-                        <Shield className="h-4 w-4 text-muted-foreground" />
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-2xl font-bold">{unavailable ? "—" : stats?.totalActive ?? 0}</div>
-                        <p className="text-xs text-muted-foreground">Right now, across all tenants</p>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                        <CardTitle className="text-sm font-medium">Tenants Affected</CardTitle>
-                        <AlertTriangle className="h-4 w-4 text-yellow-500" />
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-2xl font-bold">{unavailable ? "—" : stats?.byTenant.length ?? 0}</div>
-                        <p className="text-xs text-muted-foreground">Currently over a rate limit</p>
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Top Violating Tenants */}
-            <Card>
-                <CardHeader>
-                    <CardTitle>Tenants With Active Violations</CardTitle>
-                    <CardDescription>Live, not a historical ranking</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    {stats?.byTenant && stats.byTenant.length > 0 ? (
-                        <div className="space-y-2">
-                            {stats.byTenant.map((tenant) => (
-                                <div
-                                    key={tenant.tenantId}
-                                    className="flex items-center justify-between p-3 rounded-lg bg-muted/50"
-                                >
-                                    <div className="flex-1">
-                                        <p className="text-sm font-medium">{tenant.tenantName}</p>
-                                        <p className="text-xs text-muted-foreground">Tenant workspace</p>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="text-sm font-bold text-destructive">
-                                            {tenant.violationCount}
-                                        </p>
-                                        <p className="text-xs text-muted-foreground">active violations</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <p className="text-sm text-muted-foreground text-center py-4">
-                            {unavailable ? "Unavailable" : "No active violations right now"}
-                        </p>
+        <div className="min-w-0">
+            <PageHeader title="Rate limits" description="Requests turned away for going over the limits, by workspace and by kind of limit. About the last 10 minutes; older figures aren't kept." />
+            {loading ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : (
+                <div className="space-y-3">
+                    {unavailable && (
+                        <Alert>
+                            <Info className="text-status-warning-foreground" />
+                            <AlertDescription>
+                                These figures can&apos;t be read right now, because Redis isn&apos;t answering or isn&apos;t set up here.
+                                That doesn&apos;t mean nobody is over a limit. The limits themselves keep working.
+                            </AlertDescription>
+                        </Alert>
                     )}
-                </CardContent>
-            </Card>
 
-            {/* By Category */}
-            <Card>
-                <CardHeader>
-                    <CardTitle>By Category</CardTitle>
-                    <CardDescription>
-                        Which limiter is being hit (e.g. general per-user/per-tenant, login, OTP) -- not a
-                        per-endpoint breakdown, since limits in this app are scoped to a category, not a URL.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    {stats?.byCategory && stats.byCategory.length > 0 ? (
-                        <div className="space-y-2">
-                            {stats.byCategory.map((row) => (
-                                <div
-                                    key={row.category}
-                                    className="flex items-center justify-between p-3 rounded-lg bg-muted/50"
-                                >
-                                    <p className="text-sm font-mono">{row.category}</p>
-                                    <div className="text-right">
-                                        <p className="text-sm font-bold">{row.violationCount}</p>
-                                        <p className="text-xs text-muted-foreground">active violations</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <p className="text-sm text-muted-foreground text-center py-4">
-                            {unavailable ? "Unavailable" : "No active violations right now"}
-                        </p>
-                    )}
-                </CardContent>
-            </Card>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <StatCard title="Over a limit now, in all workspaces" value={unavailable ? "—" : formatCount(stats?.totalActive ?? 0)} icon={<Shield />} />
+                        <StatCard title="Workspaces over a limit now" value={unavailable ? "—" : formatCount(stats?.byTenant.length ?? 0)} icon={<AlertTriangle />} />
+                    </div>
+
+                    <div className="grid gap-x-6 lg:grid-cols-2">
+                        <Section title="Workspaces over a limit now" description="Requests turned away in the last 10 minutes." className="border-b-0">
+                            {stats?.byTenant && stats.byTenant.length > 0 ? (
+                                <ul className="divide-y rounded-lg border bg-card text-sm">
+                                    {stats.byTenant.map((tenant) => (
+                                        <li key={tenant.tenantId} className="flex min-w-0 items-center justify-between gap-3 px-3 py-1.5">
+                                            <span className="min-w-0 break-words font-medium">{tenant.tenantName}</span>
+                                            <span className="shrink-0 font-semibold tabular-nums">{formatCount(tenant.violationCount)}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            ) : empty}
+                        </Section>
+
+                        <Section title="By kind of limit" description="Which limit was reached, and how many requests it turned away." className="border-b-0 lg:pt-0">
+                            {stats?.byCategory && stats.byCategory.length > 0 ? (
+                                <ul className="divide-y rounded-lg border bg-card text-sm">
+                                    {stats.byCategory.map((row) => (
+                                        <li key={row.category} className="flex min-w-0 items-center justify-between gap-3 px-3 py-1.5">
+                                            <span className="min-w-0 break-words font-medium">{rateLimitLabel(row.category)}</span>
+                                            <span className="shrink-0 font-semibold tabular-nums">{formatCount(row.violationCount)}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            ) : empty}
+                        </Section>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

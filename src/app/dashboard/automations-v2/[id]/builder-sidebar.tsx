@@ -24,25 +24,10 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                 {/* Sidebar - Node Palette & Config */}
                 <div className="builder-panel builder-library border-r bg-card" data-active={activePanel === "library"}>
                     <Tabs value={String(tabValue)} onValueChange={(v) => setTabValue(Number(v))}>
-                        <TabsList className="h-auto w-full rounded-none border-b bg-transparent p-0">
-                            <TabsTrigger
-                                value="0"
-                                className="flex-1 rounded-none border-b-2 border-transparent py-3 text-xs font-bold data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-                            >
-                                Designer
-                            </TabsTrigger>
-                            <TabsTrigger
-                                value="1"
-                                className="flex-1 rounded-none border-b-2 border-transparent py-3 text-xs font-bold data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-                            >
-                                History
-                            </TabsTrigger>
-                            <TabsTrigger
-                                value="2"
-                                className="flex-1 rounded-none border-b-2 border-transparent py-3 text-xs font-bold data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-                            >
-                                Steps
-                            </TabsTrigger>
+                        <TabsList aria-label="Builder panel" className="px-1">
+                            <TabsTrigger value="0">Designer</TabsTrigger>
+                            <TabsTrigger value="1">History</TabsTrigger>
+                            <TabsTrigger value="2">Steps</TabsTrigger>
                         </TabsList>
                     </Tabs>
 
@@ -75,14 +60,14 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                             <div className="space-y-4">
                             {/* Basic Info */}
                             <div className="mb-4">
-                                <p className="mb-1.5 px-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                                <p className="mb-1.5 px-1 text-xs font-semibold text-muted-foreground">
                                     Details
                                 </p>
                                 <div className="space-y-3">
                                     <div className="space-y-1.5">
                                         <Label>Trigger</Label>
                                         <Select value={triggerType} onValueChange={(value) => setTriggerType(value)}>
-                                            <SelectTrigger className="w-full">
+                                            <SelectTrigger aria-label="Trigger" className="w-full">
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
@@ -94,9 +79,9 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                     </div>
                                     {isOpportunityScopedTrigger && (
                                         <div className="space-y-1.5">
-                                            <Label>Opportunity Type</Label>
+                                            <Label>Opportunity type</Label>
                                             <Select value={triggerOpportunityTypeId} onValueChange={(value) => setTriggerOpportunityTypeId(String(value))}>
-                                                <SelectTrigger className="w-full">
+                                                <SelectTrigger aria-label="Opportunity type" className="w-full">
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
@@ -109,9 +94,9 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                     )}
                                     {isActivityScopedTrigger && (
                                         <div className="space-y-1.5">
-                                            <Label>Activity Type</Label>
+                                            <Label>Activity type</Label>
                                             <Select value={triggerActivityTypeId} onValueChange={(value) => setTriggerActivityTypeId(String(value))}>
-                                                <SelectTrigger className="w-full">
+                                                <SelectTrigger aria-label="Activity type" className="w-full">
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
@@ -142,7 +127,7 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                             <div className="space-y-1.5">
                                                 <Label>App (leave unset for any app)</Label>
                                                 <Select value={triggerAppId || "__any__"} onValueChange={(value) => setTriggerAppId(value === "__any__" ? "" : value)}>
-                                                    <SelectTrigger className="w-full">
+                                                    <SelectTrigger aria-label="App (leave unset for any app)" className="w-full">
                                                         <SelectValue />
                                                     </SelectTrigger>
                                                     <SelectContent>
@@ -154,8 +139,8 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                 </Select>
                                             </div>
                                             <div className="space-y-1.5">
-                                                <Label>Event Name (leave blank for any event)</Label>
-                                                <Input value={triggerEventName} onChange={(e) => setTriggerEventName(e.target.value)} placeholder="e.g. order.completed" />
+                                                <Label>Event name (leave blank for any event)</Label>
+                                                <Input aria-label="Event name (leave blank for any event)" value={triggerEventName} onChange={(e) => setTriggerEventName(e.target.value)} placeholder="e.g. order.completed" />
                                             </div>
                                         </>
                                     )}
@@ -164,8 +149,8 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
 
                             {/* Node Add Guidance */}
                             <div className="mb-4">
-                                <p className="mb-1.5 px-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                                    Add Steps
+                                <p className="mb-1.5 px-1 text-xs font-semibold text-muted-foreground">
+                                    Add steps
                                 </p>
                                 <div className="rounded-lg border bg-muted/20 p-3">
                                     <p className="text-xs leading-5 text-muted-foreground">
@@ -179,14 +164,14 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                 </div>
                             </div>
                             <div className="mb-4">
-                                <p className="mb-1.5 px-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                                    Safety Guards
+                                <p className="mb-1.5 px-1 text-xs font-semibold text-muted-foreground">
+                                    Safety guards
                                 </p>
                                 <div className="space-y-3 rounded-lg border p-3">
-                                    <div className="grid gap-2 sm:grid-cols-2">
+                                    <div className="grid items-end gap-2 sm:grid-cols-2">
                                         <div className="space-y-1.5">
                                             <Label>Max runs per record</Label>
-                                            <Input
+                                            <Input aria-label="Max runs per record"
                                                 type="number"
                                                 min={1}
                                                 max={100}
@@ -196,7 +181,7 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                         </div>
                                         <div className="space-y-1.5">
                                             <Label>Max steps per run</Label>
-                                            <Input
+                                            <Input aria-label="Max steps per run"
                                                 type="number"
                                                 min={1}
                                                 max={500}
@@ -218,7 +203,7 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                         </div>
                                         {exitConditions.length > 0 ? (
                                             <Select value={exitConditionLogic} onValueChange={(value) => setExitConditionLogic(value as "AND" | "OR")}>
-                                                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                                                <SelectTrigger aria-label="When to exit" className="h-8"><SelectValue /></SelectTrigger>
                                                 <SelectContent>
                                                     <SelectItem value="OR">Exit when any condition matches</SelectItem>
                                                     <SelectItem value="AND">Exit when all conditions match</SelectItem>
@@ -232,7 +217,7 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                 return (
                                                     <div key={index} className="grid gap-2 rounded-md border bg-background p-2">
                                                         <Select value={condition.field || ""} onValueChange={(value) => updateExitCondition(index, { field: value, value: "" })}>
-                                                            <SelectTrigger className="h-9"><SelectValue placeholder="Field" /></SelectTrigger>
+                                                            <SelectTrigger aria-label="Field" className="h-8"><SelectValue placeholder="Field" /></SelectTrigger>
                                                             <SelectContent>
                                                                 {allConditionFields.map((field) => (
                                                                     <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>
@@ -241,7 +226,7 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                         </Select>
                                                         <div className="grid gap-2 sm:grid-cols-[130px_1fr_auto]">
                                                             <Select value={condition.operator || "equals"} onValueChange={(value) => updateExitCondition(index, { operator: value })}>
-                                                                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                                                                <SelectTrigger aria-label="Comparison" className="h-8"><SelectValue /></SelectTrigger>
                                                                 <SelectContent>
                                                                     <SelectItem value="equals">Is</SelectItem>
                                                                     <SelectItem value="not_equals">Is not</SelectItem>
@@ -261,11 +246,11 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                                     options={options}
                                                                     value={condition.value}
                                                                     onChange={(value) => updateExitCondition(index, { value })}
-                                                                    className="h-9 w-full"
+                                                                    className="h-8 w-full"
                                                                 />
                                                             ) : (
-                                                                <Input
-                                                                    className="h-9"
+                                                                <Input aria-label="Value"
+                                                                    className="h-8"
                                                                     value={valueDisabled ? "" : condition.value || ""}
                                                                     disabled={valueDisabled}
                                                                     placeholder={valueDisabled ? "Not required" : "Value"}
@@ -288,11 +273,11 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                         </div>
                     ) : (
                         <div className="flex-1 overflow-y-auto p-3">
-                            <p className="mb-1.5 px-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                                Execution Log
+                            <p className="mb-1.5 px-1 text-xs font-semibold text-muted-foreground">
+                                Execution log
                             </p>
                             {executions.length === 0 ? (
-                                <div className="p-8 text-center">
+                                <div className="p-5 text-center">
                                     <p className="text-sm text-muted-foreground/60">No executions yet</p>
                                 </div>
                             ) : (

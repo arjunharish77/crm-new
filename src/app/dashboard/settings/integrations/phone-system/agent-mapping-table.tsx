@@ -26,7 +26,7 @@ export function AgentMappingTable({ rows, users, onChange, showAgentId }: {
       {rows.length === 0 ? (
         <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">No agents added. Calls ring the phone on the user&apos;s CRM profile, or the default agent phone.</p>
       ) : (
-        <Table className="block md:table">
+        <Table exportName="Phone system agents" className="block md:table">
           <TableHeader className="hidden md:table-header-group">
             <TableRow>
               <TableHead>User</TableHead>

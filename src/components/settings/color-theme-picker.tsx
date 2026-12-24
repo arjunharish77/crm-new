@@ -19,7 +19,7 @@ export function ColorThemePicker() {
     };
 
     return (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] gap-3">
             {COLOR_THEME_NAMES.map((name) => {
                 const theme = COLOR_THEMES[name];
                 const isActive = selected === name;
@@ -47,7 +47,7 @@ export function ColorThemePicker() {
                             {isActive ? <Check className="size-4 text-primary" /> : null}
                         </div>
                         <div>
-                            <div className="text-sm font-bold">{theme.label}</div>
+                            <div className="text-sm font-semibold">{theme.label}</div>
                             <div className="text-xs text-muted-foreground">{theme.description}</div>
                         </div>
                     </button>

@@ -23,7 +23,7 @@ export function EstimateSummary({ estimate }: { estimate: CampaignEstimateView }
   const reasons = Object.entries(estimate.eligibility.byReason).filter(([, count]) => (count ?? 0) > 0);
   return (
     <div className="space-y-3 text-sm" data-campaign-estimate>
-      <dl className="grid gap-2 sm:grid-cols-2">
+      <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <div><dt className="text-xs text-muted-foreground">Records in the audience</dt><dd className="font-semibold tabular-nums">{formatNumber(estimate.records)}</dd></div>
         <div>
           <dt className="text-xs text-muted-foreground">{estimate.eligibility.exact ? "Can be emailed" : "Can be emailed (estimate)"}</dt>
@@ -32,7 +32,7 @@ export function EstimateSummary({ estimate }: { estimate: CampaignEstimateView }
         <div><dt className="text-xs text-muted-foreground">Would be sent (after the budget)</dt><dd className="font-semibold tabular-nums">{formatNumber(estimate.recipientsToSend)}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Credits (1 per recipient accepted)</dt><dd className="font-semibold tabular-nums">up to {formatNumber(estimate.credits.estimated)}</dd></div>
         {estimate.ab ? (
-          <div className="sm:col-span-2">
+          <div className="sm:col-span-2 lg:col-span-4">
             <dt className="text-xs text-muted-foreground">A/B test</dt>
             <dd>
               {estimate.ab.testPercent >= 100
@@ -106,14 +106,15 @@ export function EstimatePanel({ campaignId, dirty, ensureSaved, onEstimated, dis
   };
   const canRun = !!campaignId || !!ensureSaved;
   return (
-    <div className="space-y-3">
+    <div>
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" size="sm" onClick={run} disabled={!canRun || disabled} isLoading={busy}>Check recipients and cost</Button>
         <span className="text-xs text-muted-foreground">
           {!canRun ? "Save the draft first." : dirty || !campaignId ? "Saves the draft first, then counts eligible recipients and estimates credits. Nothing is sent." : "Counts eligible recipients and estimates credits. Nothing is sent."}
         </span>
       </div>
-      <div aria-live="polite">
+      {/* The region is always there for screen readers; it takes no room until it has something. */}
+      <div aria-live="polite" className="[&:not(:empty)]:mt-3">
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         {estimate ? <EstimateSummary estimate={estimate} /> : null}
       </div>

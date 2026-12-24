@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-// Record email composer (piece 2): the "Send email" action. When the record can't be emailed (no
+// Record email composer (piece 2): the "Email" action. When the record can't be emailed (no
 // address, Do not Email, suppressed) the button stays focusable but disabled (aria-disabled), the
 // reason is its accessible description and tooltip, and a tap says it again: never a silent no-op.
 // `variant`: "header" (record header quick actions) or "bar" (the phone bottom action bar).
@@ -32,7 +32,7 @@ export function SendEmailButton({ blockedReason, loading = false, onOpen, varian
   };
   const content = variant === "bar"
     ? <><Mail className="size-5" aria-hidden />Email</>
-    : <><Mail className="size-4" aria-hidden />Send email</>;
+    : <><Mail className="size-4" aria-hidden />Email</>;
   const button = variant === "bar" ? (
     <button
       type="button"
@@ -41,7 +41,7 @@ export function SendEmailButton({ blockedReason, loading = false, onOpen, varian
       aria-describedby={disabled ? reasonId : undefined}
       aria-busy={loading || undefined}
       data-send-email={disabled ? "blocked" : "ready"}
-      className={cn("flex flex-col items-center gap-0.5 px-3 py-1 text-xs", disabled && "opacity-50")}
+      className={cn("flex flex-col min-w-11 items-center gap-0.5 px-1 py-1 text-xs", disabled && "opacity-50")}
     >
       {content}
     </button>

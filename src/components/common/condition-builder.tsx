@@ -132,13 +132,13 @@ export function ConditionBuilder({
     <div className={cn("@container/conditions min-w-0 space-y-2", className)}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Label className="text-xs font-bold uppercase text-muted-foreground">{title}</Label>
+          <Label className="text-xs font-medium text-muted-foreground">{title}</Label>
           {description ? <p className="mt-1 text-xs text-muted-foreground">{description}</p> : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {onLogicChange ? (
             <Select value={logic} onValueChange={(value) => onLogicChange(value as "AND" | "OR")}>
-              <SelectTrigger size="sm" className="w-[142px]">
+              <SelectTrigger size="sm" className="w-[142px]" aria-label="Match all or any of the conditions">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -147,7 +147,7 @@ export function ConditionBuilder({
               </SelectContent>
             </Select>
           ) : null}
-          <Button type="button" variant="outline" size="sm" onClick={addCondition}>Add Condition</Button>
+          <Button type="button" variant="outline" size="sm" onClick={addCondition}>Add condition</Button>
         </div>
       </div>
 
@@ -175,7 +175,7 @@ export function ConditionBuilder({
                       updateCondition(index, { field: fieldKey, operator: defaultOperatorFor(nextField), value: "" });
                     }}
                   >
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger className="w-full" aria-label={`Condition ${index + 1}: field`}>
                       <SelectValue placeholder="Select field" />
                     </SelectTrigger>
                     <SelectContent>
@@ -193,7 +193,7 @@ export function ConditionBuilder({
                 <div className="space-y-1.5">
                   <Label>Operator</Label>
                   <Select value={operator} onValueChange={(value) => updateCondition(index, { operator: value })}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger className="w-full" aria-label={`Condition ${index + 1}: operator`}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -207,7 +207,7 @@ export function ConditionBuilder({
                 <div className="space-y-1.5">
                   <Label>Value</Label>
                   {valueDisabled ? (
-                    <Input value="" disabled placeholder="Not required" />
+                    <Input value="" disabled placeholder="Not required" aria-label={`Condition ${index + 1}: value`} />
                   ) : options.length > 0 ? (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -240,6 +240,7 @@ export function ConditionBuilder({
                   ) : (
                     <Input
                       type={inputTypeFor(selectedField)}
+                      aria-label={`Condition ${index + 1}: value`}
                       value={String(condition.value ?? "")}
                       onChange={(event) => updateCondition(index, { value: event.target.value })}
                     />

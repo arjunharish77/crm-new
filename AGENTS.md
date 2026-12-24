@@ -11,6 +11,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## Documentation (source of truth)
 
 - Start every task at `docs/README.md`, then read `docs/WORKING_RULES.md` and the relevant module doc in `docs/crm/modules/` (website work: `docs/unnatividya/UNNATIVIDYA.md`; operations: `docs/ops/OPERATIONS.md`).
+- Before you add or change any screen, window or shared component of the CRM, read `docs/crm/DESIGN_SYSTEM.md` and build to it: which shared component to use for each job, sizes, the settings layout, windows, tabs, speed rules and the "before you call it done" checklist (it includes looking at the screen in a browser). Update that file when you add or change a shared pattern.
 - After each task, update the module doc (Done, Pending, Owner decisions with dates), `docs/crm/BACKLOG.md` and append a dated entry to `docs/LEDGER.md` (status, decisions, deploy notes). Use the status vocabulary exactly: implemented locally → locally tested → reviewed → committed → deployed → production accepted; plus planned, deferred (by owner), on hold, superseded, unverified.
 - Read `docs-archive/` (git-ignored old plans, ledgers and reports; index in `docs/ARCHIVE_MAP.md`) only when something in the new docs is unclear or contradictory, and then fix the new doc.
 - Never write to git (no add, commit, push, stash, reset, checkout, `git mv` or `git rm`); the owner commits once, at the end, with `git add -A`. Read-only git is fine.

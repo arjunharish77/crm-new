@@ -40,7 +40,7 @@ beforeEach(() => {
 describe("Data Platform module gate", () => {
   it("guards every user-facing Data Platform function (source contract)", () => {
     const gated: Record<string, string[]> = {
-      "src/lib/server/dedupe.ts": ["listDedupeMatchRulesForTenant", "updateDedupeMatchRuleForTenant", "runDedupeScanForTenant", "listDedupeMatchesForTenant", "dismissDedupeMatchForTenant", "mergeRecordsForTenant", "unmergeForTenant", "listMergeAuditsForTenant"],
+      "src/lib/server/dedupe.ts": ["listDedupeMatchRulesForTenant", "updateDedupeMatchRuleForTenant", "runDedupeScanForTenant", "createManualDedupeMatchForTenant", "listDedupeMatchesForTenant", "dismissDedupeMatchForTenant", "compareDedupeMatchForTenant", "mergeRecordsForTenant", "unmergeForTenant", "listMergeAuditsForTenant"],
       "src/lib/server/inbound-webhooks.ts": ["getInboundWebhookSettingsForTenant", "rotateInboundWebhookSecret", "listInboundWebhookEventsForTenant", "retryInboundWebhookEvent", "sendTestInboundWebhookPayload", "captureInboundLead"],
       "src/lib/server/webhook-outbox.ts": ["listWebhookDeliveriesForSubscription", "sendTestWebhookDelivery"],
       "src/lib/repositories/external-integrations-postgres.ts": ["listExternalIntegrationsForTenant", "getExternalIntegrationForTenant", "createExternalIntegrationForTenant", "updateExternalIntegrationForTenant", "deleteExternalIntegrationForTenant", "previewExternalIntegrationPush", "pushExternalIntegration", "listExternalPushAttemptsForRecord"],

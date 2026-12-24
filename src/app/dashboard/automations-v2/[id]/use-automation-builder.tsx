@@ -9,6 +9,7 @@ import { useConfirm } from "@/components/common/dialogs-provider";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { useRecordTitle } from "@/components/app-states/page-title";
+import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
 import { TRIGGER_TYPES } from "@/components/automations/trigger-types";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
@@ -64,6 +65,7 @@ export function useAutomationBuilder() {
     const voiceBotModuleOn = useModuleEnabled("VOICE_BOT");
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const telephonyModuleOn = useModuleEnabled("TELEPHONY");
+    const whatsAppOn = useModuleEnabled("COMMUNICATIONS_WHATSAPP");
     const voiceBotsEnabled = voiceBotModuleOn && telephonyModuleOn;
     const [voiceBots, setVoiceBots] = useState<Array<{ id: string; name: string; description: string }>>([]);
     // Opportunity-scoped triggers disappear from new-selection pickers once the tenant
@@ -799,8 +801,11 @@ export function useAutomationBuilder() {
         return () => window.removeEventListener("keydown", onKey);
     }, []);
 
+    // Every step uses the CRM's own block. One saved with another type would fall back to the canvas
+    // library's plain white box, which also stayed white in dark mode.
     const flowNodes = nodes.map((node) => ({
         ...node,
+        type: "expressive",
         data: {
             ...node.data,
             nodeId: node.id,
@@ -911,7 +916,7 @@ export function useAutomationBuilder() {
 
     const triggerScope = TRIGGER_TYPES.find((item) => item.value === triggerType)?.scope ?? "lead";
     const triggerScopeLabel = TRIGGER_TYPES.find((item) => item.value === triggerType)?.label ?? "selected trigger";
-    const availableNodeTypes = NODE_TYPES.filter((nodeType) => nodeAllowedForScope(nodeType.type, triggerScope) && (nodeType.type !== "call_with_voice_bot" || voiceBotsEnabled));
+    const availableNodeTypes = NODE_TYPES.filter((nodeType) => nodeAllowedForScope(nodeType.type, triggerScope) && (nodeType.type !== "call_with_voice_bot" || voiceBotsEnabled) && (nodeType.type !== WHATSAPP_STEP || whatsAppOn));
     const selectedOpportunityType = opportunityTypes.find((type) => type.id === triggerOpportunityTypeId);
     const opportunityStageOptions = (selectedOpportunityType?.stages ?? []).map((stage: any) => ({
         label: stage.name,

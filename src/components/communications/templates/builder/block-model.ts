@@ -108,6 +108,23 @@ export function insertBlock(doc: BlockDocument, block: Block, afterId?: string |
   return joinFooter(doc, next, footer);
 }
 
+/** Puts a new block just above `beforeId` (dropping a block from the list onto the design), or last when it is null. */
+export function insertBlockBefore(doc: BlockDocument, block: Block, beforeId: string | null): BlockDocument {
+  const { body, footer } = splitFooter(doc);
+  if (body.length >= MAX_BLOCKS - (footer ? 1 : 0)) return doc;
+  const at = beforeId ? body.findIndex((item) => item.id === beforeId) : -1;
+  const next = [...body];
+  next.splice(at < 0 ? body.length : at, 0, block);
+  return joinFooter(doc, next, footer);
+}
+
+/** Moves a block to the end of the email, above the footer. */
+export function moveBlockToEnd(doc: BlockDocument, id: string): BlockDocument {
+  const { body, footer } = splitFooter(doc);
+  const block = body.find((item) => item.id === id);
+  return block ? joinFooter(doc, [...body.filter((item) => item.id !== id), block], footer) : doc;
+}
+
 export function updateBlock(doc: BlockDocument, id: string, change: (block: Block) => Block): BlockDocument {
   return { ...doc, blocks: doc.blocks.map((block) => (block.id === id ? change(block) : block)) };
 }

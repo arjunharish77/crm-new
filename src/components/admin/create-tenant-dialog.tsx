@@ -28,7 +28,7 @@ import {
 import { apiFetch } from "@/lib/api";
 
 const formSchema = z.object({
-    name: z.string().min(2, "Tenant name must be at least 2 characters"),
+    name: z.string().min(2, "Workspace name must be at least 2 characters"),
     plan: z.enum(["BASIC", "PRO", "ENTERPRISE"]),
     adminEmail: z.string().email("Invalid email address"),
     adminName: z.string().min(2, "Admin name must be at least 2 characters"),
@@ -53,10 +53,10 @@ type CreateTenantDialogProps = {
 const FEATURE_FIELDS = [
     { name: "features.opportunityEnabled", label: "Opportunities" },
     { name: "features.automationEnabled", label: "Automation" },
-    { name: "features.salesGroupsEnabled", label: "Sales Groups" },
-    { name: "features.formBuilderEnabled", label: "Form Builder" },
-    { name: "features.advancedReporting", label: "Advanced Reporting" },
-    { name: "features.apiAccessEnabled", label: "API Access" },
+    { name: "features.salesGroupsEnabled", label: "Sales groups" },
+    { name: "features.formBuilderEnabled", label: "Form builder" },
+    { name: "features.advancedReporting", label: "Advanced reporting" },
+    { name: "features.apiAccessEnabled", label: "API access" },
 ] as const;
 
 const DEFAULT_VALUES: CreateTenantFormValues = {
@@ -148,7 +148,7 @@ export function CreateTenantDialog({ open, onOpenChange, onSuccess }: CreateTena
         <Dialog open={open} onOpenChange={(nextOpen) => (nextOpen ? onOpenChange(true) : handleClose())}>
             <DialogContent className="sm:max-w-[600px]">
                 <DialogHeader>
-                    <DialogTitle>{credentials ? "Tenant Created" : "Create New Tenant"}</DialogTitle>
+                    <DialogTitle>{credentials ? "Workspace created" : "Create workspace"}</DialogTitle>
                     <DialogDescription>
                         {credentials
                             ? "Save these credentials securely. The password will only be shown once."
@@ -166,14 +166,14 @@ export function CreateTenantDialog({ open, onOpenChange, onSuccess }: CreateTena
                         <div className="rounded-lg border border-border bg-muted/40 p-4">
                             <div className="space-y-4">
                                 <div>
-                                    <p className="text-xs font-semibold uppercase text-muted-foreground">Email</p>
+                                    <p className="text-xs font-semibold text-muted-foreground">Email</p>
                                     <p className="mt-1 font-mono text-sm">{credentials.email}</p>
                                 </div>
                                 <div>
-                                    <p className="text-xs font-semibold uppercase text-muted-foreground">Temporary Password</p>
+                                    <p className="text-xs font-semibold text-muted-foreground">Temporary password</p>
                                     <div className="mt-1 flex items-center justify-between gap-3">
                                         <p className="min-w-0 truncate font-mono text-sm">{credentials.password}</p>
-                                        <Button type="button" variant="ghost" size="icon-sm" onClick={copyPassword}>
+                                        <Button aria-label="Copy" type="button" variant="ghost" size="icon-sm" onClick={copyPassword}>
                                             <Copy className="h-4 w-4" />
                                         </Button>
                                     </div>
@@ -182,13 +182,13 @@ export function CreateTenantDialog({ open, onOpenChange, onSuccess }: CreateTena
                         </div>
                     </div>
                 ) : (
-                    <form id="create-tenant-form" onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+                    <form id="create-tenant-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                         <Controller
                             name="name"
                             control={control}
                             render={({ field }) => (
-                                <Field label="Tenant Name" error={errors.name?.message}>
-                                    <Input {...field} placeholder="Acme Corp" />
+                                <Field label="Workspace name" error={errors.name?.message}>
+                                    <Input aria-label="Workspace name" {...field} placeholder="e.g. Sunrise College" />
                                 </Field>
                             )}
                         />
@@ -199,7 +199,7 @@ export function CreateTenantDialog({ open, onOpenChange, onSuccess }: CreateTena
                             render={({ field }) => (
                                 <Field label="Plan" error={errors.plan?.message}>
                                     <Select value={field.value} onValueChange={field.onChange}>
-                                        <SelectTrigger>
+                                        <SelectTrigger aria-label="Plan">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -217,8 +217,8 @@ export function CreateTenantDialog({ open, onOpenChange, onSuccess }: CreateTena
                                 name="adminName"
                                 control={control}
                                 render={({ field }) => (
-                                    <Field label="Admin Name" error={errors.adminName?.message}>
-                                        <Input {...field} placeholder="John Doe" />
+                                    <Field label="Admin name" error={errors.adminName?.message}>
+                                        <Input aria-label="Admin name" {...field} placeholder="e.g. Ananya Sharma" />
                                     </Field>
                                 )}
                             />
@@ -226,15 +226,15 @@ export function CreateTenantDialog({ open, onOpenChange, onSuccess }: CreateTena
                                 name="adminEmail"
                                 control={control}
                                 render={({ field }) => (
-                                    <Field label="Admin Email" error={errors.adminEmail?.message}>
-                                        <Input {...field} placeholder="admin@example.com" />
+                                    <Field label="Admin email" error={errors.adminEmail?.message}>
+                                        <Input aria-label="Admin email" {...field} placeholder="admin@example.com" />
                                     </Field>
                                 )}
                             />
                         </div>
 
                         <div className="space-y-3">
-                            <h3 className="text-sm font-semibold text-muted-foreground">Feature Flags</h3>
+                            <h3 className="text-sm font-semibold text-muted-foreground">Feature flags</h3>
                             <div className="grid gap-2 sm:grid-cols-2">
                                 {FEATURE_FIELDS.map((feature) => (
                                     <Controller
@@ -269,7 +269,7 @@ export function CreateTenantDialog({ open, onOpenChange, onSuccess }: CreateTena
                             </Button>
                             <Button type="submit" form="create-tenant-form" disabled={loading}>
                                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                                {loading ? "Creating..." : "Create Tenant"}
+                                {loading ? "Creating…" : "Create workspace"}
                             </Button>
                         </>
                     )}

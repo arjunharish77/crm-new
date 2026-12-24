@@ -14,11 +14,12 @@ export function useRecordContext(pathname: string | null): { record: ContextualR
 
     useEffect(() => {
         if (!record) return;
-        const controller = new AbortController();
-        apiFetch(recordContextPath(record), { signal: controller.signal })
-            .then((loaded) => { if (!controller.signal.aborted) setState({ key, loaded }); })
-            .catch(() => { if (!controller.signal.aborted) setState({ key, loaded: null }); });
-        return () => controller.abort();
+        // Not cancellable, so it shares the request of the page that shows this same record.
+        let active = true;
+        apiFetch(recordContextPath(record))
+            .then((loaded) => { if (active) setState({ key, loaded }); })
+            .catch(() => { if (active) setState({ key, loaded: null }); });
+        return () => { active = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key]);
 

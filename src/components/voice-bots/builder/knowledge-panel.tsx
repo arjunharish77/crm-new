@@ -8,6 +8,7 @@ import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { Section } from "@/components/common/section";
 import { FormField } from "@/components/common/form-field";
 import { StandardSheet } from "@/components/common/standard-sheet";
+import { StandardDialog } from "@/components/common/standard-dialog";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -95,8 +96,8 @@ export function KnowledgePanel({ botId }: { botId: string }) {
         }
     };
 
-    if (failed && !data) return <div className="py-6"><ErrorState description="The bot's knowledge couldn't be loaded." onRetry={load} /></div>;
-    if (!data) return <div className="space-y-3 py-6"><Skeleton className="h-6 w-48" /><Skeleton className="h-32 w-full" /></div>;
+    if (failed && !data) return <div className="py-4"><ErrorState description="The bot's knowledge couldn't be loaded." onRetry={load} /></div>;
+    if (!data) return <div className="space-y-3 py-4"><Skeleton className="h-6 w-48" /><Skeleton className="h-32 w-full" /></div>;
 
     const catalogSource = data.sources.find((source) => source.kind === "CATALOG") ?? null;
     const atLimit = data.sources.length >= data.limits.sources;
@@ -115,7 +116,7 @@ export function KnowledgePanel({ botId }: { botId: string }) {
     );
 
     return (
-        <div className="space-y-4 py-6">
+        <div className="space-y-4 py-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                     <h2 className="text-base font-semibold">Knowledge</h2>
@@ -129,7 +130,7 @@ export function KnowledgePanel({ botId }: { botId: string }) {
                 <EmptyState variant="inline" icon={<BookOpen className="size-8 text-muted-foreground" />} title="No knowledge yet" description="Without knowledge, the bot answers only from the caller details and offers to have the team confirm everything else." action={addMenu} />
             ) : (
                 <div className="overflow-x-auto rounded-lg border">
-                    <Table>
+                    <Table exportName="Voice bot knowledge">
                         <TableHeader>
                             <TableRow>
                                 <TableHead className="w-full sm:w-1/2">Source</TableHead>
@@ -228,7 +229,7 @@ function QaSheet({ botId, open, source, onClose, onSaved }: { botId: string; ope
         }
     };
     return (
-        <StandardSheet open={open} onClose={saving ? () => undefined : onClose} title={source ? "Edit Q&A" : "Write a Q&A"} description="A question callers ask and the answer the bot should give."
+        <StandardDialog maxWidth="sm" open={open} onClose={saving ? () => undefined : onClose} title={source ? "Edit Q&A" : "Write a Q&A"} subtitle="A question callers ask and the answer the bot should give."
             actions={<><Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button><Button onClick={save} isLoading={saving} disabled={saving}>{source ? "Save" : "Add Q&A"}</Button></>}>
             <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
                 <FormField id="knowledge-question" label="Question" required error={error && question.trim().length < 3 ? error : null}>
@@ -238,7 +239,7 @@ function QaSheet({ botId, open, source, onClose, onSaved }: { botId: string; ope
                     <Textarea rows={6} maxLength={4000} value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Yes. Rooms cost ₹60,000 a year, including meals." />
                 </FormField>
             </form>
-        </StandardSheet>
+        </StandardDialog>
     );
 }
 
@@ -261,7 +262,7 @@ function WebsiteSheet({ botId, open, claudeAvailable, onClose, onSaved }: { botI
         }
     };
     return (
-        <StandardSheet open={open} onClose={saving ? () => undefined : onClose} title="Add a web page" description="The page is read now and again every day, so changes on your site reach the bot."
+        <StandardDialog maxWidth="sm" open={open} onClose={saving ? () => undefined : onClose} title="Add a web page" subtitle="The page is read now and again every day, so changes on your site reach the bot."
             actions={<><Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button><Button onClick={save} isLoading={saving} disabled={saving || !url.trim()}>Add page</Button></>}>
             <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (url.trim()) save(); }}>
                 <FormField id="knowledge-url" label="Address" required help="One page, such as the course's fees or admissions page. Add each page you want separately.">
@@ -269,7 +270,7 @@ function WebsiteSheet({ botId, open, claudeAvailable, onClose, onSaved }: { botI
                 </FormField>
                 <TidySwitch id="knowledge-url-tidy" value={tidy} onChange={setTidy} claudeAvailable={claudeAvailable} />
             </form>
-        </StandardSheet>
+        </StandardDialog>
     );
 }
 
@@ -306,7 +307,7 @@ function DocumentSheet({ botId, open, claudeAvailable, maxMb, onClose, onSaved }
         }
     };
     return (
-        <StandardSheet open={open} onClose={saving ? () => undefined : onClose} title="Upload a document" description="A prospectus, fee sheet or FAQ. The bot answers from its text."
+        <StandardDialog maxWidth="sm" open={open} onClose={saving ? () => undefined : onClose} title="Upload a document" subtitle="A prospectus, fee sheet or FAQ. The bot answers from its text."
             actions={<><Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button><Button onClick={save} isLoading={saving} disabled={saving || !file || !!error}>Upload</Button></>}>
             <div className="space-y-4">
                 <FormField id="knowledge-file" label="File" required error={error} help={`PDF, Word (.docx) or text, up to ${maxMb} MB. Scanned PDFs without text can't be read.`}>
@@ -314,7 +315,7 @@ function DocumentSheet({ botId, open, claudeAvailable, maxMb, onClose, onSaved }
                 </FormField>
                 <TidySwitch id="knowledge-file-tidy" value={tidy} onChange={setTidy} claudeAvailable={claudeAvailable} />
             </div>
-        </StandardSheet>
+        </StandardDialog>
     );
 }
 
@@ -351,7 +352,7 @@ function CatalogSheet({ botId, open, selected, onClose, onSaved }: { botId: stri
         }
     };
     return (
-        <StandardSheet open={open} onClose={saving ? () => undefined : onClose} title="Catalogue programs" description="The bot learns each ticked program's courses, intakes, fees, scholarships and eligibility, kept in step with the catalogue."
+        <StandardDialog maxWidth="sm" open={open} onClose={saving ? () => undefined : onClose} title="Catalogue programs" subtitle="The bot learns each ticked program's courses, intakes, fees, scholarships and eligibility, kept in step with the catalogue."
             actions={<><Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button><Button onClick={save} isLoading={saving} disabled={saving}>Save {chosen.length ? `(${chosen.length})` : ""}</Button></>}>
             <div className="space-y-3">
                 <div className="relative">
@@ -372,7 +373,7 @@ function CatalogSheet({ botId, open, selected, onClose, onSaved }: { botId: stri
                     </fieldset>
                 ))}
             </div>
-        </StandardSheet>
+        </StandardDialog>
     );
 }
 
@@ -413,8 +414,8 @@ function TestQuestion({ botId, disabled }: { botId: string; disabled: boolean })
         }
     };
     return (
-        <Section layout="split" id="knowledge-test" title="Test a question" description="What the bot would find for a question on a call. On calls, the AI searches in English; Hindi questions work here too.">
-            <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); run(); }}>
+        <Section id="knowledge-test" title="Test a question" description="What the bot would find for a question on a call. On calls, the AI searches in English; Hindi questions work here too.">
+            <form className="flex max-w-2xl flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); run(); }}>
                 <Input value={question} maxLength={500} onChange={(event) => setQuestion(event.target.value)} placeholder="What are the MBA fees?" aria-label="Question to test" disabled={disabled} />
                 <Button type="submit" variant="outline" isLoading={testing} disabled={disabled || testing || !question.trim()}><Search className="size-4" />Test</Button>
             </form>
@@ -423,7 +424,7 @@ function TestQuestion({ botId, disabled }: { botId: string; disabled: boolean })
                 result.passages.length === 0 ? (
                     <p className="text-sm text-muted-foreground" aria-live="polite">Nothing close enough. The bot would say the team will confirm, and offer a callback.</p>
                 ) : (
-                    <ol className="space-y-2" aria-live="polite">
+                    <ol className="max-w-3xl space-y-2" aria-live="polite">
                         {result.passages.map((passage, index) => (
                             <li key={index} className="space-y-1 rounded-lg border p-3">
                                 <p className="whitespace-pre-line text-sm">{passage.text}</p>

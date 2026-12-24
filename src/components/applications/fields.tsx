@@ -19,7 +19,7 @@ export function ApplicationSelect({
     disabled?: boolean;
 }) {
     return (
-        <div className="min-w-0 space-y-2">
+        <div className="min-w-0 space-y-1">
             <Label htmlFor={id}>{label}</Label>
             <Select
                 value={value || "__none__"}
@@ -30,7 +30,7 @@ export function ApplicationSelect({
             >
                 <SelectTrigger
                     id={id}
-                    className="h-auto min-h-9 w-full whitespace-normal text-left [&_[data-slot=select-value]]:line-clamp-none [&_[data-slot=select-value]]:break-words"
+                    className="h-auto min-h-8 w-full whitespace-normal text-left [&_[data-slot=select-value]]:line-clamp-none [&_[data-slot=select-value]]:break-words"
                 >
                     <SelectValue />
                 </SelectTrigger>

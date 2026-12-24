@@ -5,7 +5,7 @@ const fs = require('node:fs');
 async function main() {
  const browser = await chromium.launch({ executablePath: process.env.CRM_CHROMIUM_PATH, headless: true });
  try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
   const out = 'ui-audit-2026-09/phase-g-platform-marketplace'; fs.mkdirSync(out, { recursive: true });
   const results = [], writes = []; let fail = true;
   const long = 'LongMarketplaceValue'.repeat(10), date = '2026-09-12T00:00:00Z';
@@ -51,16 +51,14 @@ async function main() {
   await page.getByLabel('Search registered apps').fill('Sales');
   await page.getByRole('button', { name: 'Suspend', exact: true }).waitFor();
   results.push({ name: 'app-search-and-retention', status: 'passed' });
-  let dialogs = 0;
-  page.on('dialog', async dialog => { dialogs++; await dialog.dismiss(); });
-  for (const name of ['Suspend', 'Unpublish', 'Rotate']) {
-   const before = dialogs; await page.getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(150);
-   assert.equal(dialogs, before + 1, name + ' cancel should end action');
+  // Each action asks first in the app's own dialog; Cancel must end it.
+  const cancel = async (name, button) => {
+   await button.click(); const dialog = page.getByRole('dialog').or(page.getByRole('alertdialog')); await dialog.waitFor();
+   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click(); await dialog.waitFor({ state: 'hidden' });
    results.push({ name: name + '-cancel', status: 'passed' });
-  }
-  await section('reviews'); const before = dialogs;
-  await page.getByRole('button', { name: 'Reject', exact: true }).first().click(); await page.waitForTimeout(150);
-  assert.equal(dialogs, before + 1); results.push({ name: 'reject-cancel', status: 'passed' });
+  };
+  for (const name of ['Suspend', 'Unpublish', 'Rotate']) await cancel(name, page.getByRole('button', { name, exact: true }));
+  await section('reviews'); await cancel('reject', page.getByRole('button', { name: 'Reject', exact: true }).first());
   assert.deepEqual(writes, []); results.push({ name: 'zero-platform-writes', status: 'passed' });
   fs.writeFileSync(out + '/results.json', JSON.stringify(results, null, 2)); console.log(JSON.stringify({ passed: results.length }));
  } finally { await browser.close(); }

@@ -6,6 +6,11 @@
 export type LeadStatusLike = { key: string; label: string; isActive: boolean; order?: number };
 export type LeadStatusOption = { value: string; label: string };
 
+/** The key a stored status maps to; the same rule as crm_lead_status_key in the database. */
+export function leadStatusKey(value: unknown) {
+  return String(value ?? "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+}
+
 // Every string anywhere in a saved config (conditions, workflow nodes, filters, a form's fields).
 export function stringsIn(value: unknown, out: Set<string> = new Set(), depth = 0): Set<string> {
   if (value === null || value === undefined || depth > 12) return out;

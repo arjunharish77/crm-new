@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Eye, Send } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -9,6 +9,7 @@ import { EMPTY_COMPOSER_DOC, isComposerDocEmpty } from "@/lib/communication-temp
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { EditorDismissContext, useEditorDismissGuard, type DismissGuard } from "@/hooks/use-editor-dismiss-guard";
 import { EmailComposerForm } from "@/components/communications/composer/email-composer-form";
 import type { EmailComposerState } from "@/components/communications/composer/use-email-composer";
 import {
@@ -29,8 +30,13 @@ type Designed = Extract<TemplateRender, { kind: "DESIGNED" }>;
 
 export function EmailComposerDialog({ composer, recordLabel, onSent }: { composer: EmailComposerState; recordLabel: string; onSent?: () => void }) {
   const [sending, setSending] = useState(false);
+  // The open composer's own guard: it asks before a written message is thrown away.
+  const guard = useRef<DismissGuard | null>(null);
+  const register = useCallback((next: DismissGuard) => { guard.current = next; return () => { guard.current = null; }; }, []);
+  const requestClose = () => { if (!guard.current || guard.current(requestClose)) composer.setOpen(false); };
   return (
-    <Dialog open={composer.open} onOpenChange={(next) => { if (!sending) composer.setOpen(next); }}>
+    <EditorDismissContext.Provider value={register}>
+    <Dialog open={composer.open} onOpenChange={(next) => (next ? composer.setOpen(true) : requestClose())}>
       <DialogContent className="sm:max-w-2xl" aria-busy={sending || undefined}>
         <DialogHeader>
           <DialogTitle>Send email</DialogTitle>
@@ -40,6 +46,7 @@ export function EmailComposerDialog({ composer, recordLabel, onSent }: { compose
         {composer.context ? <ComposerSession composer={composer} context={composer.context} sending={sending} setSending={setSending} onSent={onSent} /> : <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
       </DialogContent>
     </Dialog>
+    </EditorDismissContext.Provider>
   );
 }
 
@@ -66,6 +73,8 @@ function ComposerSession({ composer, context, sending, setSending, onSent }: {
 
   const record = { entityType, entityId };
   const hasContent = !!subject.trim() || !isComposerDocEmpty(doc);
+  const canDismiss = useEditorDismissGuard(!designed && hasContent, sending);
+  const requestCancel = () => { if (canDismiss(requestCancel)) setOpen(false); };
   const canSend = !context.blocked && !sending && !templateLoading && (designed ? true : !!subject.trim() && !isComposerDocEmpty(doc));
 
   const changeTemplate = async (value: string) => {
@@ -159,7 +168,7 @@ function ComposerSession({ composer, context, sending, setSending, onSent }: {
         error={error}
       />
       <DialogFooter className="flex-col-reverse gap-2 sm:flex-row">
-        <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={sending}>Cancel</Button>
+        <Button type="button" variant="outline" onClick={requestCancel} disabled={sending}>Cancel</Button>
         {!designed ? (
           <Button type="button" variant="outline" onClick={showPreview} disabled={previewLoading || sending || !subject.trim() || isComposerDocEmpty(doc)}>
             <Eye className="size-4" aria-hidden />Preview

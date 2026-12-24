@@ -7,7 +7,11 @@ import { dependencyViolations, moduleChangeBlockedReason, requiredModules } from
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { SettingsSections } from "@/components/layout/settings-sections";
+import { WorkspaceBrandingEditor } from "@/components/brand/workspace-branding-editor";
 import { ErrorState } from "@/components/common/error-state";
+import { PageHeader } from "@/components/layout/page-header";
+import { StatusBadge } from "@/components/common/status-badge";
+import { useRecordTitle } from "@/components/app-states/page-title";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -24,7 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatWorkspaceDate, formatWorkspaceRelativeTime } from "@/lib/date-format";
-import { ArrowLeft, UserCog, Activity, Users, Flag, LayoutGrid, ShieldOff, ShieldCheck, Wrench, FlaskConical } from "lucide-react";
+import { UserCog, Flag, LayoutGrid, Search, ShieldOff, ShieldCheck, Wrench, FlaskConical } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
@@ -33,6 +37,8 @@ import { cn } from "@/lib/utils";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { TenantUsageLimits } from "@/components/admin/tenant-usage-limits";
 import { ModuleHealthBadge, ModuleHealthIssues, healthWorthShowing, type ModuleHealth } from "@/components/admin/module-health";
+import { countOf, plainStatus } from "@/lib/display/labels";
+import { humanizeEnum } from "@/lib/display/status";
 
 type ModuleEntitlement = {
     key: string;
@@ -60,6 +66,9 @@ const dateInputValue = (date: Date) => date.toISOString().slice(0, 10);
 // End of the chosen day in the admin's browser time zone.
 const trialEndIso = (value: string) => new Date(`${value}T23:59:59`).toISOString();
 
+const TENANT_STATUS_TONE: Record<string, "success" | "danger" | "warning" | "neutral"> = { ACTIVE: "success", SUSPENDED: "danger", TRIAL: "warning" };
+
+// The status picker carries the status colour, so a column of modules can be read at a glance.
 const MODULE_STATUS_BADGE: Record<ModuleEntitlement["status"], string> = {
     ENABLED: "border-primary/20 bg-primary/10 text-primary",
     TRIAL: "border-tertiary/20 bg-tertiary/10 text-tertiary",
@@ -126,6 +135,8 @@ export default function TenantDetailPage() {
     const [demoStatus, setDemoStatus] = useState<{ leadCount: number; opportunityCount: number } | null>(null);
     const [seedingDemo, setSeedingDemo] = useState(false);
     const [resettingDemo, setResettingDemo] = useState(false);
+    const [moduleSearch, setModuleSearch] = useState("");
+    useRecordTitle(config?.tenant?.name);
 
     // Pending requests are supplementary; a failure here must not hide the Modules section.
     const fetchAccessRequests = () => {
@@ -177,7 +188,7 @@ export default function TenantDetailPage() {
             setResolving(null);
             fetchModules();
         } catch (error: any) {
-            setResolveError(error.message || "Failed to resolve the request");
+            setResolveError(error.message || "The request couldn't be saved");
         } finally {
             setResolveSaving(false);
         }
@@ -222,11 +233,11 @@ export default function TenantDetailPage() {
                 `/platform-admin/tenants/${tenantId}/demo-data/seed`,
                 { method: "POST" },
             );
-            toast.success(`Seeded ${result.leadsCreated} demo leads and ${result.opportunitiesCreated} demo opportunities`);
+            toast.success(`Added ${countOf(result.leadsCreated, "demo lead")} and ${countOf(result.opportunitiesCreated, "demo opportunity", "demo opportunities")}`);
             if (result.opportunitiesSkippedReason) toast.info(result.opportunitiesSkippedReason);
             fetchDemoStatus();
         } catch (error: any) {
-            toast.error(error.message || "Failed to seed demo data");
+            toast.error(error.message || "The demo data couldn't be added");
         } finally {
             setSeedingDemo(false);
         }
@@ -237,10 +248,10 @@ export default function TenantDetailPage() {
         setResettingDemo(true);
         try {
             await apiFetch(`/platform-admin/tenants/${tenantId}/demo-data/reset`, { method: "POST" });
-            toast.success("Demo data reset");
+            toast.success("Demo data deleted");
             fetchDemoStatus();
         } catch (error: any) {
-            toast.error(error.message || "Failed to reset demo data");
+            toast.error(error.message || "The demo data couldn't be deleted");
         } finally {
             setResettingDemo(false);
         }
@@ -290,12 +301,12 @@ export default function TenantDetailPage() {
                 method: "PATCH",
                 body: JSON.stringify({ status, reason: moduleReason.trim() || null, trialEndsAt: status === "TRIAL" && moduleTrialEnd ? trialEndIso(moduleTrialEnd) : null }),
             });
-            toast.success(`${module.name} set to ${status}`);
+            toast.success(`${module.name}: ${plainStatus(status).toLowerCase()}`);
             setModuleChange(null);
             fetchModules();
         } catch (error: any) {
             // Keep the dialog (and the typed reason) open so the admin can read why and retry.
-            setModuleChangeError(error.message || "Failed to update module status");
+            setModuleChangeError(error.message || "The module couldn't be changed");
         } finally {
             setSavingModule(null);
         }
@@ -312,13 +323,13 @@ export default function TenantDetailPage() {
         try {
             const result = await apiFetch<{ pendingApproval?: boolean }>(`/platform-admin/tenants/${tenantId}/${suspending ? "suspend" : "unsuspend"}`, { method: "POST", body: JSON.stringify({ reason }) });
             if (result?.pendingApproval) {
-                toast.success("Request submitted -- a different platform admin must approve it before this takes effect.");
+                toast.success("Request submitted; a different platform admin must approve it before this takes effect.");
                 return;
             }
             setConfig({ ...config, tenant: { ...config.tenant, status: suspending ? "SUSPENDED" : "ACTIVE" } });
-            toast.success(suspending ? "Tenant suspended" : "Tenant unsuspended");
+            toast.success(suspending ? "Workspace suspended" : "Workspace unsuspended");
         } catch (error: any) {
-            toast.error(error.message || "Failed to update tenant status");
+            toast.error(error.message || "The workspace's status couldn't be changed");
         } finally {
             setSavingStatus(false);
         }
@@ -329,9 +340,9 @@ export default function TenantDetailPage() {
         try {
             await apiFetch(`/platform-admin/tenants/${tenantId}/environment`, { method: "PATCH", body: JSON.stringify({ environment }) });
             setConfig({ ...config, tenant: { ...config.tenant, environment } });
-            toast.success(`Environment set to ${environment}`);
+            toast.success(`Environment set to ${humanizeEnum(environment).toLowerCase()}`);
         } catch (error: any) {
-            toast.error(error.message || "Failed to update environment");
+            toast.error(error.message || "The environment couldn't be changed");
         } finally {
             setSavingEnvironment(false);
         }
@@ -344,9 +355,9 @@ export default function TenantDetailPage() {
                 method: "PATCH",
                 body: JSON.stringify({ active: maintenanceDraft.active, message: maintenanceDraft.message || null }),
             });
-            toast.success("Maintenance banner updated");
+            toast.success("Maintenance banner saved");
         } catch (error: any) {
-            toast.error(error.message || "Failed to update maintenance banner");
+            toast.error(error.message || "The maintenance banner couldn't be saved");
         } finally {
             setSavingMaintenance(false);
         }
@@ -363,10 +374,10 @@ export default function TenantDetailPage() {
                 body: JSON.stringify({ [key]: checked }),
             });
             setFeatureFlags(updated);
-            toast.success(`${FEATURE_FLAG_LABELS[key]} ${checked ? "enabled" : "disabled"}`);
+            toast.success(`${FEATURE_FLAG_LABELS[key]} turned ${checked ? "on" : "off"}`);
         } catch (error: any) {
             setFeatureFlags(previous);
-            toast.error(error.message || "Failed to update feature flag");
+            toast.error(error.message || "The switch couldn't be changed");
         } finally {
             setSavingFlag(null);
         }
@@ -385,7 +396,7 @@ export default function TenantDetailPage() {
             // admin comes back to /platform-admin/privileged-actions to actually start the
             // session (see privileged-actions.ts for why it can't be handed to the approver).
             if (data.pendingApproval) {
-                toast.success("Impersonation request submitted -- a different platform admin must approve it before you can start the session.");
+                toast.success("Impersonation request submitted; a different platform admin must approve it before you can start the session.");
                 return;
             }
 
@@ -401,7 +412,7 @@ export default function TenantDetailPage() {
             // Redirect to dashboard
             router.push('/dashboard');
         } catch (error: any) {
-            toast.error(error.message || "Impersonation failed");
+            toast.error(error.message || "Impersonation couldn't be started");
         }
     };
 
@@ -417,55 +428,55 @@ export default function TenantDetailPage() {
         }
     };
 
-    if (loadError) return <ErrorState description="Tenant details could not be loaded." onRetry={loadTenant} />;
-    if (loading) return <div className="p-8">Loading...</div>;
-    if (!config) return <div className="p-8">Tenant not found</div>;
+    if (loadError) return <ErrorState description="Workspace details could not be loaded." onRetry={loadTenant} />;
+    if (loading) return <p role="status" className="text-sm text-muted-foreground">Loading…</p>;
+    if (!config) return <ErrorState title="Workspace not found" description="It may have been removed. Go back to the list of workspaces." />;
 
     const { tenant } = config;
 
-    return (
-        <div className="@container/tenant min-w-0 space-y-6">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
-                <div className="flex min-w-0 flex-wrap items-center gap-4">
-                    <Button variant="ghost" size="icon" aria-label="Back to tenants" onClick={() => router.push("/platform-admin/tenants")}>
-                        <ArrowLeft className="h-4 w-4" />
-                    </Button>
-                    <div className="min-w-0 flex-1 basis-48">
-                        <h1 className="break-words text-2xl font-bold tracking-tight">{tenant.name}</h1>
-                        <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                            <Badge variant={tenant.status === 'ACTIVE' ? 'default' : 'destructive'}>
-                                {tenant.status}
-                            </Badge>
-                            <Badge variant="outline">{tenant.environment || 'PRODUCTION'}</Badge>
-                            <span>Plan: {tenant.plan || 'Basic'}</span>
-                        </div>
-                    </div>
-                </div>
-                <Button
-                    variant={tenant.status === 'ACTIVE' ? 'destructive' : 'default'}
-                    className="h-auto min-h-9 max-w-full whitespace-normal break-words"
-                    disabled={savingStatus}
-                    onClick={handleToggleSuspend}
-                >
-                    {tenant.status === 'ACTIVE' ? <ShieldOff className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
-                    {tenant.status === 'ACTIVE' ? 'Suspend Tenant' : 'Unsuspend Tenant'}
-                </Button>
-            </div>
+    const cardTitle = "flex min-w-0 flex-wrap items-center gap-2 text-sm";
+    const moduleTerm = moduleSearch.trim().toLowerCase();
+    const shownModules = modules.filter((module) => !moduleTerm || `${module.name} ${humanizeEnum(module.category)} ${plainStatus(module.status)}`.toLowerCase().includes(moduleTerm));
+    const modulesOn = modules.filter((module) => module.status === "ENABLED" || module.status === "TRIAL").length;
 
-            <SettingsSections key={tenantId} label="Tenant section" sections={[
-                { id: "operations", label: "Environment & demo", content: <div className="min-w-0 space-y-4">
-            <Card className="min-w-0">
+    return (
+        <div className="@container/tenant min-w-0">
+            <PageHeader
+                title={tenant.name}
+                backHref="/platform-admin/tenants"
+                backLabel="Workspaces"
+                meta={<>
+                    <StatusBadge tone={TENANT_STATUS_TONE[tenant.status] ?? "neutral"} label={plainStatus(tenant.status)} />
+                    <Badge variant="outline">{humanizeEnum(tenant.environment || 'PRODUCTION')}</Badge>
+                    <span>Plan: {plainStatus(tenant.plan || 'Basic')}</span>
+                </>}
+                primaryAction={
+                    <Button
+                        variant={tenant.status === 'ACTIVE' ? 'outline' : 'default'}
+                        className={cn("h-auto min-h-8 max-w-full whitespace-normal break-words", tenant.status === 'ACTIVE' && "border-destructive/40 text-destructive hover:bg-destructive/5 hover:text-destructive")}
+                        disabled={savingStatus}
+                        onClick={handleToggleSuspend}
+                    >
+                        {tenant.status === 'ACTIVE' ? <ShieldOff className="size-4" /> : <ShieldCheck className="size-4" />}
+                        {tenant.status === 'ACTIVE' ? 'Suspend workspace' : 'Unsuspend workspace'}
+                    </Button>
+                }
+            />
+
+            <SettingsSections key={tenantId} label="Workspace section" sections={[
+                { id: "operations", label: "Environment & demo", content: <div className="grid min-w-0 gap-3 @min-[900px]/tenant:grid-cols-2">
+            <Card className="min-w-0 gap-3">
                 <CardHeader>
-                    <CardTitle className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
-                        <Wrench className="h-4 w-4" />
-                        Environment &amp; Maintenance
+                    <CardTitle className={cardTitle}>
+                        <Wrench className="size-4" aria-hidden />
+                        Environment and maintenance
                     </CardTitle>
                 </CardHeader>
-                <CardContent className="min-w-0 space-y-4">
-                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
-                        <div>
+                <CardContent className="min-w-0 space-y-3">
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1 basis-56">
                             <Label htmlFor="tenant-environment">Environment</Label>
-                            <p className="text-xs text-muted-foreground">Classifies this tenant for reporting/billing exclusion of sandbox and test workspaces.</p>
+                            <p className="text-xs text-muted-foreground">Sandbox and test workspaces are left out of platform reports and billing.</p>
                         </div>
                         <Select value={tenant.environment || 'PRODUCTION'} disabled={savingEnvironment} onValueChange={handleEnvironmentChange}>
                             <SelectTrigger id="tenant-environment" className="w-40"><SelectValue /></SelectTrigger>
@@ -476,10 +487,10 @@ export default function TenantDetailPage() {
                             </SelectContent>
                         </Select>
                     </div>
-                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
-                        <div>
-                            <Label htmlFor="tenant-maintenance">Maintenance Banner</Label>
-                            <p className="text-xs text-muted-foreground">Shows an informational banner to this tenant&apos;s users without blocking access.</p>
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t pt-3">
+                        <div className="min-w-0 flex-1 basis-56">
+                            <Label htmlFor="tenant-maintenance">Maintenance banner</Label>
+                            <p className="text-xs text-muted-foreground">Shows a message to everyone in this workspace. They can keep working.</p>
                         </div>
                         <Switch id="tenant-maintenance"
                             checked={maintenanceDraft.active}
@@ -488,83 +499,82 @@ export default function TenantDetailPage() {
                     </div>
                     {maintenanceDraft.active && (
                         <Input
-                            aria-label="Maintenance message" placeholder="Message shown to this tenant's users"
+                            aria-label="Maintenance message" placeholder="Message shown to this workspace's users"
                             value={maintenanceDraft.message}
                             onChange={(e) => setMaintenanceDraft({ ...maintenanceDraft, message: e.target.value })}
                         />
                     )}
                     <div className="flex justify-end">
-                        <Button size="sm" disabled={savingMaintenance} onClick={handleSaveMaintenance}>Save Maintenance Banner</Button>
+                        <Button size="sm" disabled={savingMaintenance} onClick={handleSaveMaintenance}>Save maintenance banner</Button>
                     </div>
                 </CardContent>
             </Card>
 
-            <Card className="min-w-0">
+            <Card className="min-w-0 gap-3">
                 <CardHeader>
-                    <CardTitle className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
-                        <FlaskConical className="h-4 w-4" />
-                        Demo Data
+                    <CardTitle className={cardTitle}>
+                        <FlaskConical className="size-4" aria-hidden />
+                        Demo data
                     </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
                     <p className="text-xs text-muted-foreground">
-                        Seeds a small set of clearly-labeled sample leads (and opportunities, if a pipeline is already configured) for exploring this workspace. Every seeded record is flagged internally so it can be safely removed later without touching any real data.
+                        Adds a small set of sample leads, clearly labelled as demo (and opportunities, if a pipeline is already set up), for exploring this workspace. Each one is marked as demo data, so it can be deleted later without touching any real record.
                     </p>
-                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-xl border p-3">
-                        <div className="text-sm">
-                            {demoStatus ? (
-                                <span>
-                                    <strong>{demoStatus.leadCount}</strong> demo lead{demoStatus.leadCount === 1 ? "" : "s"} and{" "}
-                                    <strong>{demoStatus.opportunityCount}</strong> demo opportunit{demoStatus.opportunityCount === 1 ? "y" : "ies"} currently seeded
-                                </span>
-                            ) : (
-                                <span className="text-muted-foreground">Demo data status unavailable</span>
-                            )}
-                        </div>
-                        <div className="flex min-w-0 flex-wrap gap-2">
-                            <Button size="sm" variant="outline" disabled={seedingDemo} onClick={handleSeedDemoData}>
-                                {seedingDemo ? "Seeding..." : "Seed Demo Data"}
-                            </Button>
-                            <Button
-                                size="sm"
-                                variant="destructive"
-                                disabled={resettingDemo || !demoStatus || (demoStatus.leadCount === 0 && demoStatus.opportunityCount === 0)}
-                                onClick={handleResetDemoData}
-                            >
-                                {resettingDemo ? "Resetting..." : "Reset Demo Data"}
-                            </Button>
-                        </div>
+                    <p className="text-sm">
+                        {demoStatus ? (
+                            <span>
+                                <strong>{demoStatus.leadCount}</strong> demo lead{demoStatus.leadCount === 1 ? "" : "s"} and{" "}
+                                <strong>{demoStatus.opportunityCount}</strong> demo opportunit{demoStatus.opportunityCount === 1 ? "y" : "ies"} in this workspace now.
+                            </span>
+                        ) : (
+                            <span className="text-muted-foreground">The demo data count isn&apos;t available.</span>
+                        )}
+                    </p>
+                    <div className="flex min-w-0 flex-wrap justify-end gap-2">
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="border-destructive/40 text-destructive hover:bg-destructive/5 hover:text-destructive"
+                            disabled={resettingDemo || !demoStatus || (demoStatus.leadCount === 0 && demoStatus.opportunityCount === 0)}
+                            onClick={handleResetDemoData}
+                        >
+                            {resettingDemo ? "Deleting…" : "Delete demo data"}
+                        </Button>
+                        <Button size="sm" variant="outline" disabled={seedingDemo} onClick={handleSeedDemoData}>
+                            {seedingDemo ? "Adding demo data…" : "Add demo data"}
+                        </Button>
                     </div>
                 </CardContent>
             </Card>
 
                 </div> },
-                { id: "users", label: "Users & usage", content: <div className="min-w-0 space-y-4">
-            <Card className="min-w-0">
-                <CardHeader>
-                    <CardTitle className="text-base">Usage &amp; limits</CardTitle>
-                    <p className="text-sm text-muted-foreground">{users.length} provisioned user{users.length === 1 ? "" : "s"} in total (active and inactive).</p>
+                { id: "users", label: "Users & usage", content: <div className="min-w-0 space-y-3">
+            <Card className="min-w-0 gap-3">
+                <CardHeader className="gap-1">
+                    <CardTitle className={cardTitle}>Usage and limits</CardTitle>
+                    <p className="text-sm text-muted-foreground">{countOf(users.length, "user")} in total, active and inactive.</p>
                 </CardHeader>
                 <CardContent>
                     <TenantUsageLimits endpoint={`/platform-admin/tenants/${tenantId}/usage`} editable />
                 </CardContent>
             </Card>
 
-            <Card className="min-w-0">
+            <Card className="min-w-0 gap-2">
                 <CardHeader>
-                    <CardTitle>User Management</CardTitle>
+                    <CardTitle className={cardTitle}>Users</CardTitle>
                 </CardHeader>
                 <CardContent>
                     {/* Scrolls inside the card on narrow screens instead of widening the whole page. */}
                     <div className="min-w-0 overflow-x-auto">
-                    <Table>
+                    <Table exportName="Workspace users" data-phone-cards>
                         <TableHeader>
                             <TableRow>
                                 <TableHead>Name</TableHead>
                                 <TableHead>Email</TableHead>
                                 <TableHead>Role</TableHead>
                                 <TableHead>Joined</TableHead>
-                                <TableHead></TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -580,8 +590,9 @@ export default function TenantDetailPage() {
                                             size="sm"
                                             onClick={() => { setImpersonateTarget({ id: u.id, email: u.email }); setImpersonateReason(""); }}
                                             className="ml-auto"
+                                            aria-label={`Impersonate ${u.name || u.email}`}
                                         >
-                                            <UserCog className="h-4 w-4 mr-2" />
+                                            <UserCog className="size-4" />
                                             Impersonate
                                         </Button>
                                     </TableCell>
@@ -590,26 +601,28 @@ export default function TenantDetailPage() {
                         </TableBody>
                     </Table>
                     </div>
+                    {users.length === 0 && <p className="pt-2 text-sm text-muted-foreground">This workspace has no users yet.</p>}
                 </CardContent>
             </Card>
 
                 </div> },
-                { id: "features", label: "Feature flags", content: <div className="min-w-0 space-y-4">
-            <Card className="min-w-0">
-                <CardHeader>
-                    <CardTitle className="flex min-w-0 flex-wrap items-center gap-2">
-                        <Flag className="h-4 w-4" />
-                        Feature flags
+                { id: "branding", label: "Branding & domain", content: <WorkspaceBrandingEditor allowed embedded basePath={`/platform-admin/tenants/${tenantId}/branding`} /> },
+                { id: "features", label: "Feature switches", content: <div className="min-w-0 space-y-3">
+            <Card className="min-w-0 gap-3">
+                <CardHeader className="gap-1">
+                    <CardTitle className={cardTitle}>
+                        <Flag className="size-4" aria-hidden />
+                        Feature switches
                     </CardTitle>
                     <p className="text-sm text-muted-foreground">Switches that aren&apos;t modules. Opportunities, Automations, Forms, Reports, Payouts and Gamification are switched in Modules. Changes save straight away.</p>
                 </CardHeader>
                 <CardContent>
                     {!featureFlags ? (
-                        <p className="text-sm text-muted-foreground">Failed to load feature flags.</p>
+                        <p className="text-sm text-muted-foreground">The feature switches couldn&apos;t be loaded.</p>
                     ) : (
-                        <div className="grid gap-3 @min-[700px]/tenant:grid-cols-2">
+                        <div className="grid gap-2 @min-[700px]/tenant:grid-cols-2 @min-[1100px]/tenant:grid-cols-3">
                             {(Object.keys(FEATURE_FLAG_LABELS) as (keyof TenantFeatureFlags)[]).map((key) => (
-                                <label key={key} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border p-3">
+                                <label key={key} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-1.5">
                                     <Label className="text-sm font-medium">{FEATURE_FLAG_LABELS[key]}</Label>
                                     <Switch aria-label={FEATURE_FLAG_LABELS[key]}
                                         checked={!!featureFlags[key]}
@@ -624,37 +637,40 @@ export default function TenantDetailPage() {
             </Card>
 
                 </div> },
-                { id: "modules", label: "Modules", content: <div className="min-w-0 space-y-4">
-            <Card className="min-w-0">
-                <CardHeader>
-                    <CardTitle className="flex min-w-0 flex-wrap items-center gap-2">
-                        <LayoutGrid className="h-4 w-4" />
-                        Modules
-                    </CardTitle>
-                    <p className="text-sm text-muted-foreground">{modules.length} catalog modules. Core modules stay enabled. Enabled and Trial permit module access; also review the separate Feature flags section and tenant role permissions. Changes save immediately.</p>
-                    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
-                        <span className="min-w-0 break-words">
+                { id: "modules", label: "Modules", content: <div className="min-w-0 space-y-3">
+                    <div className="space-y-1">
+                        <h2 className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-semibold">
+                            <LayoutGrid className="size-4" aria-hidden />
+                            Modules
+                            <span className="font-normal text-muted-foreground">{modulesOn} of {modules.length} on</span>
+                        </h2>
+                        <p className="text-sm text-muted-foreground">Core modules stay on. Enabled and Trial turn a module on; each person&apos;s role still decides what they can do in it. A change asks you to confirm, then saves straight away.</p>
+                    </div>
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <div className="relative min-w-0 flex-1 basis-56 sm:max-w-xs">
+                            <label htmlFor="tenant-module-search" className="sr-only">Find a module</label>
+                            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                            <Input id="tenant-module-search" className="pl-8" placeholder="Find a module" value={moduleSearch} onChange={(event) => setModuleSearch(event.target.value)} />
+                        </div>
+                        <span className="min-w-0 break-words text-xs text-muted-foreground" aria-live="polite">
                             {moduleHealthState === "loading" ? "Checking module health…" : moduleHealthState === "error" ? "Module health could not be checked." : "Health checked just now. Failing connectors and backed-up work notify admins once a day."}
                         </span>
                         <Button size="sm" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal break-words" disabled={moduleHealthState === "loading"} onClick={fetchModuleHealth}>Recheck health</Button>
                     </div>
-                </CardHeader>
-                {/* Tighter padding on small screens: at 200% text the default rem padding left the status picker too narrow to show "Enabled". */}
-                <CardContent className="px-3 sm:px-6">
                     {dependencyWarnings.length > 0 && (
-                        <div role="alert" className="mb-3 space-y-1 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-sm">
-                            <p className="font-medium">Module dependency problems</p>
+                        <div role="alert" className="space-y-1 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
+                            <p className="font-medium">These modules need another module that is off</p>
                             {dependencyWarnings.map((warning) => <p key={warning.moduleKey} className="break-words">{warning.message}</p>)}
                         </div>
                     )}
                     {accessRequests.length > 0 && (
-                        <section aria-label="Pending module requests" className="mb-3 space-y-2 rounded-xl border p-3">
-                            <p className="text-sm font-medium">Pending requests from this tenant</p>
+                        <section aria-label="Pending module requests" className="space-y-2 rounded-lg border bg-card px-3 py-2">
+                            <p className="text-sm font-medium">Requests from this workspace</p>
                             {accessRequests.map((request) => (
                                 <div key={request.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0">
                                     <div className="min-w-0 flex-1 basis-48 break-words text-sm">
                                         <p className="font-medium">{request.moduleName}</p>
-                                        <p className="text-xs text-muted-foreground">{request.requestedByName || request.requestedByEmail || "A tenant admin"} · {formatWorkspaceDate(request.createdAt)}</p>
+                                        <p className="text-xs text-muted-foreground">{request.requestedByName || request.requestedByEmail || "A workspace admin"} · {formatWorkspaceDate(request.createdAt)}</p>
                                         {request.message && <p className="mt-1 text-xs">&ldquo;{request.message}&rdquo;</p>}
                                     </div>
                                     <div className="flex flex-wrap gap-2">
@@ -666,64 +682,64 @@ export default function TenantDetailPage() {
                         </section>
                     )}
                     {modules.length === 0 ? (
-                        <p className="text-sm text-muted-foreground">No module entitlements are available.</p>
+                        <p className="text-sm text-muted-foreground">No modules are available.</p>
+                    ) : shownModules.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">No modules match this search.</p>
                     ) : (
-                        <div className="space-y-2">
-                            {modules.map((module) => (
-                                <div key={module.key} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border p-2 sm:p-3">
-                                    <div className="min-w-0 flex-1 basis-48 break-words">
-                                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                            <span className="min-w-0 max-w-full break-words text-sm font-medium">{module.name}</span>
-                                            <Badge variant="outline" className={cn("rounded-md text-xs font-semibold", MODULE_STATUS_BADGE[module.status])}>
-                                                {module.status}
-                                            </Badge>
-                                            {module.isCore && <Badge variant="outline" className="rounded-md text-xs">Core</Badge>}
+                        // Two or three modules per line (UI review 23 Dec 2026, L5): one full-width row each made this tab almost four screens long.
+                        <div className="grid min-w-0 gap-2 @min-[700px]/tenant:grid-cols-2 @min-[1100px]/tenant:grid-cols-3">
+                            {shownModules.map((module) => (
+                                <div key={module.key} className="min-w-0 rounded-lg border bg-card px-3 py-2">
+                                    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                                        <div className="min-w-0 flex-1 basis-32 break-words">
+                                            <p className="break-words text-sm font-medium">{module.name}</p>
+                                            <p className="text-xs text-muted-foreground">{humanizeEnum(module.category)}{requiredModules(module.key).length > 0 ? ` · needs ${requiredModules(module.key).map(moduleName).join(" and ")}` : ""}</p>
+                                        </div>
+                                        <Select
+                                            value={module.status}
+                                            disabled={module.isCore || savingModule === module.key}
+                                            onValueChange={(value) => handleModuleStatusChange(module, value as ModuleEntitlement["status"])}
+                                        >
+                                            {/* Wraps instead of clipping: at 200% text a fixed-height picker was too narrow to show "Enabled". */}
+                                            <SelectTrigger aria-label={`${module.name} status`} className={cn("w-full gap-1 px-2 font-medium whitespace-normal data-[size=default]:h-auto min-h-8 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:[overflow-wrap:anywhere] sm:w-[124px]", MODULE_STATUS_BADGE[module.status])}><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                {module.availability !== "NOT_BUILT" && <SelectItem value="ENABLED">Enabled</SelectItem>}
+                                                {module.availability !== "NOT_BUILT" && <SelectItem value="TRIAL">Trial</SelectItem>}
+                                                <SelectItem value="SUSPENDED">Suspended</SelectItem>
+                                                <SelectItem value="DISABLED">Disabled</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    {(module.isCore || module.availability === "NOT_BUILT" || module.availability === "PLATFORM_OFF" || healthWorthShowing(moduleHealth[module.key])) && (
+                                        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
+                                            {module.isCore && <Badge variant="outline" className="rounded-md text-xs">Core · always on</Badge>}
                                             {module.availability === "NOT_BUILT" && <Badge variant="outline" className="rounded-md text-xs">Not built yet</Badge>}
-                                            {module.availability === "PLATFORM_OFF" && <Badge variant="outline" className="rounded-md text-xs">Off platform-wide</Badge>}
+                                            {module.availability === "PLATFORM_OFF" && <Badge variant="outline" className="rounded-md text-xs">Off for the whole platform</Badge>}
                                             {healthWorthShowing(moduleHealth[module.key]) && <ModuleHealthBadge health={moduleHealth[module.key]} />}
                                         </div>
-                                        {moduleHealth[module.key] && <ModuleHealthIssues health={moduleHealth[module.key]} links={false} showDetail />}
-                                        <p className="text-xs text-muted-foreground">{module.category}</p>
-                                        {requiredModules(module.key).length > 0 && <p className="mt-1 text-xs text-muted-foreground">Requires {requiredModules(module.key).map(moduleName).join(" and ")}.</p>}
-                                        {module.status === "TRIAL" && <p className="mt-1 text-xs">{module.trialEndsAt ? `Trial ends ${formatWorkspaceDate(module.trialEndsAt)} — then suspended (data kept).` : "Trial has no end date. Set one to have it end automatically."}</p>}
-                                        {!!module.pausedCount && <p className="mt-1 text-xs text-muted-foreground">{module.pausedCount} scheduled item{module.pausedCount === 1 ? "" : "s"} paused — restored when enabled.</p>}
-                                        {MODULE_COVERAGE_NOTES[module.key] && <p className="mt-2 text-xs font-medium">{MODULE_COVERAGE_NOTES[module.key]}</p>}
-                                        {module.availability && module.availability !== "AVAILABLE" && <p className="mt-2 text-xs text-muted-foreground">{MODULE_AVAILABILITY_NOTES[module.availability]}</p>}
-
-                                    </div>
-                                    <Select
-                                        value={module.status}
-                                        disabled={module.isCore || savingModule === module.key}
-                                        onValueChange={(value) => handleModuleStatusChange(module, value as ModuleEntitlement["status"])}
-                                    >
-                                        <SelectTrigger aria-label={`${module.name} status`} className="w-full gap-1 px-2 whitespace-normal data-[size=default]:h-auto min-h-9 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:[overflow-wrap:anywhere] sm:w-[140px] sm:gap-2 sm:px-3"><SelectValue /></SelectTrigger>
-                                        <SelectContent>
-                                            {module.availability !== "NOT_BUILT" && <SelectItem value="ENABLED">Enabled</SelectItem>}
-                                            {module.availability !== "NOT_BUILT" && <SelectItem value="TRIAL">Trial</SelectItem>}
-                                            <SelectItem value="SUSPENDED">Suspended</SelectItem>
-                                            <SelectItem value="DISABLED">Disabled</SelectItem>
-                                        </SelectContent>
-                                    </Select>
+                                    )}
+                                    {moduleHealth[module.key] && <ModuleHealthIssues health={moduleHealth[module.key]} links={false} showDetail />}
+                                    {module.status === "TRIAL" && <p className="mt-1 text-xs">{module.trialEndsAt ? `Trial ends ${formatWorkspaceDate(module.trialEndsAt)}, then it is suspended (data kept).` : "Trial has no end date. Set one to have it end automatically."}</p>}
+                                    {!!module.pausedCount && <p className="mt-1 text-xs text-muted-foreground">{module.pausedCount} scheduled item{module.pausedCount === 1 ? "" : "s"} paused; restored when the module is turned on.</p>}
+                                    {MODULE_COVERAGE_NOTES[module.key] && <p className="mt-1 text-xs font-medium">{MODULE_COVERAGE_NOTES[module.key]}</p>}
+                                    {module.availability && module.availability !== "AVAILABLE" && <p className="mt-1 text-xs text-muted-foreground">{MODULE_AVAILABILITY_NOTES[module.availability]}</p>}
                                 </div>
                             ))}
                         </div>
                     )}
-                </CardContent>
-            </Card>
-
                 </div> }
             ]} />
 
             <StandardDialog
                 open={!!moduleChange}
                 onClose={() => { if (!savingModule) setModuleChange(null); }}
-                title={moduleChange ? `Change ${moduleChange.module.name} to ${moduleChange.status.toLowerCase()}?` : ""}
+                title={moduleChange ? `Change ${moduleChange.module.name} to ${plainStatus(moduleChange.status).toLowerCase()}?` : ""}
                 maxWidth="sm"
                 actions={
                     <>
                         <Button variant="outline" onClick={() => setModuleChange(null)} disabled={!!savingModule}>Cancel</Button>
                         <Button onClick={confirmModuleStatusChange} disabled={!!savingModule || !moduleImpact || !!moduleImpact.blockedReason || (moduleChange?.status === "TRIAL" && !moduleTrialEnd)}>
-                            {savingModule ? "Saving..." : "Save change"}
+                            {savingModule ? "Saving…" : "Save change"}
                         </Button>
                     </>
                 }
@@ -735,19 +751,19 @@ export default function TenantDetailPage() {
                         <p role="alert" className="break-words text-destructive">{moduleImpact.blockedReason}</p>
                     ) : moduleChange && (moduleChange.status === "DISABLED" || moduleChange.status === "SUSPENDED") ? (
                         <>
-                            <p>Records are kept. Until the module is re-enabled, this tenant&apos;s users lose access, and these are paused (and restored when it is re-enabled):</p>
+                            <p>Records are kept. Until the module is turned on again, people in this workspace can&apos;t use it, and these are paused:</p>
                             {moduleImpact.items.length ? (
                                 <ul className="list-disc space-y-1 pl-5">
                                     {moduleImpact.items.map((item) => (
-                                        <li key={item.label} className="break-words">{item.label}: <span className="font-medium">{item.count === null ? "unknown" : item.count}</span></li>
+                                        <li key={item.label} className="break-words">{item.label}: <span className="font-medium">{item.count === null ? "not known" : item.count}</span></li>
                                     ))}
                                 </ul>
                             ) : <p className="text-muted-foreground">No active items were found for this module.</p>}
-                            {moduleImpactFailed && <p className="text-muted-foreground">The impact preview could not be loaded; dependencies are still checked when you save.</p>}
+                            {moduleImpactFailed && <p className="text-muted-foreground">What this affects couldn&apos;t be loaded. Modules that need this one are still checked when you save.</p>}
                         </>
                     ) : (
                         <>
-                            <p>This tenant&apos;s users will be able to use {moduleChange?.module.name} (subject to their role permissions).</p>
+                            <p>People in this workspace will be able to use {moduleChange?.module.name} if their role allows it.</p>
                             {!!moduleChange?.module.pausedCount && <p>{moduleChange.module.pausedCount} scheduled item{moduleChange.module.pausedCount === 1 ? "" : "s"} paused when it was switched off will be restored.</p>}
                         </>
                     )}
@@ -755,7 +771,7 @@ export default function TenantDetailPage() {
                         <div className="space-y-1">
                             <Label htmlFor="module-trial-end">Trial ends on</Label>
                             <Input id="module-trial-end" type="date" value={moduleTrialEnd} min={dateInputValue(new Date(Date.now() + DAY_MS))} onChange={(event) => setModuleTrialEnd(event.target.value)} />
-                            <p className="text-xs text-muted-foreground">Platform and tenant admins are warned 7 days before. At the end date the module is suspended (data kept, scheduled work paused), together with any enabled module that depends on it.</p>
+                            <p className="text-xs text-muted-foreground">Platform and workspace admins are warned 7 days before. At the end date the module is suspended (data kept, scheduled work paused), together with any enabled module that depends on it.</p>
                         </div>
                     )}
                     {!moduleImpact?.blockedReason && (
@@ -777,7 +793,7 @@ export default function TenantDetailPage() {
                     <>
                         <Button variant="outline" onClick={() => setResolving(null)} disabled={resolveSaving}>Cancel</Button>
                         <Button onClick={confirmResolve} disabled={resolveSaving || (resolving?.decision === "APPROVED" && resolveStatus === "TRIAL" && !resolveTrialEnd)}>
-                            {resolveSaving ? "Saving..." : resolving?.decision === "APPROVED" ? "Approve" : "Decline"}
+                            {resolveSaving ? "Saving…" : resolving?.decision === "APPROVED" ? "Approve" : "Decline"}
                         </Button>
                     </>
                 }
@@ -787,10 +803,13 @@ export default function TenantDetailPage() {
                         <>
                             <div className="space-y-1">
                                 <Label htmlFor="resolve-status">Grant as</Label>
-                                <select id="resolve-status" className="h-10 w-full rounded-md border bg-background px-2" value={resolveStatus} onChange={(event) => setResolveStatus(event.target.value as "ENABLED" | "TRIAL")}>
-                                    <option value="ENABLED">Enabled</option>
-                                    <option value="TRIAL">Trial</option>
-                                </select>
+                                <Select value={resolveStatus} onValueChange={(value) => setResolveStatus(value as "ENABLED" | "TRIAL")}>
+                                    <SelectTrigger id="resolve-status" className="w-full"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="ENABLED">Enabled</SelectItem>
+                                        <SelectItem value="TRIAL">Trial</SelectItem>
+                                    </SelectContent>
+                                </Select>
                             </div>
                             {resolveStatus === "TRIAL" && (
                                 <div className="space-y-1">
@@ -817,14 +836,14 @@ export default function TenantDetailPage() {
                     <>
                         <Button variant="outline" onClick={() => setImpersonateTarget(null)}>Cancel</Button>
                         <Button onClick={submitImpersonate} disabled={impersonating || !impersonateReason.trim()}>
-                            {impersonating ? "Starting..." : "Start Impersonation"}
+                            {impersonating ? "Starting…" : "Start impersonation"}
                         </Button>
                     </>
                 }
             >
                 <div className="space-y-3 py-2">
                     <p className="text-sm text-muted-foreground">
-                        You will see the app exactly as this user does. This requires a reason -- it&apos;s recorded in the audit trail alongside every action taken during the session, and the session expires after 4 hours regardless of activity.
+                        You will see the app exactly as this user does. A reason is needed; it is kept in the audit log with every action taken during the session. The session ends after 4 hours, whether or not it is used.
                     </p>
                     <div className="space-y-1.5">
                         <Label htmlFor="impersonate-reason">Reason (required)</Label>
@@ -833,7 +852,7 @@ export default function TenantDetailPage() {
                             rows={3}
                             value={impersonateReason}
                             onChange={(e) => setImpersonateReason(e.target.value)}
-                            placeholder="e.g. Investigating support ticket #1234 -- user reports missing lead data"
+                            placeholder="e.g. Investigating support ticket #1234; user reports missing lead data"
                             autoFocus
                         />
                     </div>

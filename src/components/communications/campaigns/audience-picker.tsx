@@ -118,7 +118,10 @@ export function AudiencePreviewSummary({ preview }: { preview: AudiencePreviewVi
   );
 }
 
-export function AudiencePicker({ id, value, onChange, previewContext, error, disabled }: {
+/** What an audience never includes; the composer shows it under the section's title. */
+export const AUDIENCE_HELP = "Only records in this CRM. People marked Do not Email, suppressed addresses and duplicates are left out when the campaign sends.";
+
+export function AudiencePicker({ id, value, onChange, previewContext, error, disabled, helpHidden = false }: {
   id: string;
   value: CampaignAudience | null;
   onChange: (audience: CampaignAudience | null) => void;
@@ -126,6 +129,8 @@ export function AudiencePicker({ id, value, onChange, previewContext, error, dis
   previewContext: { templateIds: string[]; subject: string; body: string };
   error?: string | null;
   disabled?: boolean;
+  /** The caller shows AUDIENCE_HELP itself; here it is kept for screen readers only. */
+  helpHidden?: boolean;
 }) {
   const type: SourceType | "" = value?.type ?? "";
   const [lists, setLists] = useState<Option[] | null>(null);
@@ -182,37 +187,45 @@ export function AudiencePicker({ id, value, onChange, previewContext, error, dis
 
   const describedBy = [error ? `${id}-error` : null, `${id}-help`].filter(Boolean).join(" ");
   return (
-    <fieldset className="space-y-3" aria-describedby={describedBy}>
-      <legend className="text-sm font-medium">Audience<span aria-hidden className="text-destructive"> *</span></legend>
-      <p id={`${id}-help`} className="text-xs text-muted-foreground">Only records in this CRM. People marked Do not Email, suppressed addresses and duplicates are left out when the campaign sends.</p>
-      <div className="space-y-1.5">
-        <label htmlFor={id} className="text-xs font-medium">Who receives it</label>
-        <OptionSelect id={id} value={type} disabled={disabled} aria-invalid={error ? true : undefined} aria-required onValueChange={setType} placeholder="Choose…"
-          options={(Object.keys(SOURCE_LABELS) as SourceType[]).map((key) => ({ value: key, label: SOURCE_LABELS[key] }))} />
+    <fieldset className="min-w-0 space-y-3" aria-describedby={describedBy}>
+      {/* The section it sits in is titled "Audience", so the group's own name is for screen readers. */}
+      <legend className="sr-only">Audience</legend>
+      <p id={`${id}-help`} className={helpHidden ? "sr-only" : "text-xs text-muted-foreground"}>{AUDIENCE_HELP}</p>
+      {/* One line: who receives it, the list or view, and the preview. */}
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex w-full flex-col gap-1 sm:w-72">
+          <label htmlFor={id} className="text-xs font-medium">Who receives it<span aria-hidden className="text-destructive"> *</span></label>
+          <OptionSelect id={id} value={type} disabled={disabled} aria-invalid={error ? true : undefined} aria-required onValueChange={setType} placeholder="Choose…"
+            options={(Object.keys(SOURCE_LABELS) as SourceType[]).map((key) => ({ value: key, label: SOURCE_LABELS[key] }))} />
+        </div>
+        {value?.type === "LEAD_LIST" ? (
+          <div className="flex w-full flex-col gap-1 sm:w-72">
+            <label htmlFor={`${id}-list`} className="text-xs font-medium">Lead list</label>
+            <OptionSelect id={`${id}-list`} value={value.leadListId} disabled={disabled || lists === null || !lists.length} onValueChange={(next) => onChange({ type: "LEAD_LIST", leadListId: next })}
+              placeholder={lists === null ? "Loading…" : lists.length ? "Choose a list…" : "No lists yet"}
+              options={(lists ?? []).map((list) => ({ value: list.id, label: list.name }))} />
+          </div>
+        ) : null}
+        {value?.type === "SAVED_VIEW" ? (
+          <>
+            <div className="flex w-full flex-col gap-1 sm:w-72">
+              <label htmlFor={`${id}-view-module`} className="text-xs font-medium">Records</label>
+              <OptionSelect id={`${id}-view-module`} value={viewModule} disabled={disabled} onValueChange={(next) => onChange({ type: "SAVED_VIEW", savedViewId: "", module: next === "OPPORTUNITIES" ? "OPPORTUNITIES" : "LEADS" })}
+                options={[{ value: "LEADS", label: "Leads" }, { value: "OPPORTUNITIES", label: "Opportunities (emails go to the linked lead)" }]} />
+            </div>
+            <div className="flex w-full flex-col gap-1 sm:w-72">
+              <label htmlFor={`${id}-view`} className="text-xs font-medium">Saved view</label>
+              <OptionSelect id={`${id}-view`} value={value.savedViewId} disabled={disabled || views === null || !views.length} onValueChange={(next) => onChange({ type: "SAVED_VIEW", savedViewId: next, module: viewModule })}
+                placeholder={views === null ? "Loading…" : views.length ? "Choose a view…" : "No saved views"}
+                options={(views ?? []).map((view) => ({ value: view.id, label: view.name }))} />
+            </div>
+          </>
+        ) : null}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={runPreview} disabled={!ready || disabled} isLoading={previewing}>Preview audience</Button>
+          <span className="text-xs text-muted-foreground">Counts and masked examples; nothing is sent.</span>
+        </div>
       </div>
-      {value?.type === "LEAD_LIST" ? (
-        <div className="space-y-1.5">
-          <label htmlFor={`${id}-list`} className="text-xs font-medium">Lead list</label>
-          <OptionSelect id={`${id}-list`} value={value.leadListId} disabled={disabled || lists === null || !lists.length} onValueChange={(next) => onChange({ type: "LEAD_LIST", leadListId: next })}
-            placeholder={lists === null ? "Loading…" : lists.length ? "Choose a list…" : "No lists yet"}
-            options={(lists ?? []).map((list) => ({ value: list.id, label: list.name }))} />
-        </div>
-      ) : null}
-      {value?.type === "SAVED_VIEW" ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label htmlFor={`${id}-view-module`} className="text-xs font-medium">Records</label>
-            <OptionSelect id={`${id}-view-module`} value={viewModule} disabled={disabled} onValueChange={(next) => onChange({ type: "SAVED_VIEW", savedViewId: "", module: next === "OPPORTUNITIES" ? "OPPORTUNITIES" : "LEADS" })}
-              options={[{ value: "LEADS", label: "Leads" }, { value: "OPPORTUNITIES", label: "Opportunities (emails go to the linked lead)" }]} />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor={`${id}-view`} className="text-xs font-medium">Saved view</label>
-            <OptionSelect id={`${id}-view`} value={value.savedViewId} disabled={disabled || views === null || !views.length} onValueChange={(next) => onChange({ type: "SAVED_VIEW", savedViewId: next, module: viewModule })}
-              placeholder={views === null ? "Loading…" : views.length ? "Choose a view…" : "No saved views"}
-              options={(views ?? []).map((view) => ({ value: view.id, label: view.name }))} />
-          </div>
-        </div>
-      ) : null}
       {value?.type === "FILTER" || value?.type === "OPPORTUNITY" ? (
         <div className="rounded-lg border p-3">
           {audienceTargetsEveryone(value) ? (
@@ -227,11 +240,9 @@ export function AudiencePicker({ id, value, onChange, previewContext, error, dis
         </div>
       ) : null}
       {error ? <p id={`${id}-error`} className="text-xs text-destructive">{error}</p> : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={runPreview} disabled={!ready || disabled} isLoading={previewing}>Preview audience</Button>
-        <span className="text-xs text-muted-foreground">Counts and masked examples; nothing is sent.</span>
-      </div>
-      <div aria-live="polite" className="min-w-0">
+      {/* The region is always there for screen readers; empty, it takes no room (the negative margin
+          cancels the gap above it). */}
+      <div aria-live="polite" className="-mt-3 min-w-0 [&:not(:empty)]:mt-0">
         {previewError ? <p role="alert" className="text-sm text-destructive">{previewError}</p> : null}
         {preview ? <AudiencePreviewSummary preview={preview} /> : null}
       </div>

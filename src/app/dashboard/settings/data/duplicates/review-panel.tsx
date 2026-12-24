@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { GitMerge, History, RefreshCw, ShieldOff, Sparkles } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
+import { ListPager, usePagedList } from "@/components/common/list-pager";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -15,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
+import { MergeDialog } from "./merge-dialog";
 
 type EntityType = "LEAD" | "OPPORTUNITY" | "CASE";
 
@@ -49,7 +51,8 @@ type MergeAudit = {
     createdAt: string;
 };
 
-const RULE_LABELS: Record<MatchRule["ruleType"], string> = {
+const RULE_LABELS: Record<MatchRule["ruleType"] | "MANUAL", string> = {
+    MANUAL: "Picked by an admin",
     EXACT_EMAIL: "Exact email match",
     EXACT_PHONE: "Exact phone match",
     FUZZY_NAME: "Fuzzy name match",
@@ -57,20 +60,24 @@ const RULE_LABELS: Record<MatchRule["ruleType"], string> = {
 };
 
 function recordLabel(record: MatchRecord, entityType: EntityType) {
-    if (entityType === "LEAD") return `${record.name ?? "(no name)"} -- ${record.email ?? record.phone ?? "no contact info"}`;
-    if (entityType === "CASE") return `Case #${record.caseNumber ?? "?"} -- ${record.subject ?? "(no subject)"}`;
+    if (entityType === "LEAD") return `${record.name ?? "(no name)"} · ${record.email ?? record.phone ?? "no contact info"}`;
+    if (entityType === "CASE") return `Case #${record.caseNumber ?? "?"} · ${record.subject ?? "(no subject)"}`;
     return `${record.title ?? "(no title)"}`;
 }
 
 function DedupePanel({ entityType }: { entityType: EntityType }) {
     const [rules, setRules] = useState<MatchRule[]>([]);
     const [matches, setMatches] = useState<DedupeMatch[]>([]);
+    // Five groups at a time keeps the tab near one screen; the newest scan starts at the first page.
+    const matchPages = usePagedList(matches, 5);
     const [audits, setAudits] = useState<MergeAudit[]>([]);
     const [loading, setLoading] = useState(true);
     const [scanning, setScanning] = useState(false);
     const [survivorByMatch, setSurvivorByMatch] = useState<Record<string, string>>({});
     const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
+    const [merging, setMerging] = useState<{ match: DedupeMatch; otherId: string } | null>(null);
     const [showHistory, setShowHistory] = useState(false);
+    const keepOf = (match: DedupeMatch) => survivorByMatch[match.id] ?? match.recordIds[0];
 
     const entityRules = rules.filter((r) => r.entityType === entityType);
 
@@ -136,20 +143,6 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
         }
     };
 
-    const mergeMatch = async (match: DedupeMatch) => {
-        const survivorId = survivorByMatch[match.id] ?? match.recordIds[0];
-        setBusyMatchId(match.id);
-        try {
-            await apiFetch("/dedupe/merge", { method: "POST", body: JSON.stringify({ matchId: match.id, survivorId }) });
-            toast.success("Records merged");
-            load();
-        } catch (error: any) {
-            toast.error(error?.message || "Failed to merge records");
-        } finally {
-            setBusyMatchId(null);
-        }
-    };
-
     const unmerge = async (audit: MergeAudit) => {
         try {
             await apiFetch(`/dedupe/unmerge/${audit.id}`, { method: "POST" });
@@ -162,54 +155,47 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
 
     return (
         <div className="space-y-4">
-            <Card>
-                <CardContent className="space-y-3 p-4">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-sm font-bold">
-                            <Sparkles className="size-4 text-primary" />
-                            Match Rules
-                        </div>
-                        <Button variant="outline" size="sm" onClick={runScan} disabled={scanning}>
-                            <RefreshCw className={scanning ? "size-3.5 animate-spin" : "size-3.5"} />
-                            {scanning ? "Scanning..." : "Run Scan"}
-                        </Button>
-                    </div>
-                    {entityRules.map((rule) => (
-                        <div key={rule.id} className="flex items-center justify-between gap-3 rounded-lg border p-2.5">
-                            <div>
-                                <p className="text-sm font-medium">{RULE_LABELS[rule.ruleType]}</p>
-                                {rule.ruleType === "FUZZY_NAME" && (
-                                    <div className="mt-1 flex items-center gap-1.5">
-                                        <Label className="text-xs text-muted-foreground">Similarity threshold</Label>
-                                        <Input
-                                            type="number"
-                                            min={0.5}
-                                            max={1}
-                                            step={0.05}
-                                            className="h-7 w-20"
-                                            defaultValue={rule.threshold ?? 0.85}
-                                            onBlur={(e) => updateThreshold(rule, Number(e.target.value))}
-                                        />
-                                    </div>
-                                )}
-                            </div>
-                            <Switch checked={rule.isActive} onCheckedChange={(checked) => toggleRule(rule, checked)} />
-                        </div>
-                    ))}
-                </CardContent>
-            </Card>
+            {merging ? <MergeDialog matchId={merging.match.id} keepId={keepOf(merging.match)} otherId={merging.otherId} onClose={() => setMerging(null)} onMerged={() => { setMerging(null); load(); }} /> : null}
+            {/* What counts as a duplicate, on one line, with the scan beside it. */}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border bg-card px-3 py-2">
+                <span className="flex items-center gap-1.5 text-sm font-semibold"><Sparkles className="size-4 text-primary" />Match rules</span>
+                {entityRules.map((rule) => (
+                    <span key={rule.id} className="flex items-center gap-2 text-sm">
+                        <Switch aria-label={`${RULE_LABELS[rule.ruleType]} rule is on`} checked={rule.isActive} onCheckedChange={(checked) => toggleRule(rule, checked)} />
+                        {RULE_LABELS[rule.ruleType]}
+                        {rule.ruleType === "FUZZY_NAME" && (
+                            <>
+                                <Label className="text-xs text-muted-foreground">at least</Label>
+                                <Input aria-label="Similarity threshold"
+                                    type="number"
+                                    min={0.5}
+                                    max={1}
+                                    step={0.05}
+                                    className="h-7 w-20"
+                                    defaultValue={rule.threshold ?? 0.85}
+                                    onBlur={(e) => updateThreshold(rule, Number(e.target.value))}
+                                />
+                            </>
+                        )}
+                    </span>
+                ))}
+                <Button variant="outline" size="sm" className="ml-auto" onClick={runScan} disabled={scanning}>
+                    <RefreshCw className={scanning ? "size-3.5 animate-spin" : "size-3.5"} />
+                    {scanning ? "Scanning…" : "Run scan"}
+                </Button>
+            </div>
 
             {loading ? (
-                <p className="text-sm text-muted-foreground">Loading...</p>
+                <p className="text-sm text-muted-foreground">Loading…</p>
             ) : matches.length === 0 ? (
-                <Card className="p-6 text-center text-sm text-muted-foreground">
-                    No pending duplicates to review. Click &quot;Run Scan&quot; to check for new ones.
+                <Card className="p-4 text-center text-sm text-muted-foreground">
+                    No pending duplicates to review. Choose Run scan to check for new ones.
                 </Card>
             ) : (
-                <div className="space-y-3">
-                    {matches.map((match) => (
-                        <Card key={match.id}>
-                            <CardContent className="space-y-3 p-4">
+                <div className="space-y-2">
+                    {matchPages.items.map((match) => (
+                        <Card key={match.id} className="py-0">
+                            <CardContent className="space-y-1.5 p-3">
                                 <div className="flex items-center justify-between">
                                     <Badge variant="outline">{RULE_LABELS[match.matchedRuleType as MatchRule["ruleType"]] ?? match.matchedRuleType}</Badge>
                                     {match.matchScore !== null && (
@@ -217,32 +203,38 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
                                     )}
                                 </div>
                                 <RadioGroup
-                                    value={survivorByMatch[match.id] ?? match.recordIds[0]}
+                                    value={keepOf(match)}
                                     onValueChange={(value) => setSurvivorByMatch((current) => ({ ...current, [match.id]: value }))}
                                 >
                                     {match.records.map((record) => (
-                                        <div key={record.id} className="flex items-center gap-2 rounded-lg border p-2">
+                                        <div key={record.id} className="flex min-h-8 items-center gap-2 border-b last:border-0">
                                             <RadioGroupItem value={record.id} id={`${match.id}-${record.id}`} />
                                             <Label htmlFor={`${match.id}-${record.id}`} className="flex-1 cursor-pointer text-sm font-normal">
                                                 {recordLabel(record, entityType)}
                                             </Label>
+                                            {match.records.length > 2 && record.id !== keepOf(match) ? (
+                                                <Button variant="outline" size="sm" onClick={() => setMerging({ match, otherId: record.id })} aria-label={`Compare and merge ${recordLabel(record, entityType)}`}>Compare</Button>
+                                            ) : null}
                                         </div>
                                     ))}
                                 </RadioGroup>
-                                <p className="text-xs text-muted-foreground">The selected record is kept; the other is merged into it and remains recoverable via Undo.</p>
+                                <p className="text-xs text-muted-foreground">The selected record stays. {match.records.length > 2 ? "Records are merged two at a time: run the scan again for the rest." : "Next you choose which values to keep."}</p>
                                 <div className="flex justify-end gap-2">
                                     <Button variant="outline" size="sm" onClick={() => dismissMatch(match.id)} disabled={busyMatchId === match.id}>
                                         <ShieldOff className="size-3.5" />
                                         Not a duplicate
                                     </Button>
-                                    <Button size="sm" onClick={() => mergeMatch(match)} disabled={busyMatchId === match.id}>
-                                        <GitMerge className="size-3.5" />
-                                        Merge
-                                    </Button>
+                                    {match.records.length === 2 ? (
+                                        <Button size="sm" onClick={() => setMerging({ match, otherId: match.records.find((record) => record.id !== keepOf(match))!.id })} disabled={busyMatchId === match.id}>
+                                            <GitMerge className="size-3.5" />
+                                            Compare and merge
+                                        </Button>
+                                    ) : null}
                                 </div>
                             </CardContent>
                         </Card>
                     ))}
+                    <ListPager paging={matchPages} label="Duplicates to review" />
                 </div>
             )}
 
@@ -255,7 +247,7 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
                     >
                         <span className="flex items-center gap-2">
                             <History className="size-4" />
-                            Merge History
+                            Merge history
                         </span>
                         <Badge variant="outline">{audits.length}</Badge>
                     </button>
@@ -268,7 +260,7 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
                                     <div key={audit.id} className="flex items-center justify-between gap-3 rounded-lg border p-2.5 text-xs">
                                         <div>
                                             <p>Merged {formatWorkspaceRelativeTime(audit.createdAt)}</p>
-                                            <p className="text-muted-foreground">Survivor {audit.survivorId.slice(0, 8)} -- absorbed {audit.loserId.slice(0, 8)}</p>
+                                            <p className="text-muted-foreground">Record {audit.loserId.slice(0, 8)} was merged into {audit.survivorId.slice(0, 8)}</p>
                                         </div>
                                         {audit.unmergedAt ? (
                                             <Badge variant="secondary">Undone</Badge>

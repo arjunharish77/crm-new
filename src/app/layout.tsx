@@ -3,7 +3,7 @@ import "./globals.css";
 import { AuthProvider } from "../providers/auth-provider";
 import { NotificationProvider } from "../providers/notification-provider";
 import { ActiveCallProvider } from "../providers/active-call-provider";
-import { InboundCallPopupProvider } from "../providers/inbound-call-popup-provider";
+import { InboundCallPopupGate } from "../providers/inbound-call-popup-gate";
 import { GeneralSettingsProvider } from "../providers/general-settings-provider";
 import { ColorThemeProvider } from "../providers/color-theme-provider";
 import { COLOR_THEME_STORAGE_KEY, DEFAULT_COLOR_THEME } from "@/lib/color-themes";
@@ -48,14 +48,16 @@ export default function RootLayout({
               <AuthProvider>
                 <GeneralSettingsProvider>
                   <NotificationProvider>
-                    <ActiveCallProvider>
-                      <InboundCallPopupProvider>
-                        <DialogsProvider>
+                    {/* Above everything that opens a window, the call providers included: a window asks
+                        "Discard your unsaved changes?" through it (use-editor-dismiss-guard). */}
+                    <DialogsProvider>
+                      <ActiveCallProvider>
+                        <InboundCallPopupGate>
                           {children}
-                        </DialogsProvider>
-                        <Toaster />
-                      </InboundCallPopupProvider>
-                    </ActiveCallProvider>
+                          <Toaster />
+                        </InboundCallPopupGate>
+                      </ActiveCallProvider>
+                    </DialogsProvider>
                   </NotificationProvider>
                 </GeneralSettingsProvider>
               </AuthProvider>

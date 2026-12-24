@@ -121,7 +121,7 @@ export function BulkAssignManagerDialog({
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Assign Manager"
+            title="Assign manager"
             subtitle={`Assign a manager to ${count} selected user${count !== 1 ? "s" : ""}.`}
             icon={<Users className="h-5 w-5" />}
             actions={
@@ -131,7 +131,7 @@ export function BulkAssignManagerDialog({
                     </Button>
                     <Button type="submit" form="bulk-assign-manager-form" disabled={loading}>
                         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                        {loading ? "Assigning..." : "Assign Manager"}
+                        {loading ? "Assigning…" : "Assign Manager"}
                     </Button>
                 </>
             }
@@ -142,10 +142,10 @@ export function BulkAssignManagerDialog({
                     control={control}
                     render={({ field }) => (
                         <div className="space-y-2">
-                            <Label>Select Manager</Label>
+                            <Label>Select manager</Label>
                             <Select value={field.value} onValueChange={field.onChange} disabled={searching}>
-                                <SelectTrigger>
-                                    <SelectValue placeholder={searching ? "Loading users..." : "Select a manager"} />
+                                <SelectTrigger aria-label="Select manager">
+                                    <SelectValue placeholder={searching ? "Loading users…" : "Select a manager"} />
                                 </SelectTrigger>
                                 <SelectContent>
                                     {managers.map((manager) => (

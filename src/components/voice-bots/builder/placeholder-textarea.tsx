@@ -6,11 +6,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import { findMalformedPlaceholders, placeholdersOutsideDetails } from "@/lib/voice-bot-placeholders";
 
 // A text box for what the bot says or follows, with "Insert detail" for the caller details the
-// bot was given ({{lead.name}}), and a note for placeholders that would always be empty.
-export function PlaceholderTextarea({ id, label, value, onChange, rows = 3, maxLength, help, placeholder, details, required, error }: {
+// bot was given ({{lead.name}}), and a note for placeholders that would always be empty. The box
+// starts short and grows with the text, up to about twelve lines, then scrolls.
+export function PlaceholderTextarea({ id, label, value, onChange, rows = 3, maxLength, help, placeholder, details, required, error, className }: {
     id: string;
     label: string;
     value: string;
@@ -22,6 +24,7 @@ export function PlaceholderTextarea({ id, label, value, onChange, rows = 3, maxL
     details: Array<{ key: string; label: string }>;
     required?: boolean;
     error?: string | null;
+    className?: string;
 }) {
     const ref = useRef<HTMLTextAreaElement>(null);
     const insert = (key: string) => {
@@ -47,7 +50,7 @@ export function PlaceholderTextarea({ id, label, value, onChange, rows = 3, maxL
             ? `${missing.map((key) => `{{${key}}}`).join(", ")} will be empty: add ${missing.length === 1 ? "it" : "them"} to Caller details in Basics.`
             : null;
     return (
-        <div className="space-y-1.5">
+        <div className={cn("min-w-0 space-y-1", className)}>
             <div className="flex flex-wrap items-end justify-between gap-2">
                 <Label htmlFor={id}>{label}{required ? <span aria-hidden className="text-destructive"> *</span> : null}</Label>
                 <DropdownMenu>
@@ -74,6 +77,7 @@ export function PlaceholderTextarea({ id, label, value, onChange, rows = 3, maxL
                 maxLength={maxLength}
                 value={value}
                 placeholder={placeholder}
+                className="max-h-64"
                 onChange={(event) => onChange(event.target.value)}
                 aria-required={required || undefined}
                 aria-invalid={error || malformed.length ? true : undefined}

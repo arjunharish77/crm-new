@@ -252,13 +252,14 @@ export function formatWorkspaceTime(value: string | number | Date | null | undef
     const date = parseWorkspaceDate(value);
     if (!date) return "-";
     const { timezone } = getDisplaySettings();
+    // AM/PM in capitals, as in formatWorkspaceDateTime.
     return new Intl.DateTimeFormat("en-IN", {
         timeZone: timezone,
         hour: "2-digit",
         minute: "2-digit",
         second: options?.seconds ? "2-digit" : undefined,
         hour12: true,
-    }).format(date);
+    }).format(date).toUpperCase();
 }
 
 export function formatWorkspaceRelativeTime(value: string | number | Date | null | undefined) {

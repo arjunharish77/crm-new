@@ -34,7 +34,7 @@ export function ImportStep({ module, job, canApprove, busy, downloading, onAppro
     const running = ACTIVE_JOB_STATUSES.has(job.status) && job.status !== "PENDING_APPROVAL";
     const finished = REPORT_STATUSES.has(job.status);
     return (
-        <div className="min-w-0 space-y-5">
+        <div className="min-w-0 space-y-4">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h2 className="text-lg font-semibold">Import</h2>
                 <Badge variant="outline" data-job-status={job.status} className={IMPORT_STATUS_CLASSNAMES[job.status]}>{jobStatusText(job.status)}</Badge>
@@ -64,7 +64,7 @@ export function ImportStep({ module, job, canApprove, busy, downloading, onAppro
                 {([["Created", stats.created], ["Updated", stats.updated], ["Skipped", stats.skipped], ["Failed", stats.failed]] as const).map(([label, value]) => (
                     <div key={label} data-stat={label} className="min-w-0 rounded-lg border bg-card p-3">
                         <dt className="text-xs text-muted-foreground">{label}</dt>
-                        <dd className="mt-1 text-2xl font-semibold tabular-nums">{formatCount(value ?? 0)}</dd>
+                        <dd className="mt-1 text-xl font-semibold tabular-nums">{formatCount(value ?? 0)}</dd>
                     </div>
                 ))}
             </dl>

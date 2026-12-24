@@ -4,6 +4,7 @@ import { query, queryOne, execute, queryAsSystem, executeAsSystem } from "@/lib/
 import { createAuditLog } from "@/lib/server/crm";
 import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
+import { reportsTo } from "@/lib/server/reporting-line";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { readPrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
 
@@ -91,6 +92,7 @@ async function authorizeCallRecording(user: TenantUser, callLogId: string, actio
   if (!call) throw new Error("CALL_LOG_NOT_FOUND");
 
   let allowed = hasRecordingAdminAccess(user) || call.agentId === user.id;
+  if (!allowed) allowed = await reportsTo(user, call.agentId);
   if (!allowed && call.leadId) allowed = !!(await getLeadForTenant(user, call.leadId));
   if (!allowed && call.opportunityId) allowed = !!(await getOpportunityForTenant(user, call.opportunityId));
   if (!allowed) throw new Error("FORBIDDEN");

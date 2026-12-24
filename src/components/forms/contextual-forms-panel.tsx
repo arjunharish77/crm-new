@@ -260,11 +260,11 @@ function FormDialog({
             maxWidth="sm"
         >
             {loading ? (
-                <div className="flex justify-center py-12">
+                <div className="flex justify-center py-8">
                     <Loader2 className="size-6 animate-spin text-primary" />
                 </div>
             ) : error ? (
-                <p className="py-8 text-center text-destructive">{error}</p>
+                <p className="py-5 text-center text-destructive">{error}</p>
             ) : configFields.length > 0 ? (
                 <FormRenderer
                     formId={formId}
@@ -282,7 +282,7 @@ function FormDialog({
                     }}
                 />
             ) : (
-                <p className="py-8 text-center text-muted-foreground">
+                <p className="py-5 text-center text-muted-foreground">
                     This form has no configured fields.
                 </p>
             )}
@@ -477,7 +477,7 @@ function FormRenderer({
 
     if (submitted) {
         return (
-            <div className="py-10 text-center">
+            <div className="py-6 text-center">
                 <CheckCircleIcon className="mx-auto mb-3 size-12 text-primary" />
                 <h3 className="mb-1 text-lg font-bold">Saved!</h3>
                 <p className="text-muted-foreground">

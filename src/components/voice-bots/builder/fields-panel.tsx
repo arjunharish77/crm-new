@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ListPlus, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
-import { StandardSheet } from "@/components/common/standard-sheet";
+import { StandardDialog } from "@/components/common/standard-dialog";
 import { FormField } from "@/components/common/form-field";
 import { SelectField } from "./select-field";
 import { EmptyState } from "@/components/common/empty-state";
@@ -44,7 +44,7 @@ export function FieldsPanel({ botId, fields, onChanged }: { botId: string; field
         }
     };
     return (
-        <div className="space-y-4 py-6">
+        <div className="space-y-4 py-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                     <h2 className="text-base font-semibold">Fields</h2>
@@ -56,7 +56,7 @@ export function FieldsPanel({ botId, fields, onChanged }: { botId: string; field
                 <EmptyState variant="inline" icon={<ListPlus className="size-8 text-muted-foreground" />} title="No fields yet" description="Add what the bot should find out, such as course interest, budget or preferred intake." action={<Button variant="outline" onClick={() => setEditing({ field: null })}><Plus className="size-4" />Add field</Button>} />
             ) : (
                 <div className="overflow-x-auto rounded-lg border">
-                    <Table>
+                    <Table exportName="Voice bot fields">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>Field</TableHead>
@@ -129,7 +129,7 @@ function FieldSheet({ botId, editing, onClose, onSaved }: { botId: string; editi
         }
     };
     return (
-        <StandardSheet open={!!editing} onClose={saving ? () => undefined : onClose} title={field ? `Edit ${field.label}` : "Add field"} description="Saved on this bot's activity after every call."
+        <StandardDialog maxWidth="sm" open={!!editing} onClose={saving ? () => undefined : onClose} title={field ? `Edit ${field.label}` : "Add field"} subtitle="Saved on this bot's activity after every call."
             actions={<><Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button><Button onClick={save} isLoading={saving} disabled={saving}>{field ? "Save field" : "Add field"}</Button></>}>
             <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
                 <FormField id="bot-field-label" label="Name" required error={errors.label}>
@@ -159,6 +159,6 @@ function FieldSheet({ botId, editing, onClose, onSaved }: { botId: string; editi
                     <Switch id="bot-field-confirm" checked={repeat} onCheckedChange={setRepeat} />
                 </div>
             </form>
-        </StandardSheet>
+        </StandardDialog>
     );
 }

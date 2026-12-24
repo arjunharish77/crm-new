@@ -20,48 +20,48 @@ async function main() {
         await page.waitForTimeout(300);
         const doc = await page.evaluate(() => document.documentElement.scrollWidth);
         assert.ok(doc <= width + 1, name + ': document width ' + doc);
-        const controls = await scope.locator('input:visible,button:visible,select:visible,textarea:visible').evaluateAll(els => els.filter(el => !el.closest("table")).map(el => ({ name: el.getAttribute('aria-label') || el.textContent?.trim().slice(0,60), x: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right, client: el.clientWidth, scroll: el.scrollWidth })));
+        const controls = await scope.locator('input:visible,button:visible,select:visible,textarea:visible').evaluateAll(els => els.filter(el => { if (el.closest('table')) return false; /* a row that scrolls sideways on its own may run past the edge */ for (let box = el.parentElement; box; box = box.parentElement) if (['auto', 'scroll'].includes(getComputedStyle(box).overflowX) && box.scrollWidth > box.clientWidth + 1) return false; return true; }).map(el => ({ name: el.getAttribute('aria-label') || el.textContent?.trim().slice(0,60), x: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right, client: el.clientWidth, scroll: el.scrollWidth })));
         assert.ok(controls.every(el => el.x >= 0 && el.right <= width + 1), name + ': clipped controls ' + JSON.stringify(controls.filter(el => el.x < 0 || el.right > width + 1)));
         await page.screenshot({ path: path.join(output, name + '-' + width + '.png') });
         results.push({ scenario: name, width, fixture, result: 'passed' });
       }
     }
     await page.goto(base + '/dashboard/settings/access/roles');
-    await page.getByRole('button', { name: 'Create Role', exact: true }).first().waitFor();
+    await page.getByRole('button', { name: 'Create role', exact: true }).first().waitFor();
     await page.waitForTimeout(2000);
-    await page.getByRole('button', { name: 'Create Role', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Create role', exact: true }).first().click();
     let dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Role Name', { exact: true }).fill('Unsaved role draft');
+    await dialog.getByLabel('Role name', { exact: true }).fill('Unsaved role draft');
     await dialog.getByLabel('Leads', { exact: true }).click();
-    await page.getByRole('option', { name: /Write - Create & Edit/ }).click();
-    assert.equal(await dialog.getByLabel('Role Name', { exact: true }).inputValue(), 'Unsaved role draft');
-    assert.equal(await dialog.getByLabel('Leads', { exact: true }).innerText(), 'Write - Create & Edit');
+    await page.getByRole('option', { name: /^Create and edit/ }).click();
+    assert.equal(await dialog.getByLabel('Role name', { exact: true }).inputValue(), 'Unsaved role draft');
+    assert.equal(await dialog.getByLabel('Leads', { exact: true }).innerText(), 'Create and edit');
     await fit('role-editor', dialog);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     await page.setViewportSize({ width: 390, height: 720 });
     await page.goto(base + '/dashboard/settings/access/users');
-    await page.getByRole('button', { name: 'Invite User', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Invite user', exact: true }).first().click();
     dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Full Name', { exact: true }).fill('Unsaved invitation');
+    await dialog.getByLabel('Full name', { exact: true }).fill('Unsaved invitation');
     await fit('invite-user-editor', dialog);
-    assert.equal(await dialog.getByLabel('Full Name', { exact: true }).inputValue(), 'Unsaved invitation');
+    assert.equal(await dialog.getByLabel('Full name', { exact: true }).inputValue(), 'Unsaved invitation');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     await page.goto(base + '/dashboard/settings/automation/assignment-rules');
-    await page.getByRole('button', { name: 'Create Rule', exact: true }).click();
+    await page.getByRole('button', { name: 'Add rule', exact: true }).click();
     dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Rule Name', { exact: true }).fill('Unsaved assignment rule');
+    await dialog.getByLabel('Rule name', { exact: true }).fill('Unsaved assignment rule');
     await fit('assignment-rule-editor', dialog);
-    assert.equal(await dialog.getByLabel('Rule Name', { exact: true }).inputValue(), 'Unsaved assignment rule');
+    assert.equal(await dialog.getByLabel('Rule name', { exact: true }).inputValue(), 'Unsaved assignment rule');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     for (const [routePath, endpoint, message] of [
       ['roles', '/roles', 'Unable to load roles.'],
       ['users', '/users', 'Unable to load users.'],
       ['assignment-rules', '/assignment/rules', 'Unable to load assignment rules.'],
-      ['governance/audit-logs', '/governance/audit-logs', 'Unable to load audit logs.'],
-      ['governance/gdpr', '/governance/gdpr/requests', 'Unable to load privacy requests.'],
+      ['security/audit-log', '/governance/audit-logs', "We couldn't load these entries."],
+      ['security/privacy-requests', '/governance/gdpr/requests', "Privacy requests couldn't be loaded."],
     ]) {
       let unavailable = true;
       const pattern = '**/api' + endpoint + '{,?*}';
@@ -71,7 +71,7 @@ async function main() {
       const alert = page.getByRole('alert').filter({ hasText: message });
       await alert.waitFor();
       unavailable = false;
-      await alert.getByRole('button', { name: 'Retry', exact: true }).click();
+      await alert.getByRole('button', { name: /^(Retry|Try again)$/ }).click();
       await alert.waitFor({ state: 'detached' });
       results.push({ scenario: routePath + ' load failure and Retry', fixture: true, result: 'passed' });
       await page.unroute(pattern, handler);
@@ -81,7 +81,7 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 720 });
     await page.screenshot({ path: path.join(output, 'audit-navigation.png') });
     console.log('Navigation URL', page.url());
-    assert.equal(await page.getByRole('combobox', { name: /^Settings section/ }).inputValue(), '/dashboard/settings/security/audit-log');
+    assert.match(await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button').first().innerText(), /Audit log/);
     await fit('audit-filter-controls', page.locator('[data-slot="settings-content"]'));
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(results, null, 2));
     console.log('PASS ' + results.length + ' admin settings checks');

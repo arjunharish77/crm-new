@@ -6,7 +6,7 @@ import { execute, type Queryable } from "@/lib/db/query";
 // existing notification SSE stream, with no new infrastructure.
 //
 //   Writer (any CRM process, inside its own transaction): pg_notify on RECORD_INVALIDATION_CHANNEL
-//   with {t, e, i} (workspace, LEAD | OPPORTUNITY, record id). NOTIFY is delivered at commit, so a
+//   with {t, e, i} (workspace, LEAD | OPPORTUNITY | WHATSAPP, record id). NOTIFY is delivered at commit, so a
 //   rolled-back change never wakes a browser.
 //   Web (realtime-notifications.ts, the one shared LISTEN connection per process): turns each into an
 //   OPAQUE ref, HMAC(server secret, t|e|i), and sends {type: "record_invalidated", refs} only to the
@@ -19,7 +19,9 @@ import { execute, type Queryable } from "@/lib/db/query";
 // that workspace re-read data it is already allowed to see, through the normal permission checks.
 
 export const RECORD_INVALIDATION_CHANNEL = "crm_record_invalidations";
-export type RealtimeRecordType = "LEAD" | "OPPORTUNITY";
+// WHATSAPP ids: a conversation, "user:<id>" (that person's unread count) or "inbox" (any chat changed).
+export type RealtimeRecordType = "LEAD" | "OPPORTUNITY" | "WHATSAPP";
+const RECORD_TYPES: ReadonlySet<unknown> = new Set<RealtimeRecordType>(["LEAD", "OPPORTUNITY", "WHATSAPP"]);
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const DERIVE_LABEL = "crm-realtime-record-ref.v1";
 
@@ -43,12 +45,12 @@ export function parseRecordInvalidation(payload: string | undefined): RecordInva
   try { value = JSON.parse(payload); } catch { return null; }
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const { t, e, i } = value as Record<string, unknown>;
-  if (typeof t !== "string" || !ID.test(t) || typeof i !== "string" || !ID.test(i) || (e !== "LEAD" && e !== "OPPORTUNITY")) return null;
-  return { tenantId: t, entityType: e, entityId: i };
+  if (typeof t !== "string" || !ID.test(t) || typeof i !== "string" || !ID.test(i) || !RECORD_TYPES.has(e)) return null;
+  return { tenantId: t, entityType: e as RealtimeRecordType, entityId: i };
 }
 
 /** Queues an invalidation in the caller's transaction (delivered at commit). */
 export async function signalRecordChanged(client: Queryable, input: RecordInvalidation) {
-  if (!ID.test(input.tenantId) || !ID.test(input.entityId) || (input.entityType !== "LEAD" && input.entityType !== "OPPORTUNITY")) return;
+  if (!ID.test(input.tenantId) || !ID.test(input.entityId) || !RECORD_TYPES.has(input.entityType)) return;
   await execute("select pg_notify($1, $2)", [RECORD_INVALIDATION_CHANNEL, JSON.stringify({ t: input.tenantId, e: input.entityType, i: input.entityId })], client);
 }

@@ -55,7 +55,7 @@ export function StatusMappingEditor({ rows, onChange }: { rows: StatusMapping[];
               <SelectField id={`status-target-${index}`} label={<span className="sr-only">CRM status, row {n}</span>} value={row.crm} onValueChange={(crm) => { if (isCrmCallStatus(crm)) onChange(setStatusTarget(rows, index, crm)); }}>
                 {CRM_CALL_STATUSES.map((status) => <SelectItem key={status} value={status}>{CRM_CALL_STATUS_LABELS[status]}</SelectItem>)}
               </SelectField>
-              <Button type="button" variant="ghost" className="min-h-11 sm:size-9 sm:min-h-0 sm:px-0" aria-label={`Remove status, row ${n}`} onClick={() => onChange(removeStatusMapping(rows, index))}>
+              <Button type="button" variant="ghost" className="min-h-11 sm:size-8 sm:min-h-0 sm:px-0" aria-label={`Remove status, row ${n}`} onClick={() => onChange(removeStatusMapping(rows, index))}>
                 <Trash2 className="size-4" aria-hidden /><span className="sm:hidden">Remove</span>
               </Button>
             </li>

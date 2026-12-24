@@ -11,6 +11,7 @@ const executeMock = vi.fn();
 vi.mock("@/lib/db/query", () => ({
   query: queryMock,
   queryOne: queryOneMock,
+  queryOneAsSystem: queryOneMock,
   execute: executeMock,
 }));
 
@@ -172,14 +173,18 @@ describe("direct Postgres opportunities repository", () => {
     it("allows a platform admin to bypass the Opportunities gate", async () => {
       queryOneMock.mockImplementation(async (sql: string) => {
         if (String(sql).includes('from "TenantModuleEntitlement"')) return { status: "DISABLED" };
-        return null;
+        return String(sql).includes('"PlatformAdmin"') ? { id: "pa-1" } : null;
       });
+      queryMock.mockResolvedValue([{ id: "opp-1", title: "Deal" }]);
       executeMock.mockResolvedValue(1);
 
       const { deleteOpportunityForTenant } = await import("@/lib/repositories/opportunities-postgres");
       await expect(
         deleteOpportunityForTenant({ id: "admin-1", tenantId: "tenant-1", isPlatformAdmin: true }, "opp-1"),
       ).resolves.toBeUndefined();
+      // The delete leaves a line in the audit log, in the same transaction.
+      const audit = executeMock.mock.calls.find((call) => String(call[0]).includes('insert into "AuditLog"'));
+      expect(audit?.[1]).toEqual(expect.arrayContaining(["tenant-1", "admin-1", "OPPORTUNITY"]));
     });
   });
 
@@ -255,106 +260,6 @@ describe("direct Postgres opportunities repository", () => {
 
       expect(queryMock.mock.calls[0][0]).toContain('"ownerId" = $2');
       expect(queryMock.mock.calls[0][1]).toEqual(["tenant-1", "user-1"]);
-    });
-  });
-
-  // WP09 (F11): real SQL aggregation for getPeriodComparisonReportForTenant's Opportunity-side
-  // metrics -- one query, two ranges, via `filter (where ...)` instead of a capped fetch-then-JS
-  // reduce.
-  describe("getOpportunityPeriodMetricsForTenant (WP09/F11: real SQL aggregation, no row cap)", () => {
-    it("issues a single count/sum filter query per range, scoped by the same buildWhere tenant/scope clause", async () => {
-      queryOneMock.mockResolvedValueOnce({
-        currentCount: 4,
-        previousCount: 9,
-        currentWonCount: 1,
-        previousWonCount: 3,
-        currentWonValue: 500,
-        previousWonValue: 1500,
-      });
-
-      const { getOpportunityPeriodMetricsForTenant } = await import("@/lib/repositories/opportunities-postgres");
-      const currentRange = { start: new Date("2026-08-01T00:00:00.000Z"), end: new Date("2026-09-01T00:00:00.000Z") };
-      const previousRange = { start: new Date("2026-07-01T00:00:00.000Z"), end: new Date("2026-08-01T00:00:00.000Z") };
-      const result = await getOpportunityPeriodMetricsForTenant(
-        { id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } },
-        currentRange,
-        previousRange,
-      );
-
-      expect(result).toEqual({
-        current: { count: 4, wonCount: 1, wonValue: 500 },
-        previous: { count: 9, wonCount: 3, wonValue: 1500 },
-      });
-      const sql = queryOneMock.mock.calls[0][0];
-      expect(sql).toContain("with scoped_opportunities as");
-      expect(sql).toContain("count(*) filter");
-      expect(sql).toContain("sum(so.amount) filter");
-      expect(sql).toContain('"tenantId" = $1');
-      expect(queryOneMock.mock.calls[0][1]).toEqual([
-        "tenant-1",
-        currentRange.start.toISOString(),
-        currentRange.end.toISOString(),
-        previousRange.start.toISOString(),
-        previousRange.end.toISOString(),
-      ]);
-    });
-
-    it("defaults every field to 0 when no row comes back", async () => {
-      queryOneMock.mockResolvedValueOnce(null);
-      const { getOpportunityPeriodMetricsForTenant } = await import("@/lib/repositories/opportunities-postgres");
-      const range = { start: new Date("2026-08-01T00:00:00.000Z"), end: new Date("2026-09-01T00:00:00.000Z") };
-
-      const result = await getOpportunityPeriodMetricsForTenant({ id: "user-1", tenantId: "tenant-1" }, range, range);
-      expect(result).toEqual({ current: { count: 0, wonCount: 0, wonValue: 0 }, previous: { count: 0, wonCount: 0, wonValue: 0 } });
-    });
-  });
-
-  // WP09 (F11): real SQL aggregation for getLeadSourceRoiReportForTenant -- joins Opportunity to
-  // Lead in SQL (each scoped by its OWN table's where-builder, `buildWhere`/`buildLeadWhere`)
-  // instead of fetching up to 1000 leads and 1000 opportunities and joining them via an in-memory
-  // Map.
-  describe("getLeadSourceRoiAggregateForTenant (WP09/F11: real SQL aggregation, no row cap)", () => {
-    it("runs a lead-source-counts query and an opportunity/lead join query, both scoped to the tenant", async () => {
-      queryMock
-        .mockResolvedValueOnce([{ source: "Website", leads: 10 }])
-        .mockResolvedValueOnce([{ source: "Website", opportunities: 4, pipelineValue: 4000, wonOpportunities: 1, wonValue: 500 }]);
-
-      const { getLeadSourceRoiAggregateForTenant } = await import("@/lib/repositories/opportunities-postgres");
-      const result = await getLeadSourceRoiAggregateForTenant({ id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } });
-
-      expect(result.leadRows).toEqual([{ source: "Website", leads: 10 }]);
-      expect(result.oppRows).toEqual([{ source: "Website", opportunities: 4, pipelineValue: 4000, wonOpportunities: 1, wonValue: 500 }]);
-
-      // First call: lead-source counts, scoped via the real (non-mocked) buildLeadWhere.
-      const leadSql = queryMock.mock.calls[0][0];
-      expect(leadSql).toContain('from "Lead"');
-      expect(leadSql).toContain('"tenantId" = $1');
-      expect(leadSql).toContain("group by source");
-      expect(queryMock.mock.calls[0][1]).toEqual(["tenant-1"]);
-
-      // Second call: Opportunity CTE joined to a Lead CTE (both scoped), never a raw join of the
-      // two full tables directly (which would make buildWhere's/buildLeadWhere's own unqualified
-      // "tenantId"/"mergedIntoId" clauses ambiguous).
-      const joinSql = queryMock.mock.calls[1][0];
-      expect(joinSql).toContain("with scoped_opportunities as");
-      expect(joinSql).toContain("scoped_leads as");
-      expect(joinSql).toContain('join scoped_leads sl on sl.id = so."leadId"');
-      expect(joinSql).toContain('left join "StageDefinition"');
-      // Params: opportunity where-values first, then the (placeholder-shifted) lead where-values.
-      expect(queryMock.mock.calls[1][1]).toEqual(["tenant-1", "tenant-1"]);
-    });
-
-    it("scopes the opportunity/lead join to the viewer's own records for an OWN-record-access user", async () => {
-      queryMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-      const { getLeadSourceRoiAggregateForTenant } = await import("@/lib/repositories/opportunities-postgres");
-      await getLeadSourceRoiAggregateForTenant({ id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "OWN" } } });
-
-      expect(queryMock.mock.calls[0][0]).toContain('"ownerId" = $2');
-      expect(queryMock.mock.calls[0][1]).toEqual(["tenant-1", "user-1"]);
-      const joinSql = queryMock.mock.calls[1][0];
-      // Opportunity's own OWN-scope clause ($2) then the shifted Lead OWN-scope clause ($4).
-      expect(joinSql).toContain('"ownerId" = $2');
-      expect(queryMock.mock.calls[1][1]).toEqual(["tenant-1", "user-1", "tenant-1", "user-1"]);
     });
   });
 });

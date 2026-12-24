@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { PERMISSION_MODULES } from "@/lib/module-access";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2, ShieldCheck } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import * as z from "zod";
 import { StandardDialog } from "@/components/common/standard-dialog";
@@ -19,7 +19,6 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/lib/api";
 import { CAMPAIGN_RIGHTS } from "@/lib/communication-campaigns/state-machine";
 
@@ -91,9 +90,9 @@ function levelsFor(module: (typeof PERMISSION_MODULES)[number]) {
 }
 
 const recordAccessLevels = [
-    { value: "OWN", label: "Own Records Only", description: "Can only see their own data" },
-    { value: "TEAM", label: "Team Records", description: "Can see team members' data" },
-    { value: "ALL", label: "All Records", description: "Can see all organization data. This doesn't make them an admin: set Admin & Settings to Full for that." },
+    { value: "OWN", label: "Own records only", description: "Can only see their own data" },
+    { value: "TEAM", label: "Team records", description: "Can see team members' data" },
+    { value: "ALL", label: "All records", description: "Can see all organization data. This doesn't make them an admin: set Admin & Settings to Full for that." },
 ];
 
 export function RoleDialog({
@@ -204,9 +203,8 @@ export function RoleDialog({
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title={role ? "Edit Role" : "Create Role"}
-            subtitle="Define role permissions for module access and data visibility"
-            icon={<ShieldCheck className="h-5 w-5" />}
+            title={role ? "Edit role" : "Create role"}
+            subtitle="What people with this role can use, and which records they see."
             maxWidth="md"
             actions={
                 <>
@@ -215,102 +213,100 @@ export function RoleDialog({
                     </Button>
                     <Button type="submit" form="role-form" disabled={loading}>
                         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                        {loading ? "Saving..." : role ? "Update Role" : "Create Role"}
+                        {loading ? "Saving…" : role ? "Save changes" : "Create role"}
                     </Button>
                 </>
             }
         >
-            <form id="role-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-                <Controller
-                    name="name"
-                    control={control}
-                    render={({ field }) => (
-                        <div className="space-y-2">
-                            <Label htmlFor="role-name">Role Name</Label>
-                            <Input id="role-name" placeholder="Sales Manager" {...field} />
-                            {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
-                        </div>
-                    )}
-                />
-
-                <Controller
-                    name="description"
-                    control={control}
-                    render={({ field }) => (
-                        <div className="space-y-2">
-                            <Label htmlFor="role-description">Description (Optional)</Label>
-                            <Textarea
-                                id="role-description"
-                                rows={2}
-                                placeholder="Brief description of this role..."
-                                {...field}
-                            />
-                        </div>
-                    )}
-                />
-
-                <Controller
-                    name="permissionTemplateId"
-                    control={control}
-                    render={({ field }) => (
-                        <div className="space-y-2">
-                            <Label htmlFor="role-template">Permission Template</Label>
-                            <Select
-                                value={field.value || NO_TEMPLATE_VALUE}
-                                onValueChange={(value) => field.onChange(value === NO_TEMPLATE_VALUE ? "" : value)}
-                            >
-                                <SelectTrigger id="role-template" className="w-full min-w-0">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value={NO_TEMPLATE_VALUE}>No template</SelectItem>
-                                    {templates.map((template) => (
-                                        <SelectItem key={template.id} value={template.id}>{template.name}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                    )}
-                />
-
-                <div className="border-t border-border" />
-
-                <Controller
-                    name="isPartnerRole"
-                    control={control}
-                    render={({ field }) => (
-                        <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3">
+            <form id="role-form" onSubmit={handleSubmit(onSubmit)} className="space-y-3">
+                {/* The basics side by side, so the modules below fit without a long scroll. */}
+                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                    <Controller
+                        name="name"
+                        control={control}
+                        render={({ field }) => (
                             <div className="space-y-1">
-                                <Label htmlFor="role-partner-role">External partner role</Label>
-                                <p className="text-xs text-muted-foreground">
-                                    Users with this role are treated as channel partners, blocked from admin screens, and owner-scoped to their own CRM records.
-                                </p>
+                                <Label htmlFor="role-name">Role name</Label>
+                                <Input id="role-name" placeholder="Sales Manager" {...field} />
+                                {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
                             </div>
-                            <Switch
-                                id="role-partner-role"
-                                checked={field.value}
-                                onCheckedChange={field.onChange}
-                            />
-                        </div>
-                    )}
-                />
+                        )}
+                    />
+                    <Controller
+                        name="recordAccess"
+                        control={control}
+                        render={({ field }) => (
+                            <div className="space-y-1">
+                                <Label htmlFor="role-record-access">Records they see</Label>
+                                <Select value={field.value} onValueChange={field.onChange}>
+                                    <SelectTrigger id="role-record-access" className="w-full min-w-0">
+                                        <SelectValue>{recordAccessLevels.find((level) => level.value === field.value)?.label}</SelectValue>
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {recordAccessLevels.map((level) => (
+                                            <SelectItem key={level.value} value={level.value}>
+                                                <div className="flex min-w-0 flex-col whitespace-normal break-words">
+                                                    <span>{level.label}</span>
+                                                    <span className="text-xs text-muted-foreground">{level.description}</span>
+                                                </div>
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
+                    />
+                    <Controller
+                        name="description"
+                        control={control}
+                        render={({ field }) => (
+                            <div className="space-y-1">
+                                <Label htmlFor="role-description">Description (optional)</Label>
+                                <Input id="role-description" placeholder="What this role is for" {...field} />
+                            </div>
+                        )}
+                    />
+                    <Controller
+                        name="permissionTemplateId"
+                        control={control}
+                        render={({ field }) => (
+                            <div className="space-y-1">
+                                <Label htmlFor="role-template">Permission template</Label>
+                                <Select
+                                    value={field.value || NO_TEMPLATE_VALUE}
+                                    onValueChange={(value) => field.onChange(value === NO_TEMPLATE_VALUE ? "" : value)}
+                                >
+                                    <SelectTrigger id="role-template" className="w-full min-w-0">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value={NO_TEMPLATE_VALUE}>No template</SelectItem>
+                                        {templates.map((template) => (
+                                            <SelectItem key={template.id} value={template.id}>{template.name}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
+                    />
+                </div>
 
                 <div>
-                    <h3 className="text-sm font-semibold">Module Permissions</h3>
-                    <p className="mb-3 text-sm text-muted-foreground">Set access levels for each module</p>
-
-                    <div className="grid gap-4">
+                    <h3 className="border-b pb-1 text-sm font-semibold">What they can use</h3>
+                    <div className="grid items-start gap-x-6 sm:grid-cols-2">
                         {PERMISSION_MODULES.map((module) => (
                             <Controller
                                 key={module.key}
                                 name={`modules.${module.key}`}
                                 control={control}
                                 render={({ field }) => (
-                                    <div className="space-y-2">
-                                        <Label htmlFor={`role-${module.key}`}>{module.label}</Label>
-                                        <p className="text-xs text-muted-foreground">{module.description}</p>
+                                    <div className="flex min-w-0 items-center justify-between gap-3 border-b py-1.5">
+                                        <div className="min-w-0">
+                                            <Label htmlFor={`role-${module.key}`}>{module.label}</Label>
+                                            <p className="text-xs text-muted-foreground">{module.description}</p>
+                                        </div>
                                         <Select value={field.value as string} onValueChange={field.onChange}>
-                                            <SelectTrigger id={`role-${module.key}`} className="w-full min-w-0">
+                                            <SelectTrigger id={`role-${module.key}`} className="w-36 shrink-0">
                                                 <SelectValue>{levelsFor(module).find((level) => level.value === field.value)?.label}</SelectValue>
                                             </SelectTrigger>
                                             <SelectContent>
@@ -328,15 +324,21 @@ export function RoleDialog({
                                 )}
                             />
                         ))}
+                    </div>
+                </div>
+
+                <div>
+                    <h3 className="border-b pb-1 text-sm font-semibold">Extra rights</h3>
+                    <div className="grid items-start gap-x-6 sm:grid-cols-2">
                         <Controller
                             name="voiceBotBulkCalls"
                             control={control}
                             render={({ field }) => (
-                                <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3">
-                                    <div className="space-y-1">
+                                <div className="flex items-start justify-between gap-3 border-b py-1.5">
+                                    <div className="min-w-0">
                                         <Label htmlFor="role-voice-bot-bulk">Voice bots: bulk calls</Label>
                                         <p className="text-xs text-muted-foreground">
-                                            Can start bot calls for many records at once (selected rows, lists, Smart Views). Needs Use or Manage above.
+                                            Can start bot calls for many records at once (selected rows, lists, views). Needs Use or Manage above.
                                         </p>
                                     </div>
                                     <Switch id="role-voice-bot-bulk" checked={field.value} onCheckedChange={field.onChange} />
@@ -349,8 +351,8 @@ export function RoleDialog({
                                 name={CAMPAIGN_RIGHTS[right].key}
                                 control={control}
                                 render={({ field }) => (
-                                    <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3">
-                                        <div className="space-y-1">
+                                    <div className="flex items-start justify-between gap-3 border-b py-1.5">
+                                        <div className="min-w-0">
                                             <Label htmlFor={`role-email-campaigns-${right}`}>{CAMPAIGN_RIGHTS[right].label}</Label>
                                             <p className="text-xs text-muted-foreground">{CAMPAIGN_RIGHTS[right].description}</p>
                                         </div>
@@ -359,34 +361,27 @@ export function RoleDialog({
                                 )}
                             />
                         ))}
+                        <Controller
+                            name="isPartnerRole"
+                            control={control}
+                            render={({ field }) => (
+                                <div className="flex items-start justify-between gap-3 border-b py-1.5">
+                                    <div className="min-w-0">
+                                        <Label htmlFor="role-partner-role">External partner role</Label>
+                                        <p className="text-xs text-muted-foreground">
+                                            People with this role are channel partners: no admin screens, and only their own records.
+                                        </p>
+                                    </div>
+                                    <Switch
+                                        id="role-partner-role"
+                                        checked={field.value}
+                                        onCheckedChange={field.onChange}
+                                    />
+                                </div>
+                            )}
+                        />
                     </div>
                 </div>
-
-                <Controller
-                    name="recordAccess"
-                    control={control}
-                    render={({ field }) => (
-                        <div className="space-y-2">
-                            <Label htmlFor="role-record-access">Record Access Scope</Label>
-                            <Select value={field.value} onValueChange={field.onChange}>
-                                <SelectTrigger id="role-record-access" className="w-full min-w-0">
-                                    <SelectValue>{recordAccessLevels.find((level) => level.value === field.value)?.label}</SelectValue>
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {recordAccessLevels.map((level) => (
-                                        <SelectItem key={level.value} value={level.value}>
-                                            <div className="flex min-w-0 flex-col whitespace-normal break-words">
-                                                <span>{level.label}</span>
-                                                <span className="text-xs text-muted-foreground">{level.description}</span>
-                                            </div>
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <p className="text-xs text-muted-foreground">Controls which records users with this role can access</p>
-                        </div>
-                    )}
-                />
             </form>
         </StandardDialog>
     );

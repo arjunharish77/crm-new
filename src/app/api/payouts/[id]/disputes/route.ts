@@ -14,6 +14,7 @@ export async function GET(
     return NextResponse.json(disputes);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof Error && error.message === "PAYOUT_NOT_VISIBLE_FOR_USER") return NextResponse.json({ message: "Payout not found" }, { status: 404 });
     return serverError("Failed to fetch payout disputes", error);
   }
 }

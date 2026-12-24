@@ -23,7 +23,7 @@ export function WorkspaceBrandingProvider({ children }: { children: React.ReactN
     if (!scope) return;
     const controller = new AbortController();
     apiFetch<PublicTenantBranding | null>("/branding", { signal: controller.signal })
-      .then(branding => { if (!controller.signal.aborted) setState({ scope, branding }); })
+      .then(branding => { if (!controller.signal.aborted) setState({ scope, branding: branding?.displayName ? branding : null }); }) // no name: the standard logo, never a crash of the whole page
       .catch(() => { if (!controller.signal.aborted) setState({ scope, branding: null }); });
     return () => controller.abort();
   }, [scope, version]);
@@ -40,7 +40,7 @@ export function usePublicTenantBranding() {
     const key = new URLSearchParams(window.location.search).get("workspace");
     fetch(`/api/public/branding${key ? `?workspace=${encodeURIComponent(key)}` : ""}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
-      .then(value => { if (!controller.signal.aborted) setBranding(value); })
+      .then(value => { if (!controller.signal.aborted) setBranding(value?.displayName ? value : null); })
       .catch(() => undefined)
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();

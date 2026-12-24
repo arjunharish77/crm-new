@@ -1,33 +1,26 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, queryAsSystem, queryOneAsSystem } from "@/lib/db/query";
+import { withTransaction } from "@/lib/db/transaction";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
+import { inbuiltReportOption } from "@/lib/report-catalog";
+import { scheduleFollowsDates } from "@/lib/report-filter-support";
+import { formatTenantDate, getTenantTimeZone, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
+import { scheduledPeriod } from "@/lib/server/reports/period";
+import { assertScheduleRecipients, ReportScheduleError, DAY_SUMMARY, sendDaySummaries } from "@/lib/server/reports/calls/email";
 import { createExportRequestForUser, processExportRequest } from "@/lib/server/exports";
+import { isExportableReport, reportExportSheets } from "@/lib/server/report-export";
 import { queueCommunicationForTenant } from "@/lib/server/communications";
 import { readPrivateFile } from "@/lib/storage/file-storage";
+import { reportFilePath } from "@/lib/report-file-path";
+import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
 import { createAuditLog } from "@/lib/server/crm";
+import { createUserNotification } from "@/lib/server/notifications";
+import { approvedColumns, endChangedApproval, scheduleApprovalKey, waitForApproval, withdrawScheduleRequest, type FileApproval } from "@/lib/server/report-schedule-approvals";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
+import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { REPORT_ACCESS_DENIED, REPORT_ACCESS_MESSAGE, assertReportAccess } from "@/lib/server/reports/access";
 
-// The exact reportKey set inbuiltReportRows (exports.ts) knows how to render -- kept in sync
-// manually since that function isn't exported; a CSV/XLSX/PDF-format schedule for any other
-// reportKey (e.g. a custom query-definition-based schedule) has no rendering path yet and is
-// handled as an explicit, reported gap rather than silently falling back to something else.
-// Gap checklist Module 17, item 19: this same set now also gates XLSX/PDF, not just CSV --
-// exports.ts's fetchExportContent renders all 3 formats from the identical row data.
-const FILE_EXPORTABLE_REPORT_KEYS = new Set([
-  "funnel_conversion_by_stage",
-  "funnel_conversion_by_source_campaign",
-  "rep_performance",
-  "sla_response_breaches",
-  "lead_source_roi",
-  "reassignment_impact",
-  "activity_call_volume_trends",
-  "commission_payout_summary",
-  "cohort_funnel_progression",
-  "data_quality",
-]);
-
-// This is the first feature in this codebase that emails a link to someone who may not be an
-// authenticated CRM user at all (an arbitrary subscription recipient) -- no base-URL
-// convention existed anywhere to reuse, so this introduces the minimal one needed.
+// The CRM's own address, for the links in report emails. They all lead to pages that ask for sign-in.
 function getAppBaseUrl() {
   return (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
 }
@@ -37,7 +30,29 @@ type TenantUser = {
   tenantId: string | null;
   email?: string | null;
   isPlatformAdmin?: boolean;
+  isTenantAdmin?: boolean;
+  role?: { permissions?: any } | string | null;
+  permissionTemplates?: any[];
 };
+
+// Owner decision Q4: only a report the person may open can be scheduled, and it is checked again
+// for the schedule's owner each time it is sent, because their role may have changed since.
+// Saved reports (custom:), email reports and campaign reports keep their own access rules, and so
+// does a schedule that only carries a saved query.
+export function assertScheduleAccess(user: TenantUser, schedule: { reportKey?: string | null; queryDefinition?: unknown }) {
+  const reportKey = String(schedule.reportKey ?? "");
+  if (/^(custom:|email_|comm_campaign_)/.test(reportKey)) return;
+  if (schedule.queryDefinition && !isExportableReport(reportKey)) return;
+  assertReportAccess(user, reportKey);
+}
+
+// The owner as they are now: role, permission templates, team and admin rights. Nothing is sent for
+// someone whose account is switched off (report-schedule-owners.ts pauses their schedules).
+async function loadScheduleOwner(schedule: { tenantId: string; userId: string }) {
+  const owner = await getCurrentUserById(schedule.userId);
+  const active = ((owner as any)?.status ?? "ACTIVE") === "ACTIVE" && !(owner as any)?.deletedAt;
+  return owner && active && owner.tenantId === schedule.tenantId ? (owner as any) : null;
+}
 
 type ScheduleInput = {
   reportKey?: string;
@@ -52,14 +67,14 @@ type ScheduleInput = {
 };
 
 const SCHEDULE_COLUMNS =
-  'id, "tenantId", "userId", "reportKey", "queryDefinition", recipients, format, frequency, "dayOfWeek", "dayOfMonth", "nextRunAt", "lastRunAt", "lastStatus", "isActive", "retryCount", "nextRetryAt", "createdAt", "updatedAt"';
+  'id, "tenantId", "userId", "reportKey", "queryDefinition", recipients, format, frequency, "dayOfWeek", "dayOfMonth", "nextRunAt", "lastRunAt", "lastStatus", "isActive", "retryCount", "nextRetryAt", "createdAt", "updatedAt", "fileApproval"';
 
 // Gap checklist Module 17, item 19 ("scheduled extracts" -- automatic retry of a failed report
 // *generation*, mirroring the exact backoff ladder webhook-outbox.ts already uses for delivery
 // retries). Errors that retrying can't fix (a governance gate, a config/schema mismatch) are
 // excluded so a schedule doesn't burn its retry budget on something that will never succeed.
 const REPORT_RETRY_BACKOFF_MINUTES = [1, 5, 30, 120, 720]; // 1m, 5m, 30m, 2h, 12h
-const NON_RETRYABLE_ERRORS = new Set(["EXPORT_PENDING_APPROVAL", "UNKNOWN_REPORT_KEY"]);
+const NON_RETRYABLE_ERRORS = new Set(["UNKNOWN_REPORT_KEY", REPORT_ACCESS_DENIED]);
 
 function isRetryableGenerationError(error: string | null | undefined): boolean {
   if (!error) return true;
@@ -83,12 +98,14 @@ export async function createReportScheduleForTenant(user: TenantUser, input: Sch
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   if (!input.reportKey) throw new Error("REPORT_KEY_REQUIRED");
+  assertScheduleAccess(user, input);
   const recipients = normalizeRecipients(input.recipients, user.email);
   if (recipients.length === 0) throw new Error("RECIPIENTS_REQUIRED");
+  await assertScheduleRecipients(user, { reportKey: input.reportKey, format: input.format, recipients });
 
   const now = new Date();
   const frequency = input.frequency ?? "WEEKLY";
-  const nextRunAt = input.nextRunAt ? new Date(input.nextRunAt) : computeNextRun(frequency, input.dayOfWeek, input.dayOfMonth, now);
+  const nextRunAt = readNextRun(input.nextRunAt) ?? computeNextRun(frequency, input.dayOfWeek, input.dayOfMonth, now, await getTenantTimeZone(user.tenantId));
   const row = await queryOne(
     `insert into "ReportSchedule"
       (id, "tenantId", "userId", "reportKey", "queryDefinition", recipients, format, frequency, "dayOfWeek", "dayOfMonth", "nextRunAt", "isActive", "createdAt", "updatedAt")
@@ -117,6 +134,22 @@ export async function createReportScheduleForTenant(user: TenantUser, input: Sch
 export async function updateReportScheduleForTenant(user: TenantUser, id: string, input: ScheduleInput) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  if (input.reportKey !== undefined || input.queryDefinition !== undefined || input.isActive === true || input.recipients !== undefined || input.format !== undefined) {
+    const saved = await queryOne<{ reportKey: string; queryDefinition: unknown; recipients: string[] | null; format: string }>(
+      `select "reportKey", "queryDefinition", recipients, format from "ReportSchedule" where "tenantId" = $1 and "userId" = $2 and id = $3`,
+      [user.tenantId, user.id, id],
+    );
+    if (!saved) return null;
+    assertScheduleAccess(user, {
+      reportKey: input.reportKey ?? saved.reportKey,
+      queryDefinition: input.queryDefinition === undefined ? saved.queryDefinition : input.queryDefinition,
+    });
+    await assertScheduleRecipients(user, {
+      reportKey: input.reportKey ?? saved.reportKey,
+      format: input.format ?? saved.format,
+      recipients: input.recipients === undefined ? saved.recipients ?? [] : normalizeRecipients(input.recipients, user.email),
+    });
+  }
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   if (input.reportKey !== undefined) patch.reportKey = input.reportKey;
   if (input.queryDefinition !== undefined) patch.queryDefinition = input.queryDefinition;
@@ -125,25 +158,43 @@ export async function updateReportScheduleForTenant(user: TenantUser, id: string
   if (input.frequency !== undefined) patch.frequency = input.frequency;
   if (input.dayOfWeek !== undefined) patch.dayOfWeek = input.dayOfWeek;
   if (input.dayOfMonth !== undefined) patch.dayOfMonth = input.dayOfMonth;
-  if (input.nextRunAt !== undefined) patch.nextRunAt = input.nextRunAt;
+  if (input.nextRunAt !== undefined) patch.nextRunAt = readNextRun(input.nextRunAt)?.toISOString() ?? null;
   if (input.isActive !== undefined) patch.isActive = input.isActive;
 
   const columns = Object.keys(patch);
   const values = columns.map((column) => patch[column]);
   const assignments = columns.map((column, index) => `"${column}" = $${index + 1}`).join(", ");
-  return queryOne(
+  const updated = await queryOne<any>(
     `update "ReportSchedule"
      set ${assignments}
      where "tenantId" = $${columns.length + 1} and "userId" = $${columns.length + 2} and id = $${columns.length + 3}
      returning ${SCHEDULE_COLUMNS}`,
     [...values, user.tenantId, user.id, id],
   );
+  await endChangedApproval(updated);
+  return updated;
 }
 
 export async function deleteReportScheduleForTenant(user: TenantUser, id: string) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  await execute('delete from "ReportSchedule" where "tenantId" = $1 and "userId" = $2 and id = $3', [user.tenantId, user.id, id]);
+  // Your own, or, for an admin, one whose owner is no longer active (report-schedule-owners.ts).
+  const isAdmin = user.isTenantAdmin === true || user.isPlatformAdmin === true;
+  const removed = await withTransaction({ id: user.id, tenantId: user.tenantId }, async (tx) => {
+    const found = await tx.query<{ id: string; fileApproval: FileApproval | null }>(
+      `select s.id, s."fileApproval" from "ReportSchedule" s join "User" owner on owner.id = s."userId"
+       where s."tenantId" = $1 and s.id = $3
+         and (s."userId" = $2 or ($4::boolean and (owner."deletedAt" is not null or coalesce(owner.status, 'ACTIVE') <> 'ACTIVE')))
+       for update of s`,
+      [user.tenantId, user.id, id, isAdmin],
+    );
+    if (!found.rows.length) return null;
+    // Reports already emailed keep their record, and their download link until it expires.
+    await tx.query('update "ReportEmailDelivery" set "scheduleId" = null where "tenantId" = $1 and "scheduleId" = $2', [user.tenantId, id]);
+    await tx.query('delete from "ReportSchedule" where "tenantId" = $1 and id = $2', [user.tenantId, id]);
+    return found.rows[0];
+  });
+  await withdrawScheduleRequest(user.tenantId, removed?.fileApproval);
 }
 
 // Retry state (retryCount/nextRetryAt) is separate from lastRunAt/nextRunAt -- a schedule's
@@ -179,20 +230,13 @@ export async function processDueReportSchedules(now = new Date()) {
     // Round-2 plan B11: claim the run first by moving nextRunAt on, only if nobody else has, so
     // two workers can't both send it. The next run follows the schedule (counted from the run
     // that was due, not from "now"), skipping runs missed while the server was down.
-    const nextRunAt = nextRunAfter(schedule, now);
+    const nextRunAt = nextRunAfter(schedule, now, await getTenantTimeZone(schedule.tenantId));
     const claimed = await queryOneAsSystem<{ id: string }>(
       `update "ReportSchedule" set "nextRunAt" = $1 where id = $2 and "isActive" = true and "nextRunAt" <= $3 returning id`,
       [nextRunAt.toISOString(), schedule.id, now.toISOString()],
     );
     if (!claimed) continue;
-    const user = await queryOne<any>(
-      `select u.id, u.email, u.name, u."tenantId", u."roleId", r.permissions as "rolePermissions"
-       from "User" u
-       left join "Role" r on r.id = u."roleId" and r."tenantId" = u."tenantId"
-       where u."tenantId" = $1 and u.id = $2
-       limit 1`,
-      [schedule.tenantId, schedule.userId],
-    );
+    const user = await loadScheduleOwner(schedule);
     if (!user) continue;
 
     // A tenant that disabled Reports after this schedule was already created --
@@ -203,8 +247,7 @@ export async function processDueReportSchedules(now = new Date()) {
       continue;
     }
 
-    const tenantUser = { ...user, role: user.rolePermissions ? { permissions: user.rolePermissions } : null };
-    const delivery = await createDelivery(tenantUser, schedule, now);
+    const delivery = await createDelivery(user, schedule, now);
     const retryState = nextRetryState(delivery, schedule.retryCount ?? 0, now);
     await execute(
       `update "ReportSchedule"
@@ -242,14 +285,7 @@ export async function retryFailedReportSchedules(now = new Date()) {
       [schedule.id, now.toISOString()],
     );
     if (!claimed) continue;
-    const user = await queryOne<any>(
-      `select u.id, u.email, u.name, u."tenantId", u."roleId", r.permissions as "rolePermissions"
-       from "User" u
-       left join "Role" r on r.id = u."roleId" and r."tenantId" = u."tenantId"
-       where u."tenantId" = $1 and u.id = $2
-       limit 1`,
-      [schedule.tenantId, schedule.userId],
-    );
+    const user = await loadScheduleOwner(schedule);
     if (!user) continue;
 
     if (!(await isFeatureEnabledForTenant(schedule.tenantId, "advancedReporting"))) {
@@ -257,8 +293,8 @@ export async function retryFailedReportSchedules(now = new Date()) {
       continue;
     }
 
-    const tenantUser = { ...user, role: user.rolePermissions ? { permissions: user.rolePermissions } : null };
-    const delivery = await createDelivery(tenantUser, schedule, now);
+    // The same dates as the attempt that failed, even when the retry falls on the next day.
+    const delivery = await createDelivery(user, schedule, now, schedule.lastRunAt ? new Date(schedule.lastRunAt) : now);
     const retryState = nextRetryState(delivery, schedule.retryCount, now);
     await execute(
       `update "ReportSchedule"
@@ -272,36 +308,46 @@ export async function retryFailedReportSchedules(now = new Date()) {
   return { retried };
 }
 
-function normalizeRecipients(recipients: string[] | undefined, fallbackEmail?: string | null) {
+export function normalizeRecipients(recipients: string[] | undefined, fallbackEmail?: string | null) {
   const values = recipients?.length ? recipients : fallbackEmail ? [fallbackEmail] : [];
   return [...new Set(values.map((value) => value.trim().toLowerCase()).filter((value) => value.includes("@")))];
 }
 
-// The first run after `now`, counted from the run that was due.
-function nextRunAfter(schedule: { frequency: string; dayOfWeek?: number | null; dayOfMonth?: number | null; nextRunAt?: string | Date | null }, now: Date) {
-  let next = computeNextRun(schedule.frequency, schedule.dayOfWeek, schedule.dayOfMonth, schedule.nextRunAt ? new Date(schedule.nextRunAt) : now);
-  for (let guard = 0; next <= now && guard < 1000; guard += 1) {
-    next = computeNextRun(schedule.frequency, schedule.dayOfWeek, schedule.dayOfMonth, next);
-  }
-  return next <= now ? computeNextRun(schedule.frequency, schedule.dayOfWeek, schedule.dayOfMonth, now) : next;
+// The time a schedule was given for its next run, or null when none was given. One that can't be
+// read is refused with words for the person: it used to end in a server error.
+function readNextRun(value: unknown): Date | null {
+  if (value === null || value === undefined || value === "") return null;
+  const at = typeof value === "string" || typeof value === "number" || value instanceof Date ? new Date(value) : new Date(NaN);
+  if (Number.isNaN(at.getTime())) throw new ReportScheduleError("The time of the next run couldn't be read. Choose it again.");
+  return at;
 }
 
-function computeNextRun(frequency: string, dayOfWeek?: number | null, dayOfMonth?: number | null, from = new Date()) {
-  const next = new Date(from);
-  next.setUTCSeconds(0, 0);
-  if (frequency === "DAILY") {
-    next.setUTCDate(next.getUTCDate() + 1);
-    return next;
+// The first run after `now`, counted from the run that was due. `timeZone` is the workspace's: the
+// weekday and the day of the month are its own, like the dates the report covers.
+export function nextRunAfter(schedule: { frequency: string; dayOfWeek?: number | null; dayOfMonth?: number | null; nextRunAt?: string | Date | null }, now: Date, timeZone = "UTC") {
+  let next = computeNextRun(schedule.frequency, schedule.dayOfWeek, schedule.dayOfMonth, schedule.nextRunAt ? new Date(schedule.nextRunAt) : now, timeZone);
+  for (let guard = 0; next <= now && guard < 1000; guard += 1) {
+    next = computeNextRun(schedule.frequency, schedule.dayOfWeek, schedule.dayOfMonth, next, timeZone);
   }
-  if (frequency === "MONTHLY") {
-    next.setUTCMonth(next.getUTCMonth() + 1);
-    next.setUTCDate(Math.min(Math.max(dayOfMonth ?? next.getUTCDate(), 1), 28));
-    return next;
+  return next <= now ? computeNextRun(schedule.frequency, schedule.dayOfWeek, schedule.dayOfMonth, now, timeZone) : next;
+}
+
+// The next day, the next chosen weekday or the chosen day of next month, at the same time on the
+// workspace's clock. Counted in the workspace's days: in UTC, a schedule that runs before 05:30 in
+// India fell on the weekday before the one that was chosen.
+export function computeNextRun(frequency: string, dayOfWeek?: number | null, dayOfMonth?: number | null, from = new Date(), timeZone = "UTC") {
+  const clock = zonedWallClockParts(from, timeZone);
+  const day = new Date(Date.UTC(clock.year, clock.month - 1, clock.day));
+  if (frequency === "DAILY") day.setUTCDate(day.getUTCDate() + 1);
+  else if (frequency === "MONTHLY") {
+    // The day is set before the month, so the 31st doesn't skip a shorter month.
+    day.setUTCDate(Math.min(Math.max(dayOfMonth ?? clock.day, 1), 28));
+    day.setUTCMonth(day.getUTCMonth() + 1);
+  } else {
+    const targetDay = Math.min(Math.max(dayOfWeek ?? clock.dayOfWeek, 0), 6);
+    day.setUTCDate(day.getUTCDate() + (((targetDay - clock.dayOfWeek + 7) % 7) || 7));
   }
-  const targetDay = Math.min(Math.max(dayOfWeek ?? next.getUTCDay(), 0), 6);
-  const delta = ((targetDay - next.getUTCDay() + 7) % 7) || 7;
-  next.setUTCDate(next.getUTCDate() + delta);
-  return next;
+  return zonedWallClockToUTC(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), clock.hour, clock.minute, timeZone);
 }
 
 async function renderScheduledReport(user: TenantUser & { role?: any }, reportKey: string, queryDefinition?: Record<string, unknown> | null) {
@@ -310,18 +356,19 @@ async function renderScheduledReport(user: TenantUser & { role?: any }, reportKe
     return executeReportQueryForTenant(user, queryDefinition as any);
   }
 
-  const reports = await import("@/lib/server/inbuilt-reports");
-  if (reportKey === "funnel_conversion_by_stage") return reports.getFunnelByStageReportForTenant(user);
-  if (reportKey === "funnel_conversion_by_source_campaign") return reports.getFunnelBySourceCampaignReportForTenant(user);
-  if (reportKey === "rep_performance") return reports.getRepPerformanceReportForTenant(user);
-  if (reportKey === "sla_response_breaches") return reports.getSlaResponseBreachReportForTenant(user);
-  if (reportKey === "lead_source_roi") return reports.getLeadSourceRoiReportForTenant(user);
-  if (reportKey === "reassignment_impact") return reports.getReassignmentImpactReportForTenant(user);
-  if (reportKey === "activity_call_volume_trends") return reports.getActivityCallVolumeTrendReportForTenant(user);
-  if (reportKey === "commission_payout_summary") return reports.getCommissionPayoutSummaryReportForTenant(user);
-  if (reportKey === "cohort_funnel_progression") return reports.getCohortReportForTenant(user);
-  if (reportKey === "data_quality") return reports.getDataQualityReportForTenant(user);
-  throw new Error("UNKNOWN_REPORT_KEY");
+  // Opens the report for one day, as its own screen and file do: enough to show that it still
+  // exists and that its owner can open it, without working out the whole report.
+  if (!isExportableReport(reportKey)) throw new Error("UNKNOWN_REPORT_KEY");
+  const day = new Date().toISOString().slice(0, 10);
+  return reportExportSheets(user as any, reportKey, { from: day, to: day }, "UTC", "data");
+}
+
+// The name people know the report by, for the email. A saved report's name comes from its record.
+async function scheduledReportName(schedule: { tenantId: string; reportKey: string }): Promise<string> {
+  const key = String(schedule.reportKey ?? "");
+  if (!key.startsWith("custom:")) return inbuiltReportOption(key)?.label ?? "Report";
+  const saved = await queryOne<{ name: string }>(`select name from "CustomReport" where "tenantId" = $1 and id = $2`, [schedule.tenantId, key.slice("custom:".length)]);
+  return saved?.name || "Saved report";
 }
 
 async function insertDelivery(schedule: any, input: { subject: string; body: Record<string, unknown>; status: "PENDING" | "FAILED"; error?: string | null; exportRequestId?: string | null }, now: Date) {
@@ -370,11 +417,92 @@ async function queueDeliveryEmails(schedule: any, subject: string, body: string)
   return failures;
 }
 
-async function createDelivery(user: TenantUser, schedule: any, now: Date) {
-  const subject = `Scheduled CRM report: ${schedule.reportKey}`;
+// What an email says about one run: the report's name and the dates it covers.
+async function runLabels(schedule: any, sentAt: Date) {
+  const name = await scheduledReportName(schedule);
+  // Owner decision, 23 Dec 2026: the dates follow how often it is sent. Saved reports keep their
+  // own filters, and a few reports have no dates to choose.
+  const period = scheduleFollowsDates(String(schedule.reportKey ?? "")) ? scheduledPeriod(schedule.frequency, sentAt, await getTenantTimeZone(schedule.tenantId)) : null;
+  const dates = !period ? "" : period.from === period.to ? ` for ${formatTenantDate(period.from, "UTC")}` : ` for ${formatTenantDate(period.from, "UTC")} to ${formatTenantDate(period.to, "UTC")}`;
+  return { name, period, dates, subject: `Your scheduled report: ${name}` };
+}
+
+// Emails the finished file of one run.
+async function sendScheduleFile(schedule: any, exportRequest: { id: string; expiresAt?: unknown }, labels: { name: string; dates: string; subject: string }, now: Date) {
+  const { name, dates, subject } = labels;
+  const delivery = await insertDelivery(schedule, { subject, body: {}, status: "PENDING", exportRequestId: exportRequest.id }, now);
+  // A page that asks for sign-in, so a forwarded email gives nobody the file (owner, 24 Dec 2026: "A").
+  const downloadUrl = `${getAppBaseUrl()}${reportFilePath(delivery.id)}`;
+  const expiryNote = exportRequest.expiresAt ? ` The file is kept until ${new Date(exportRequest.expiresAt as string).toDateString()}.` : "";
+  const failedRecipients = await queueDeliveryEmails(schedule, subject, `Your scheduled report "${name}"${dates} is ready. Sign in to download it: ${downloadUrl}${expiryNote}`);
+  await execute(`update "ReportEmailDelivery" set body = $1 where id = $2`, [{ downloadUrl, failedRecipients }, delivery.id]);
+  return { id: delivery.id as string | null, status: delivery.status, error: null as string | null };
+}
+
+// Files that waited for an admin (report-schedule-approvals.ts): once approved and made, the file is
+// emailed; when it couldn't be made, the schedule tries again like any failed run. Runs before the due
+// schedules. Nothing is sent for a schedule that was changed or paused, or whose owner left, meanwhile.
+export async function sendApprovedReportFiles(now = new Date()) {
+  const rows = await queryAsSystem<any>(
+    `select ${SCHEDULE_COLUMNS.split(", ").map((column) => `s.${column}`).join(", ")}, e.id as "exportId", e.status as "exportStatus", e.error as "exportError", e."expiresAt" as "exportExpiresAt"
+       from "ReportSchedule" s left join "ExportRequest" e on e."tenantId" = s."tenantId" and e.id = s."fileApproval" -> 'waiting' ->> 'exportRequestId'
+      where s."fileApproval" -> 'waiting' is not null and (e.id is null or e.status not in ('PENDING_APPROVAL', 'QUEUED', 'RUNNING'))
+      order by s."updatedAt" limit 50`,
+  );
+  const settled: Array<{ scheduleId: string; status: string | null }> = [];
+  for (const row of rows) {
+    const { exportId, exportStatus, exportError, exportExpiresAt, ...schedule } = row;
+    const waiting = schedule.fileApproval.waiting as NonNullable<FileApproval["waiting"]>;
+    // Claimed first, so two workers can't both send it.
+    const claimed = await queryOneAsSystem<{ id: string }>(
+      `update "ReportSchedule" set "fileApproval" = nullif("fileApproval" - 'waiting', '{}'::jsonb) where id = $1 and "fileApproval" -> 'waiting' ->> 'exportRequestId' = $2 returning id`,
+      [schedule.id, waiting.exportRequestId],
+    );
+    if (!claimed) continue;
+    const status = await runWithTenantContext({ tenantId: schedule.tenantId, userId: null, roleId: null }, async () => {
+      const stands = schedule.isActive && !!(await loadScheduleOwner(schedule)) && (await isFeatureEnabledForTenant(schedule.tenantId, "advancedReporting")) && waiting.key === await scheduleApprovalKey(schedule);
+      if (!stands) {
+        await execute(`update "ReportSchedule" set "lastStatus" = null where id = $1 and "lastStatus" = 'WAITING_APPROVAL'`, [schedule.id]);
+        return null;
+      }
+      const labels = await runLabels(schedule, new Date(waiting.runAt));
+      const sent = exportStatus === "COMPLETED"
+        ? await sendScheduleFile(schedule, { id: exportId, expiresAt: exportExpiresAt }, labels, now)
+        : await insertDelivery(schedule, { subject: labels.subject, body: {}, status: "FAILED", error: exportError || "Export did not complete", exportRequestId: exportId ?? null }, now);
+      const retry = nextRetryState(sent, schedule.retryCount ?? 0, now);
+      await execute(`update "ReportSchedule" set "lastStatus" = $1, "retryCount" = $2, "nextRetryAt" = $3, "updatedAt" = $4 where id = $5`, [sent.status, retry.retryCount, retry.nextRetryAt, now.toISOString(), schedule.id]);
+      return sent.status;
+    });
+    settled.push({ scheduleId: schedule.id, status });
+  }
+  return { settled };
+}
+
+async function createDelivery(user: TenantUser, schedule: any, now: Date, sentAt = now): Promise<{ id: string | null; status: string; error?: string | null }> {
+  const { name, period, dates, subject } = await runLabels(schedule, sentAt);
+
+  try {
+    assertScheduleAccess(user, schedule);
+  } catch {
+    return insertDelivery(schedule, { subject, body: { note: REPORT_ACCESS_MESSAGE }, status: "FAILED", error: REPORT_ACCESS_DENIED }, now);
+  }
+  // A file may only go to its owner. One set up before that rule (23 Dec 2026), or whose owner's
+  // address changed, is paused and its owner told once, with the way to put it right.
+  try {
+    if (schedule.format !== "LINK") await assertScheduleRecipients(user, { ...schedule, recipients: schedule.recipients ?? [] });
+  } catch (error) {
+    if (!(error instanceof ReportScheduleError)) throw error;
+    await execute(`update "ReportSchedule" set "isActive" = false, "updatedAt" = $1 where id = $2`, [now.toISOString(), schedule.id]);
+    await createUserNotification({
+      tenantId: schedule.tenantId, userId: schedule.userId, title: "A scheduled report was paused", category: "REPORTS", data: { event: "REPORT_SCHEDULES_PAUSED", count: 1 },
+      message: `"${name}" is sent as a file to other people. A file holds what you can see, so it can only go to you. Switch it to a link to keep sending it to them.`,
+    }).catch(() => undefined);
+    return insertDelivery(schedule, { subject, body: { note: error.userMessage }, status: "FAILED", error: REPORT_ACCESS_DENIED }, now);
+  }
 
   if (schedule.format === "CSV" || schedule.format === "XLSX" || schedule.format === "PDF") {
-    if (!FILE_EXPORTABLE_REPORT_KEYS.has(schedule.reportKey)) {
+    const customId = String(schedule.reportKey ?? "").startsWith("custom:") ? String(schedule.reportKey).slice("custom:".length) : null;
+    if (!customId && !isExportableReport(schedule.reportKey)) {
       return insertDelivery(
         schedule,
         { subject, body: { note: `${schedule.format} export isn't available for this report yet.` }, status: "FAILED", error: `${schedule.format}_EXPORT_NOT_AVAILABLE` },
@@ -382,12 +510,14 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date) {
       );
     }
     let exportRequest;
+    const approvalKey = await scheduleApprovalKey(schedule);
+    const approved = approvedColumns(schedule, approvalKey);
     try {
       exportRequest = await createExportRequestForUser(user, {
         moduleName: "REPORTS",
-        filters: { reportKind: "INBUILT", reportKey: schedule.reportKey },
+        filters: customId ? { reportKind: "CUSTOM", customReportId: customId } : { reportKind: "INBUILT", reportKey: schedule.reportKey, ...(period ? { reportFilters: period } : {}) },
         exportType: schedule.format,
-      });
+      }, ...(approved.length ? [{ scheduleId: schedule.id, columns: approved }] : []));
       if (exportRequest?.status === "QUEUED") exportRequest = await processExportRequest(exportRequest.id);
     } catch (error) {
       return insertDelivery(
@@ -396,18 +526,10 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date) {
         now,
       );
     }
+    // Not a failure: sendApprovedReportFiles emails it once an admin has approved it.
     if (exportRequest?.status === "PENDING_APPROVAL") {
-      return insertDelivery(
-        schedule,
-        {
-          subject,
-          body: { note: "This report includes sensitive fields and is awaiting export approval before it can be sent." },
-          status: "FAILED",
-          error: "EXPORT_PENDING_APPROVAL",
-          exportRequestId: exportRequest.id,
-        },
-        now,
-      );
+      await waitForApproval(schedule, { exportRequestId: exportRequest.id, key: approvalKey, runAt: sentAt, reportName: name });
+      return { id: null, status: "WAITING_APPROVAL", error: null };
     }
     if (exportRequest?.status !== "COMPLETED") {
       return insertDelivery(
@@ -417,18 +539,7 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date) {
       );
     }
 
-    const delivery = await insertDelivery(
-      schedule,
-      { subject, body: {}, status: "PENDING", exportRequestId: exportRequest.id },
-      now,
-    );
-    const downloadUrl = `${getAppBaseUrl()}/api/public/report-deliveries/${delivery.id}/download`;
-    const expiresAt = (exportRequest as any).expiresAt as string | null | undefined;
-    const expiryNote = expiresAt ? ` This link expires on ${new Date(expiresAt).toDateString()}.` : "";
-    const body = `Your scheduled report "${schedule.reportKey}" is ready. Download it here: ${downloadUrl}${expiryNote}`;
-    const failedRecipients = await queueDeliveryEmails(schedule, subject, body);
-    await execute(`update "ReportEmailDelivery" set body = $1 where id = $2`, [{ downloadUrl, failedRecipients }, delivery.id]);
-    return { id: delivery.id, status: delivery.status, error: null };
+    return sendScheduleFile(schedule, exportRequest as any, { name, dates, subject }, now);
   }
 
   // LINK format: no file to generate -- just a link back into the live, permissioned report
@@ -449,23 +560,25 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date) {
   const reportKey = String(schedule.reportKey ?? "");
   const viewUrl = reportKey.startsWith("custom:")
     ? `${getAppBaseUrl()}/dashboard/reports/custom/${encodeURIComponent(reportKey.slice("custom:".length))}`
-    : `${getAppBaseUrl()}/dashboard/reports/standard/${encodeURIComponent(reportKey)}`;
-  const body = `Your scheduled report "${schedule.reportKey}" is ready to view: ${viewUrl}`;
-  const failedRecipients = await queueDeliveryEmails(schedule, subject, body);
+    : `${getAppBaseUrl()}/dashboard/reports/standard/${encodeURIComponent(reportKey)}${period ? `?${new URLSearchParams(period)}` : ""}`;
+  const body = `Your scheduled report "${name}"${dates} is ready to view: ${viewUrl}`;
+  // The counsellor day summary carries figures, worked out for each recipient on their own.
+  const failedRecipients = reportKey === DAY_SUMMARY && period
+    ? await sendDaySummaries(schedule, { subject, dates, link: viewUrl, period })
+    : await queueDeliveryEmails(schedule, subject, body);
   await execute(`update "ReportEmailDelivery" set body = $1 where id = $2`, [{ viewUrl, failedRecipients }, delivery.id]);
   return { id: delivery.id, status: delivery.status, error: null };
 }
 
-// Backs the public, unauthenticated download route (src/app/api/public/report-deliveries/
-// [deliveryId]/download) -- reached from a scheduled-report email sent to a recipient who may
-// not be an authenticated CRM user at all. Identified solely by the ReportEmailDelivery row id
-// (unguessable, one-per-send), mirroring getExportDownloadForUser's completion/expiry checks
-// exactly but scoped by delivery id instead of an authenticated user+tenant pair.
-export async function getReportDeliveryDownload(deliveryId: string) {
+// The file of one scheduled report (src/app/api/reports/deliveries/[deliveryId]). Owner decision,
+// 24 Dec 2026 ("A"): only for the person whose access made it, signed in. That is the requester of the
+// export, not the schedule's owner today: a schedule handed to someone else doesn't hand over old files.
+async function deliveryFileFor(user: TenantUser, deliveryId: string) {
+  if (!user.tenantId) throw new Error("REPORT_DELIVERY_NOT_FOUND");
+  await assertAccountActiveForDownload(user);
   const row = await queryOne<{
     id: string;
-    tenantId: string;
-    scheduleUserId: string;
+    reportKey: string;
     exportRequestId: string | null;
     exportStatus: string | null;
     expiresAt: string | null;
@@ -473,34 +586,30 @@ export async function getReportDeliveryDownload(deliveryId: string) {
     originalFilename: string | null;
     contentType: string | null;
   }>(
-    `select d.id, d."tenantId", d."exportRequestId", s."userId" as "scheduleUserId",
-            er.status as "exportStatus", er."expiresAt", fo."storageKey", fo."originalFilename", fo."contentType"
+    `select d.id, d."reportKey", d."exportRequestId", er.status as "exportStatus", er."expiresAt", fo."storageKey", fo."originalFilename", fo."contentType"
      from "ReportEmailDelivery" d
-     join "ReportSchedule" s on s.id = d."scheduleId"
+     left join "ReportSchedule" s on s.id = d."scheduleId" -- null once the schedule is deleted
      left join "ExportRequest" er on er.id = d."exportRequestId"
      left join "FileObject" fo on fo.id = er."fileObjectId"
-     where d.id = $1
+     where d.id = $1 and d."tenantId" = $2 and coalesce(er."userId", s."userId") = $3
      limit 1`,
-    [deliveryId],
+    [deliveryId, user.tenantId, user.id],
   );
   if (!row) throw new Error("REPORT_DELIVERY_NOT_FOUND");
   if (!row.exportRequestId) throw new Error("REPORT_DELIVERY_HAS_NO_FILE");
   if (row.exportStatus === "EXPIRED" || (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())) throw new Error("REPORT_DELIVERY_EXPIRED");
   if (row.exportStatus !== "COMPLETED" || !row.storageKey) throw new Error("REPORT_DELIVERY_NOT_READY");
+  return { ...row, storageKey: row.storageKey, filename: row.originalFilename || `report-${deliveryId}.csv` };
+}
 
-  const buffer = await readPrivateFile(row.storageKey);
-  await createAuditLog(
-    { id: row.scheduleUserId, tenantId: row.tenantId },
-    "DOWNLOAD",
-    "REPORT_EMAIL_DELIVERY",
-    deliveryId,
-    null,
-    { filename: row.originalFilename },
-    null,
-  ).catch(() => undefined);
-  return {
-    filename: row.originalFilename || `report-${deliveryId}.csv`,
-    contentType: row.contentType || "text/csv; charset=utf-8",
-    buffer,
-  };
+export async function getReportDeliveryInfo(user: TenantUser, deliveryId: string) {
+  const file = await deliveryFileFor(user, deliveryId);
+  return { name: await scheduledReportName({ tenantId: user.tenantId!, reportKey: file.reportKey }), filename: file.filename, expiresAt: file.expiresAt };
+}
+
+export async function getReportDeliveryDownload(user: TenantUser, deliveryId: string) {
+  const file = await deliveryFileFor(user, deliveryId);
+  const buffer = await readPrivateFile(file.storageKey);
+  await createAuditLog(user as any, "DOWNLOAD", "REPORT_EMAIL_DELIVERY", deliveryId, null, { filename: file.originalFilename }, null).catch(() => undefined);
+  return { filename: file.filename, contentType: file.contentType || "text/csv; charset=utf-8", buffer };
 }

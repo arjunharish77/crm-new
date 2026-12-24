@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
-import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { ReportScheduleError } from "@/lib/server/reports/calls/email";
 import { deleteReportScheduleForTenant, updateReportScheduleForTenant } from "@/lib/server/report-schedules";
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -12,6 +13,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json(schedule);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof ReportScheduleError) return userMessage(error.userMessage);
     if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {
       return badRequest("Advanced Reporting is not enabled for this workspace");
     }

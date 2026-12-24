@@ -183,7 +183,7 @@ function PredictiveScorePanelContent({
             </div>
 
             <div className="mt-3 rounded-lg border bg-surface-container-lowest p-2">
-                <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Recommended next action</p>
+                <p className="text-xs font-medium text-muted-foreground">Recommended next action</p>
                 <p className="mt-1 text-sm font-semibold">{score.nextBestAction ?? "No recommendation yet."}</p>
                 {score.nextBestActivityType ? <p className="text-xs text-muted-foreground">{score.nextBestActivityType}</p> : null}
                 {score.suggestedCloseDate ? (
@@ -218,7 +218,7 @@ function PredictiveScorePanelContent({
             </div>
 
             <div className="mt-3 border-t pt-3">
-                <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Score History</p>
+                <p className="text-xs font-medium text-muted-foreground">Score History</p>
                 {history.length === 0 ? (
                     <p className="mt-1 text-xs text-muted-foreground">No score history yet.</p>
                 ) : (
@@ -259,7 +259,7 @@ function TextList({ title, items, empty }: { title: string; items: string[]; emp
 function ScoreMetric({ label, value }: { label: string; value: string }) {
     return (
         <div className="min-w-0 break-words rounded-lg border bg-surface-container-lowest p-2">
-            <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{label}</p>
+            <p className="text-xs font-medium text-muted-foreground">{label}</p>
             <p className="mt-0.5 text-sm font-semibold">{value}</p>
         </div>
     );

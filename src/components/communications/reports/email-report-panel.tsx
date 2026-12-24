@@ -74,7 +74,7 @@ export function EmailReportMeta({ report }: { report: EmailReportMetaInput | nul
       <p>Empty means no data. N/A means the number isn&apos;t available for those emails.</p>
       {report.notes?.length ? <ul className="list-disc space-y-0.5 pl-4">{report.notes.map((note) => <li key={note}>{note}</li>)}</ul> : null}
       {report.summary?.length ? (
-        <dl className="grid gap-x-6 gap-y-1 text-sm text-foreground sm:grid-cols-2">
+        <dl className="grid gap-x-4 gap-y-1 text-sm text-foreground sm:grid-cols-2">
           {report.summary.map((item) => (
             <div key={item.label} className="flex justify-between gap-3 border-b py-1 last:border-b-0">
               <dt className="text-muted-foreground">{item.label}</dt>

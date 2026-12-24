@@ -13,13 +13,15 @@ import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
+import { filterTimeZone, listFilterColumns, searchClause } from "@/lib/server/list-filters";
+import { isFieldHidden } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { fieldPermissionMap, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import type { ChangeSource } from "@/lib/change-source";
-import { writeAuditRow } from "@/lib/server/audit-write";
+import { writeAuditRow, writeDeleteAuditRows } from "@/lib/server/audit-write";
 
 type TenantUser = {
   apiKeyId?: string;
@@ -69,6 +71,7 @@ const OPPORTUNITY_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["title", { column: "title", kind: "text" }],
   ["amount", { column: "amount", kind: "number" }],
   ["expectedCloseDate", { column: "expectedCloseDate", kind: "date" }],
+  ["closedAt", { column: "closedAt", kind: "date" }],
   ["priority", { column: "priority", kind: "select" }],
   ["ownerId", { column: "ownerId", kind: "user" }],
   ["createdAt", { column: "createdAt", kind: "date" }],
@@ -86,7 +89,7 @@ function transactionContext(user: TenantUser) {
   return { id: user.id, tenantId: user.tenantId };
 }
 
-export function buildWhere(user: TenantUser, filters: FilterInput[] | null, opportunityTypeId?: string | null, customColumns?: Map<string, FilterColumnEntry>) {
+export function buildWhere(user: TenantUser, filters: FilterInput[] | null, opportunityTypeId?: string | null, customColumns?: Map<string, FilterColumnEntry>, timeZone?: string) {
   const clauses: string[] = [];
   const values: unknown[] = [];
 
@@ -111,15 +114,23 @@ export function buildWhere(user: TenantUser, filters: FilterInput[] | null, oppo
     clauses.push(`"opportunityTypeId" = $${values.length}`);
   }
 
-  const columns = customColumns?.size ? new Map([...OPPORTUNITY_FILTER_COLUMNS, ...customColumns]) : OPPORTUNITY_FILTER_COLUMNS;
-  buildGroupedFilterClause(clauses, values, filters, columns, undefined, user.tenantId);
+  buildGroupedFilterClause(clauses, values, filters, opportunityFilterColumns(user, customColumns), timeZone, user.tenantId);
 
   return { sql: clauses.length ? `where ${clauses.join(" and ")}` : "", values };
 }
 
-function shiftSqlPlaceholders(sql: string, offset: number) {
-  if (!offset) return sql;
-  return sql.replace(/\$(\d+)/g, (_, index) => `$${Number(index) + offset}`);
+const opportunityFilterColumns = (user: TenantUser, customColumns?: Map<string, FilterColumnEntry>) => listFilterColumns(user, '"Opportunity"', OPPORTUNITY_FILTER_COLUMNS, customColumns);
+
+/**
+ * `where …` (unqualified "Opportunity" columns) for the opportunities this person's list shows with
+ * these filters. strictFilters: refuse a filter that can't be applied instead of skipping it.
+ */
+export async function opportunityListWhere(user: TenantUser, filters: FilterInput[] | FilterInput | null, opportunityTypeId: string | null = null, strictFilters = false) {
+  const resolvedFilters = await substituteUserTokens(normalizeFilterGroups(filters) as FilterInput[], user);
+  const customColumns = await customFieldFilterColumns(user.tenantId, "OPPORTUNITY", '"Opportunity"', resolvedFilters);
+  const columns = opportunityFilterColumns(user, customColumns);
+  if (strictFilters) assertFilterGroupsSupported(resolvedFilters, columns);
+  return buildWhere(user, resolvedFilters, opportunityTypeId, customColumns, await filterTimeZone(user.tenantId, resolvedFilters, columns));
 }
 
 async function getPredictiveScoreMap(tenantId: string | null, recordIds: string[]) {
@@ -263,9 +274,7 @@ async function decorateOpportunities(user: TenantUser, opportunities: any[]) {
 // filters, under the same record access, so a bulk action changes exactly what the count said.
 // At most `cap` ids; `truncated` says more match, and callers refuse rather than act on part.
 export async function listOpportunityIdsForTenant(user: TenantUser, filters: FilterInput[] | FilterInput | null, opportunityTypeId: string | null, cap = 5000, search?: string | null) {
-  const resolvedFilters = await substituteUserTokens(normalizeFilterGroups(filters) as FilterInput[], user);
-  const customColumns = await customFieldFilterColumns(user.tenantId, "OPPORTUNITY", '"Opportunity"', resolvedFilters);
-  const where = applyOpportunitySearch(buildWhere(user, resolvedFilters, opportunityTypeId, customColumns), search);
+  const where = applyOpportunitySearch(await opportunityListWhere(user, filters, opportunityTypeId), search, user);
   const rows = await query<{ id: string }>(
     `select id from "Opportunity" ${where.sql} order by "createdAt" desc limit $${where.values.length + 1}`,
     where.values.concat([cap + 1]),
@@ -277,15 +286,21 @@ export async function listOpportunityIdsForTenant(user: TenantUser, filters: Fil
 export type OpportunityListOptions = { search?: string | null; sort?: { id: string; desc: boolean } | null; strictFilters?: boolean; extraWhere?: { sql: string; values: unknown[] } | null };
 
 // Title or the lead's name, email, phone digits or company.
-function applyOpportunitySearch(where: { sql: string; values: unknown[] }, search?: string | null) {
+export function applyOpportunitySearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser) {
   const term = typeof search === "string" ? search.trim() : "";
   if (!term) return where;
   const values = [...where.values, `%${term}%`];
   const n = values.length;
-  const phone = term.replace(/\D/g, "").length >= 4
-    ? ` or regexp_replace(coalesce(l.phone, ''), '\\D', '', 'g') like '%' || regexp_replace($${n}, '\\D', '', 'g') || '%'`
-    : "";
-  const clause = `(title ilike $${n} or exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and (l.name ilike $${n} or l.email ilike $${n} or l.company ilike $${n}${phone})))`;
+  // Fields hidden from this person aren't searched, so a search can't confirm one.
+  const onLead = searchClause([
+    ...["name", "email", "company"].filter((field) => !isFieldHidden(user, "leads", field)).map((field) => `l.${field} ilike $${n}`),
+    term.replace(/\D/g, "").length >= 4 && !isFieldHidden(user, "leads", "phone") && `regexp_replace(coalesce(l.phone, ''), '\\D', '', 'g') like '%' || regexp_replace($${n}, '\\D', '', 'g') || '%'`,
+  ]);
+  const clause = searchClause([
+    `$${n}::text is null`, // never true: keeps the term's type known when every searched field is hidden
+    !isFieldHidden(user, "opportunities", "title") && `title ilike $${n}`,
+    `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${onLead})`,
+  ]);
   return { sql: where.sql ? `${where.sql} and ${clause}` : `where ${clause}`, values };
 }
 
@@ -299,8 +314,9 @@ const OPPORTUNITY_SORTS: Record<string, string> = {
   createdAt: '"createdAt"',
   updatedAt: '"updatedAt"',
 };
-function opportunityOrderBy(sort?: OpportunityListOptions["sort"]) {
-  const expression = sort?.id ? OPPORTUNITY_SORTS[sort.id] : undefined;
+function opportunityOrderBy(user: TenantUser, sort?: OpportunityListOptions["sort"]) {
+  const field = sort?.id === "owner" ? "ownerId" : sort?.id === "stage" ? "stageId" : sort?.id;
+  const expression = sort?.id && field && !isFieldHidden(user, "opportunities", field) ? OPPORTUNITY_SORTS[sort.id] : undefined;
   if (!expression) return '"createdAt" desc';
   return `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc`;
 }
@@ -325,14 +341,11 @@ export async function listOpportunitiesForTenantByType(
 
   // "Current user/team tokens" -- see the matching comment in leads-postgres.ts's own
   // listLeadsForTenant for why this resolves "@myteam" here rather than making buildWhere async.
-  const resolvedFilters = await substituteUserTokens(normalizeFilterGroups(filters) as FilterInput[], user);
-  const customColumns = await customFieldFilterColumns(user.tenantId, "OPPORTUNITY", '"Opportunity"', resolvedFilters);
-  if (options.strictFilters) assertFilterGroupsSupported(resolvedFilters, new Map([...OPPORTUNITY_FILTER_COLUMNS, ...customColumns]));
-  const where = appendWhere(applyOpportunitySearch(buildWhere(user, resolvedFilters, opportunityTypeId, customColumns), options.search), options.extraWhere);
+  const where = appendWhere(applyOpportunitySearch(await opportunityListWhere(user, filters, opportunityTypeId ?? null, options.strictFilters), options.search, user), options.extraWhere);
   const [countRow, opportunities] = await Promise.all([
     queryOne<{ count: number }>(`select count(*)::int as count from "Opportunity" ${where.sql}`, where.values),
     query<any>(
-      `select ${OPPORTUNITY_COLUMNS} from "Opportunity" ${where.sql} order by ${opportunityOrderBy(options.sort)} limit $${where.values.length + 1} offset $${where.values.length + 2}`,
+      `select ${OPPORTUNITY_COLUMNS} from "Opportunity" ${where.sql} order by ${opportunityOrderBy(user, options.sort)} limit $${where.values.length + 1} offset $${where.values.length + 2}`,
       where.values.concat([currentLimit, offset]),
     ),
   ]);
@@ -427,95 +440,6 @@ export async function getFunnelByStageAggregateForTenant(user: TenantUser, extra
      group by o."stageId", sd.name, sd."isWon", sd."isClosed", sd."order"`,
     where.values,
   );
-}
-
-// WP09 (F11): real SQL aggregation for `getPeriodComparisonReportForTenant` in inbuilt-reports.ts
-// -- the Opportunity-side half of the fix (see `getLeadPeriodCountsForTenant` in
-// leads-postgres.ts for the identical Lead-side reasoning). One query, two ranges, via `filter
-// (where ...)` on each aggregate rather than fetching rows and reducing in JS -- no row cap at
-// all, so a tenant whose comparison period's real opportunities fall outside whatever a 1000-row
-// tenant-wide cap would have captured is no longer silently under-counted.
-export async function getOpportunityPeriodMetricsForTenant(
-  user: TenantUser,
-  currentRange: { start: Date; end: Date },
-  previousRange: { start: Date; end: Date },
-) {
-  const where = buildWhere(user, null, null);
-  const base = where.values.length;
-  const values = where.values.concat([
-    currentRange.start.toISOString(),
-    currentRange.end.toISOString(),
-    previousRange.start.toISOString(),
-    previousRange.end.toISOString(),
-  ]);
-  const row = await queryOne<{
-    currentCount: number;
-    previousCount: number;
-    currentWonCount: number;
-    previousWonCount: number;
-    currentWonValue: number;
-    previousWonValue: number;
-  }>(
-    `with scoped_opportunities as (
-       select id, "createdAt", amount, "stageId" from "Opportunity" ${where.sql}
-     )
-     select
-       count(*) filter (where so."createdAt" >= $${base + 1}::timestamptz and so."createdAt" < $${base + 2}::timestamptz)::int as "currentCount",
-       count(*) filter (where so."createdAt" >= $${base + 3}::timestamptz and so."createdAt" < $${base + 4}::timestamptz)::int as "previousCount",
-       count(*) filter (where so."createdAt" >= $${base + 1}::timestamptz and so."createdAt" < $${base + 2}::timestamptz and coalesce(sd."isWon", false))::int as "currentWonCount",
-       count(*) filter (where so."createdAt" >= $${base + 3}::timestamptz and so."createdAt" < $${base + 4}::timestamptz and coalesce(sd."isWon", false))::int as "previousWonCount",
-       coalesce(sum(so.amount) filter (where so."createdAt" >= $${base + 1}::timestamptz and so."createdAt" < $${base + 2}::timestamptz and coalesce(sd."isWon", false)), 0)::float8 as "currentWonValue",
-       coalesce(sum(so.amount) filter (where so."createdAt" >= $${base + 3}::timestamptz and so."createdAt" < $${base + 4}::timestamptz and coalesce(sd."isWon", false)), 0)::float8 as "previousWonValue"
-     from scoped_opportunities so
-     left join "StageDefinition" sd on sd.id = so."stageId"`,
-    values,
-  );
-  return {
-    current: { count: row?.currentCount ?? 0, wonCount: row?.currentWonCount ?? 0, wonValue: Number(row?.currentWonValue ?? 0) },
-    previous: { count: row?.previousCount ?? 0, wonCount: row?.previousWonCount ?? 0, wonValue: Number(row?.previousWonValue ?? 0) },
-  };
-}
-
-// WP09 (F11): real SQL aggregation for `getLeadSourceRoiReportForTenant` in inbuilt-reports.ts.
-// This report groups by LEAD source but sums OPPORTUNITY pipeline/won value, so it genuinely
-// needs both tables' own filtering -- `buildWhere` for Opportunity's tenant/scope/soft-merge
-// rules, and `buildLeadWhere` (exported from leads-postgres.ts for exactly this) for Lead's own,
-// identical-in-shape-but-separately-scoped rules. Two CTEs (each built from ONE table only, so
-// each where-builder's unqualified column references stay unambiguous) are joined on
-// `"leadId" = id` -- this reproduces exactly what the old JS version did (an opportunity only
-// counts against a source if its lead is itself in the caller's own visible/scoped lead set), just
-// as a real join instead of an in-memory Map lookup, and with no 1000-row cap on either side.
-// `leadExtraWhere`: the report filter bar's lead conditions (leads created in the range, owner,
-// team); opportunities count through their lead, as before.
-export async function getLeadSourceRoiAggregateForTenant(user: TenantUser, leadExtraWhere: { sql: string; values: unknown[] } | null = null) {
-  const leadWhere = appendWhere(buildLeadWhere(user, null), leadExtraWhere);
-  const leadRows = await query<{ source: string | null; leads: number }>(
-    `select source, count(*)::int as leads from "Lead" ${leadWhere.sql} group by source`,
-    leadWhere.values,
-  );
-
-  const oppWhere = buildWhere(user, null, null);
-  const leadWhereShifted = shiftSqlPlaceholders(leadWhere.sql, oppWhere.values.length);
-  const oppRows = await query<{ source: string | null; opportunities: number; pipelineValue: number; wonOpportunities: number; wonValue: number }>(
-    `with scoped_opportunities as (
-       select id, "leadId", amount, "stageId" from "Opportunity" ${oppWhere.sql}
-     ),
-     scoped_leads as (
-       select id, source from "Lead" ${leadWhereShifted}
-     )
-     select sl.source as source,
-            count(*)::int as opportunities,
-            coalesce(sum(so.amount), 0)::float8 as "pipelineValue",
-            count(*) filter (where coalesce(sd."isWon", false))::int as "wonOpportunities",
-            coalesce(sum(so.amount) filter (where coalesce(sd."isWon", false)), 0)::float8 as "wonValue"
-     from scoped_opportunities so
-     join scoped_leads sl on sl.id = so."leadId"
-     left join "StageDefinition" sd on sd.id = so."stageId"
-     group by sl.source`,
-    oppWhere.values.concat(leadWhere.values),
-  );
-
-  return { leadRows, oppRows };
 }
 
 // Raw (unmasked) single-row fetch, shared by getOpportunityForTenant (masks before returning to
@@ -717,11 +641,20 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
   return maskOpportunity(user, decoratedUpdated);
 }
 
+// The records this person can see among `ids`, deleted together with a line each in the audit log.
+async function deleteOpportunityRows(user: TenantUser, ids: string[]): Promise<string[]> {
+  const where = buildWhere(user, null);
+  const values = where.values.concat([ids]);
+  return withTransaction(user as any, async (tx) => {
+    const { rows } = await tx.query<any>(`delete from "Opportunity" ${where.sql} and id = any($${values.length}::text[]) returning id, title, amount, "opportunityTypeId", "stageId", "ownerId"`, values);
+    await writeDeleteAuditRows(user, "OPPORTUNITY", rows.map(({ id, ...before }: any) => ({ entityId: id, before })), tx);
+    return rows.map((row: any) => String(row.id));
+  });
+}
+
 export async function deleteOpportunityForTenant(user: TenantUser, id: string) {
   await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
-  const where = buildWhere(user, null);
-  const values = where.values.concat([id]);
-  const deleted = await execute(`delete from "Opportunity" ${where.sql} and id = $${values.length}`, values);
+  const deleted = (await deleteOpportunityRows(user, [id])).length;
   // Nothing deleted (gone already, or not visible to this person) used to report success, so a
   // bulk delete counted it as done.
   if (!deleted) throw new Error("OPPORTUNITY_NOT_FOUND");
@@ -731,21 +664,14 @@ export async function deleteOpportunityForTenant(user: TenantUser, id: string) {
 // Journey audiences on opportunities (§8 #24): every matching opportunity id, in id order, a batch
 // at a time (keyset), with the same record access and filters as the list. See
 // listLeadAudiencePageForTenant.
-async function opportunityAudienceWhere(user: TenantUser, filters: FilterInput[] | null, strictFilters: boolean) {
-  const resolvedFilters = await substituteUserTokens(normalizeFilterGroups(filters) as FilterInput[], user);
-  const customColumns = await customFieldFilterColumns(user.tenantId, "OPPORTUNITY", '"Opportunity"', resolvedFilters);
-  if (strictFilters) assertFilterGroupsSupported(resolvedFilters, new Map([...OPPORTUNITY_FILTER_COLUMNS, ...customColumns]));
-  return buildWhere(user, resolvedFilters, null, customColumns);
-}
-
 export async function countOpportunityAudienceForTenant(user: TenantUser, filters: FilterInput[] | null, strictFilters = true) {
-  const where = await opportunityAudienceWhere(user, filters, strictFilters);
+  const where = await opportunityListWhere(user, filters, null, strictFilters);
   const row = await queryOne<{ count: number }>(`select count(*)::int as count from "Opportunity" ${where.sql}`, where.values);
   return row?.count ?? 0;
 }
 
 export async function listOpportunityAudienceIdsForTenant(user: TenantUser, filters: FilterInput[] | null, afterId: string | null, limit: number, strictFilters = true) {
-  const where = await opportunityAudienceWhere(user, filters, strictFilters);
+  const where = await opportunityListWhere(user, filters, null, strictFilters);
   const values = [...where.values];
   let sql = where.sql;
   if (afterId) {
@@ -768,20 +694,16 @@ export async function deleteOpportunitiesForTenant(user: TenantUser, ids: string
   await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   const unique = [...new Set(ids.filter((id) => typeof id === "string" && id))];
   if (unique.length > BULK_DELETE_OPPORTUNITIES_MAX) throw new Error("BULK_LIMIT_EXCEEDED");
-  const where = buildWhere(user, null);
   const deletedIds = new Set<string>();
   const failed: Array<{ id: string; reason: string }> = [];
   if (unique.length) {
     try {
-      const values = where.values.concat([unique]);
-      const rows = await query<{ id: string }>(`delete from "Opportunity" ${where.sql} and id = any($${values.length}::text[]) returning id`, values);
-      for (const row of rows) deletedIds.add(row.id);
+      for (const id of await deleteOpportunityRows(user, unique)) deletedIds.add(id);
     } catch (error) {
       if ((error as { code?: string })?.code !== "23503") throw error;
       for (const id of unique) {
         try {
-          const values = where.values.concat([id]);
-          if (await execute(`delete from "Opportunity" ${where.sql} and id = $${values.length}`, values)) deletedIds.add(id);
+          if ((await deleteOpportunityRows(user, [id])).length) deletedIds.add(id);
         } catch (rowError) {
           if ((rowError as { code?: string })?.code !== "23503") throw rowError;
           failed.push({ id, reason: "Still linked to tasks, notes or commission entries" });
@@ -819,22 +741,27 @@ export async function getOpportunityHistoryForTenant(user: TenantUser, opportuni
 
 // Round-2 plan wave 3 (B1): counted in SQL over every opportunity the user can see (it summed
 // the newest 500 before). Grouped by stage name, as before, so same-named stages of different
-// opportunity types share a row; a hidden amount field (field permissions) counts as 0.
-export async function getOpportunityStatsForTenant(user: TenantUser) {
-  const where = buildWhere(user, null, null);
+// opportunity types share a row, unless they end differently: the stage's own won and closed settings
+// come with each row, so nothing has to guess from its name. A hidden amount field (field
+// permissions) counts as 0.
+// `extraWhere`: a dashboard's dates, owner and team (report-scope.ts), placeholders from $1.
+export async function getOpportunityStatsForTenant(user: TenantUser, extraWhere: { sql: string; values: unknown[] } | null = null) {
+  const where = appendWhere(buildWhere(user, null, null), extraWhere);
   const hiddenTypes = await amountHiddenTypeIds(user);
   const hidden = where.values.length + 1;
-  const rows = await query<{ stage: string; value: number; count: number; order: number }>(
+  const rows = await query<{ stage: string; value: number; count: number; isWon: boolean; isClosed: boolean; order: number }>(
     `with scoped_opportunities as (select amount, "stageId", "opportunityTypeId" from "Opportunity" ${where.sql})
      select coalesce(sd.name, 'Unassigned') as stage,
             coalesce(sum(case when o."opportunityTypeId" = any($${hidden}::text[]) then 0 else o.amount end), 0)::float8 as value,
             count(*)::int as count,
+            coalesce(sd."isWon", false) as "isWon",
+            coalesce(sd."isClosed", false) as "isClosed",
             min(coalesce(sd."order", ${Number.MAX_SAFE_INTEGER}))::float8 as "order"
      from scoped_opportunities o left join "StageDefinition" sd on sd.id = o."stageId"
-     group by coalesce(sd.name, 'Unassigned')`,
+     group by 1, 4, 5`,
     [...where.values, hiddenTypes],
   );
-  return rows.sort((a, b) => Number(a.order) - Number(b.order)).map(({ order, ...item }) => ({ ...item, value: Number(item.value) }));
+  return rows.sort((a, b) => Number(a.order) - Number(b.order)).map(({ order, ...item }) => ({ ...item, value: Number(item.value), isLost: item.isClosed && !item.isWon }));
 }
 
 // Opportunity types whose amount is hidden from this user by field permissions (the list masks it

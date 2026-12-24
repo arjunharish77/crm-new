@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 // Gap checklist Module 17, item 19 (scheduled extracts): XLSX + PDF export rendering. These
 // run the real exceljs / @react-pdf/renderer libraries (no mocking) to prove the produced
 // buffers are genuinely valid files a spreadsheet/PDF viewer could open, not just well-shaped
 // JS objects.
+
+// Loading the export code takes a few seconds on a busy machine; that isn't what these tests time.
+beforeAll(async () => { await Promise.all([import("@/lib/server/exports"), import("@/lib/server/report-pdf"), import("exceljs")]); }, 60_000);
 
 describe("XLSX export rendering", () => {
   it("produces a real workbook that round-trips headers and values", async () => {

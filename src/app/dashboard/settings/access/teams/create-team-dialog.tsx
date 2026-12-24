@@ -1,5 +1,6 @@
 "use client";
 
+import { workingDayNumbers } from "@/lib/working-days";
 import { useEffect, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -83,7 +84,7 @@ export function CreateTeamDialog({
       name: team?.name ?? "",
       description: team?.description ?? "",
     });
-    setDays(Array.isArray(team?.workingHours?.days) ? team.workingHours!.days! : []);
+    setDays(workingDayNumbers(team?.workingHours?.days));
     setStart(team?.workingHours?.start ?? "");
     setEnd(team?.workingHours?.end ?? "");
     setTimezone(team?.timezone ?? "");
@@ -135,7 +136,7 @@ export function CreateTeamDialog({
     <StandardDialog
       open={open}
       onClose={handleClose}
-      title={team?.id ? "Edit Team" : "Create Team"}
+      title={team?.id ? "Edit team" : "Create team"}
       subtitle="Add a new functional group for your users."
       icon={<UsersRound className="size-4" />}
       actions={
@@ -148,7 +149,7 @@ export function CreateTeamDialog({
             form="create-team-form"
             disabled={loading}
           >
-            {loading ? "Saving..." : team?.id ? "Save Team" : "Create Team"}
+            {loading ? "Saving…" : team?.id ? "Save team" : "Create team"}
           </Button>
         </>
       }
@@ -159,7 +160,7 @@ export function CreateTeamDialog({
           control={control}
           render={({ field }) => (
             <div className="space-y-1.5">
-              <Label htmlFor="team-name">Team Name</Label>
+              <Label htmlFor="team-name">Team name</Label>
               <Input
                 id="team-name"
                 {...field}
@@ -195,10 +196,10 @@ export function CreateTeamDialog({
         />
 
         <div className="space-y-2 rounded-lg border p-3">
-          <Label>Working Hours (optional)</Label>
+          <Label>Working hours (optional)</Label>
           <p className="text-xs text-muted-foreground">
-            Used by Distribution Engine assignment rules to skip this team&apos;s members outside their scheduled hours.
-            Leave start/end blank for no restriction.
+            Assignment rules skip this team&apos;s members outside these hours.
+            Leave both empty for no limit.
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -228,13 +229,13 @@ export function CreateTeamDialog({
         </div>
 
         <div className="space-y-2 rounded-lg border p-3">
-          <Label>SCIM Group Sync Defaults (optional)</Label>
+          <Label>SCIM group sync defaults (optional)</Label>
           <p className="text-xs text-muted-foreground">
             When an identity provider adds a user to this team via SCIM group sync, these are applied to the user automatically.
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="team-default-role" className="text-xs font-normal text-muted-foreground">Default Role</Label>
+              <Label htmlFor="team-default-role" className="text-xs font-normal text-muted-foreground">Default role</Label>
               <Select value={defaultRoleId || "none"} onValueChange={(value) => setDefaultRoleId(value === "none" ? "" : value)}>
                 <SelectTrigger id="team-default-role"><SelectValue placeholder="None" /></SelectTrigger>
                 <SelectContent>
@@ -244,7 +245,7 @@ export function CreateTeamDialog({
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="team-default-sales-group" className="text-xs font-normal text-muted-foreground">Default Sales Group</Label>
+              <Label htmlFor="team-default-sales-group" className="text-xs font-normal text-muted-foreground">Default sales group</Label>
               <Select value={defaultSalesGroupId || "none"} onValueChange={(value) => setDefaultSalesGroupId(value === "none" ? "" : value)}>
                 <SelectTrigger id="team-default-sales-group"><SelectValue placeholder="None" /></SelectTrigger>
                 <SelectContent>

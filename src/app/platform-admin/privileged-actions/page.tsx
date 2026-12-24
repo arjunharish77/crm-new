@@ -3,17 +3,20 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ShieldAlert, Check, X, LogIn } from "lucide-react";
+import { Check, X, LogIn } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/common/status-badge";
+import { humanizeEnum, type StatusTone } from "@/lib/display/status";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { plainStatus } from "@/lib/display/labels";
 
 type PrivilegedActionRequest = {
     id: string;
@@ -26,9 +29,11 @@ type PrivilegedActionRequest = {
     createdAt: string;
 };
 
+const STATUS_TONE: Record<string, StatusTone> = { PENDING: "warning", APPROVED: "success", REJECTED: "danger", EXECUTED: "neutral" };
+
 const ACTION_LABELS: Record<string, string> = {
-    TENANT_SUSPEND: "Suspend tenant",
-    TENANT_UNSUSPEND: "Unsuspend tenant",
+    TENANT_SUSPEND: "Suspend workspace",
+    TENANT_UNSUSPEND: "Unsuspend workspace",
     IMPERSONATION_START: "Start impersonation",
 };
 
@@ -70,9 +75,9 @@ export default function PrivilegedActionsPage() {
                 body: JSON.stringify({ privilegedActionApprovalRequired: checked }),
             });
             setApprovalRequired(checked);
-            toast.success(checked ? "Approval now required for platform-level privileged actions" : "Approval requirement disabled");
+            toast.success(checked ? "A second Super Admin must now approve these changes" : "A second approval is no longer needed");
         } catch (error: any) {
-            toast.error(error?.message || "Failed to update setting");
+            toast.error(error?.message || "The setting couldn't be saved");
         } finally {
             setSavingToggle(false);
         }
@@ -85,7 +90,7 @@ export default function PrivilegedActionsPage() {
             toast.success("Approved");
             load();
         } catch (error: any) {
-            toast.error(error?.message || "Failed to approve request");
+            toast.error(error?.message || "The request couldn't be approved");
         } finally {
             setActingId(null);
         }
@@ -98,7 +103,7 @@ export default function PrivilegedActionsPage() {
             toast.success("Rejected");
             load();
         } catch (error: any) {
-            toast.error(error?.message || "Failed to reject request");
+            toast.error(error?.message || "The request couldn't be rejected");
         } finally {
             setActingId(null);
         }
@@ -114,44 +119,44 @@ export default function PrivilegedActionsPage() {
             toast.success("Impersonation session started");
             router.push("/dashboard");
         } catch (error: any) {
-            toast.error(error?.message || "Failed to start impersonation");
+            toast.error(error?.message || "Impersonation couldn't be started");
         } finally {
             setActingId(null);
         }
     };
 
     return (
-        <div className="min-w-0 space-y-6">
-            <PageHeader title="Privileged Actions" description="Review platform access and privileged activity." />
+        <div className="min-w-0 space-y-3">
+            <PageHeader title="Approvals" description="Sensitive platform changes waiting for a second person." />
 
-            {!loading && !loadError && <Card className="flex min-w-0 flex-wrap items-center justify-between gap-4 p-4">
-                <div>
+            {!loading && !loadError && <Card className="min-w-0 flex-row flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1 basis-64">
                     <Label htmlFor="approval-required" className="text-sm font-medium">Require a second platform admin&apos;s approval</Label>
-                    <p className="text-xs text-muted-foreground">When on, tenant suspend/unsuspend and impersonation requests need a different admin to approve before they take effect.</p>
+                    <p className="text-xs text-muted-foreground">When on, suspending or restoring a workspace and signing in as someone else need a different admin to approve before they take effect.</p>
                 </div>
                 <Switch id="approval-required" checked={approvalRequired} onCheckedChange={toggleApprovalRequired} disabled={savingToggle || loading || loadError} />
             </Card>}
 
             <Card className="min-w-0 overflow-hidden py-0">
-                {loadError ? <ErrorState description="Privileged Actions could not be loaded." onRetry={load} /> : loading ? (
-                    <p className="p-4 text-sm text-muted-foreground">Loading...</p>
+                {loadError ? <ErrorState description="The approvals couldn't be loaded." onRetry={load} /> : loading ? (
+                    <p className="p-4 text-sm text-muted-foreground">Loading…</p>
                 ) : requests.length === 0 ? (
-                    <p className="p-4 text-sm text-muted-foreground">No privileged action requests.</p>
+                    <p className="p-4 text-sm text-muted-foreground">Nothing is waiting for approval.</p>
                 ) : (
                     <div className="divide-y">
                         {requests.map((request) => {
                             const isOwn = request.requestedBy === user?.id;
                             return (
-                                <div key={request.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 p-4">
+                                <div key={request.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-2.5">
                                     <div className="min-w-0 flex-1 basis-64 break-words">
                                         <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                            <p className="text-sm font-medium">{ACTION_LABELS[request.actionType] ?? request.actionType}</p>
-                                            <Badge variant="outline">{request.status}</Badge>
+                                            <p className="text-sm font-medium">{ACTION_LABELS[request.actionType] ?? humanizeEnum(request.actionType)}</p>
+                                            <StatusBadge tone={STATUS_TONE[request.status] ?? "neutral"} label={plainStatus(request.status)} />
                                         </div>
                                         <p className="text-xs text-muted-foreground">Requested {formatWorkspaceDateTime(request.createdAt)}</p>
                                         {request.reason && <p className="mt-1 text-sm text-muted-foreground">Reason: {request.reason}</p>}
                                     </div>
-                                    <div className="flex gap-2">
+                                    <div className="flex flex-wrap gap-2">
                                         {request.status === "PENDING" && !isOwn && (
                                             <>
                                                 <Button size="sm" variant="outline" disabled={actingId === request.id} onClick={() => approve(request)}>
@@ -165,12 +170,12 @@ export default function PrivilegedActionsPage() {
                                             </>
                                         )}
                                         {request.status === "PENDING" && isOwn && (
-                                            <Badge variant="outline" className="text-muted-foreground">Awaiting another admin&apos;s approval</Badge>
+                                            <Badge variant="outline" className="text-muted-foreground">Waiting for another admin to approve</Badge>
                                         )}
                                         {request.status === "APPROVED" && request.actionType === "IMPERSONATION_START" && isOwn && (
                                             <Button size="sm" disabled={actingId === request.id} onClick={() => claim(request)}>
                                                 <LogIn className="size-3.5" />
-                                                Start Impersonation
+                                                Start impersonation
                                             </Button>
                                         )}
                                     </div>

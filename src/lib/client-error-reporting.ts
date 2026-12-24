@@ -9,6 +9,10 @@ import { redactBreadcrumb, redactSentryEvent } from "@/lib/log-redaction";
 // masks credential-named keys and credential-shaped values anywhere in the event or breadcrumb.
 type ClientConfig = { sentryDsn: string | null; environment: string; release: string | null };
 
+// Only these two functions are used. Naming them lets the bundler leave out the parts of the Sentry
+// package nothing here turns on (session replay, the feedback form): about a third of its script.
+const loadSentry = () => import(/* webpackExports: ["init", "captureException"] */ "@sentry/nextjs");
+
 let started: Promise<boolean> | null = null;
 
 async function loadConfig(): Promise<ClientConfig | null> {
@@ -34,7 +38,7 @@ export function startClientErrorReporting(): Promise<boolean> {
   started ??= (async () => {
     const config = await loadConfig();
     if (!config?.sentryDsn) return false;
-    const Sentry = await import("@sentry/nextjs");
+    const Sentry = await loadSentry();
     Sentry.init({
       dsn: config.sentryDsn,
       // Sent through this site (api/monitoring), which the content security policy allows.
@@ -78,7 +82,7 @@ export function startClientErrorReporting(): Promise<boolean> {
 export function reportClientError(error: unknown) {
   void startClientErrorReporting().then(async (on) => {
     if (!on) return;
-    const Sentry = await import("@sentry/nextjs");
+    const Sentry = await loadSentry();
     Sentry.captureException(error);
   });
 }

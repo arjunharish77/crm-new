@@ -39,30 +39,30 @@ const CRM_PLACEMENTS = [
 
 const OPERATORS = [
     { value: "equals", label: "Is" },
-    { value: "not_equals", label: "Is Not" },
+    { value: "not_equals", label: "Is not" },
     { value: "contains", label: "Contains" },
-    { value: "contains_data", label: "Has Data" },
-    { value: "not_contains_data", label: "No Data" },
+    { value: "contains_data", label: "Has data" },
+    { value: "not_contains_data", label: "No data" },
 ];
 
 const RECORD_FIELDS = [
-    { key: "lead.name", label: "Lead Name", type: "text" },
-    { key: "lead.email", label: "Lead Email", type: "text" },
-    { key: "lead.phone", label: "Lead Phone", type: "text" },
+    { key: "lead.name", label: "Lead name", type: "text" },
+    { key: "lead.email", label: "Lead email", type: "text" },
+    { key: "lead.phone", label: "Lead phone", type: "text" },
     { key: "lead.company", label: "Company", type: "text" },
-    { key: "lead.source", label: "Lead Source", type: "text" },
+    { key: "lead.source", label: "Lead source", type: "text" },
     {
         key: "lead.status",
-        label: "Lead Status",
+        label: "Lead status",
         type: "select",
         options: [] as Array<{ value: string; label: string }>,
     },
-    { key: "lead.score", label: "Lead Score", type: "number" },
-    { key: "opportunity.title", label: "Opportunity Title", type: "text" },
-    { key: "opportunity.amount", label: "Opportunity Amount", type: "number" },
+    { key: "lead.score", label: "Lead score", type: "number" },
+    { key: "opportunity.title", label: "Opportunity title", type: "text" },
+    { key: "opportunity.amount", label: "Opportunity amount", type: "number" },
     {
         key: "opportunity.priority",
-        label: "Opportunity Priority",
+        label: "Opportunity priority",
         type: "select",
         options: [
             { value: "LOW", label: "Low" },
@@ -71,21 +71,21 @@ const RECORD_FIELDS = [
             { value: "URGENT", label: "Urgent" },
         ],
     },
-    { key: "opportunity.stageId", label: "Opportunity Stage", type: "text" },
-    { key: "opportunity.opportunityTypeId", label: "Opportunity Type", type: "text" },
-    { key: "activity.typeId", label: "Activity Type", type: "text" },
+    { key: "opportunity.stageId", label: "Opportunity stage", type: "text" },
+    { key: "opportunity.opportunityTypeId", label: "Opportunity type", type: "text" },
+    { key: "activity.typeId", label: "Activity type", type: "text" },
     {
         key: "activity.outcome",
-        label: "Activity Outcome",
+        label: "Activity outcome",
         type: "select",
         options: [
             { value: "SUCCESS", label: "Success" },
-            { value: "NO_ANSWER", label: "No Answer" },
+            { value: "NO_ANSWER", label: "No answer" },
             { value: "FAILED", label: "Failed" },
             { value: "FOLLOW_UP", label: "Follow-up Required" },
         ],
     },
-    { key: "activity.dueAt", label: "Activity Due Date", type: "date" },
+    { key: "activity.dueAt", label: "Activity due date", type: "date" },
 ];
 
 const USER_FIELDS = [
@@ -94,9 +94,9 @@ const USER_FIELDS = [
     { key: "email", label: "Email", type: "text" },
     { key: "name", label: "Name", type: "text" },
     { key: "managerId", label: "Manager", type: "select", dynamicOptions: "users" },
-    { key: "salesGroupId", label: "Sales Group", type: "select", dynamicOptions: "salesGroups" },
-    { key: "skills.region", label: "Skill Region", type: "text" },
-    { key: "skills.language", label: "Skill Language", type: "text" },
+    { key: "salesGroupId", label: "Sales group", type: "select", dynamicOptions: "salesGroups" },
+    { key: "skills.region", label: "Skill region", type: "text" },
+    { key: "skills.language", label: "Skill language", type: "text" },
 ];
 
 type PlacementRule = {
@@ -250,14 +250,14 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
             <div className="flex flex-col gap-4">
                 <div className="flex flex-col justify-between gap-3 md:flex-row">
                     <div>
-                        <h2 className="text-lg font-semibold">CRM Placement</h2>
+                        <h2 className="text-lg font-semibold">CRM placement</h2>
                         <p className="text-sm text-muted-foreground">
                             Configure where this form appears, who can see it, and which record/user conditions must match.
                         </p>
                     </div>
                     <Button onClick={save} disabled={saving} className="self-stretch md:self-center">
                         <SaveIcon className="size-4" />
-                        {saving ? "Saving..." : "Save Placement"}
+                        {saving ? "Saving…" : "Save placement"}
                     </Button>
                 </div>
 
@@ -288,19 +288,19 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
                                 <>
                                     <div className="flex flex-col gap-2 md:flex-row">
                                         <div className="flex-1 space-y-1.5">
-                                            <Label>Button Label</Label>
-                                            <Input value={rule.label} onChange={(event) => updateRule(placement.value, { label: event.target.value })} />
+                                            <Label>Button label</Label>
+                                            <Input aria-label="Button label" value={rule.label} onChange={(event) => updateRule(placement.value, { label: event.target.value })} />
                                         </div>
                                         <div className="space-y-1.5 md:w-[120px]">
                                             <Label>Order</Label>
-                                            <Input type="number" value={rule.order} onChange={(event) => updateRule(placement.value, { order: Number(event.target.value || 0) })} />
+                                            <Input aria-label="Order" type="number" value={rule.order} onChange={(event) => updateRule(placement.value, { order: Number(event.target.value || 0) })} />
                                         </div>
                                     </div>
 
                                     <div className="space-y-1.5">
-                                        <Label>Visible Here To</Label>
+                                        <Label>Visible here to</Label>
                                         <Select value={rule.visibilityMode} onValueChange={(value) => updateRule(placement.value, { visibilityMode: value })}>
-                                            <SelectTrigger className="w-full">
+                                            <SelectTrigger aria-label="Visible here to" className="w-full">
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
@@ -321,7 +321,7 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
                                         <MultiSelect label="Users" value={rule.visibleUserIds} items={users.map((user) => ({ ...user, name: user.name || user.email }))} onChange={(value) => updateRule(placement.value, { visibleUserIds: value })} />
                                     )}
                                     {rule.visibilityMode === "SALES_GROUPS" && (
-                                        <MultiSelect label="Sales Groups" value={rule.visibleSalesGroupIds} items={salesGroups} onChange={(value) => updateRule(placement.value, { visibleSalesGroupIds: value })} />
+                                        <MultiSelect label="Sales groups" value={rule.visibleSalesGroupIds} items={salesGroups} onChange={(value) => updateRule(placement.value, { visibleSalesGroupIds: value })} />
                                     )}
                                     {rule.visibilityMode === "TEAMS" && (
                                         <MultiSelect label="Teams" value={rule.visibleTeamIds} items={teams} onChange={(value) => updateRule(placement.value, { visibleTeamIds: value })} />
@@ -329,7 +329,7 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
 
                                     <div className="h-px w-full bg-border" />
                                     <ConditionGroup
-                                        title="Record Conditions"
+                                        title="Record conditions"
                                         description="Match against lead, opportunity, or activity fields in the current CRM page context."
                                         logic={rule.conditionLogic}
                                         conditions={rule.conditions}
@@ -342,7 +342,7 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
                                     />
 
                                     <ConditionGroup
-                                        title="User Conditions"
+                                        title="User conditions"
                                         description="Match against current user fields like roleId, email, managerId, or skills.region."
                                         logic={rule.userConditionLogic}
                                         conditions={rule.userConditions}
@@ -481,7 +481,7 @@ function ConditionGroup({
                 </div>
                 <div className="flex items-center gap-2">
                     <Select value={logic || "AND"} onValueChange={(value) => onLogicChange(value)}>
-                        <SelectTrigger size="sm" className="w-[110px]">
+                        <SelectTrigger aria-label="Match all or any condition" size="sm" className="w-[110px]">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -508,7 +508,7 @@ function ConditionGroup({
                             value={condition.field || undefined}
                             onValueChange={(value) => onUpdate(index, { field: value, value: "" })}
                         >
-                            <SelectTrigger size="sm" className="flex-1">
+                            <SelectTrigger aria-label="Field" size="sm" className="flex-1">
                                 <SelectValue placeholder="Field" />
                             </SelectTrigger>
                             <SelectContent>
@@ -518,7 +518,7 @@ function ConditionGroup({
                             </SelectContent>
                         </Select>
                         <Select value={condition.operator || "equals"} onValueChange={(value) => onUpdate(index, { operator: value })}>
-                            <SelectTrigger size="sm" className="w-[150px] shrink-0">
+                            <SelectTrigger aria-label="Comparison" size="sm" className="w-[150px] shrink-0">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -533,7 +533,7 @@ function ConditionGroup({
                                 onValueChange={(value) => onUpdate(index, { value })}
                                 disabled={valueDisabled}
                             >
-                                <SelectTrigger size="sm" className="flex-1">
+                                <SelectTrigger aria-label="Value" size="sm" className="flex-1">
                                     <SelectValue placeholder="Value" />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -543,7 +543,7 @@ function ConditionGroup({
                                 </SelectContent>
                             </Select>
                         ) : (
-                            <Input
+                            <Input aria-label="Value"
                                 placeholder={fieldPlaceholder}
                                 value={condition.value || ""}
                                 disabled={valueDisabled}
@@ -552,7 +552,7 @@ function ConditionGroup({
                                 className="h-8 flex-1"
                             />
                         )}
-                        <Button variant="ghost" size="icon-sm" onClick={() => onRemove(index)}>
+                        <Button aria-label="Remove" variant="ghost" size="icon-sm" onClick={() => onRemove(index)}>
                             <CloseIcon className="size-3.5" />
                         </Button>
                     </div>

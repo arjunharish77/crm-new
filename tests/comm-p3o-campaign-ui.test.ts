@@ -15,7 +15,7 @@ import { updateCampaignSchema } from "@/lib/communication-campaigns/schemas";
 import { draftValidationErrors } from "@/lib/server/communication-campaigns";
 import { CAVEATS, ATTRIBUTION_MODEL } from "@/lib/communication-analytics/metrics";
 import * as ui from "@/components/communications/campaigns/types";
-import { CampaignCalendar, CampaignList, CampaignStatusBadge } from "@/components/communications/campaigns/campaign-list";
+import { CampaignCalendar, CampaignStatusBadge } from "@/components/communications/campaigns/campaign-list";
 import { campaignActionsFor, campaignTimeline } from "@/components/communications/campaigns/campaign-actions";
 import { RunCard, RunMonitor, runProgress } from "@/components/communications/campaigns/run-monitor";
 import { AbResults } from "@/components/communications/campaigns/ab-results";
@@ -157,9 +157,8 @@ describe("actions and timeline", () => {
 });
 
 describe("screens (static render)", () => {
-  it("list: a linked name, a status badge and the schedule", () => {
-    const html = render(createElement(CampaignList, { campaigns: [campaign({ status: "SCHEDULED", nextOccurrenceAt: "2026-12-20T04:30:00Z" })] }));
-    expect(html).toContain('href="/dashboard/communications/campaigns/c1"');
+  it("status badge: the status in words (the list itself is in tests/campaign-directory.test.ts)", () => {
+    const html = render(createElement(CampaignStatusBadge, { status: "SCHEDULED" }));
     expect(html).toContain('data-campaign-status="SCHEDULED"');
     expect(html).toContain("Scheduled");
     expect(render(createElement(CampaignStatusBadge, { status: "PENDING_APPROVAL" }))).toContain("Waiting for approval");
@@ -253,18 +252,27 @@ describe("screens (static render)", () => {
     expect(html).not.toContain("leads.email");
   });
 
-  it("analytics: N/A for unmeasured values, percent rates, and the server's caveats incl. attributed-not-caused and opens-are-estimates", () => {
+  it("analytics: \"Not measured\" for unmeasured values, workspace dates, percent rates, and the server's caveats incl. attributed-not-caused and opens-are-estimates", () => {
     const result: DatasetResultView = {
       key: "comm_campaign_summary", label: "Summary", columns: [{ key: "campaignName", label: "Campaign", kind: "text" }, { key: "openRateEstimate", label: "Open rate, estimate", kind: "rate" }, { key: "accepted", label: "Accepted", kind: "count" }],
       rows: [{ campaignName: "Open day", openRateEstimate: null, accepted: 1200 }],
-      meta: { timeZone: "Asia/Kolkata", from: "2026-11-15", to: "2026-12-14", cohort: "send time", caveats: [CAVEATS.opens, CAVEATS.attribution], notApplicable: "N/A means not measured." },
+      meta: { timeZone: "Asia/Kolkata", from: "2026-11-15", to: "2026-12-14", cohort: "send time", caveats: [CAVEATS.opens, CAVEATS.attribution], notApplicable: "It doesn't mean zero." },
     };
     const html = render(createElement(DatasetTable, { result, caption: "Summary" }));
-    expect(html).toContain("N/A");
+    expect(html).toContain("Not measured");
+    expect(html).not.toContain("N/A");
+    expect(html).toContain("15/11/2026 to 14/12/2026");
+    expect(html).not.toMatch(/2026-1[12]-|Asia\/Kolkata|LAST_ELIGIBLE/);
     expect(html).toContain("1,200");
     expect(html).toContain("Opens are estimates");
     expect(html).toContain(ATTRIBUTION_MODEL.label);
     expect(formatDatasetCell(0.1234, "rate")).toBe("12.3 %");
+    expect(formatDatasetCell("2026-12-14", "text", "day")).toBe("14/12/2026");
+    expect(formatDatasetCell("AWAITING_WINNER", "text", "abStage")).toBe("Awaiting winner");
+    // A campaign's own name in capitals stays as it was typed; record ids are only in the CSV.
+    expect(formatDatasetCell("DIWALI", "text", "campaignName")).toBe("DIWALI");
+    const ids = render(createElement(DatasetTable, { result: { ...result, columns: [...result.columns, { key: "runId", label: "Run ID", kind: "text" }] } }));
+    expect(ids).not.toContain("Run ID");
   });
 
   it("composer: labelled fields, the audience fieldset, schedule radios, tracking and A/B, and submit/review controls", () => {

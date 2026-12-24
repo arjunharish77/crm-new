@@ -65,6 +65,16 @@ describe("exports.ts audit logging", () => {
     dbMocks.query.mockResolvedValue([]); // no sensitive-field rules unless a test sets them
   });
 
+  it("asks for approval again for a sensitive column the schedule's approval doesn't cover", async () => {
+    for (const [columns, status] of [[["phone"], "PENDING_APPROVAL"], [["phone", "email"], "QUEUED"]] as const) {
+      dbMocks.execute.mockReset().mockResolvedValue(1);
+      dbMocks.query.mockResolvedValueOnce([{ fieldKey: "phone", moduleName: "REPORTS" }, { fieldKey: "email", moduleName: "REPORTS" }]);
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "export-1", status });
+      await createExportRequestForUser(user, { moduleName: "REPORTS", filters: { reportKind: "INBUILT", reportKey: "rep_performance" } }, { scheduleId: "s1", columns: [...columns] });
+      expect(dbMocks.execute.mock.calls[0][1][5]).toBe(status);
+    }
+  });
+
   it("audit-logs export request creation", async () => {
     dbMocks.execute.mockResolvedValue(1);
     dbMocks.queryOne.mockResolvedValueOnce({ id: "export-1", moduleName: "LEADS", status: "QUEUED" });
@@ -220,7 +230,7 @@ describe("exports.ts audit logging", () => {
     });
 
     it("applies every REPORTS rule, since report columns vary", async () => {
-      dbMocks.query.mockResolvedValueOnce([{ fieldKey: "phone" }]);
+      dbMocks.query.mockResolvedValueOnce([{ fieldKey: "phone", moduleName: "REPORTS" }]);
       dbMocks.execute.mockResolvedValue(1);
       dbMocks.queryOne.mockResolvedValueOnce({ id: "export-1", status: "PENDING_APPROVAL" });
 
@@ -232,14 +242,24 @@ describe("exports.ts audit logging", () => {
 
   describe("approve / reject export requests", () => {
     it("approves a pending-approval export and enqueues it", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "export-1", status: "QUEUED" });
+      // No schedule waits for it, then the export itself.
+      dbMocks.queryOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "export-1", status: "QUEUED" });
       const result = await approveExportRequest(user, "export-1");
       expect(result.status).toBe("QUEUED");
       expect(jobQueueMocks.enqueueExportJob).toHaveBeenCalledWith("export-1", "tenant-a");
     });
 
+    // Owner, 24 Dec 2026 ("B"): approving a scheduled file approves its schedule; one that changed meanwhile isn't approved unseen.
+    it("won't approve the file of a schedule that changed or was paused since it asked", async () => {
+      const schedule = { id: "s1", tenantId: "tenant-a", userId: "user-2", reportKey: "rep_performance", recipients: ["a@x.in"], format: "CSV", frequency: "DAILY", isActive: false, fileApproval: { waiting: { exportRequestId: "export-1", key: "old", runAt: "2026-12-24T00:00:00.000Z" } } };
+      dbMocks.queryOne.mockResolvedValueOnce(schedule);
+      await expect(approveExportRequest(user, "export-1")).rejects.toThrow("REPORT_SCHEDULE_CHANGED");
+      expect(String(dbMocks.execute.mock.calls[0][0])).toContain("'CANCELLED'");
+      expect(jobQueueMocks.enqueueExportJob).not.toHaveBeenCalled();
+    });
+
     it("throws when approving an export that isn't pending approval", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce(null);
+      dbMocks.queryOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
       await expect(approveExportRequest(user, "export-1")).rejects.toThrow("EXPORT_REQUEST_NOT_PENDING_APPROVAL");
     });
 

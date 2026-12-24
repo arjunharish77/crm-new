@@ -29,10 +29,12 @@ export function entryToRow(entry: ChangeEntry, noun: string): FeedRowModel {
   };
 }
 
+const NOUNS: Record<string, string> = { LEAD: "Lead", OPPORTUNITY: "Opportunity", CASE: "Case", APPLICATION: "Application", TASK: "Task" };
+
 // The History tab: the record's own field changes, grouped per save, 25 at a time, each line
 // opening in place.
 export function RecordHistory({ entityType, entityId }: { entityType: string; entityId: string }) {
-  const noun = entityType === "OPPORTUNITY" ? "Opportunity" : entityType === "LEAD" ? "Lead" : "Record";
+  const noun = NOUNS[entityType] ?? "Record";
   const [items, setItems] = useState<ChangeEntry[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,7 +104,7 @@ export function RecordHistory({ entityType, entityId }: { entityType: string; en
   if (failed && !items.length) return <ErrorState description="History could not be loaded." onRetry={load} />;
   if (!items.length) {
     return (
-      <div className="py-10 text-center">
+      <div className="py-6 text-center">
         <History size={20} className="mx-auto mb-2 text-muted-foreground" aria-hidden />
         <p className="text-sm font-medium">No changes yet</p>
         <p className="text-sm text-muted-foreground">Changes to this {noun.toLowerCase()}&apos;s fields will appear here.</p>

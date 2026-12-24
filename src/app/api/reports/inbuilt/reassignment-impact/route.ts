@@ -8,7 +8,8 @@ export async function GET(request: Request) {
   try {
     const user = await requireCurrentUser(request);
     const url = new URL(request.url);
-    const thresholdHours = Number(url.searchParams.get("thresholdHours") ?? 24);
+    // Only for this run; without it the workspace's own limit applies.
+    const thresholdHours = Number(url.searchParams.get("thresholdHours")) || undefined;
     const report = await getReassignmentImpactReportForTenant(user, thresholdHours, parseReportFilters(new URL(request.url).searchParams, user.id));
     return NextResponse.json(report);
   } catch (error) {

@@ -3,11 +3,13 @@
 import { SuperAdminGuard } from "@/components/auth/super-admin-guard";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { Package, Database, ShieldCheck, LogOut, LayoutDashboard, Users, FileText, UserCog, ShieldAlert, Menu as MenuIcon, Boxes, HeartPulse, Archive, Lock, Gauge, Timer, ServerCrash, Globe, Mail, OctagonAlert, Coins, Route } from "lucide-react";
+import { LogOut, Menu as MenuIcon, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
+import { PLATFORM_NAV_GROUPS } from "@/components/layout/platform-nav";
+import { PAGE_CONTENT_ID, SkipLink } from "@/components/layout/skip-link";
 import { PageTitleProvider } from "@/components/app-states/page-title";
 
 const DRAWER_WIDTH = 280;
@@ -15,39 +17,6 @@ const DRAWER_WIDTH = 280;
 export default function PlatformAdminLayout({ children }: { children: React.ReactNode }) {
     const pathname = usePathname();
     const [mobileOpen, setMobileOpen] = useState(false);
-
-    // Grouped like the plan's Platform admin structure (UI/UX plan §11.5), in the main menu's quiet
-    // style (decision 24). Rate limits, Usage and Security policies moved here from the tenant
-    // area (decision 9).
-    const navGroups: Array<{ title: string | null; items: Array<{ href: string; label: string; icon: React.ElementType }> }> = [
-        { title: null, items: [{ href: "/platform-admin", label: "Overview", icon: LayoutDashboard }] },
-        { title: "Tenants", items: [
-            { href: "/platform-admin/tenants", label: "Tenants", icon: Users },
-            { href: "/platform-admin/module-bundles", label: "Module bundles", icon: Boxes },
-        ] },
-        { title: null, items: [{ href: "/platform-admin/marketplace", label: "Marketplace", icon: Package }] },
-        { title: "Security & compliance", items: [
-            { href: "/platform-admin/privileged-actions", label: "Approvals", icon: ShieldAlert },
-            { href: "/platform-admin/impersonation-review", label: "Impersonation", icon: UserCog },
-            { href: "/platform-admin/audit-logs", label: "Audit log", icon: FileText },
-            { href: "/platform-admin/retention", label: "Data retention", icon: Archive },
-            { href: "/platform-admin/security-policies", label: "Security policies", icon: Lock },
-        ] },
-        { title: "System", items: [
-            { href: "/platform-admin/module-health", label: "Module health", icon: HeartPulse },
-            { href: "/platform-admin/jobs", label: "Failed jobs", icon: ServerCrash },
-            { href: "/platform-admin/usage", label: "Usage", icon: Gauge },
-            { href: "/platform-admin/communications/controls", label: "Communications controls", icon: OctagonAlert },
-            { href: "/platform-admin/communications/health", label: "Email health", icon: HeartPulse }, // Communications P2 WP-M
-            { href: "/platform-admin/communications/email-domains", label: "Email domains", icon: Globe },
-            { href: "/platform-admin/communications/email-routing", label: "Email routing", icon: Route },
-            { href: "/platform-admin/communications/credits", label: "Email credits", icon: Coins },
-            { href: "/platform-admin/communications/reputation", label: "Email reputation", icon: Gauge },
-            { href: "/platform-admin/communications/platform-email", label: "Platform email", icon: Mail },
-            { href: "/platform-admin/rate-limits", label: "Rate limits", icon: Timer },
-            { href: "/platform-admin/schema-status", label: "Schema", icon: Database },
-        ] },
-    ];
 
     const drawerContent = (
         <div className="flex h-full min-h-0 flex-col border-r border-sidebar-border bg-sidebar">
@@ -60,7 +29,7 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
             </div>
 
             <nav aria-label="Platform navigation" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 pb-4">
-                {navGroups.map((group) => (
+                {PLATFORM_NAV_GROUPS.map((group) => (
                     <div key={group.items[0].href}>
                         {group.title ? <p className="mb-1 px-2 text-xs font-medium text-muted-foreground">{group.title}</p> : null}
                         <ul className="space-y-0.5">
@@ -103,6 +72,7 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
     return (
         <SuperAdminGuard>
             <PageTitleProvider>
+            <SkipLink />
             <div className="flex min-h-dvh bg-background">
                 <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
                     <SheetContent side="left" className="w-[min(280px,calc(100vw-2rem))] gap-0 p-0 lg:hidden">
@@ -118,7 +88,7 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
                     </div>
                 </div>
 
-                <main className="min-w-0 flex-1 p-4 lg:p-6">
+                <main id={PAGE_CONTENT_ID} tabIndex={-1} className="focus:outline-none min-w-0 flex-1 p-4 lg:p-4">
                     <div className="mb-4 lg:hidden">
                         <Button variant="ghost" size="icon" aria-label="Open platform navigation" onClick={() => setMobileOpen(true)}>
                             <MenuIcon />

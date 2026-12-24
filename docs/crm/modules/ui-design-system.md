@@ -4,6 +4,8 @@ The CRM's design standard, shared components, navigation, the UI/UX improvement 
 
 ## What it is
 
+**To build or change a screen, follow [../DESIGN_SYSTEM.md](../DESIGN_SYSTEM.md):** it is the working rulebook (which component for which job, sizes, settings layout, windows, tabs, speed, wording, checklist). This file keeps the status, history and open items.
+
 One Radix/shadcn + Tailwind design system (MUI removed in July 2026), neutral surfaces with forest green `#1b6c31` as the accent, four user palettes (forest, ocean, sunset, grape) in light and dark, and shared building blocks: `PageHeader`, `DetailPageHeader`, `StandardDialog`, `FormField`, `ErrorSummary`, `DataTable` (with mobile cards), `RecordPicker`, `StatusBadge`, `ListToolbar`, `SegmentedControl`, `PageTabs`, `WorkspaceTabs`, Communications shared `OptionSelect`, `RowActionsMenu`, `FormSkeleton`, brand components `BrandLogo` / `BrandMark` (assets in `public/brand/`, see its README).
 
 ## How it works
@@ -15,12 +17,13 @@ One Radix/shadcn + Tailwind design system (MUI removed in July 2026), neutral su
 4. One predictable pattern for the same interaction everywhere; reuse the shared components above before making new ones.
 5. Design for real content width, long data and failure states; reflow pages, scroll real tables/canvases locally, never hide focused controls or errors.
 6. Make state explicit: scope, unsaved changes, progress, blocked actions, errors; separate saved, draft, published, queued, accepted, delivered, failed and unavailable (no green success just because a request was accepted).
-7. Quiet surfaces: page `#F6F7F9`, cards/tables `#FFFFFF`, borders `#E4E7EC`, text `#101828` / `#475467`; green only for primary buttons, links, focus and selection; tinted sentence-case status pills; rows 40 px (32 px compact); system font stack with tabular numbers.
+7. Quiet surfaces: page `#F6F7F9`, cards/tables `#FFFFFF`, borders `#E4E7EC`, text `#101828` / `#475467`; green only for primary buttons, links, focus and selection; tinted sentence-case status pills; rows 32 px, 36 px with two lines in a cell (the "comfortable" choice adds 4 px); system font stack with tabular numbers.
+10. Compact scale (owner, 23 Dec 2026): on a desktop buttons, text boxes and pick lists are 32 px high (`h-8`), row buttons 28 px, cards have 16 px padding, sections sit 16 px apart, page titles are 20 px with a short description beside them; below 768 px controls stay 40 px for fingers. Two page widths (`page-width.ts`), both starting at the left. Windows are 444, 600 or 900 px; a full-height side panel only for long editors and previews. New screens follow this; don't add `h-10`, `p-6` or `space-y-6` in a page.
 8. Keep tenant branding separate from user theme preferences (a logo never recolours the permission/status system).
 9. Short feedback transitions only; respect reduced motion (use `transition: none`, not `0.01ms`, in reduced-motion rules).
 
 ### Navigation
-Five task groups plus Settings (round-1 decision 27): My work (Dashboard, Tasks, Activities, Approvals), Sales (Leads, Opportunities, Applications, Lists, Views), Service (Cases, Call center), Marketing & automation, plus the **Communications** group (Email campaigns, Templates, Senders, Domains, Reports, Email setup; P3-Q17) and Voice bots. My account (`/dashboard/account`) for every user; Settings for admins; Settings home grouped with search/breadcrumbs; Messaging & AI shows sub-headings (X-06, local).
+Main menu (since 23 Dec 2026, not released yet): My work (Dashboard, Tasks, Activities, Approvals), Sales (Leads, Opportunities, Applications, Lists, Views), Service (Cases, Call center, Voice bots), Marketing & automation (Journeys, Forms, Automations), Communications (one Campaigns entry for every channel, Email templates, Email reports, Email setup, which opens Settings › Messaging & AI › Email; Email senders only for people who are not admins), Insights (Reports, Leaderboard, Payouts). The menu shows only what the person can use. My account (`/dashboard/account`) for every user; Settings for admins: eleven groups, one open at a time, each page built to the one settings layout in [../DESIGN_SYSTEM.md](../DESIGN_SYSTEM.md); Messaging & AI has six entries (Email, WhatsApp, SMS, Sending limits, Snippets, AI assistant), each a page with tabs. Super Admin: Workspaces, Email, Health, Security. The first Tab press on any page offers "Skip to content".
 
 ## Owner decisions
 
@@ -44,34 +47,44 @@ Five task groups plus Settings (round-1 decision 27): My work (Dashboard, Tasks,
 | Communications UI (WP-3O), Piece 3 Batches A/B/C, Integrations IN-06…IN-12 | deployed | `sha-7eafaae`, `sha-1a09c6a` |
 | Branding UI, Workspace profile reflow (UI-01–UI-03) | deployed | `sha-7eafaae` |
 | X-06 Settings sub-headings, MF-02 wording, permission-aware buttons | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
+| Fixes from the full review of 23 Dec 2026 ([status of every finding](../UI_REVIEW_2026-12-23.md#status-of-every-finding)) | locally tested, browser checked | not committed |
+| Eight everyday items (owner: A, 23 Dec 2026): Back in a new tab, lists keep their page, search for cases and applications, Exports in the menu, actions on phone cards, task window, choices when merging, audit lines for deletes | locally tested, browser checked | not committed |
 
 ## Pending
 
-Open packages from the 14 Dec 2026 consolidated review (each with acceptance criteria in the archived review; historical IDs kept):
-- **UI-04** list context and Back: detailed filters and page kept in URL; direct-entry Back fallback on lead/opportunity records (UX-1, UX-8, UX-48, R2-U17, N4: one view switcher on lists).
-- **UI-05** typed lead form: email semantics, owner/source from configured data, live duplicate preview honouring warn/block rules (UX-26, UX-27 rest, UX-28/C7, UX-29, UX-38, UX-46/U13). Status dropdown done 21 Dec (`ac99871`).
-- **UI-06** mobile action parity: header quick actions on phones, DataTable mobile cards with selection and row actions without nesting controls (UX-11, UX-12, UX-22, UX-33, UX-40, UX-51–53, UX-66, R2-U3, U10, U11).
-- **UI-07** search breadth: phone in record pickers, opportunity matching beyond title, more than 8 per family, "see all", recent records in pickers, search dialog title (UX-13, UX-14, UX-17, C8, C12, N5).
-- **UI-08** related records: Cases and Applications tabs on leads, paged linked opportunities (UX-6, UX-32, UX-56, N6, N16, C4, C5, B12).
-- **UI-09** feed corrections: note edit/delete/pin, permitted activity correction, @mention picker, inline custom-field edit, upcoming-task strip, deletion policy (UX-5, UX-7, UX-31, UX-36, UX-44, R2-U4, R2-U5, B01, B02, B13).
-- **UI-10** merge with per-field choices (`fieldChoices`) (B03, H1).
-- **UI-11** keyboard and landmarks: roving focus in SegmentedControl/ListToolbar/feed chips, linked tab/panel pattern for WorkspaceTabs, PageTabs panel ids, skip-to-content link, route-change focus, drag alternatives for dashboards/Kanban/builders (UX-59, UX-69, UX-70, UX-72).
-- **UI-12** responsive tables and dialogs: Cases, lists, Smart Views, submissions, admin/report tables; notification dropdown width; Kanban touch/keyboard (UX-39, UX-55, UX-67, UX-68, R2-U11).
-- **UI-13** dashboard edit mode simplification; onboarding readiness from real configuration, not seeded types; follow-up vs task queues (UX-18, UX-19, UX-20/N8, R2-U6).
-- **UI-14** Settings and account IA: consistent naming (Lists/Lead Lists, Views/Smart Views), export history in the account menu, pinning options, split the shared Integrations state hook, "Approvals" naming, help entry points (UX-2/N10, UX-3, UX-9, UX-58, UX-64, R2-U1, R2-U2, R2-U8, R2-U16, R2-U18, B09).
-- **UI-15** cases and applications on the common record/list patterns (UX-35, UX-54, R2-U9, R2-U15, B10 CSAT responses, B11 knowledge feedback).
-- **UI-16** quick task creation in context with explicit date/time/owner (UX-15, UX-16, UX-41, UX-42, UX-43).
-- **UI-17** truthful scoring/NBA/AI states (U02, U03, U15, U16, B04, B07, B08, B14; ML01–ML21) — see [ai-ml.md](ai-ml.md).
-- **UI-18** reports and finance surfaces: shared tables, retained library state, workspace currency, chart alternatives (UX-49, R2-U12, R2-U20, B05).
-- **UI-19** public forms and form-builder accessibility (UX-60, B06).
-- **UI-20** platform-admin clarity (R2-U14).
-- **UI-21** copy, typography, status and motion: common Create/Save wording, no raw enums, two remaining native `window.confirm` guards (editor dismiss, AI navigation), uppercase labels, ASCII ellipses (UX-10, UX-23, UX-25, UX-30, UX-45, UX-47, UX-57, UX-62, UX-65, UX-71, UX-76, UX-77, R2-U10, R2-U13, N14).
-- **UI-22** measured performance budgets (redundant fetches, unbounded pickers, heavy builders; dev CSP/webpack hydration note).
-- **UI-23** education configuration (guardian/minor, terminology, course preferences) — needs product/privacy decisions.
-- **UI-24** final role, accessibility and browser acceptance (tenant admin, rep/manager, restricted, partner, platform admin; 1280/1440/768/320/390; light/dark; zoom; keyboard; screen reader).
-- Frontend foundations (audit §4.6, round-2 wave 6): TanStack Query never added (203 files fetch their own way; `/users` fetched in 28 places; user picker downloads all users per keystroke, FE-2); untyped API data (FE-3); lint rules off (3,970 warnings when on, FE-4); stale responses overwrite newer ones (FE-7); shared list links fire requests twice (FE-8); 110 of 113 pages client-rendered, public forms carry the whole app (FE-9); browser vs workspace time zone (FE-16); Smart Views download up to 5,000 records per tab (FE-5); count/bulk fan-out (FE-6).
+**Checked against the code and the running app on 23 Dec 2026** (105 workspace pages on desktop and phone as an admin). The packages come from the review of 14 Dec 2026; their full acceptance text is in the archived review. "Built" below means locally tested and browser checked, waiting for the release. The open items of this table were built the same evening, except the ones still listed.
+
+| Package | Built | Still open |
+|---|---|---|
+| **UI-04** list context and Back | Leads, Opportunities, Activities, Tasks, Cases and Applications keep search, filters and page in the address (`use-url-paging.ts`); Back on a record opened in a new tab goes to its list (`use-back-to-list.ts`) | Saved filters stay separate from Views and move from the browser into the CRM, so they work on every device (UX-48; owner 23 Dec 2026: B; planned, after the release) — [core-records](core-records.md#pending) |
+| **UI-05** typed lead form | Workspace statuses, one list of sources, duplicate warning while typing, pick lists for priority and type, workspace statuses in every builder (UX-46), email keyboard on phones | — |
+| **UI-06** phone actions | Bottom bar with Call, Email, WhatsApp, Disposition, Note and More; Complete and Edit on task cards; every list card has the select box and the row's actions menu, page buttons on one row (`data-table.tsx`); call center and incoming call window say what went wrong (UX-51 to UX-53) | The chat button covers part of a row while scrolling; the end of a page leaves room for it |
+| **UI-07** search | Search by phone, three per type with "See all", accessible title; cases and applications, also by number; opportunities also by their lead; the lead picker finds a phone number and starts with recent records | — |
+| **UI-08** related records | Cases and Applications tabs on leads and opportunities; a tab shows a number only when there is something, and says when it lists only the newest | — |
+| **UI-09** notes and activities | Edit, delete and pin a note; @mentions, which notify the colleague (`mention-textarea.tsx`, `note-mentions.ts`); unsaved note text is kept; correct a hand-logged activity from the record; edit a custom field in place; next task on the record; change history on cases, applications and tasks (H4) | Recycle bin for deleted records (B13; owner 23 Dec 2026: A, planned after the release) |
+| **UI-10** merging duplicates | The two records side by side; choose the record to keep and the value for each field; see what moves; start from a lead or an opportunity | — |
+| **UI-11** keyboard and screen readers | Skip link; arrow keys in every kind of tab, tabs linked to their panels; keyboard moves on the board and in lists of rules, stages, types and form fields; dashboard widgets move and resize from their menu; names on controls | Not tried with a real screen reader (UI-24) |
+| **UI-12** tables and pop-ups on phones | Cards for Cases, Lists, Users, Teams, Views, campaigns, the audit log, sales groups and form submissions; the notifications panel fits a 320 px phone | — |
+| **UI-13** dashboard and first steps | One "customize" mode; one "all caught up" message; the setup checklist counts a pipeline only when it can be used (UX-20) | One to-do list (UX-18; owner 23 Dec 2026: A, planned after the release) |
+| **UI-14** settings and account | One name per page, Import on Leads and Opportunities, settings groups, Admin approvals, Insights › Exports in the menu; sign-in history (B09); each Integrations section loads when opened | No Help entry (needs help content from the owner) |
+| **UI-15** cases and applications | Case list like Leads: sort, filters, cards, export; case page with the shared header, customer rating and comment (B10) and change history; votes shown to article authors (B11) | — |
+| **UI-16** quick tasks | One task window everywhere (`create-task-dialog.tsx`): Create › Task, search, a lead's row and a record's Add menu, without leaving the page; due date and time, owner, "More options" | — |
+| **UI-17** scoring and AI | Recommendations say what they really do; score fields hidden while model scoring is off | Which model and version made a score, decision history (B04), quality limits (B08): with the ML fix, see [ai-ml.md](ai-ml.md) |
+| **UI-18** reports | See [reports-analytics.md](reports-analytics.md#pending) | See there |
+| **UI-19** public forms | Headings, phone box, branded reply-to page, email and number boxes, autofill, fields moved without dragging in the form builder | Superseded: topic choices on the preference page (B06; owner, 14 Dec: one "Unsubscribe from all") |
+| **UI-20** Super Admin | Menu groups, plain words, real environment, honest health; Branding & domain tab on the workspace page; a Super Admin without a workspace goes to Super Admin instead of an empty dashboard | — |
+| **UI-21** wording | Main pages, one time format, sentence case, "…" everywhere, the app's own confirm boxes. `BUSINESS_COMMUNICATION` was only the name of a test template | — |
+| **UI-22** speed | Each record loads once; email composer data loads once; reports on very large workspaces (BE-7) | About 28 requests on a lead page (13 on a typical page); no agreed limits |
+| **UI-23** education fields | — | Guardian, minors, own word for "Company": needs an owner decision |
+| **UI-24** final acceptance | Admin, manager, counsellor and partner logins; desktop, 390 px and 320 px; light and dark | Safari, Firefox, tablet width, screen reader, 200% zoom, saving through every form |
+
+**Second review, 23 Dec 2026 evening (layout, density, windows, speed):** findings and a suggested order in [../UI_REVIEW_2_2026-12-23.md](../UI_REVIEW_2_2026-12-23.md); the owner chose to build it before the release (23 Dec 2026, B). All seven steps and the leftovers are built and browser checked (24 Dec 2026), uncommitted: compact scale, window sizes, long pages, one export box, one task window, paging on tables and card lists, no loading jumps, Super Admin in the shared look, one settings layout (K1), one kind of tabs (K4), smaller script downloads (S3), phone width and dark mode checked. A full review of the release followed, with fixes; see that file's Build status and the LEDGER. Owner, 23 Dec 2026: everything should be more compact; the lead page stays as it is.
+
+Also open:
+- Deleting leads or opportunities can't be undone. Since 23 Dec 2026 (local) each one leaves a line in the audit log.
+- Frontend foundations (audit §4.6, round-2 wave 6): TanStack Query never added (203 files fetch their own way; `/users` fetched in 33 places on 23 Dec 2026; user picker downloads all users per keystroke, FE-2); untyped API data (FE-3); lint rules off (3,970 warnings when on, FE-4); stale responses overwrite newer ones (FE-7); shared list links fire requests twice (FE-8); 110 of 113 pages client-rendered, public forms carry the whole app (FE-9); browser vs workspace time zone (FE-16); Smart Views download up to 5,000 records per tab (FE-5); count/bulk fan-out (FE-6).
 - Round-2 section 2 items not covered by later work (U1–U20 detail in the archived round-2 plan) and wave 4 list (N1–N16, C1–C11, H1, H2, H4, A1–A8, F10, M1) — superseded by phase D and the UI-xx packages; check before building.
-- `scripts/ui-auth-provisioning-smoke.cjs` was broken at its reset-password step (Oct 2026); 51 `ui-*.cjs` browser smokes not run in the Dec gates (need a running app + browser).
+- Browser check scripts (`scripts/ui-*.cjs`): 46 of 55 passed on 23 Dec 2026; five were updated afterwards for the new record tabs and not run since; four describe screens from before October 2026 and need rewriting (`ui-reports`, `ui-advanced-reports`, `ui-dashboard-payout`, `ui-partner-payout-admin`); five need AI, special roles or a full Chrome. CI does not run them.
 - Owner browser checks of phase A screens (contextual Create forms, call chip, IP allowlist page, 2FA enrol, Activity/History tabs).
 
 ## Known issues / risks

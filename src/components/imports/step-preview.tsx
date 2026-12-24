@@ -11,7 +11,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "wa
     return (
         <div data-stat={label} className="min-w-0 rounded-lg border bg-card p-3">
             <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className={`mt-1 text-2xl font-semibold tabular-nums ${tone === "bad" && value > 0 ? "text-destructive" : ""}`}>{formatCount(value)}</dd>
+            <dd className={`mt-1 text-xl font-semibold tabular-nums ${tone === "bad" && value > 0 ? "text-destructive" : ""}`}>{formatCount(value)}</dd>
         </div>
     );
 }
@@ -28,7 +28,7 @@ export function PreviewStep({ module, preview, loading, error, onRetry, onEditMa
 }) {
     const noun = MODULE_NOUN[module];
     return (
-        <div className="min-w-0 space-y-5" aria-busy={loading}>
+        <div className="min-w-0 space-y-4" aria-busy={loading}>
             <div>
                 <h2 className="text-lg font-semibold">Preview</h2>
                 <p className="mt-1 text-sm text-muted-foreground">A dry run of every row: nothing has been saved yet.</p>

@@ -68,40 +68,39 @@ export function VoiceSelect({ language, value, onChange, providers }: {
         }
     };
 
+    // One compact row per language: its name, the provider, the voice and "Play sample".
     return (
-        <fieldset className="min-w-0 space-y-2 rounded-lg border p-3">
-            <legend className="px-1 text-sm font-medium">{languageLabel} voice</legend>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto] sm:items-end">
-                <div className="space-y-1.5">
-                    <Label htmlFor={`voice-${language}-provider`}>Provider</Label>
-                    <Select value={value.provider} onValueChange={(provider) => onChange({ provider: provider as "google" | "azure", voice: "" })}>
-                        <SelectTrigger id={`voice-${language}-provider`} className="w-full"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="google">Google</SelectItem>
-                            <SelectItem value="azure">Azure</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </div>
-                <div className="min-w-0 space-y-1.5">
-                    <Label htmlFor={`voice-${language}-voice`}>Voice</Label>
-                    <Select value={value.voice || undefined} onValueChange={(voice) => onChange({ ...value, voice })} disabled={!configured || !voices?.length}>
-                        <SelectTrigger id={`voice-${language}-voice`} className="w-full">
-                            <SelectValue placeholder={!configured ? "Add the key in Providers" : loadFailed ? "Voices couldn't be loaded" : voices === null ? "Loading voices…" : voices.length ? "Choose a voice" : "No Indian voices found"} />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {(voices ?? []).map((voice) => (
-                                <SelectItem key={voice.name} value={voice.name}>
-                                    {voice.label}{voice.gender ? <span className="text-muted-foreground"> · {voice.gender}</span> : null}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
-                <Button type="button" variant="outline" onClick={play} disabled={!value.voice || loadingSample} isLoading={loadingSample} aria-label={playing ? `Stop the ${languageLabel} sample` : `Play a ${languageLabel} sample`}>
-                    {playing ? <Square className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
-                    {playing ? "Stop" : "Play sample"}
-                </Button>
+        <div role="group" aria-labelledby={`voice-${language}-title`} className="grid min-w-0 items-center gap-x-3 gap-y-1.5 sm:grid-cols-[6.5rem_minmax(0,8rem)_minmax(0,1fr)_auto]">
+            <span id={`voice-${language}-title`} className="text-sm font-medium">{languageLabel} voice</span>
+            <div className="min-w-0">
+                <Label htmlFor={`voice-${language}-provider`} className="sr-only">{languageLabel} voice provider</Label>
+                <Select value={value.provider} onValueChange={(provider) => onChange({ provider: provider as "google" | "azure", voice: "" })}>
+                    <SelectTrigger id={`voice-${language}-provider`} className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="google">Google</SelectItem>
+                        <SelectItem value="azure">Azure</SelectItem>
+                    </SelectContent>
+                </Select>
             </div>
-        </fieldset>
+            <div className="min-w-0">
+                <Label htmlFor={`voice-${language}-voice`} className="sr-only">{languageLabel} voice</Label>
+                <Select value={value.voice || undefined} onValueChange={(voice) => onChange({ ...value, voice })} disabled={!configured || !voices?.length}>
+                    <SelectTrigger id={`voice-${language}-voice`} className="w-full">
+                        <SelectValue placeholder={!configured ? "Add the key in Providers" : loadFailed ? "Voices couldn't be loaded" : voices === null ? "Loading voices…" : voices.length ? "Choose a voice" : "No Indian voices found"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {(voices ?? []).map((voice) => (
+                            <SelectItem key={voice.name} value={voice.name}>
+                                {voice.label}{voice.gender ? <span className="text-muted-foreground"> · {voice.gender}</span> : null}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </div>
+            <Button type="button" variant="outline" onClick={play} disabled={!value.voice || loadingSample} isLoading={loadingSample} aria-label={playing ? `Stop the ${languageLabel} sample` : `Play a ${languageLabel} sample`}>
+                {playing ? <Square className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
+                {playing ? "Stop" : "Play sample"}
+            </Button>
+        </div>
     );
 }

@@ -28,9 +28,9 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     { key: "opportunities", label: "Opportunities", description: "Opportunities", apiPrefixes: ["/api/opportunities"] },
     { key: "activities", label: "Activities", description: "Calls, meetings and other logged activities", apiPrefixes: ["/api/activities"] },
     { key: "tasks", label: "Tasks", description: "Tasks and team queues", apiPrefixes: ["/api/tasks", "/api/task-queues"] },
-    { key: "views", label: "Smart Views", description: "Saved and smart views", apiPrefixes: ["/api/saved-views"] },
+    { key: "views", label: "Views", description: "Saved views and their filters", apiPrefixes: ["/api/saved-views"] },
     { key: "reports", label: "Reports", description: "Reports and metrics", apiPrefixes: ["/api/reports", "/api/metrics", "/api/calculated-metrics"] },
-    { key: "dashboard", label: "Dashboards", description: "Dashboards and their widgets (My day is always available)", apiPrefixes: ["/api/dashboard-layouts", "/api/dashboard-tabs", "/api/dashboard-widgets"] },
+    { key: "dashboard", label: "Dashboards", description: "Dashboards and their widgets (My day is always available)", apiPrefixes: ["/api/dashboard-filters", "/api/dashboard-layouts", "/api/dashboard-tabs", "/api/dashboard-widgets"] },
     { key: "forms", label: "Forms", description: "Lead capture forms (filling in forms on a record is always allowed)", apiPrefixes: ["/api/forms"], apiExceptions: ["/api/forms/available"] },
     { key: "automations", label: "Automations", description: "Automation workflows", apiPrefixes: ["/api/automation-v2", "/api/automations"] },
     { key: "payouts", label: "Payouts", description: "Payouts, cycles, disputes and partner invoices", apiPrefixes: ["/api/payouts", "/api/payout-cycles", "/api/payout-disputes", "/api/payout-settings", "/api/partner-invoices"] },
@@ -88,6 +88,16 @@ export function canUseModule(user: UserLike | null | undefined, key: string, nee
     return RANK[level] >= RANK[need];
 }
 
+/** What the server lets this person do with a saved report: only its owner or an admin may change it. */
+export function savedReportRights(user: (UserLike & { id?: string | null }) | null | undefined, report?: { createdBy?: string | null } | null) {
+    const mine = !!user && (!!user.isTenantAdmin || !!user.isPlatformAdmin || (!!user.id && report?.createdBy === user.id));
+    return {
+        create: canUseModule(user, "reports", "write"),
+        change: mine && canUseModule(user, "reports", "write"),
+        remove: mine && canUseModule(user, "reports", "full"),
+    };
+}
+
 function matchesPrefix(pathname: string, prefix: string) {
     return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }
@@ -102,8 +112,8 @@ export function permissionModuleForPath(pathname: string): PermissionModule | nu
 }
 
 // POST endpoints that only read (run a query, preview, record that something was opened,
-// make a download link).
-const READ_ONLY_POSTS = [/^\/api\/reports\/query$/, /\/open$/, /^\/api\/saved-views\/preview-share$/, /^\/api\/partner-invoices\/[^/]+\/signed-url$/];
+// make a download link) or only change what the caller sees (their own starred reports).
+const READ_ONLY_POSTS = [/^\/api\/reports\/query$/, /^\/api\/reports\/favourites$/, /\/open$/, /^\/api\/saved-views\/preview-share$/, /^\/api\/partner-invoices\/[^/]+\/signed-url$/];
 
 export function moduleNeedForRequest(method: string, pathname: string): ModuleNeed {
     const verb = method.toUpperCase();

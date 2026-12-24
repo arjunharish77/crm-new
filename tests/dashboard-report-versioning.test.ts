@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { queryMock, queryOneMock, executeMock } = vi.hoisted(() => ({
   queryMock: vi.fn(),
@@ -11,6 +11,9 @@ vi.mock("@/lib/db/query", () => ({
   queryOne: queryOneMock,
   execute: executeMock,
 }));
+
+// The first import takes seconds on a busy computer; it isn't part of any test's time.
+beforeAll(() => Promise.all([import("@/lib/repositories/dashboard-tabs-postgres"), import("@/lib/repositories/reports-dashboards-postgres")]), 30_000);
 
 // Gap checklist Module 17 ("dashboard/report versioning": draft/publish, change history, clone,
 // rollback, owner transfer, usage metrics, deprecation workflow). A "dashboard" here is a

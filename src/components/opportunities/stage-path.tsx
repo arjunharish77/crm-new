@@ -41,7 +41,7 @@ export function StagePath({ stages, currentStageId, onSelect, disabled }: {
                                 aria-current={isCurrent ? "step" : undefined}
                                 onClick={() => onSelect(stage)}
                                 className={cn(
-                                    "flex h-9 w-full items-center justify-center gap-1.5 truncate px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default",
+                                    "flex h-8 w-full items-center justify-center gap-1.5 truncate px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default",
                                     isCurrent ? "bg-primary font-medium text-primary-foreground" : done ? "bg-selected text-foreground hover:bg-muted" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                                 )}
                             >
@@ -65,7 +65,7 @@ export function StagePath({ stages, currentStageId, onSelect, disabled }: {
                                 aria-current={isCurrent ? "step" : undefined}
                                 onClick={() => onSelect(stage)}
                                 className={cn(
-                                    "h-9 rounded-lg border px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
+                                    "h-8 rounded-lg border px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
                                     isCurrent
                                         ? stage.isWon ? "border-transparent bg-status-success text-status-success-foreground font-medium" : "border-transparent bg-status-danger text-status-danger-foreground font-medium"
                                         : "border-border-strong text-muted-foreground hover:bg-muted hover:text-foreground",

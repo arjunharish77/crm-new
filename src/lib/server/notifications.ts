@@ -11,6 +11,7 @@ import { withUserManagementContext, type UserManagementActor } from "@/lib/serve
 // silence for themselves.
 export type NotificationCategory =
   | "TASKS"
+  | "MENTIONS"
   | "REASSIGNMENT"
   | "VIEWS"
   | "INTEGRATIONS"

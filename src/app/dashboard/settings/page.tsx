@@ -1,68 +1,54 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
-import { Search } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
-import { Input } from "@/components/ui/input";
-import { SETTINGS_GROUPS, settingsPageMatches, settingsSections, type SettingsPage } from "@/lib/settings-pages";
-import { useVisibleSettingsPages } from "./components/sidebar-nav";
+import { SETTINGS_GROUPS, settingsSections } from "@/lib/settings-pages";
+import { useSettingsMenuPages } from "./components/sidebar-nav";
 
-// Settings home (UI/UX plan §11.5): every group and page with a one-line description, and a
-// search over names, keywords and descriptions. Your own settings are in My account.
+// Settings home: one compact card per group that lists its pages, so every page is one click away.
+// Cards flow down columns, which packs short and long groups without gaps. Pages whose home is
+// elsewhere are linked below.
 export default function SettingsHomePage() {
-    const pages = useVisibleSettingsPages();
-    const [search, setSearch] = useState("");
-    const matching = pages.filter((page) => settingsPageMatches(page, search));
+    const { home, elsewhere } = useSettingsMenuPages();
     return (
         <div className="min-w-0">
             <PageHeader title="Settings" description="Set up the workspace for everyone. Your own profile, password and preferences are in My account." />
-            <div className="relative mb-6 max-w-md">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-                <Input aria-label="Search settings" placeholder="Search settings, for example “import” or “SLA”" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-8" />
-            </div>
-            <div className="space-y-8">
+            <div className="gap-3 sm:columns-2 lg:columns-3 min-[1700px]:columns-4">
                 {SETTINGS_GROUPS.map((group) => {
-                    const items = matching.filter((page) => page.group === group.key);
-                    if (!items.length) return null;
+                    const sections = settingsSections(group.key, home.filter((page) => page.group === group.key));
+                    if (!sections.length) return null;
+                    const Icon = group.icon;
+                    const headingId = `settings-group-${group.key}`;
                     return (
-                        <section key={group.key} aria-labelledby={`settings-group-${group.key}`}>
-                            <h2 id={`settings-group-${group.key}`} className="mb-2 text-sm font-semibold">{group.title}</h2>
-                            {/* X-06: a group with sub-headings (Messaging & AI) shows one grid per sub-heading. */}
-                            <div className="space-y-4">
-                                {settingsSections(group.key, items).map((section) => (
-                                    <div key={section.title ?? "pages"}>
-                                        {section.title ? <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{section.title}</h3> : null}
-                                        <SettingsGrid pages={section.pages} />
-                                    </div>
-                                ))}
-                            </div>
+                        <section key={group.key} aria-labelledby={headingId} className="mb-3 break-inside-avoid rounded-xl border bg-card px-3 py-2.5">
+                            <h2 id={headingId} className="flex items-center gap-2 text-sm font-semibold" title={group.description}>
+                                <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                                {group.title}
+                            </h2>
+                            {sections.map((section) => (
+                                <div key={section.title ?? "pages"} className="mt-1 pl-6">
+                                    {section.title ? <p className="pt-1 text-[11px] leading-4 text-muted-foreground/80">{section.title}</p> : null}
+                                    <ul>
+                                        {section.pages.map((page) => (
+                                            <li key={page.href}>
+                                                <Link href={page.href} title={page.description} className="-mx-1.5 block rounded-md px-1.5 py-0.5 text-sm leading-5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:py-2">{page.title}</Link>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            ))}
                         </section>
                     );
                 })}
-                {!matching.length ? <p className="text-sm text-muted-foreground">No settings match “{search}”. Your own password, two-factor and preferences are in <Link href="/dashboard/account" className="text-primary hover:underline">My account</Link>.</p> : null}
             </div>
+            {elsewhere.length ? (
+                <section aria-labelledby="settings-elsewhere" className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+                    <h2 id="settings-elsewhere" className="font-semibold">Managed in other places</h2>
+                    <ul className="flex flex-wrap gap-x-4 gap-y-1">
+                        {elsewhere.map((page) => <li key={page.href}><Link href={page.homeHref ?? page.href} className="text-primary hover:underline">{page.title}</Link></li>)}
+                    </ul>
+                </section>
+            ) : null}
         </div>
-    );
-}
-
-function SettingsGrid({ pages }: { pages: SettingsPage[] }) {
-    return (
-        <ul className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 xl:grid-cols-3">
-            {pages.map((page) => {
-                const Icon = page.icon;
-                return (
-                    <li key={page.href} className="bg-card">
-                        <Link href={page.href} className="flex h-full items-start gap-3 p-4 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-                            <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                            <span className="min-w-0">
-                                <span className="block text-sm font-medium">{page.title}</span>
-                                <span className="block text-sm text-muted-foreground">{page.description}</span>
-                            </span>
-                        </Link>
-                    </li>
-                );
-            })}
-        </ul>
     );
 }

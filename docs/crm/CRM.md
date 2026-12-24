@@ -98,6 +98,7 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 | Telephony (click-to-call, hidden numbers, dispositions, call centre, recordings, MCUBE/custom, Plivo, popup) | [telephony.md](modules/telephony.md) | deployed; phone fill from linked calls and Applications click-to-call in `05c5c97` (22 Dec) |
 | Voice bot | [voice-bot.md](modules/voice-bot.md) | deployed 28 Oct; **on hold** (prod test call "Invalid URL") |
 | Communications service and email | [communications-email.md](modules/communications-email.md) | deployed; Unnati Vidya live on SES; Piece 3 Batch C/D + migration 0207 in `05c5c97` (22 Dec) |
+| WhatsApp | [whatsapp.md](modules/whatsapp.md) | Meta part implemented locally, locally tested (23 Dec); Engati planned |
 | Marketing (legacy campaigns, journeys, frequency limits, cost/ROI) | [marketing.md](modules/marketing.md) | deployed |
 | Automations | [automations.md](modules/automations.md) | deployed |
 | Applications and catalogue | [applications-catalog.md](modules/applications-catalog.md) | deployed (phase 1–6); admissions suite planned (phase E) |
@@ -108,16 +109,16 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 | Platform admin, tenants, modules | [platform-admin.md](modules/platform-admin.md) | deployed |
 | Security and secrets | [security-secrets.md](modules/security-secrets.md) | deployed (G5 steps 1–5; step 6 due 15 Jan 2027) |
 | Branding and custom domains | [branding-domains.md](modules/branding-domains.md) | deployed; custom subdomains switched on 16 Dec; first live domain waiting on UNext DNS |
-| UI and design system | [ui-design-system.md](modules/ui-design-system.md) | ongoing; UI-04…UI-24 open |
+| UI and design system | [ui-design-system.md](modules/ui-design-system.md) | review of 23 Dec 2026 built and browser checked, not committed; what is left per package is in the module doc |
 | AI assistant, scoring, ML service | [ai-ml.md](modules/ai-ml.md) | AI assistant deployed; model scoring off |
 | Rewards (gamification, payouts, commission) | [rewards.md](modules/rewards.md) | deployed |
 
 ## Status overview
 
-- **Production:** CRM `sha-e557fa0` (22 Dec 2026, rollback `sha-0804b8c`), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot from `e11c030`, migrations through 0208.
+- **Production:** CRM `sha-dfa57c8` (health output 23 Dec 2026 00:13 IST, rollback `sha-e557fa0`), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8` (healthy), migrations through 0208.
 - **Working tree:** clean after the 22 Dec release (`05c5c97`); the 21–22 Dec batch, Piece 3 Batch C/D and migration 0207 are deployed and production accepted (22 Dec).
 - **Program phases** (from the product readiness audit, 3 Dec 2026): A stop-ship — **done and deployed** (13 Dec); B operate safely — backups and restricted login done, the rest on hold; C first segment — partly done through Communications and branding; D usability, E admissions suite, F scale and foundations, G SMB and delighters — planned. After launch: Razorpay billing, the ML fix, the voice bot. Details: [BACKLOG.md](BACKLOG.md).
-- **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; P4–P6 (WhatsApp, hardening) planned.
+- **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; WhatsApp (P4/P5) through Meta implemented locally, not released; P6 planned.
 
 ## Commercial pricing
 

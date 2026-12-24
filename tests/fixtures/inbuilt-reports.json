@@ -1,0 +1,8472 @@
+{
+ "funnel-by-stage": {
+  "generatedAt": "2026-12-22T19:36:53.334Z",
+  "totalOpportunities": 93,
+  "totalValue": 71721000,
+  "rows": [
+   {
+    "stageId": "00000000-0000-4000-8000-000000000001",
+    "stage": "Enquiry",
+    "count": 2,
+    "value": 2960000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 1,
+    "conversionFromPrevious": null
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000002",
+    "stage": "Enquiry",
+    "count": 5,
+    "value": 5812500,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 2.5,
+    "conversionFromPrevious": 2.5
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000003",
+    "stage": "Enquiry",
+    "count": 1,
+    "value": 1125000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 0.2
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000004",
+    "stage": "Enquiry",
+    "count": 3,
+    "value": 1192500,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 1.5,
+    "conversionFromPrevious": 3
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000005",
+    "stage": "Enquiry",
+    "count": 2,
+    "value": 495000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 1,
+    "conversionFromPrevious": 0.6666666666666666
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000006",
+    "stage": "Enquiry",
+    "count": 3,
+    "value": 1740000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 1.5,
+    "conversionFromPrevious": 1.5
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000007",
+    "stage": "Counselling done",
+    "count": 1,
+    "value": 300000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 0.3333333333333333
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000008",
+    "stage": "Counselling done",
+    "count": 3,
+    "value": 3250000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 1.5,
+    "conversionFromPrevious": 3
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000009",
+    "stage": "Counselling done",
+    "count": 1,
+    "value": 450000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 0.3333333333333333
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000010",
+    "stage": "Counselling done",
+    "count": 1,
+    "value": 1250000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000011",
+    "stage": "Application started",
+    "count": 1,
+    "value": 270000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000012",
+    "stage": "Application started",
+    "count": 2,
+    "value": 2187500,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 1,
+    "conversionFromPrevious": 2
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000013",
+    "stage": "Application started",
+    "count": 1,
+    "value": 442000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 0.5
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000014",
+    "stage": "Application started",
+    "count": 1,
+    "value": 600000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000015",
+    "stage": "Application started",
+    "count": 1,
+    "value": 1250000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000016",
+    "stage": "Documents submitted",
+    "count": 1,
+    "value": 390000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000017",
+    "stage": "Documents submitted",
+    "count": 1,
+    "value": 1062500,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000018",
+    "stage": "Documents submitted",
+    "count": 1,
+    "value": 337500,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000019",
+    "stage": "Documents submitted",
+    "count": 1,
+    "value": 1440000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000020",
+    "stage": "Offer issued",
+    "count": 1,
+    "value": 1250000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000021",
+    "stage": "Offer issued",
+    "count": 1,
+    "value": 520000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000022",
+    "stage": "Offer issued",
+    "count": 1,
+    "value": 450000,
+    "isWon": false,
+    "isClosed": false,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000023",
+    "stage": "Fee paid",
+    "count": 6,
+    "value": 3360000,
+    "isWon": true,
+    "isClosed": true,
+    "conversionFromFirst": 3,
+    "conversionFromPrevious": 6
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000024",
+    "stage": "Fee paid",
+    "count": 6,
+    "value": 3715000,
+    "isWon": true,
+    "isClosed": true,
+    "conversionFromFirst": 3,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000025",
+    "stage": "Fee paid",
+    "count": 5,
+    "value": 2172000,
+    "isWon": true,
+    "isClosed": true,
+    "conversionFromFirst": 2.5,
+    "conversionFromPrevious": 0.8333333333333334
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000026",
+    "stage": "Fee paid",
+    "count": 8,
+    "value": 2310000,
+    "isWon": true,
+    "isClosed": true,
+    "conversionFromFirst": 4,
+    "conversionFromPrevious": 1.6
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000027",
+    "stage": "Fee paid",
+    "count": 4,
+    "value": 4812500,
+    "isWon": true,
+    "isClosed": true,
+    "conversionFromFirst": 2,
+    "conversionFromPrevious": 0.5
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000028",
+    "stage": "Fee paid",
+    "count": 4,
+    "value": 3457500,
+    "isWon": true,
+    "isClosed": true,
+    "conversionFromFirst": 2,
+    "conversionFromPrevious": 1
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000029",
+    "stage": "Fee paid",
+    "count": 5,
+    "value": 6960000,
+    "isWon": true,
+    "isClosed": true,
+    "conversionFromFirst": 2.5,
+    "conversionFromPrevious": 1.25
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000030",
+    "stage": "Fee paid",
+    "count": 7,
+    "value": 7937500,
+    "isWon": true,
+    "isClosed": true,
+    "conversionFromFirst": 3.5,
+    "conversionFromPrevious": 1.4
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000031",
+    "stage": "Lost",
+    "count": 3,
+    "value": 1352000,
+    "isWon": false,
+    "isClosed": true,
+    "conversionFromFirst": 1.5,
+    "conversionFromPrevious": 0.42857142857142855
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000032",
+    "stage": "Lost",
+    "count": 1,
+    "value": 937500,
+    "isWon": false,
+    "isClosed": true,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 0.3333333333333333
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000033",
+    "stage": "Lost",
+    "count": 3,
+    "value": 3562500,
+    "isWon": false,
+    "isClosed": true,
+    "conversionFromFirst": 1.5,
+    "conversionFromPrevious": 3
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000034",
+    "stage": "Lost",
+    "count": 1,
+    "value": 450000,
+    "isWon": false,
+    "isClosed": true,
+    "conversionFromFirst": 0.5,
+    "conversionFromPrevious": 0.3333333333333333
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000035",
+    "stage": "Lost",
+    "count": 3,
+    "value": 780000,
+    "isWon": false,
+    "isClosed": true,
+    "conversionFromFirst": 1.5,
+    "conversionFromPrevious": 3
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000036",
+    "stage": "Lost",
+    "count": 2,
+    "value": 1140000,
+    "isWon": false,
+    "isClosed": true,
+    "conversionFromFirst": 1,
+    "conversionFromPrevious": 0.6666666666666666
+   }
+  ]
+ },
+ "funnel-by-source-campaign": {
+  "generatedAt": "2026-12-22T19:36:53.397Z",
+  "campaignFieldFound": false,
+  "totals": {
+   "leads": 99,
+   "opportunities": 43,
+   "wonOpportunities": 13,
+   "pipelineValue": 32847500,
+   "wonValue": 8487500
+  },
+  "rows": [
+   {
+    "source": "Website",
+    "campaign": "Unknown",
+    "leads": 22,
+    "opportunities": 9,
+    "wonOpportunities": 3,
+    "pipelineValue": 6665000,
+    "wonValue": 1967500,
+    "opportunityConversionRate": 0.4090909090909091,
+    "wonConversionRate": 0.13636363636363635
+   },
+   {
+    "source": "Meta lead ads",
+    "campaign": "Unknown",
+    "leads": 20,
+    "opportunities": 12,
+    "wonOpportunities": 6,
+    "pipelineValue": 8595000,
+    "wonValue": 4630000,
+    "opportunityConversionRate": 0.6,
+    "wonConversionRate": 0.3
+   },
+   {
+    "source": "Google Ads",
+    "campaign": "Unknown",
+    "leads": 13,
+    "opportunities": 6,
+    "wonOpportunities": 1,
+    "pipelineValue": 5062500,
+    "wonValue": 300000,
+    "opportunityConversionRate": 0.46153846153846156,
+    "wonConversionRate": 0.07692307692307693
+   },
+   {
+    "source": "CollegeDunia",
+    "campaign": "Unknown",
+    "leads": 9,
+    "opportunities": 3,
+    "wonOpportunities": 0,
+    "pipelineValue": 2707500,
+    "wonValue": 0,
+    "opportunityConversionRate": 0.3333333333333333,
+    "wonConversionRate": 0
+   },
+   {
+    "source": "Referral",
+    "campaign": "Unknown",
+    "leads": 8,
+    "opportunities": 5,
+    "wonOpportunities": 2,
+    "pipelineValue": 5295000,
+    "wonValue": 1320000,
+    "opportunityConversionRate": 0.625,
+    "wonConversionRate": 0.25
+   },
+   {
+    "source": "Shiksha",
+    "campaign": "Unknown",
+    "leads": 8,
+    "opportunities": 3,
+    "wonOpportunities": 0,
+    "pipelineValue": 1910000,
+    "wonValue": 0,
+    "opportunityConversionRate": 0.375,
+    "wonConversionRate": 0
+   },
+   {
+    "source": "Education fair",
+    "campaign": "Unknown",
+    "leads": 7,
+    "opportunities": 2,
+    "wonOpportunities": 0,
+    "pipelineValue": 1697500,
+    "wonValue": 0,
+    "opportunityConversionRate": 0.2857142857142857,
+    "wonConversionRate": 0
+   },
+   {
+    "source": "Partner",
+    "campaign": "Unknown",
+    "leads": 7,
+    "opportunities": 3,
+    "wonOpportunities": 1,
+    "pipelineValue": 915000,
+    "wonValue": 270000,
+    "opportunityConversionRate": 0.42857142857142855,
+    "wonConversionRate": 0.14285714285714285
+   },
+   {
+    "source": "Walk-in",
+    "campaign": "Unknown",
+    "leads": 5,
+    "opportunities": 0,
+    "wonOpportunities": 0,
+    "pipelineValue": 0,
+    "wonValue": 0,
+    "opportunityConversionRate": 0,
+    "wonConversionRate": 0
+   }
+  ]
+ },
+ "sla-response-breaches": {
+  "generatedAt": "2026-12-22T19:36:53.445Z",
+  "thresholdHours": 24,
+  "totals": {
+   "totalLeads": 99,
+   "responseBreaches": 68,
+   "activitySlaBreaches": 0
+  },
+  "rows": [
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000037",
+    "ownerName": "Person A",
+    "totalLeads": 33,
+    "responseBreaches": 24,
+    "activitySlaBreaches": 0,
+    "breachRate": 0.7272727272727273
+   },
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000038",
+    "ownerName": "Person B",
+    "totalLeads": 32,
+    "responseBreaches": 21,
+    "activitySlaBreaches": 0,
+    "breachRate": 0.65625
+   },
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000039",
+    "ownerName": "Person C",
+    "totalLeads": 27,
+    "responseBreaches": 17,
+    "activitySlaBreaches": 0,
+    "breachRate": 0.6296296296296297
+   },
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000040",
+    "ownerName": "Person D",
+    "totalLeads": 7,
+    "responseBreaches": 6,
+    "activitySlaBreaches": 0,
+    "breachRate": 0.8571428571428571
+   }
+  ]
+ },
+ "rep-performance": {
+  "generatedAt": "2026-12-22T19:36:53.449Z",
+  "rows": [
+   {
+    "repId": "00000000-0000-4000-8000-000000000039",
+    "repName": "Person C",
+    "leadsOwned": 27,
+    "opportunitiesOwned": 26,
+    "wonOpportunities": 12,
+    "activitiesCreated": 188,
+    "callsCreated": 151,
+    "conversionRate": 0.4444444444444444,
+    "avgFirstResponseMinutes": 8247.26923076923
+   },
+   {
+    "repId": "00000000-0000-4000-8000-000000000040",
+    "repName": "Person D",
+    "leadsOwned": 7,
+    "opportunitiesOwned": 16,
+    "wonOpportunities": 12,
+    "activitiesCreated": 0,
+    "callsCreated": 0,
+    "conversionRate": 1.7142857142857142,
+    "avgFirstResponseMinutes": 6245.285714285715
+   },
+   {
+    "repId": "00000000-0000-4000-8000-000000000038",
+    "repName": "Person B",
+    "leadsOwned": 32,
+    "opportunitiesOwned": 23,
+    "wonOpportunities": 11,
+    "activitiesCreated": 185,
+    "callsCreated": 133,
+    "conversionRate": 0.34375,
+    "avgFirstResponseMinutes": 5609.0344827586205
+   },
+   {
+    "repId": "00000000-0000-4000-8000-000000000037",
+    "repName": "Person A",
+    "leadsOwned": 33,
+    "opportunitiesOwned": 28,
+    "wonOpportunities": 10,
+    "activitiesCreated": 216,
+    "callsCreated": 166,
+    "conversionRate": 0.30303030303030304,
+    "avgFirstResponseMinutes": 6303.9375
+   },
+   {
+    "repId": "00000000-0000-4000-8000-000000000041",
+    "repName": "Person E",
+    "leadsOwned": 0,
+    "opportunitiesOwned": 0,
+    "wonOpportunities": 0,
+    "activitiesCreated": 63,
+    "callsCreated": 50,
+    "conversionRate": null,
+    "avgFirstResponseMinutes": null
+   }
+  ]
+ },
+ "case-analytics": {
+  "generatedAt": "2026-12-22T19:36:53.504Z",
+  "totals": {
+   "totalCases": 24,
+   "openCases": 18,
+   "firstResponseMet": 18,
+   "firstResponseBreached": 6,
+   "resolutionMet": 18,
+   "resolutionBreached": 6,
+   "reopenRate": 0,
+   "escalationRate": 0,
+   "avgCsatScore": null,
+   "csatResponseCount": 0
+  },
+  "byChannel": [
+   {
+    "channel": "MANUAL",
+    "count": 24
+   }
+  ],
+  "byType": [
+   {
+    "typeId": "00000000-0000-4000-8000-000000000042",
+    "count": 6
+   },
+   {
+    "typeId": "00000000-0000-4000-8000-000000000043",
+    "count": 6
+   },
+   {
+    "typeId": "00000000-0000-4000-8000-000000000044",
+    "count": 6
+   },
+   {
+    "typeId": "00000000-0000-4000-8000-000000000045",
+    "count": 3
+   },
+   {
+    "typeId": "00000000-0000-4000-8000-000000000046",
+    "count": 3
+   }
+  ],
+  "byPriority": [
+   {
+    "priorityId": "00000000-0000-4000-8000-000000000047",
+    "count": 3
+   },
+   {
+    "priorityId": "00000000-0000-4000-8000-000000000048",
+    "count": 15
+   },
+   {
+    "priorityId": "00000000-0000-4000-8000-000000000049",
+    "count": 3
+   },
+   {
+    "priorityId": "00000000-0000-4000-8000-000000000050",
+    "count": 3
+   }
+  ],
+  "byStatus": [
+   {
+    "statusId": "00000000-0000-4000-8000-000000000051",
+    "count": 6
+   },
+   {
+    "statusId": "00000000-0000-4000-8000-000000000052",
+    "count": 12
+   },
+   {
+    "statusId": "00000000-0000-4000-8000-000000000053",
+    "count": 6
+   }
+  ],
+  "backlogAging": [
+   {
+    "bucket": "0-1d",
+    "count": 12
+   },
+   {
+    "bucket": "1-3d",
+    "count": 6
+   },
+   {
+    "bucket": "3-7d",
+    "count": 0
+   },
+   {
+    "bucket": "7d+",
+    "count": 0
+   }
+  ],
+  "byQueue": [
+   {
+    "queueId": "00000000-0000-4000-8000-000000000054",
+    "open": 18,
+    "avgAgeDays": 1.1383691004372425
+   }
+  ],
+  "byOwner": [
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000041",
+    "ownerName": "Person E",
+    "resolved": 0,
+    "open": 12
+   },
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000039",
+    "ownerName": "Person C",
+    "resolved": 6,
+    "open": 6
+   }
+  ],
+  "trendByWeek": [
+   {
+    "weekStart": "2026-12-13",
+    "created": 5,
+    "resolved": 5
+   },
+   {
+    "weekStart": "2026-12-20",
+    "created": 19,
+    "resolved": 1
+   }
+  ]
+ },
+ "lead-source-roi": {
+  "generatedAt": "2026-12-22T19:36:53.530Z",
+  "spendAvailable": false,
+  "rows": [
+   {
+    "source": "Website",
+    "leads": 22,
+    "opportunities": 9,
+    "wonOpportunities": 3,
+    "pipelineValue": 6665000,
+    "wonValue": 1967500,
+    "spend": null,
+    "roi": null,
+    "opportunityConversionRate": 0.4090909090909091,
+    "wonConversionRate": 0.13636363636363635
+   },
+   {
+    "source": "Meta lead ads",
+    "leads": 20,
+    "opportunities": 12,
+    "wonOpportunities": 6,
+    "pipelineValue": 8595000,
+    "wonValue": 4630000,
+    "spend": null,
+    "roi": null,
+    "opportunityConversionRate": 0.6,
+    "wonConversionRate": 0.3
+   },
+   {
+    "source": "Google Ads",
+    "leads": 13,
+    "opportunities": 6,
+    "wonOpportunities": 1,
+    "pipelineValue": 5062500,
+    "wonValue": 300000,
+    "spend": null,
+    "roi": null,
+    "opportunityConversionRate": 0.46153846153846156,
+    "wonConversionRate": 0.07692307692307693
+   },
+   {
+    "source": "CollegeDunia",
+    "leads": 9,
+    "opportunities": 3,
+    "wonOpportunities": 0,
+    "pipelineValue": 2707500,
+    "wonValue": 0,
+    "spend": null,
+    "roi": null,
+    "opportunityConversionRate": 0.3333333333333333,
+    "wonConversionRate": 0
+   },
+   {
+    "source": "Referral",
+    "leads": 8,
+    "opportunities": 5,
+    "wonOpportunities": 2,
+    "pipelineValue": 5295000,
+    "wonValue": 1320000,
+    "spend": null,
+    "roi": null,
+    "opportunityConversionRate": 0.625,
+    "wonConversionRate": 0.25
+   },
+   {
+    "source": "Shiksha",
+    "leads": 8,
+    "opportunities": 3,
+    "wonOpportunities": 0,
+    "pipelineValue": 1910000,
+    "wonValue": 0,
+    "spend": null,
+    "roi": null,
+    "opportunityConversionRate": 0.375,
+    "wonConversionRate": 0
+   },
+   {
+    "source": "Partner",
+    "leads": 7,
+    "opportunities": 3,
+    "wonOpportunities": 1,
+    "pipelineValue": 915000,
+    "wonValue": 270000,
+    "spend": null,
+    "roi": null,
+    "opportunityConversionRate": 0.42857142857142855,
+    "wonConversionRate": 0.14285714285714285
+   },
+   {
+    "source": "Education fair",
+    "leads": 7,
+    "opportunities": 2,
+    "wonOpportunities": 0,
+    "pipelineValue": 1697500,
+    "wonValue": 0,
+    "spend": null,
+    "roi": null,
+    "opportunityConversionRate": 0.2857142857142857,
+    "wonConversionRate": 0
+   },
+   {
+    "source": "Walk-in",
+    "leads": 5,
+    "opportunities": 0,
+    "wonOpportunities": 0,
+    "pipelineValue": 0,
+    "wonValue": 0,
+    "spend": null,
+    "roi": null,
+    "opportunityConversionRate": 0,
+    "wonConversionRate": 0
+   }
+  ]
+ },
+ "reassignment-impact": {
+  "generatedAt": "2026-12-22T19:36:53.546Z",
+  "thresholdHours": 24,
+  "totals": {
+   "leads": 99,
+   "opportunities": 43,
+   "wonOpportunities": 13,
+   "responseBreaches": 68
+  },
+  "rows": [
+   {
+    "bucket": "Never reassigned",
+    "assignmentEventCountMin": 0,
+    "assignmentEventCountMax": 1,
+    "leads": 99,
+    "opportunities": 43,
+    "wonOpportunities": 13,
+    "responseBreaches": 68,
+    "avgFirstResponseMinutes": 6622.702127659574,
+    "opportunityConversionRate": 0.43434343434343436,
+    "wonConversionRate": 0.13131313131313133,
+    "responseBreachRate": 0.6868686868686869
+   }
+  ]
+ },
+ "activity-call-volume-trends": {
+  "generatedAt": "2026-12-22T19:36:53.549Z",
+  "grain": "day",
+  "rows": [
+   {
+    "periodStart": "2026-11-23T18:30:00.000Z",
+    "periodEnd": "2026-11-24T18:29:59.999Z",
+    "activities": 3,
+    "calls": 2,
+    "completed": 3,
+    "overdue": 0,
+    "byType": {
+     "WhatsApp follow-up": 1,
+     "Call": 2
+    }
+   },
+   {
+    "periodStart": "2026-11-24T18:30:00.000Z",
+    "periodEnd": "2026-11-25T18:29:59.999Z",
+    "activities": 5,
+    "calls": 4,
+    "completed": 5,
+    "overdue": 0,
+    "byType": {
+     "Call": 4,
+     "Parent meeting": 1
+    }
+   },
+   {
+    "periodStart": "2026-11-25T18:30:00.000Z",
+    "periodEnd": "2026-11-26T18:29:59.999Z",
+    "activities": 8,
+    "calls": 6,
+    "completed": 8,
+    "overdue": 0,
+    "byType": {
+     "Counselling session": 1,
+     "Call": 6,
+     "WhatsApp follow-up": 1
+    }
+   },
+   {
+    "periodStart": "2026-11-26T18:30:00.000Z",
+    "periodEnd": "2026-11-27T18:29:59.999Z",
+    "activities": 3,
+    "calls": 3,
+    "completed": 3,
+    "overdue": 0,
+    "byType": {
+     "Call": 3
+    }
+   },
+   {
+    "periodStart": "2026-11-27T18:30:00.000Z",
+    "periodEnd": "2026-11-28T18:29:59.999Z",
+    "activities": 10,
+    "calls": 6,
+    "completed": 10,
+    "overdue": 0,
+    "byType": {
+     "WhatsApp follow-up": 3,
+     "Counselling session": 1,
+     "Call": 6
+    }
+   },
+   {
+    "periodStart": "2026-11-28T18:30:00.000Z",
+    "periodEnd": "2026-11-29T18:29:59.999Z",
+    "activities": 9,
+    "calls": 4,
+    "completed": 9,
+    "overdue": 0,
+    "byType": {
+     "Parent meeting": 2,
+     "Call": 4,
+     "Campus visit": 2,
+     "WhatsApp follow-up": 1
+    }
+   },
+   {
+    "periodStart": "2026-11-29T18:30:00.000Z",
+    "periodEnd": "2026-11-30T18:29:59.999Z",
+    "activities": 8,
+    "calls": 7,
+    "completed": 8,
+    "overdue": 0,
+    "byType": {
+     "Call": 7,
+     "Campus visit": 1
+    }
+   },
+   {
+    "periodStart": "2026-11-30T18:30:00.000Z",
+    "periodEnd": "2026-12-01T18:29:59.999Z",
+    "activities": 10,
+    "calls": 6,
+    "completed": 10,
+    "overdue": 0,
+    "byType": {
+     "Call": 6,
+     "WhatsApp follow-up": 2,
+     "Counselling session": 2
+    }
+   },
+   {
+    "periodStart": "2026-12-01T18:30:00.000Z",
+    "periodEnd": "2026-12-02T18:29:59.999Z",
+    "activities": 14,
+    "calls": 9,
+    "completed": 14,
+    "overdue": 0,
+    "byType": {
+     "WhatsApp follow-up": 1,
+     "Counselling session": 3,
+     "Call": 9,
+     "Campus visit": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-02T18:30:00.000Z",
+    "periodEnd": "2026-12-03T18:29:59.999Z",
+    "activities": 11,
+    "calls": 4,
+    "completed": 11,
+    "overdue": 0,
+    "byType": {
+     "Call": 4,
+     "Parent meeting": 2,
+     "Counselling session": 1,
+     "WhatsApp follow-up": 2,
+     "Campus visit": 2
+    }
+   },
+   {
+    "periodStart": "2026-12-03T18:30:00.000Z",
+    "periodEnd": "2026-12-04T18:29:59.999Z",
+    "activities": 11,
+    "calls": 8,
+    "completed": 11,
+    "overdue": 0,
+    "byType": {
+     "WhatsApp follow-up": 1,
+     "Call": 8,
+     "Campus visit": 1,
+     "Counselling session": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-04T18:30:00.000Z",
+    "periodEnd": "2026-12-05T18:29:59.999Z",
+    "activities": 13,
+    "calls": 7,
+    "completed": 13,
+    "overdue": 0,
+    "byType": {
+     "Parent meeting": 1,
+     "Call": 7,
+     "Campus visit": 1,
+     "Counselling session": 4
+    }
+   },
+   {
+    "periodStart": "2026-12-05T18:30:00.000Z",
+    "periodEnd": "2026-12-06T18:29:59.999Z",
+    "activities": 10,
+    "calls": 6,
+    "completed": 10,
+    "overdue": 0,
+    "byType": {
+     "Counselling session": 3,
+     "Call": 6,
+     "Campus visit": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-06T18:30:00.000Z",
+    "periodEnd": "2026-12-07T18:29:59.999Z",
+    "activities": 12,
+    "calls": 7,
+    "completed": 12,
+    "overdue": 0,
+    "byType": {
+     "Call": 7,
+     "Counselling session": 2,
+     "WhatsApp follow-up": 1,
+     "Campus visit": 1,
+     "Parent meeting": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-07T18:30:00.000Z",
+    "periodEnd": "2026-12-08T18:29:59.999Z",
+    "activities": 9,
+    "calls": 5,
+    "completed": 9,
+    "overdue": 0,
+    "byType": {
+     "Parent meeting": 1,
+     "Call": 5,
+     "Counselling session": 2,
+     "Campus visit": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-08T18:30:00.000Z",
+    "periodEnd": "2026-12-09T18:29:59.999Z",
+    "activities": 10,
+    "calls": 5,
+    "completed": 10,
+    "overdue": 0,
+    "byType": {
+     "Call": 5,
+     "WhatsApp follow-up": 1,
+     "Campus visit": 1,
+     "Counselling session": 3
+    }
+   },
+   {
+    "periodStart": "2026-12-09T18:30:00.000Z",
+    "periodEnd": "2026-12-10T18:29:59.999Z",
+    "activities": 12,
+    "calls": 6,
+    "completed": 12,
+    "overdue": 0,
+    "byType": {
+     "WhatsApp follow-up": 2,
+     "Call": 6,
+     "Parent meeting": 3,
+     "Counselling session": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-10T18:30:00.000Z",
+    "periodEnd": "2026-12-11T18:29:59.999Z",
+    "activities": 14,
+    "calls": 6,
+    "completed": 14,
+    "overdue": 0,
+    "byType": {
+     "Call": 6,
+     "Counselling session": 2,
+     "WhatsApp follow-up": 3,
+     "Campus visit": 2,
+     "Parent meeting": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-11T18:30:00.000Z",
+    "periodEnd": "2026-12-12T18:29:59.999Z",
+    "activities": 12,
+    "calls": 7,
+    "completed": 12,
+    "overdue": 0,
+    "byType": {
+     "Campus visit": 2,
+     "Call": 7,
+     "Counselling session": 2,
+     "WhatsApp follow-up": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-12T18:30:00.000Z",
+    "periodEnd": "2026-12-13T18:29:59.999Z",
+    "activities": 15,
+    "calls": 11,
+    "completed": 15,
+    "overdue": 0,
+    "byType": {
+     "Call": 11,
+     "Counselling session": 2,
+     "WhatsApp follow-up": 2
+    }
+   },
+   {
+    "periodStart": "2026-12-13T18:30:00.000Z",
+    "periodEnd": "2026-12-14T18:29:59.999Z",
+    "activities": 10,
+    "calls": 5,
+    "completed": 10,
+    "overdue": 0,
+    "byType": {
+     "Call": 5,
+     "Counselling session": 2,
+     "WhatsApp follow-up": 2,
+     "Campus visit": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-14T18:30:00.000Z",
+    "periodEnd": "2026-12-15T18:29:59.999Z",
+    "activities": 11,
+    "calls": 5,
+    "completed": 11,
+    "overdue": 0,
+    "byType": {
+     "Call": 5,
+     "Campus visit": 2,
+     "WhatsApp follow-up": 2,
+     "Parent meeting": 1,
+     "Counselling session": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-15T18:30:00.000Z",
+    "periodEnd": "2026-12-16T18:29:59.999Z",
+    "activities": 22,
+    "calls": 16,
+    "completed": 22,
+    "overdue": 0,
+    "byType": {
+     "Call": 16,
+     "Parent meeting": 2,
+     "Counselling session": 1,
+     "WhatsApp follow-up": 3
+    }
+   },
+   {
+    "periodStart": "2026-12-16T18:30:00.000Z",
+    "periodEnd": "2026-12-17T18:29:59.999Z",
+    "activities": 11,
+    "calls": 7,
+    "completed": 11,
+    "overdue": 0,
+    "byType": {
+     "WhatsApp follow-up": 2,
+     "Call": 7,
+     "Counselling session": 2
+    }
+   },
+   {
+    "periodStart": "2026-12-17T18:30:00.000Z",
+    "periodEnd": "2026-12-18T18:29:59.999Z",
+    "activities": 17,
+    "calls": 12,
+    "completed": 17,
+    "overdue": 0,
+    "byType": {
+     "Call": 12,
+     "Counselling session": 3,
+     "WhatsApp follow-up": 2
+    }
+   },
+   {
+    "periodStart": "2026-12-18T18:30:00.000Z",
+    "periodEnd": "2026-12-19T18:29:59.999Z",
+    "activities": 21,
+    "calls": 12,
+    "completed": 21,
+    "overdue": 0,
+    "byType": {
+     "Campus visit": 2,
+     "WhatsApp follow-up": 6,
+     "Call": 12,
+     "Counselling session": 1
+    }
+   },
+   {
+    "periodStart": "2026-12-19T18:30:00.000Z",
+    "periodEnd": "2026-12-20T18:29:59.999Z",
+    "activities": 19,
+    "calls": 10,
+    "completed": 19,
+    "overdue": 0,
+    "byType": {
+     "Call": 10,
+     "Campus visit": 1,
+     "WhatsApp follow-up": 1,
+     "Counselling session": 4,
+     "Parent meeting": 3
+    }
+   },
+   {
+    "periodStart": "2026-12-20T18:30:00.000Z",
+    "periodEnd": "2026-12-21T18:29:59.999Z",
+    "activities": 23,
+    "calls": 12,
+    "completed": 23,
+    "overdue": 0,
+    "byType": {
+     "WhatsApp follow-up": 3,
+     "Counselling session": 6,
+     "Call": 12,
+     "Parent meeting": 2
+    }
+   },
+   {
+    "periodStart": "2026-12-21T18:30:00.000Z",
+    "periodEnd": "2026-12-22T18:29:59.999Z",
+    "activities": 39,
+    "calls": 22,
+    "completed": 39,
+    "overdue": 0,
+    "byType": {
+     "Call": 22,
+     "WhatsApp follow-up": 8,
+     "Counselling session": 4,
+     "Parent meeting": 3,
+     "Campus visit": 2
+    }
+   },
+   {
+    "periodStart": "2026-12-22T18:30:00.000Z",
+    "periodEnd": "2026-12-23T18:29:59.999Z",
+    "activities": 280,
+    "calls": 280,
+    "completed": 0,
+    "overdue": 0,
+    "byType": {
+     "Call Disposition": 280
+    }
+   }
+  ]
+ },
+ "next-best-action-performance": {
+  "generatedAt": "2026-12-22T19:36:53.564Z",
+  "totals": {
+   "totalRecommendations": 0,
+   "totalResponded": 0,
+   "acceptedCount": 0,
+   "dismissedCount": 0,
+   "notUsefulCount": 0,
+   "snoozedCount": 0,
+   "acceptedRate": 0,
+   "completedCount": 0,
+   "completionRate": 0
+  },
+  "byActionType": [],
+  "byModule": [],
+  "byOwner": [],
+  "byRule": [],
+  "bySource": [],
+  "byStage": [],
+  "byTeam": [],
+  "suppressionBreakdown": [],
+  "conversionImpact": {
+   "accepted": {
+    "total": 0,
+    "convertedOrWon": 0,
+    "rate": 0
+   },
+   "notAccepted": {
+    "total": 0,
+    "convertedOrWon": 0,
+    "rate": 0
+   }
+  },
+  "responseImpact": {
+   "responded": {
+    "total": 0,
+    "convertedOrWon": 0,
+    "rate": 0
+   },
+   "noResponse": {
+    "total": 0,
+    "convertedOrWon": 0,
+    "rate": 0
+   }
+  }
+ },
+ "telephony-call-performance": {
+  "generatedAt": "2026-12-22T19:36:53.573Z",
+  "totals": {
+   "totalCalls": 220,
+   "inbound": 64,
+   "outbound": 156,
+   "answered": 109,
+   "missed": 81,
+   "failed": 30,
+   "voicemail": 0,
+   "inProgressOrUnknown": 0,
+   "answerRate": 49.5,
+   "avgDurationSeconds": 442,
+   "totalTalkTimeSeconds": 48172
+  },
+  "byAgent": [
+   {
+    "agentId": "00000000-0000-4000-8000-000000000037",
+    "agentName": "Person A",
+    "totalCalls": 73,
+    "answered": 36,
+    "answerRate": 49.3,
+    "avgDurationSeconds": 410
+   },
+   {
+    "agentId": "00000000-0000-4000-8000-000000000039",
+    "agentName": "Person C",
+    "totalCalls": 68,
+    "answered": 35,
+    "answerRate": 51.5,
+    "avgDurationSeconds": 439
+   },
+   {
+    "agentId": "00000000-0000-4000-8000-000000000038",
+    "agentName": "Person B",
+    "totalCalls": 56,
+    "answered": 24,
+    "answerRate": 42.9,
+    "avgDurationSeconds": 451
+   },
+   {
+    "agentId": "00000000-0000-4000-8000-000000000041",
+    "agentName": "Person E",
+    "totalCalls": 23,
+    "answered": 14,
+    "answerRate": 60.9,
+    "avgDurationSeconds": 516
+   }
+  ],
+  "byStatus": [
+   {
+    "status": "completed",
+    "count": 109
+   },
+   {
+    "status": "no-answer",
+    "count": 51
+   },
+   {
+    "status": "missed",
+    "count": 30
+   },
+   {
+    "status": "busy",
+    "count": 30
+   }
+  ],
+  "byProvider": [
+   {
+    "provider": "manual",
+    "count": 220
+   }
+  ]
+ },
+ "voice-bot-performance": {
+  "generatedAt": "2026-12-22T19:36:53.573Z",
+  "totals": {
+   "placed": 0,
+   "answered": 0,
+   "answerRate": 0,
+   "inbound": 0,
+   "notCalled": 0,
+   "interested": 0,
+   "callbacks": 0,
+   "transferred": 0,
+   "toListen": 0,
+   "talkMinutes": 0,
+   "conversations": 0
+  },
+  "rows": []
+ },
+ "commission-payout-summary": {
+  "generatedAt": "2026-12-22T19:36:53.574Z",
+  "partnerScoped": false,
+  "totals": {
+   "ledgerEntries": 12,
+   "earnedCommission": 874200,
+   "correctionCredits": 0,
+   "correctionDebits": 0,
+   "netCommission": 874200,
+   "draftPayout": 377600,
+   "approvedPayout": 0,
+   "invoicedPayout": 0,
+   "paidPayout": 496600,
+   "invoiceTotal": 585988
+  },
+  "payoutStatusCounts": {
+   "PAID": 1,
+   "DRAFT": 1
+  },
+  "recentCycles": [
+   {
+    "id": "00000000-0000-4000-8000-000000000055",
+    "cycleLabel": "22/11/2026 to 22/12/2026",
+    "startDate": "2026-11-21T18:30:00.000Z",
+    "endDate": "2026-12-21T18:30:00.000Z",
+    "status": "OPEN"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000056",
+    "cycleLabel": "Oct 2026",
+    "startDate": "2026-10-22T18:30:00.000Z",
+    "endDate": "2026-11-21T18:30:00.000Z",
+    "status": "CLOSED"
+   }
+  ],
+  "rows": [
+   {
+    "partnerId": "00000000-0000-4000-8000-000000000040",
+    "partnerName": "Partner A",
+    "ledgerEntries": 12,
+    "earnedCommission": 874200,
+    "correctionCredits": 0,
+    "correctionDebits": 0,
+    "netCommission": 874200,
+    "draftPayout": 377600,
+    "approvedPayout": 0,
+    "invoicedPayout": 0,
+    "paidPayout": 496600,
+    "invoiceTotal": 585988
+   }
+  ]
+ },
+ "marketing-attribution-summary": {
+  "generatedAt": "2026-12-22T19:36:53.589Z",
+  "model": "FIRST_TOUCH",
+  "bySource": []
+ },
+ "attribution-explorer": {
+  "model": "LINEAR",
+  "generatedAt": "2026-12-22T19:36:53.591Z",
+  "bySource": [],
+  "byJourney": [],
+  "byPartner": [],
+  "assistedConversions": 0,
+  "totalConversions": 0,
+  "totalRevenue": 0,
+  "touchPaths": []
+ },
+ "journey-performance": {
+  "generatedAt": "2026-12-22T19:36:53.591Z",
+  "journeys": [
+   {
+    "journeyId": "00000000-0000-4000-8000-000000000057",
+    "journeyName": "Enquiry nurture – MBA 2026",
+    "status": "DRAFT",
+    "enrolled": 0,
+    "active": 0,
+    "exited": 0,
+    "converted": 0,
+    "unsubscribed": 0,
+    "conversionRate": 0
+   }
+  ]
+ },
+ "sender-reputation": {
+  "generatedAt": "2026-12-22T19:36:53.593Z",
+  "windowDays": 30,
+  "byChannel": [],
+  "topFailureReasons": []
+ },
+ "period-comparison": {
+  "generatedAt": "2026-12-22T19:36:53.606Z",
+  "current": {
+   "start": "2026-11-30T18:30:00.000Z",
+   "end": "2026-12-22T19:36:53.602Z",
+   "leadsCreated": 75,
+   "opportunitiesCreated": 54,
+   "opportunitiesWon": 19,
+   "wonValue": 13827500,
+   "winRate": 0.3519
+  },
+  "previous": {
+   "start": "2026-10-31T18:30:00.000Z",
+   "end": "2026-11-30T18:30:00.000Z",
+   "leadsCreated": 90,
+   "opportunitiesCreated": 54,
+   "opportunitiesWon": 20,
+   "wonValue": 16574500,
+   "winRate": 0.3704
+  },
+  "percentChange": {
+   "leadsCreated": -16.67,
+   "opportunitiesCreated": 0,
+   "opportunitiesWon": -5,
+   "wonValue": -16.57,
+   "winRate": -4.99
+  }
+ },
+ "campaign-roi": {
+  "generatedAt": "2026-12-22T19:36:53.631Z",
+  "journeys": [
+   {
+    "journeyId": "00000000-0000-4000-8000-000000000057",
+    "journeyName": "Enquiry nurture – MBA 2026",
+    "status": "DRAFT",
+    "scopeType": "JOURNEY",
+    "scopeId": "00000000-0000-4000-8000-000000000057",
+    "actualSpend": 0,
+    "plannedBudget": 0,
+    "costBasis": 0,
+    "sent": 0,
+    "failed": 0,
+    "attributedRevenue": 0,
+    "wonOpportunities": 0,
+    "costPerSend": null,
+    "roi": null
+   }
+  ]
+ },
+ "cohort-funnel-progression": {
+  "generatedAt": "2026-12-22T19:36:53.632Z",
+  "dimension": "CREATED_DATE",
+  "grain": "month",
+  "rows": [
+   {
+    "cohortLabel": "2026-10-31T18:30:00.000Z",
+    "cohortStart": "2026-10-31T18:30:00.000Z",
+    "cohortEnd": "2026-11-30T18:29:59.999Z",
+    "leads": 24,
+    "opportunities": 13,
+    "stages": [
+     {
+      "stageId": "00000000-0000-4000-8000-000000000002",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 2,
+      "reachRate": 0.08333333333333333,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000001",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 3,
+      "reachRate": 0.125,
+      "avgDaysFromEntry": 20.452083333333334
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000058",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 2,
+      "reachRate": 0.08333333333333333,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000006",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 1,
+      "reachRate": 0.041666666666666664,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000004",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 1,
+      "reachRate": 0.041666666666666664,
+      "avgDaysFromEntry": 7.194444444444445
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000005",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 2,
+      "reachRate": 0.08333333333333333,
+      "avgDaysFromEntry": 5.040625
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000059",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 2,
+      "reachRate": 0.08333333333333333,
+      "avgDaysFromEntry": 0.32013888888888886
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000003",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 0,
+      "reachRate": 0,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000060",
+      "stageName": "New",
+      "order": 1,
+      "leadsReached": 0,
+      "reachRate": 0,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000061",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 0,
+      "reachRate": 0,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000062",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 1,
+      "reachRate": 0.041666666666666664,
+      "avgDaysFromEntry": 19.872222222222224
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000008",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 2,
+      "reachRate": 0.08333333333333333,
+      "avgDaysFromEntry": 7.950694444444444
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000063",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 1,
+      "reachRate": 0.041666666666666664,
+      "avgDaysFromEntry": 3.786111111111111
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000009",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 1,
+      "reachRate": 0.041666666666666664,
+      "avgDaysFromEntry": 15.23611111111111
+     }
+    ]
+   },
+   {
+    "cohortLabel": "2026-11-30T18:30:00.000Z",
+    "cohortStart": "2026-11-30T18:30:00.000Z",
+    "cohortEnd": "2026-12-31T18:29:59.999Z",
+    "leads": 75,
+    "opportunities": 30,
+    "stages": [
+     {
+      "stageId": "00000000-0000-4000-8000-000000000002",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 4,
+      "reachRate": 0.05333333333333334,
+      "avgDaysFromEntry": 4.484722222222222
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000001",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 1,
+      "reachRate": 0.013333333333333334,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000058",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 3,
+      "reachRate": 0.04,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000006",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 6,
+      "reachRate": 0.08,
+      "avgDaysFromEntry": 2.0851851851851855
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000004",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 4,
+      "reachRate": 0.05333333333333334,
+      "avgDaysFromEntry": 0.09305555555555556
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000005",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 5,
+      "reachRate": 0.06666666666666667,
+      "avgDaysFromEntry": 0.12824074074074074
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000059",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 3,
+      "reachRate": 0.04,
+      "avgDaysFromEntry": 3.158333333333333
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000003",
+      "stageName": "Enquiry",
+      "order": 1,
+      "leadsReached": 4,
+      "reachRate": 0.05333333333333334,
+      "avgDaysFromEntry": 0.21006944444444445
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000060",
+      "stageName": "New",
+      "order": 1,
+      "leadsReached": 0,
+      "reachRate": 0,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000061",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 1,
+      "reachRate": 0.013333333333333334,
+      "avgDaysFromEntry": 8.016666666666667
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000062",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 1,
+      "reachRate": 0.013333333333333334,
+      "avgDaysFromEntry": null
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000008",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 3,
+      "reachRate": 0.04,
+      "avgDaysFromEntry": 3.213888888888889
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000063",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 3,
+      "reachRate": 0.04,
+      "avgDaysFromEntry": 3.9432870370370368
+     },
+     {
+      "stageId": "00000000-0000-4000-8000-000000000009",
+      "stageName": "Counselling done",
+      "order": 2,
+      "leadsReached": 4,
+      "reachRate": 0.05333333333333334,
+      "avgDaysFromEntry": 1.7414930555555554
+     }
+    ]
+   }
+  ]
+ },
+ "funnel-explorer": {
+  "generatedAt": "2026-12-22T19:36:53.636Z",
+  "segmentDimension": "SOURCE",
+  "stageAging": [
+   {
+    "stageId": "00000000-0000-4000-8000-000000000001",
+    "stageName": "Enquiry",
+    "order": 1,
+    "openCount": 2,
+    "avgDaysInStage": 12.1,
+    "maxDaysInStage": 23.6
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000006",
+    "stageName": "Enquiry",
+    "order": 1,
+    "openCount": 3,
+    "avgDaysInStage": 6.8,
+    "maxDaysInStage": 9.5
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000002",
+    "stageName": "Enquiry",
+    "order": 1,
+    "openCount": 5,
+    "avgDaysInStage": 13.8,
+    "maxDaysInStage": 26.6
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000005",
+    "stageName": "Enquiry",
+    "order": 1,
+    "openCount": 2,
+    "avgDaysInStage": 13.4,
+    "maxDaysInStage": 23.4
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000004",
+    "stageName": "Enquiry",
+    "order": 1,
+    "openCount": 3,
+    "avgDaysInStage": 18.8,
+    "maxDaysInStage": 26.4
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000003",
+    "stageName": "Enquiry",
+    "order": 1,
+    "openCount": 1,
+    "avgDaysInStage": 15.3,
+    "maxDaysInStage": 15.3
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000008",
+    "stageName": "Counselling done",
+    "order": 2,
+    "openCount": 3,
+    "avgDaysInStage": 1.5,
+    "maxDaysInStage": 1.5
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000010",
+    "stageName": "Counselling done",
+    "order": 2,
+    "openCount": 1,
+    "avgDaysInStage": 1.6,
+    "maxDaysInStage": 1.6
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000007",
+    "stageName": "Counselling done",
+    "order": 2,
+    "openCount": 1,
+    "avgDaysInStage": 1.4,
+    "maxDaysInStage": 1.4
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000009",
+    "stageName": "Counselling done",
+    "order": 2,
+    "openCount": 1,
+    "avgDaysInStage": 2.4,
+    "maxDaysInStage": 2.4
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000012",
+    "stageName": "Application started",
+    "order": 3,
+    "openCount": 2,
+    "avgDaysInStage": 1.9,
+    "maxDaysInStage": 3.4
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000014",
+    "stageName": "Application started",
+    "order": 3,
+    "openCount": 1,
+    "avgDaysInStage": 1.4,
+    "maxDaysInStage": 1.4
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000013",
+    "stageName": "Application started",
+    "order": 3,
+    "openCount": 1,
+    "avgDaysInStage": 1.6,
+    "maxDaysInStage": 1.6
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000011",
+    "stageName": "Application started",
+    "order": 3,
+    "openCount": 1,
+    "avgDaysInStage": 2.3,
+    "maxDaysInStage": 2.3
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000015",
+    "stageName": "Application started",
+    "order": 3,
+    "openCount": 1,
+    "avgDaysInStage": 2.5,
+    "maxDaysInStage": 2.5
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000017",
+    "stageName": "Documents submitted",
+    "order": 4,
+    "openCount": 1,
+    "avgDaysInStage": 1.5,
+    "maxDaysInStage": 1.5
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000016",
+    "stageName": "Documents submitted",
+    "order": 4,
+    "openCount": 1,
+    "avgDaysInStage": 1.6,
+    "maxDaysInStage": 1.6
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000018",
+    "stageName": "Documents submitted",
+    "order": 4,
+    "openCount": 1,
+    "avgDaysInStage": 1.3,
+    "maxDaysInStage": 1.3
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000019",
+    "stageName": "Documents submitted",
+    "order": 4,
+    "openCount": 1,
+    "avgDaysInStage": 2.4,
+    "maxDaysInStage": 2.4
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000021",
+    "stageName": "Offer issued",
+    "order": 5,
+    "openCount": 1,
+    "avgDaysInStage": 1.5,
+    "maxDaysInStage": 1.5
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000022",
+    "stageName": "Offer issued",
+    "order": 5,
+    "openCount": 1,
+    "avgDaysInStage": 1.6,
+    "maxDaysInStage": 1.6
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000020",
+    "stageName": "Offer issued",
+    "order": 5,
+    "openCount": 1,
+    "avgDaysInStage": 3.5,
+    "maxDaysInStage": 3.5
+   }
+  ],
+  "dropOff": [
+   {
+    "stageId": "00000000-0000-4000-8000-000000000033",
+    "stageName": "Lost",
+    "order": 7,
+    "lostCount": 3,
+    "topReasons": []
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000035",
+    "stageName": "Lost",
+    "order": 7,
+    "lostCount": 3,
+    "topReasons": []
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000031",
+    "stageName": "Lost",
+    "order": 7,
+    "lostCount": 3,
+    "topReasons": []
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000034",
+    "stageName": "Lost",
+    "order": 7,
+    "lostCount": 1,
+    "topReasons": []
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000036",
+    "stageName": "Lost",
+    "order": 7,
+    "lostCount": 2,
+    "topReasons": []
+   },
+   {
+    "stageId": "00000000-0000-4000-8000-000000000032",
+    "stageName": "Lost",
+    "order": 7,
+    "lostCount": 1,
+    "topReasons": []
+   }
+  ],
+  "reEntryCount": 0,
+  "segments": [
+   {
+    "segment": "Unknown",
+    "totalOpportunities": 50,
+    "wonCount": 32,
+    "wonRate": 0.64
+   },
+   {
+    "segment": "Meta lead ads",
+    "totalOpportunities": 12,
+    "wonCount": 6,
+    "wonRate": 0.5
+   },
+   {
+    "segment": "Website",
+    "totalOpportunities": 9,
+    "wonCount": 3,
+    "wonRate": 0.3333
+   },
+   {
+    "segment": "Google Ads",
+    "totalOpportunities": 6,
+    "wonCount": 1,
+    "wonRate": 0.1667
+   },
+   {
+    "segment": "Referral",
+    "totalOpportunities": 5,
+    "wonCount": 2,
+    "wonRate": 0.4
+   },
+   {
+    "segment": "Partner",
+    "totalOpportunities": 3,
+    "wonCount": 1,
+    "wonRate": 0.3333
+   },
+   {
+    "segment": "Shiksha",
+    "totalOpportunities": 3,
+    "wonCount": 0,
+    "wonRate": 0
+   },
+   {
+    "segment": "CollegeDunia",
+    "totalOpportunities": 3,
+    "wonCount": 0,
+    "wonRate": 0
+   },
+   {
+    "segment": "Education fair",
+    "totalOpportunities": 2,
+    "wonCount": 0,
+    "wonRate": 0
+   }
+  ]
+ },
+ "anomaly-detection": {
+  "generatedAt": "2026-12-22T19:36:53.646Z",
+  "windowDays": 15,
+  "domains": [
+   {
+    "domain": "LEAD_VOLUME",
+    "series": [
+     {
+      "date": "2026-12-09",
+      "value": 2
+     },
+     {
+      "date": "2026-12-10",
+      "value": 1
+     },
+     {
+      "date": "2026-12-11",
+      "value": 4
+     },
+     {
+      "date": "2026-12-12",
+      "value": 6
+     },
+     {
+      "date": "2026-12-13",
+      "value": 1
+     },
+     {
+      "date": "2026-12-14",
+      "value": 1
+     },
+     {
+      "date": "2026-12-15",
+      "value": 3
+     },
+     {
+      "date": "2026-12-16",
+      "value": 2
+     },
+     {
+      "date": "2026-12-17",
+      "value": 3
+     },
+     {
+      "date": "2026-12-18",
+      "value": 1
+     },
+     {
+      "date": "2026-12-19",
+      "value": 4
+     },
+     {
+      "date": "2026-12-20",
+      "value": 8
+     },
+     {
+      "date": "2026-12-21",
+      "value": 6
+     },
+     {
+      "date": "2026-12-22",
+      "value": 3
+     },
+     {
+      "date": "2026-12-23",
+      "value": 0
+     }
+    ],
+    "baselineMean": 3.21,
+    "baselineStdDev": 2.11,
+    "latestValue": 0,
+    "latestDate": "2026-12-23",
+    "isAnomaly": false,
+    "direction": null,
+    "deviationInStdDevs": -1.52
+   },
+   {
+    "domain": "CONVERSIONS",
+    "series": [
+     {
+      "date": "2026-12-09",
+      "value": 0
+     },
+     {
+      "date": "2026-12-10",
+      "value": 0
+     },
+     {
+      "date": "2026-12-11",
+      "value": 0
+     },
+     {
+      "date": "2026-12-12",
+      "value": 0
+     },
+     {
+      "date": "2026-12-13",
+      "value": 0
+     },
+     {
+      "date": "2026-12-14",
+      "value": 0
+     },
+     {
+      "date": "2026-12-15",
+      "value": 5
+     },
+     {
+      "date": "2026-12-16",
+      "value": 1
+     },
+     {
+      "date": "2026-12-17",
+      "value": 9
+     },
+     {
+      "date": "2026-12-18",
+      "value": 4
+     },
+     {
+      "date": "2026-12-19",
+      "value": 7
+     },
+     {
+      "date": "2026-12-20",
+      "value": 9
+     },
+     {
+      "date": "2026-12-21",
+      "value": 10
+     },
+     {
+      "date": "2026-12-22",
+      "value": 0
+     },
+     {
+      "date": "2026-12-23",
+      "value": 0
+     }
+    ],
+    "baselineMean": 3.21,
+    "baselineStdDev": 3.86,
+    "latestValue": 0,
+    "latestDate": "2026-12-23",
+    "isAnomaly": false,
+    "direction": null,
+    "deviationInStdDevs": -0.83
+   },
+   {
+    "domain": "SLA_BREACHES",
+    "series": [
+     {
+      "date": "2026-12-09",
+      "value": 0
+     },
+     {
+      "date": "2026-12-10",
+      "value": 0
+     },
+     {
+      "date": "2026-12-11",
+      "value": 0
+     },
+     {
+      "date": "2026-12-12",
+      "value": 0
+     },
+     {
+      "date": "2026-12-13",
+      "value": 0
+     },
+     {
+      "date": "2026-12-14",
+      "value": 0
+     },
+     {
+      "date": "2026-12-15",
+      "value": 0
+     },
+     {
+      "date": "2026-12-16",
+      "value": 0
+     },
+     {
+      "date": "2026-12-17",
+      "value": 0
+     },
+     {
+      "date": "2026-12-18",
+      "value": 0
+     },
+     {
+      "date": "2026-12-19",
+      "value": 0
+     },
+     {
+      "date": "2026-12-20",
+      "value": 0
+     },
+     {
+      "date": "2026-12-21",
+      "value": 0
+     },
+     {
+      "date": "2026-12-22",
+      "value": 0
+     },
+     {
+      "date": "2026-12-23",
+      "value": 0
+     }
+    ],
+    "baselineMean": 0,
+    "baselineStdDev": 0,
+    "latestValue": 0,
+    "latestDate": "2026-12-23",
+    "isAnomaly": false,
+    "direction": null,
+    "deviationInStdDevs": 0
+   },
+   {
+    "domain": "PAYOUT_AMOUNT",
+    "series": [
+     {
+      "date": "2026-12-09",
+      "value": 0
+     },
+     {
+      "date": "2026-12-10",
+      "value": 0
+     },
+     {
+      "date": "2026-12-11",
+      "value": 0
+     },
+     {
+      "date": "2026-12-12",
+      "value": 0
+     },
+     {
+      "date": "2026-12-13",
+      "value": 0
+     },
+     {
+      "date": "2026-12-14",
+      "value": 0
+     },
+     {
+      "date": "2026-12-15",
+      "value": 0
+     },
+     {
+      "date": "2026-12-16",
+      "value": 0
+     },
+     {
+      "date": "2026-12-17",
+      "value": 341600
+     },
+     {
+      "date": "2026-12-18",
+      "value": 36000
+     },
+     {
+      "date": "2026-12-19",
+      "value": 0
+     },
+     {
+      "date": "2026-12-20",
+      "value": 0
+     },
+     {
+      "date": "2026-12-21",
+      "value": 0
+     },
+     {
+      "date": "2026-12-22",
+      "value": 0
+     },
+     {
+      "date": "2026-12-23",
+      "value": 0
+     }
+    ],
+    "baselineMean": 26971.43,
+    "baselineStdDev": 87750.52,
+    "latestValue": 0,
+    "latestDate": "2026-12-23",
+    "isAnomaly": false,
+    "direction": null,
+    "deviationInStdDevs": -0.31
+   },
+   {
+    "domain": "CAMPAIGN_PERFORMANCE",
+    "series": [
+     {
+      "date": "2026-12-09",
+      "value": 0
+     },
+     {
+      "date": "2026-12-10",
+      "value": 0
+     },
+     {
+      "date": "2026-12-11",
+      "value": 0
+     },
+     {
+      "date": "2026-12-12",
+      "value": 0
+     },
+     {
+      "date": "2026-12-13",
+      "value": 0
+     },
+     {
+      "date": "2026-12-14",
+      "value": 0
+     },
+     {
+      "date": "2026-12-15",
+      "value": 0
+     },
+     {
+      "date": "2026-12-16",
+      "value": 0
+     },
+     {
+      "date": "2026-12-17",
+      "value": 0
+     },
+     {
+      "date": "2026-12-18",
+      "value": 0
+     },
+     {
+      "date": "2026-12-19",
+      "value": 0
+     },
+     {
+      "date": "2026-12-20",
+      "value": 0
+     },
+     {
+      "date": "2026-12-21",
+      "value": 0
+     },
+     {
+      "date": "2026-12-22",
+      "value": 0
+     },
+     {
+      "date": "2026-12-23",
+      "value": 127
+     }
+    ],
+    "baselineMean": 0,
+    "baselineStdDev": 0,
+    "latestValue": 127,
+    "latestDate": "2026-12-23",
+    "isAnomaly": true,
+    "direction": "SPIKE",
+    "deviationInStdDevs": 0
+   },
+   {
+    "domain": "SCORING_DRIFT",
+    "series": [
+     {
+      "date": "2026-12-09",
+      "value": 0
+     },
+     {
+      "date": "2026-12-10",
+      "value": 0
+     },
+     {
+      "date": "2026-12-11",
+      "value": 0
+     },
+     {
+      "date": "2026-12-12",
+      "value": 0
+     },
+     {
+      "date": "2026-12-13",
+      "value": 0
+     },
+     {
+      "date": "2026-12-14",
+      "value": 0
+     },
+     {
+      "date": "2026-12-15",
+      "value": 0
+     },
+     {
+      "date": "2026-12-16",
+      "value": 0
+     },
+     {
+      "date": "2026-12-17",
+      "value": 0
+     },
+     {
+      "date": "2026-12-18",
+      "value": 0
+     },
+     {
+      "date": "2026-12-19",
+      "value": 0
+     },
+     {
+      "date": "2026-12-20",
+      "value": 0
+     },
+     {
+      "date": "2026-12-21",
+      "value": 0
+     },
+     {
+      "date": "2026-12-22",
+      "value": 0
+     },
+     {
+      "date": "2026-12-23",
+      "value": 0
+     }
+    ],
+    "baselineMean": 0,
+    "baselineStdDev": 0,
+    "latestValue": 0,
+    "latestDate": "2026-12-23",
+    "isAnomaly": false,
+    "direction": null,
+    "deviationInStdDevs": 0
+   },
+   {
+    "domain": "SERVICE_BACKLOG",
+    "series": [
+     {
+      "date": "2026-12-09",
+      "value": 0
+     },
+     {
+      "date": "2026-12-10",
+      "value": 0
+     },
+     {
+      "date": "2026-12-11",
+      "value": 0
+     },
+     {
+      "date": "2026-12-12",
+      "value": 0
+     },
+     {
+      "date": "2026-12-13",
+      "value": 0
+     },
+     {
+      "date": "2026-12-14",
+      "value": 0
+     },
+     {
+      "date": "2026-12-15",
+      "value": 0
+     },
+     {
+      "date": "2026-12-16",
+      "value": 0
+     },
+     {
+      "date": "2026-12-17",
+      "value": 0
+     },
+     {
+      "date": "2026-12-18",
+      "value": 2
+     },
+     {
+      "date": "2026-12-19",
+      "value": -2
+     },
+     {
+      "date": "2026-12-20",
+      "value": 4
+     },
+     {
+      "date": "2026-12-21",
+      "value": 2
+     },
+     {
+      "date": "2026-12-22",
+      "value": 12
+     },
+     {
+      "date": "2026-12-23",
+      "value": 0
+     }
+    ],
+    "baselineMean": 1.29,
+    "baselineStdDev": 3.26,
+    "latestValue": 0,
+    "latestDate": "2026-12-23",
+    "isAnomaly": false,
+    "direction": null,
+    "deviationInStdDevs": -0.39
+   }
+  ]
+ },
+ "forecast": {
+  "generatedAt": "2026-12-22T19:36:53.646Z",
+  "historyDays": 30,
+  "horizonDays": 7,
+  "domains": [
+   {
+    "domain": "CAMPAIGN_VOLUME",
+    "history": [
+     {
+      "date": "2026-11-24",
+      "value": 0
+     },
+     {
+      "date": "2026-11-25",
+      "value": 0
+     },
+     {
+      "date": "2026-11-26",
+      "value": 0
+     },
+     {
+      "date": "2026-11-27",
+      "value": 0
+     },
+     {
+      "date": "2026-11-28",
+      "value": 0
+     },
+     {
+      "date": "2026-11-29",
+      "value": 0
+     },
+     {
+      "date": "2026-11-30",
+      "value": 0
+     },
+     {
+      "date": "2026-12-01",
+      "value": 0
+     },
+     {
+      "date": "2026-12-02",
+      "value": 0
+     },
+     {
+      "date": "2026-12-03",
+      "value": 0
+     },
+     {
+      "date": "2026-12-04",
+      "value": 0
+     },
+     {
+      "date": "2026-12-05",
+      "value": 0
+     }
+    ],
+    "forecast": [
+     {
+      "date": "2026-12-24",
+      "value": 0
+     },
+     {
+      "date": "2026-12-25",
+      "value": 0
+     },
+     {
+      "date": "2026-12-26",
+      "value": 0
+     },
+     {
+      "date": "2026-12-27",
+      "value": 0
+     },
+     {
+      "date": "2026-12-28",
+      "value": 0
+     },
+     {
+      "date": "2026-12-29",
+      "value": 0
+     },
+     {
+      "date": "2026-12-30",
+      "value": 0
+     }
+    ],
+    "slope": 0,
+    "intercept": 0
+   },
+   {
+    "domain": "TASK_BACKLOG",
+    "history": [
+     {
+      "date": "2026-11-24",
+      "value": -1
+     },
+     {
+      "date": "2026-11-25",
+      "value": 0
+     },
+     {
+      "date": "2026-11-26",
+      "value": 2
+     },
+     {
+      "date": "2026-11-27",
+      "value": 0
+     },
+     {
+      "date": "2026-11-28",
+      "value": -2
+     },
+     {
+      "date": "2026-11-29",
+      "value": 3
+     },
+     {
+      "date": "2026-11-30",
+      "value": -1
+     },
+     {
+      "date": "2026-12-01",
+      "value": -3
+     },
+     {
+      "date": "2026-12-02",
+      "value": 0
+     },
+     {
+      "date": "2026-12-03",
+      "value": 1
+     },
+     {
+      "date": "2026-12-04",
+      "value": 1
+     },
+     {
+      "date": "2026-12-05",
+      "value": -1
+     }
+    ],
+    "forecast": [
+     {
+      "date": "2026-12-24",
+      "value": 8.74
+     },
+     {
+      "date": "2026-12-25",
+      "value": 9.09
+     },
+     {
+      "date": "2026-12-26",
+      "value": 9.45
+     },
+     {
+      "date": "2026-12-27",
+      "value": 9.81
+     },
+     {
+      "date": "2026-12-28",
+      "value": 10.17
+     },
+     {
+      "date": "2026-12-29",
+      "value": 10.53
+     },
+     {
+      "date": "2026-12-30",
+      "value": 10.89
+     }
+    ],
+    "slope": 0.3593,
+    "intercept": -2.04
+   },
+   {
+    "domain": "SLA_BREACH_RISK",
+    "history": [
+     {
+      "date": "2026-11-24",
+      "value": 0
+     },
+     {
+      "date": "2026-11-25",
+      "value": 0
+     },
+     {
+      "date": "2026-11-26",
+      "value": 0
+     },
+     {
+      "date": "2026-11-27",
+      "value": 0
+     },
+     {
+      "date": "2026-11-28",
+      "value": 0
+     },
+     {
+      "date": "2026-11-29",
+      "value": 0
+     },
+     {
+      "date": "2026-11-30",
+      "value": 0
+     },
+     {
+      "date": "2026-12-01",
+      "value": 0
+     },
+     {
+      "date": "2026-12-02",
+      "value": 0
+     },
+     {
+      "date": "2026-12-03",
+      "value": 0
+     },
+     {
+      "date": "2026-12-04",
+      "value": 0
+     },
+     {
+      "date": "2026-12-05",
+      "value": 0
+     }
+    ],
+    "forecast": [
+     {
+      "date": "2026-12-24",
+      "value": 0
+     },
+     {
+      "date": "2026-12-25",
+      "value": 0
+     },
+     {
+      "date": "2026-12-26",
+      "value": 0
+     },
+     {
+      "date": "2026-12-27",
+      "value": 0
+     },
+     {
+      "date": "2026-12-28",
+      "value": 0
+     },
+     {
+      "date": "2026-12-29",
+      "value": 0
+     },
+     {
+      "date": "2026-12-30",
+      "value": 0
+     }
+    ],
+    "slope": 0,
+    "intercept": 0
+   },
+   {
+    "domain": "PARTNER_PAYOUT_PROJECTION",
+    "history": [
+     {
+      "date": "2026-11-24",
+      "value": 0
+     },
+     {
+      "date": "2026-11-25",
+      "value": 0
+     },
+     {
+      "date": "2026-11-26",
+      "value": 0
+     },
+     {
+      "date": "2026-11-27",
+      "value": 0
+     },
+     {
+      "date": "2026-11-28",
+      "value": 0
+     },
+     {
+      "date": "2026-11-29",
+      "value": 0
+     },
+     {
+      "date": "2026-11-30",
+      "value": 0
+     },
+     {
+      "date": "2026-12-01",
+      "value": 0
+     },
+     {
+      "date": "2026-12-02",
+      "value": 0
+     },
+     {
+      "date": "2026-12-03",
+      "value": 0
+     },
+     {
+      "date": "2026-12-04",
+      "value": 0
+     },
+     {
+      "date": "2026-12-05",
+      "value": 0
+     }
+    ],
+    "forecast": [
+     {
+      "date": "2026-12-24",
+      "value": 34970.11
+     },
+     {
+      "date": "2026-12-25",
+      "value": 36414.21
+     },
+     {
+      "date": "2026-12-26",
+      "value": 37858.3
+     },
+     {
+      "date": "2026-12-27",
+      "value": 39302.4
+     },
+     {
+      "date": "2026-12-28",
+      "value": 40746.49
+     },
+     {
+      "date": "2026-12-29",
+      "value": 42190.58
+     },
+     {
+      "date": "2026-12-30",
+      "value": 43634.68
+     }
+    ],
+    "slope": 1444.0934,
+    "intercept": -8352.69
+   }
+  ]
+ },
+ "data-quality": {
+  "generatedAt": "2026-12-22T19:36:53.761Z",
+  "staleDays": 30,
+  "totals": {
+   "totalLeads": 99,
+   "duplicateEmailGroups": 0,
+   "duplicatePhoneGroups": 0,
+   "duplicateLeads": 0,
+   "staleLeads": 0,
+   "missingRequiredFieldLeads": 0,
+   "missingOwner": 0,
+   "missingEmail": 0,
+   "missingPhone": 0,
+   "invalidUtmTouches": 0,
+   "slaBreaches": 0,
+   "opportunitiesMissingStageRequiredFields": 0
+  },
+  "issues": [
+   {
+    "type": "duplicate_email",
+    "label": "Duplicate email groups",
+    "count": 0,
+    "sampleLeadIds": []
+   },
+   {
+    "type": "duplicate_phone",
+    "label": "Duplicate phone groups",
+    "count": 0,
+    "sampleLeadIds": []
+   },
+   {
+    "type": "stale_leads",
+    "label": "Stale leads (30+ days)",
+    "count": 0,
+    "sampleLeadIds": []
+   },
+   {
+    "type": "missing_required_fields",
+    "label": "Leads missing required fields",
+    "count": 0,
+    "sampleLeadIds": []
+   },
+   {
+    "type": "missing_owner",
+    "label": "Leads missing owner",
+    "count": 0,
+    "sampleLeadIds": []
+   },
+   {
+    "type": "missing_email",
+    "label": "Leads missing email",
+    "count": 0,
+    "sampleLeadIds": []
+   },
+   {
+    "type": "missing_phone",
+    "label": "Leads missing phone",
+    "count": 0,
+    "sampleLeadIds": []
+   },
+   {
+    "type": "invalid_utm_combination",
+    "label": "Attribution touches with medium/campaign but no source",
+    "count": 0,
+    "sampleLeadIds": []
+   },
+   {
+    "type": "sla_breaches",
+    "label": "Open tasks in SLA breach",
+    "count": 0,
+    "sampleLeadIds": []
+   },
+   {
+    "type": "stage_required_fields",
+    "label": "Opportunities past first stage missing amount",
+    "count": 0,
+    "sampleLeadIds": []
+   }
+  ]
+ },
+ "executive-scorecard": {
+  "generatedAt": "2026-12-22T19:36:53.646Z",
+  "sections": [
+   {
+    "key": "marketing_roi",
+    "label": "Marketing ROI",
+    "metrics": [
+     {
+      "label": "Journeys tracked",
+      "value": 1
+     },
+     {
+      "label": "Total spend",
+      "value": 0
+     },
+     {
+      "label": "Total attributed revenue",
+      "value": 0
+     }
+    ]
+   },
+   {
+    "key": "counselor_productivity",
+    "label": "Counselor / Rep Productivity",
+    "metrics": [
+     {
+      "label": "Reps tracked",
+      "value": 5
+     },
+     {
+      "label": "Won opportunities (all reps)",
+      "value": 45
+     },
+     {
+      "label": "Activities created (all reps)",
+      "value": 652
+     }
+    ]
+   },
+   {
+    "key": "partner_performance",
+    "label": "Partner Performance",
+    "metrics": [
+     {
+      "label": "Net commission",
+      "value": 874200
+     },
+     {
+      "label": "Ledger entries",
+      "value": 12
+     }
+    ]
+   },
+   {
+    "key": "payout_exposure",
+    "label": "Payout Exposure",
+    "metrics": [
+     {
+      "label": "Draft payout",
+      "value": 377600
+     },
+     {
+      "label": "Approved payout",
+      "value": 0
+     },
+     {
+      "label": "Invoiced payout",
+      "value": 0
+     },
+     {
+      "label": "Paid payout",
+      "value": 496600
+     }
+    ]
+   },
+   {
+    "key": "service_case_sla",
+    "label": "Service / Case SLA",
+    "metrics": [
+     {
+      "label": "Open cases",
+      "value": 18
+     },
+     {
+      "label": "First response breached",
+      "value": 6
+     },
+     {
+      "label": "Resolution breached",
+      "value": 6
+     },
+     {
+      "label": "Reopen rate",
+      "value": 0
+     }
+    ]
+   },
+   {
+    "key": "telephony_performance",
+    "label": "Telephony Performance",
+    "metrics": [
+     {
+      "label": "Total calls",
+      "value": 220
+     },
+     {
+      "label": "Answer rate",
+      "value": 49.5
+     },
+     {
+      "label": "Avg duration (seconds)",
+      "value": 442
+     }
+    ]
+   },
+   {
+    "key": "data_quality",
+    "label": "Data Quality",
+    "metrics": [
+     {
+      "label": "Duplicate leads",
+      "value": 0
+     },
+     {
+      "label": "Stale leads",
+      "value": 0
+     },
+     {
+      "label": "Missing owner",
+      "value": 0
+     },
+     {
+      "label": "SLA breaches",
+      "value": 0
+     }
+    ]
+   }
+  ]
+ },
+ "data-quality-history": {
+  "generatedAt": "2026-12-22T19:36:53.821Z",
+  "rows": []
+ },
+ "automation-performance": {
+  "generatedAt": "2026-12-22T19:36:53.823Z",
+  "totals": {
+   "totalRuns": 0,
+   "completed": 0,
+   "failed": 0,
+   "waiting": 0
+  },
+  "rows": [
+   {
+    "automationId": "00000000-0000-4000-8000-000000000064",
+    "automationName": "[Journey] Enquiry nurture – MBA 2026",
+    "isActive": false,
+    "totalRuns": 0,
+    "completed": 0,
+    "failed": 0,
+    "waiting": 0,
+    "skipped": 0,
+    "successRate": null,
+    "avgDurationMinutes": null
+   },
+   {
+    "automationId": "00000000-0000-4000-8000-000000000065",
+    "automationName": "Fee paid: welcome email (draft)",
+    "isActive": false,
+    "totalRuns": 0,
+    "completed": 0,
+    "failed": 0,
+    "waiting": 0,
+    "skipped": 0,
+    "successRate": null,
+    "avgDurationMinutes": null
+   },
+   {
+    "automationId": "00000000-0000-4000-8000-000000000066",
+    "automationName": "Lost: ask for feedback (draft)",
+    "isActive": false,
+    "totalRuns": 0,
+    "completed": 0,
+    "failed": 0,
+    "waiting": 0,
+    "skipped": 0,
+    "successRate": null,
+    "avgDurationMinutes": null
+   },
+   {
+    "automationId": "00000000-0000-4000-8000-000000000067",
+    "automationName": "No answer twice: WhatsApp nudge (draft)",
+    "isActive": false,
+    "totalRuns": 0,
+    "completed": 0,
+    "failed": 0,
+    "waiting": 0,
+    "skipped": 0,
+    "successRate": null,
+    "avgDurationMinutes": null
+   },
+   {
+    "automationId": "00000000-0000-4000-8000-000000000068",
+    "automationName": "Walk-in: call within the hour",
+    "isActive": true,
+    "totalRuns": 0,
+    "completed": 0,
+    "failed": 0,
+    "waiting": 0,
+    "skipped": 0,
+    "successRate": null,
+    "avgDurationMinutes": null
+   }
+  ]
+ },
+ "form-drop-off": {
+  "generatedAt": "2026-12-22T19:36:53.826Z",
+  "totals": {
+   "totalForms": 1,
+   "totalSessions": 1,
+   "totalSubmissions": 22
+  },
+  "rows": [
+   {
+    "formId": "00000000-0000-4000-8000-000000000069",
+    "formName": "Website enquiry",
+    "tabId": "tab_1",
+    "tabIndex": 0,
+    "tabLabel": "Tab 1",
+    "sessions": 1,
+    "dropOffFromPrevious": null,
+    "dropOffRate": null
+   }
+  ]
+ },
+ "task-sla-performance": {
+  "generatedAt": "2026-12-22T19:36:53.827Z",
+  "totals": {
+   "totalTasks": 153,
+   "firstActionBreaches": 0,
+   "completionBreaches": 105,
+   "completionMet": 0
+  },
+  "rows": [
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000039",
+    "ownerName": "Person C",
+    "teamId": "00000000-0000-4000-8000-000000000070",
+    "teamName": "Admissions – South",
+    "totalTasks": 48,
+    "openTasks": 32,
+    "firstActionBreaches": 0,
+    "completionBreaches": 36,
+    "completionMet": 0,
+    "breachRate": 1
+   },
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000037",
+    "ownerName": "Person A",
+    "teamId": "00000000-0000-4000-8000-000000000070",
+    "teamName": "Admissions – South",
+    "totalTasks": 45,
+    "openTasks": 31,
+    "firstActionBreaches": 0,
+    "completionBreaches": 31,
+    "completionMet": 0,
+    "breachRate": 1
+   },
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000038",
+    "ownerName": "Person B",
+    "teamId": "00000000-0000-4000-8000-000000000070",
+    "teamName": "Admissions – South",
+    "totalTasks": 39,
+    "openTasks": 26,
+    "firstActionBreaches": 0,
+    "completionBreaches": 23,
+    "completionMet": 0,
+    "breachRate": 1
+   },
+   {
+    "ownerId": "00000000-0000-4000-8000-000000000041",
+    "ownerName": "Person E",
+    "teamId": "00000000-0000-4000-8000-000000000070",
+    "teamName": "Admissions – South",
+    "totalTasks": 21,
+    "openTasks": 10,
+    "firstActionBreaches": 0,
+    "completionBreaches": 15,
+    "completionMet": 0,
+    "breachRate": 1
+   }
+  ],
+  "byModule": [
+   {
+    "module": "LEAD",
+    "totalTasks": 104,
+    "completionBreaches": 73,
+    "completionMet": 0
+   },
+   {
+    "module": "OPPORTUNITY",
+    "totalTasks": 49,
+    "completionBreaches": 32,
+    "completionMet": 0
+   }
+  ]
+ },
+ "distribution-fairness": {
+  "generatedAt": "2026-12-22T19:36:53.837Z",
+  "totals": {
+   "totalAssignments": 427,
+   "totalUsers": 4,
+   "meanPerUser": 106.8
+  },
+  "rows": [
+   {
+    "userId": "00000000-0000-4000-8000-000000000037",
+    "userName": "Person A",
+    "totalAssigned": 133,
+    "leadAssigned": 94,
+    "opportunityAssigned": 39,
+    "deviationFromMean": 26.3
+   },
+   {
+    "userId": "00000000-0000-4000-8000-000000000039",
+    "userName": "Person C",
+    "totalAssigned": 129,
+    "leadAssigned": 92,
+    "opportunityAssigned": 37,
+    "deviationFromMean": 22.3
+   },
+   {
+    "userId": "00000000-0000-4000-8000-000000000038",
+    "userName": "Person B",
+    "totalAssigned": 118,
+    "leadAssigned": 86,
+    "opportunityAssigned": 32,
+    "deviationFromMean": 11.3
+   },
+   {
+    "userId": "00000000-0000-4000-8000-000000000040",
+    "userName": "Person D",
+    "totalAssigned": 47,
+    "leadAssigned": 28,
+    "opportunityAssigned": 19,
+    "deviationFromMean": -59.7
+   }
+  ]
+ },
+ "split-test-performance": {
+  "generatedAt": "2026-12-22T19:36:53.838Z",
+  "totals": {
+   "totalSplitNodes": 0,
+   "totalExecutions": 0
+  },
+  "rows": []
+ },
+ "counsellor_day_summary": {
+  "key": "counsellor_day_summary",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "talkTimeOnly": true,
+  "providers": [
+   "plivo"
+  ],
+  "totals": {
+   "calls": 111,
+   "made": 83,
+   "received": 28,
+   "finished": 102,
+   "connected": 41,
+   "good": 28,
+   "talkSeconds": 8060,
+   "leadsCalled": 62,
+   "undisposed": 23,
+   "dispositions": 70,
+   "linked": 39,
+   "unlinked": 31,
+   "followUpsSet": 27,
+   "due": 34,
+   "done": 17,
+   "onTime": 11,
+   "late": 6,
+   "missed": 15,
+   "upcoming": 2,
+   "workDays": 36,
+   "workSeconds": 1374024.116628,
+   "callsPerHour": 0.21484339061271496,
+   "longestGapSeconds": 48918,
+   "firstCallAt": "2026-12-16T20:18:33.493Z",
+   "lastCallAt": "2026-12-22T15:13:24.493Z"
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000700",
+    "person": "Person A",
+    "team": null,
+    "calls": 11,
+    "made": 8,
+    "received": 3,
+    "finished": 8,
+    "connected": 4,
+    "good": 1,
+    "talkSeconds": 513,
+    "leadsCalled": 6,
+    "undisposed": 3,
+    "dispositions": 4,
+    "linked": 1,
+    "unlinked": 3,
+    "followUpsSet": 2,
+    "due": 4,
+    "done": 2,
+    "onTime": 1,
+    "late": 1,
+    "missed": 2,
+    "upcoming": 0,
+    "workDays": 5,
+    "workSeconds": 114275.038876,
+    "callsPerHour": 0.2835264841621037,
+    "longestGapSeconds": 35304,
+    "firstCallAt": "2026-12-18T01:51:53.493Z",
+    "lastCallAt": "2026-12-22T05:57:20.493Z"
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "team": null,
+    "calls": 16,
+    "made": 8,
+    "received": 8,
+    "finished": 14,
+    "connected": 4,
+    "good": 3,
+    "talkSeconds": 823,
+    "leadsCalled": 7,
+    "undisposed": 2,
+    "dispositions": 9,
+    "linked": 6,
+    "unlinked": 3,
+    "followUpsSet": 4,
+    "due": 5,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 3,
+    "upcoming": 0,
+    "workDays": 6,
+    "workSeconds": 135259.019438,
+    "callsPerHour": 0.26615600312333826,
+    "longestGapSeconds": 28522,
+    "firstCallAt": "2026-12-17T01:20:02.493Z",
+    "lastCallAt": "2026-12-21T21:00:48.493Z"
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "team": "Team A",
+    "calls": 18,
+    "made": 14,
+    "received": 4,
+    "finished": 17,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 1200,
+    "leadsCalled": 10,
+    "undisposed": 4,
+    "dispositions": 18,
+    "linked": 8,
+    "unlinked": 10,
+    "followUpsSet": 6,
+    "due": 7,
+    "done": 3,
+    "onTime": 2,
+    "late": 1,
+    "missed": 3,
+    "upcoming": 1,
+    "workDays": 6,
+    "workSeconds": 333464.019438,
+    "callsPerHour": 0.15114074401472488,
+    "longestGapSeconds": 45375,
+    "firstCallAt": "2026-12-16T20:18:33.493Z",
+    "lastCallAt": "2026-12-21T15:18:59.493Z"
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "calls": 26,
+    "made": 21,
+    "received": 5,
+    "finished": 26,
+    "connected": 9,
+    "good": 7,
+    "talkSeconds": 1944,
+    "leadsCalled": 14,
+    "undisposed": 4,
+    "dispositions": 12,
+    "linked": 11,
+    "unlinked": 1,
+    "followUpsSet": 2,
+    "due": 4,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 2,
+    "upcoming": 0,
+    "workDays": 6,
+    "workSeconds": 282747.019438,
+    "callsPerHour": 0.28010905351865883,
+    "longestGapSeconds": 41026.777369,
+    "firstCallAt": "2026-12-16T23:44:45.493Z",
+    "lastCallAt": "2026-12-22T03:50:46.493Z"
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000704",
+    "person": "Person E",
+    "team": "Team A",
+    "calls": 10,
+    "made": 8,
+    "received": 2,
+    "finished": 9,
+    "connected": 4,
+    "good": 2,
+    "talkSeconds": 515,
+    "leadsCalled": 6,
+    "undisposed": 1,
+    "dispositions": 11,
+    "linked": 5,
+    "unlinked": 6,
+    "followUpsSet": 6,
+    "due": 5,
+    "done": 3,
+    "onTime": 2,
+    "late": 1,
+    "missed": 2,
+    "upcoming": 0,
+    "workDays": 7,
+    "workSeconds": 215129.980562,
+    "callsPerHour": 0.15060662356478197,
+    "longestGapSeconds": 48918,
+    "firstCallAt": "2026-12-17T03:04:42.493Z",
+    "lastCallAt": "2026-12-22T15:13:24.493Z"
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "team": null,
+    "calls": 20,
+    "made": 18,
+    "received": 2,
+    "finished": 18,
+    "connected": 8,
+    "good": 7,
+    "talkSeconds": 1942,
+    "leadsCalled": 16,
+    "undisposed": 3,
+    "dispositions": 16,
+    "linked": 8,
+    "unlinked": 8,
+    "followUpsSet": 7,
+    "due": 9,
+    "done": 5,
+    "onTime": 2,
+    "late": 3,
+    "missed": 3,
+    "upcoming": 1,
+    "workDays": 6,
+    "workSeconds": 293149.038876,
+    "callsPerHour": 0.2210479701671816,
+    "longestGapSeconds": 33971,
+    "firstCallAt": "2026-12-16T22:41:42.493Z",
+    "lastCallAt": "2026-12-21T22:03:18.493Z"
+   },
+   {
+    "personId": null,
+    "person": "Nobody",
+    "team": null,
+    "calls": 10,
+    "made": 6,
+    "received": 4,
+    "finished": 10,
+    "connected": 6,
+    "good": 5,
+    "talkSeconds": 1123,
+    "leadsCalled": 6,
+    "undisposed": 6,
+    "dispositions": 0,
+    "linked": 0,
+    "unlinked": 0,
+    "followUpsSet": 0,
+    "due": 0,
+    "done": 0,
+    "onTime": 0,
+    "late": 0,
+    "missed": 0,
+    "upcoming": 0,
+    "workDays": 0,
+    "workSeconds": null,
+    "callsPerHour": null,
+    "longestGapSeconds": null,
+    "firstCallAt": null,
+    "lastCallAt": null
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "calls": 28,
+    "made": 22,
+    "received": 6,
+    "finished": 26,
+    "connected": 10,
+    "good": 5,
+    "talkSeconds": 1715,
+    "leadsCalled": 16,
+    "undisposed": 5,
+    "dispositions": 29,
+    "linked": 13,
+    "unlinked": 16,
+    "followUpsSet": 12,
+    "due": 12,
+    "done": 6,
+    "onTime": 4,
+    "late": 2,
+    "missed": 5,
+    "upcoming": 1
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "calls": 26,
+    "made": 21,
+    "received": 5,
+    "finished": 26,
+    "connected": 9,
+    "good": 7,
+    "talkSeconds": 1944,
+    "leadsCalled": 14,
+    "undisposed": 4,
+    "dispositions": 12,
+    "linked": 11,
+    "unlinked": 1,
+    "followUpsSet": 2,
+    "due": 4,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 2,
+    "upcoming": 0
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "calls": 57,
+    "made": 40,
+    "received": 17,
+    "finished": 50,
+    "connected": 22,
+    "good": 16,
+    "talkSeconds": 4401,
+    "leadsCalled": 35,
+    "undisposed": 14,
+    "dispositions": 29,
+    "linked": 15,
+    "unlinked": 14,
+    "followUpsSet": 13,
+    "due": 18,
+    "done": 9,
+    "onTime": 5,
+    "late": 4,
+    "missed": 8,
+    "upcoming": 1
+   }
+  ],
+  "days": [
+   {
+    "day": "2026-12-23",
+    "calls": 0,
+    "made": 0,
+    "received": 0,
+    "finished": 0,
+    "connected": 0,
+    "good": 0,
+    "talkSeconds": 0,
+    "leadsCalled": 0,
+    "undisposed": 0,
+    "dispositions": 1,
+    "linked": 0,
+    "unlinked": 1,
+    "followUpsSet": 1,
+    "due": 4,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 0,
+    "upcoming": 2,
+    "workDays": 1,
+    "workSeconds": 0,
+    "callsPerHour": null,
+    "longestGapSeconds": 0,
+    "firstCallAt": null,
+    "lastCallAt": null
+   },
+   {
+    "day": "2026-12-22",
+    "calls": 10,
+    "made": 8,
+    "received": 2,
+    "finished": 9,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 999,
+    "leadsCalled": 7,
+    "undisposed": 3,
+    "dispositions": 7,
+    "linked": 4,
+    "unlinked": 3,
+    "followUpsSet": 3,
+    "due": 7,
+    "done": 3,
+    "onTime": 3,
+    "late": 0,
+    "missed": 4,
+    "upcoming": 0,
+    "workDays": 6,
+    "workSeconds": 89532.038876,
+    "callsPerHour": 0.40209069794399793,
+    "longestGapSeconds": 40697,
+    "firstCallAt": "2026-12-21T21:00:48.493Z",
+    "lastCallAt": "2026-12-22T15:13:24.493Z"
+   },
+   {
+    "day": "2026-12-21",
+    "calls": 23,
+    "made": 15,
+    "received": 8,
+    "finished": 22,
+    "connected": 10,
+    "good": 10,
+    "talkSeconds": 2504,
+    "leadsCalled": 12,
+    "undisposed": 7,
+    "dispositions": 14,
+    "linked": 9,
+    "unlinked": 5,
+    "followUpsSet": 4,
+    "due": 6,
+    "done": 2,
+    "onTime": 0,
+    "late": 2,
+    "missed": 4,
+    "upcoming": 0,
+    "workDays": 6,
+    "workSeconds": 191561.019438,
+    "callsPerHour": 0.3006874789505003,
+    "longestGapSeconds": 38657,
+    "firstCallAt": "2026-12-20T19:52:50.493Z",
+    "lastCallAt": "2026-12-21T16:37:35.493Z"
+   },
+   {
+    "day": "2026-12-20",
+    "calls": 22,
+    "made": 16,
+    "received": 6,
+    "finished": 19,
+    "connected": 7,
+    "good": 4,
+    "talkSeconds": 1433,
+    "leadsCalled": 16,
+    "undisposed": 5,
+    "dispositions": 12,
+    "linked": 6,
+    "unlinked": 6,
+    "followUpsSet": 6,
+    "due": 4,
+    "done": 3,
+    "onTime": 1,
+    "late": 2,
+    "missed": 1,
+    "upcoming": 0,
+    "workDays": 6,
+    "workSeconds": 278902,
+    "callsPerHour": 0.18070863600834702,
+    "longestGapSeconds": 40660,
+    "firstCallAt": "2026-12-19T18:45:07.493Z",
+    "lastCallAt": "2026-12-20T15:31:43.493Z"
+   },
+   {
+    "day": "2026-12-19",
+    "calls": 15,
+    "made": 13,
+    "received": 2,
+    "finished": 14,
+    "connected": 6,
+    "good": 4,
+    "talkSeconds": 1160,
+    "leadsCalled": 11,
+    "undisposed": 3,
+    "dispositions": 8,
+    "linked": 5,
+    "unlinked": 3,
+    "followUpsSet": 4,
+    "due": 6,
+    "done": 4,
+    "onTime": 3,
+    "late": 1,
+    "missed": 2,
+    "upcoming": 0,
+    "workDays": 6,
+    "workSeconds": 235227,
+    "callsPerHour": 0.19895675241362598,
+    "longestGapSeconds": 35304,
+    "firstCallAt": "2026-12-18T19:29:59.493Z",
+    "lastCallAt": "2026-12-19T18:13:33.493Z"
+   },
+   {
+    "day": "2026-12-18",
+    "calls": 24,
+    "made": 19,
+    "received": 5,
+    "finished": 23,
+    "connected": 6,
+    "good": 4,
+    "talkSeconds": 997,
+    "leadsCalled": 17,
+    "undisposed": 1,
+    "dispositions": 13,
+    "linked": 9,
+    "unlinked": 4,
+    "followUpsSet": 4,
+    "due": 3,
+    "done": 2,
+    "onTime": 1,
+    "late": 1,
+    "missed": 1,
+    "upcoming": 0,
+    "workDays": 6,
+    "workSeconds": 308308,
+    "callsPerHour": 0.22185606601191016,
+    "longestGapSeconds": 48918,
+    "firstCallAt": "2026-12-17T18:30:38.493Z",
+    "lastCallAt": "2026-12-18T18:16:01.493Z"
+   },
+   {
+    "day": "2026-12-17",
+    "calls": 17,
+    "made": 12,
+    "received": 5,
+    "finished": 15,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 967,
+    "leadsCalled": 10,
+    "undisposed": 4,
+    "dispositions": 15,
+    "linked": 6,
+    "unlinked": 9,
+    "followUpsSet": 5,
+    "due": 4,
+    "done": 1,
+    "onTime": 1,
+    "late": 0,
+    "missed": 3,
+    "upcoming": 0,
+    "workDays": 5,
+    "workSeconds": 270494.058314,
+    "callsPerHour": 0.13308979954823924,
+    "longestGapSeconds": 30751.980562,
+    "firstCallAt": "2026-12-16T20:18:33.493Z",
+    "lastCallAt": "2026-12-17T15:30:15.493Z"
+   }
+  ]
+ },
+ "counsellor_performance": {
+  "key": "counsellor_performance",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "talkTimeOnly": true,
+  "providers": [
+   "plivo"
+  ],
+  "totals": {
+   "calls": 111,
+   "made": 83,
+   "received": 28,
+   "finished": 102,
+   "connected": 41,
+   "good": 28,
+   "talkSeconds": 8060,
+   "leadsCalled": 62,
+   "undisposed": 23,
+   "dispositions": 70,
+   "linked": 39,
+   "unlinked": 31,
+   "followUpsSet": 27,
+   "due": 34,
+   "done": 17,
+   "onTime": 11,
+   "late": 6,
+   "missed": 15,
+   "upcoming": 2,
+   "movedForward": 59,
+   "won": 24,
+   "lost": 24,
+   "newLeads": 24,
+   "firstResponseMinutes": 1129.8265428571428,
+   "lateFirstResponses": 19,
+   "previousCalls": 144,
+   "previousConnected": 54,
+   "previousFinished": 128,
+   "previousTalkSeconds": 10881,
+   "previousDispositions": 90
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000700",
+    "person": "Person A",
+    "team": null,
+    "calls": 11,
+    "made": 8,
+    "received": 3,
+    "finished": 8,
+    "connected": 4,
+    "good": 1,
+    "talkSeconds": 513,
+    "leadsCalled": 6,
+    "undisposed": 3,
+    "dispositions": 4,
+    "linked": 1,
+    "unlinked": 3,
+    "followUpsSet": 2,
+    "due": 4,
+    "done": 2,
+    "onTime": 1,
+    "late": 1,
+    "missed": 2,
+    "upcoming": 0,
+    "movedForward": 6,
+    "won": 4,
+    "lost": 0,
+    "newLeads": 4,
+    "firstResponseMinutes": 1110.5172833333334,
+    "lateFirstResponses": 4,
+    "previousCalls": 24,
+    "previousConnected": 10,
+    "previousFinished": 22,
+    "previousTalkSeconds": 1096,
+    "previousDispositions": 15
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "team": null,
+    "calls": 16,
+    "made": 8,
+    "received": 8,
+    "finished": 14,
+    "connected": 4,
+    "good": 3,
+    "talkSeconds": 823,
+    "leadsCalled": 7,
+    "undisposed": 2,
+    "dispositions": 9,
+    "linked": 6,
+    "unlinked": 3,
+    "followUpsSet": 4,
+    "due": 5,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 3,
+    "upcoming": 0,
+    "movedForward": 7,
+    "won": 4,
+    "lost": 3,
+    "newLeads": 1,
+    "firstResponseMinutes": null,
+    "lateFirstResponses": 1,
+    "previousCalls": 20,
+    "previousConnected": 6,
+    "previousFinished": 17,
+    "previousTalkSeconds": 758,
+    "previousDispositions": 15
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "team": "Team A",
+    "calls": 18,
+    "made": 14,
+    "received": 4,
+    "finished": 17,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 1200,
+    "leadsCalled": 10,
+    "undisposed": 4,
+    "dispositions": 18,
+    "linked": 8,
+    "unlinked": 10,
+    "followUpsSet": 6,
+    "due": 7,
+    "done": 3,
+    "onTime": 2,
+    "late": 1,
+    "missed": 3,
+    "upcoming": 1,
+    "movedForward": 16,
+    "won": 6,
+    "lost": 4,
+    "newLeads": 6,
+    "firstResponseMinutes": null,
+    "lateFirstResponses": 5,
+    "previousCalls": 29,
+    "previousConnected": 11,
+    "previousFinished": 25,
+    "previousTalkSeconds": 2391,
+    "previousDispositions": 10
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "calls": 26,
+    "made": 21,
+    "received": 5,
+    "finished": 26,
+    "connected": 9,
+    "good": 7,
+    "talkSeconds": 1944,
+    "leadsCalled": 14,
+    "undisposed": 4,
+    "dispositions": 12,
+    "linked": 11,
+    "unlinked": 1,
+    "followUpsSet": 2,
+    "due": 4,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 2,
+    "upcoming": 0,
+    "movedForward": 12,
+    "won": 3,
+    "lost": 6,
+    "newLeads": 8,
+    "firstResponseMinutes": 791.8668208333333,
+    "lateFirstResponses": 4,
+    "previousCalls": 19,
+    "previousConnected": 8,
+    "previousFinished": 17,
+    "previousTalkSeconds": 2151,
+    "previousDispositions": 18
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000704",
+    "person": "Person E",
+    "team": "Team A",
+    "calls": 10,
+    "made": 8,
+    "received": 2,
+    "finished": 9,
+    "connected": 4,
+    "good": 2,
+    "talkSeconds": 515,
+    "leadsCalled": 6,
+    "undisposed": 1,
+    "dispositions": 11,
+    "linked": 5,
+    "unlinked": 6,
+    "followUpsSet": 6,
+    "due": 5,
+    "done": 3,
+    "onTime": 2,
+    "late": 1,
+    "missed": 2,
+    "upcoming": 0,
+    "movedForward": 8,
+    "won": 5,
+    "lost": 6,
+    "newLeads": 2,
+    "firstResponseMinutes": null,
+    "lateFirstResponses": 2,
+    "previousCalls": 17,
+    "previousConnected": 5,
+    "previousFinished": 17,
+    "previousTalkSeconds": 1507,
+    "previousDispositions": 12
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "team": null,
+    "calls": 20,
+    "made": 18,
+    "received": 2,
+    "finished": 18,
+    "connected": 8,
+    "good": 7,
+    "talkSeconds": 1942,
+    "leadsCalled": 16,
+    "undisposed": 3,
+    "dispositions": 16,
+    "linked": 8,
+    "unlinked": 8,
+    "followUpsSet": 7,
+    "due": 9,
+    "done": 5,
+    "onTime": 2,
+    "late": 3,
+    "missed": 3,
+    "upcoming": 1,
+    "movedForward": 10,
+    "won": 2,
+    "lost": 5,
+    "newLeads": 3,
+    "firstResponseMinutes": 1815.4006166666668,
+    "lateFirstResponses": 3,
+    "previousCalls": 20,
+    "previousConnected": 7,
+    "previousFinished": 17,
+    "previousTalkSeconds": 1289,
+    "previousDispositions": 20
+   },
+   {
+    "personId": null,
+    "person": "Nobody",
+    "team": null,
+    "calls": 10,
+    "made": 6,
+    "received": 4,
+    "finished": 10,
+    "connected": 6,
+    "good": 5,
+    "talkSeconds": 1123,
+    "leadsCalled": 6,
+    "undisposed": 6,
+    "dispositions": 0,
+    "linked": 0,
+    "unlinked": 0,
+    "followUpsSet": 0,
+    "due": 0,
+    "done": 0,
+    "onTime": 0,
+    "late": 0,
+    "missed": 0,
+    "upcoming": 0,
+    "movedForward": 0,
+    "won": 0,
+    "lost": 0,
+    "newLeads": 0,
+    "firstResponseMinutes": null,
+    "lateFirstResponses": 0,
+    "previousCalls": 15,
+    "previousConnected": 7,
+    "previousFinished": 13,
+    "previousTalkSeconds": 1689,
+    "previousDispositions": 0
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "calls": 28,
+    "made": 22,
+    "received": 6,
+    "finished": 26,
+    "connected": 10,
+    "good": 5,
+    "talkSeconds": 1715,
+    "leadsCalled": 16,
+    "undisposed": 5,
+    "dispositions": 29,
+    "linked": 13,
+    "unlinked": 16,
+    "followUpsSet": 12,
+    "due": 12,
+    "done": 6,
+    "onTime": 4,
+    "late": 2,
+    "missed": 5,
+    "upcoming": 1,
+    "movedForward": 24,
+    "won": 11,
+    "lost": 10
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "calls": 26,
+    "made": 21,
+    "received": 5,
+    "finished": 26,
+    "connected": 9,
+    "good": 7,
+    "talkSeconds": 1944,
+    "leadsCalled": 14,
+    "undisposed": 4,
+    "dispositions": 12,
+    "linked": 11,
+    "unlinked": 1,
+    "followUpsSet": 2,
+    "due": 4,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 2,
+    "upcoming": 0,
+    "movedForward": 12,
+    "won": 3,
+    "lost": 6
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "calls": 57,
+    "made": 40,
+    "received": 17,
+    "finished": 50,
+    "connected": 22,
+    "good": 16,
+    "talkSeconds": 4401,
+    "leadsCalled": 35,
+    "undisposed": 14,
+    "dispositions": 29,
+    "linked": 15,
+    "unlinked": 14,
+    "followUpsSet": 13,
+    "due": 18,
+    "done": 9,
+    "onTime": 5,
+    "late": 4,
+    "missed": 8,
+    "upcoming": 1,
+    "movedForward": 23,
+    "won": 10,
+    "lost": 8
+   }
+  ],
+  "previousPeriod": {
+   "from": "2026-12-10",
+   "to": "2026-12-16"
+  },
+  "average": {
+   "people": 6,
+   "calls": 16.833333333333332,
+   "made": 12.833333333333334,
+   "received": 4,
+   "connected": 5.833333333333333,
+   "finished": 15.333333333333334,
+   "good": 3.8333333333333335,
+   "talkSeconds": 1156.1666666666667,
+   "leadsCalled": 9.833333333333334,
+   "dispositions": 11.666666666666666,
+   "followUpsSet": 4.5,
+   "due": 5.666666666666667,
+   "onTime": 1.8333333333333333,
+   "missed": 2.5,
+   "movedForward": 9.833333333333334,
+   "won": 4,
+   "lost": 4
+  },
+  "firstResponse": {
+   "basis": "MIXED",
+   "definition": "The first outgoing call, email, WhatsApp or meeting by a person. A call counts even if nobody answers. Automatic messages and voice bot calls don't count."
+  }
+ },
+ "call_log": {
+  "key": "call_log",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "talkTimeOnly": true,
+  "providers": [
+   "plivo"
+  ],
+  "totals": {
+   "calls": 111,
+   "made": 83,
+   "received": 28,
+   "finished": 102,
+   "connected": 41,
+   "good": 28,
+   "talkSeconds": 8060,
+   "leadsCalled": 62,
+   "undisposed": 23
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000700",
+    "person": "Person A",
+    "team": null,
+    "calls": 11,
+    "made": 8,
+    "received": 3,
+    "finished": 8,
+    "connected": 4,
+    "good": 1,
+    "talkSeconds": 513,
+    "leadsCalled": 6,
+    "undisposed": 3
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "team": null,
+    "calls": 16,
+    "made": 8,
+    "received": 8,
+    "finished": 14,
+    "connected": 4,
+    "good": 3,
+    "talkSeconds": 823,
+    "leadsCalled": 7,
+    "undisposed": 2
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "team": "Team A",
+    "calls": 18,
+    "made": 14,
+    "received": 4,
+    "finished": 17,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 1200,
+    "leadsCalled": 10,
+    "undisposed": 4
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "calls": 26,
+    "made": 21,
+    "received": 5,
+    "finished": 26,
+    "connected": 9,
+    "good": 7,
+    "talkSeconds": 1944,
+    "leadsCalled": 14,
+    "undisposed": 4
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000704",
+    "person": "Person E",
+    "team": "Team A",
+    "calls": 10,
+    "made": 8,
+    "received": 2,
+    "finished": 9,
+    "connected": 4,
+    "good": 2,
+    "talkSeconds": 515,
+    "leadsCalled": 6,
+    "undisposed": 1
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "team": null,
+    "calls": 20,
+    "made": 18,
+    "received": 2,
+    "finished": 18,
+    "connected": 8,
+    "good": 7,
+    "talkSeconds": 1942,
+    "leadsCalled": 16,
+    "undisposed": 3
+   },
+   {
+    "personId": null,
+    "person": "Nobody",
+    "team": null,
+    "calls": 10,
+    "made": 6,
+    "received": 4,
+    "finished": 10,
+    "connected": 6,
+    "good": 5,
+    "talkSeconds": 1123,
+    "leadsCalled": 6,
+    "undisposed": 6
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "calls": 28,
+    "made": 22,
+    "received": 6,
+    "finished": 26,
+    "connected": 10,
+    "good": 5,
+    "talkSeconds": 1715,
+    "leadsCalled": 16,
+    "undisposed": 5
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "calls": 26,
+    "made": 21,
+    "received": 5,
+    "finished": 26,
+    "connected": 9,
+    "good": 7,
+    "talkSeconds": 1944,
+    "leadsCalled": 14,
+    "undisposed": 4
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "calls": 57,
+    "made": 40,
+    "received": 17,
+    "finished": 50,
+    "connected": 22,
+    "good": 16,
+    "talkSeconds": 4401,
+    "leadsCalled": 35,
+    "undisposed": 14
+   }
+  ],
+  "days": [
+   {
+    "day": "2026-12-22",
+    "calls": 10,
+    "made": 8,
+    "received": 2,
+    "finished": 9,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 999,
+    "leadsCalled": 7,
+    "undisposed": 3
+   },
+   {
+    "day": "2026-12-21",
+    "calls": 23,
+    "made": 15,
+    "received": 8,
+    "finished": 22,
+    "connected": 10,
+    "good": 10,
+    "talkSeconds": 2504,
+    "leadsCalled": 12,
+    "undisposed": 7
+   },
+   {
+    "day": "2026-12-20",
+    "calls": 22,
+    "made": 16,
+    "received": 6,
+    "finished": 19,
+    "connected": 7,
+    "good": 4,
+    "talkSeconds": 1433,
+    "leadsCalled": 16,
+    "undisposed": 5
+   },
+   {
+    "day": "2026-12-19",
+    "calls": 15,
+    "made": 13,
+    "received": 2,
+    "finished": 14,
+    "connected": 6,
+    "good": 4,
+    "talkSeconds": 1160,
+    "leadsCalled": 11,
+    "undisposed": 3
+   },
+   {
+    "day": "2026-12-18",
+    "calls": 24,
+    "made": 19,
+    "received": 5,
+    "finished": 23,
+    "connected": 6,
+    "good": 4,
+    "talkSeconds": 997,
+    "leadsCalled": 17,
+    "undisposed": 1
+   },
+   {
+    "day": "2026-12-17",
+    "calls": 17,
+    "made": 12,
+    "received": 5,
+    "finished": 15,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 967,
+    "leadsCalled": 10,
+    "undisposed": 4
+   }
+  ]
+ },
+ "calls_by_hour": {
+  "key": "calls_by_hour",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": "OUTBOUND",
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "totals": {
+   "calls": 83,
+   "made": 83,
+   "received": 0,
+   "finished": 78,
+   "connected": 34,
+   "good": 22,
+   "talkSeconds": 6647,
+   "leadsCalled": 62,
+   "undisposed": 18
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000700",
+    "person": "Person A",
+    "team": null,
+    "calls": 8,
+    "made": 8,
+    "received": 0,
+    "finished": 6,
+    "connected": 3,
+    "good": 0,
+    "talkSeconds": 123,
+    "leadsCalled": 6,
+    "undisposed": 3
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "team": null,
+    "calls": 8,
+    "made": 8,
+    "received": 0,
+    "finished": 8,
+    "connected": 2,
+    "good": 1,
+    "talkSeconds": 298,
+    "leadsCalled": 7,
+    "undisposed": 0
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "team": "Team A",
+    "calls": 14,
+    "made": 14,
+    "received": 0,
+    "finished": 14,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 1200,
+    "leadsCalled": 10,
+    "undisposed": 4
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "calls": 21,
+    "made": 21,
+    "received": 0,
+    "finished": 21,
+    "connected": 8,
+    "good": 6,
+    "talkSeconds": 1812,
+    "leadsCalled": 14,
+    "undisposed": 4
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000704",
+    "person": "Person E",
+    "team": "Team A",
+    "calls": 8,
+    "made": 8,
+    "received": 0,
+    "finished": 7,
+    "connected": 3,
+    "good": 1,
+    "talkSeconds": 394,
+    "leadsCalled": 6,
+    "undisposed": 0
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "team": null,
+    "calls": 18,
+    "made": 18,
+    "received": 0,
+    "finished": 16,
+    "connected": 8,
+    "good": 7,
+    "talkSeconds": 1942,
+    "leadsCalled": 16,
+    "undisposed": 3
+   },
+   {
+    "personId": null,
+    "person": "Nobody",
+    "team": null,
+    "calls": 6,
+    "made": 6,
+    "received": 0,
+    "finished": 6,
+    "connected": 4,
+    "good": 4,
+    "talkSeconds": 878,
+    "leadsCalled": 6,
+    "undisposed": 4
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "calls": 22,
+    "made": 22,
+    "received": 0,
+    "finished": 21,
+    "connected": 9,
+    "good": 4,
+    "talkSeconds": 1594,
+    "leadsCalled": 16,
+    "undisposed": 4
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "calls": 21,
+    "made": 21,
+    "received": 0,
+    "finished": 21,
+    "connected": 8,
+    "good": 6,
+    "talkSeconds": 1812,
+    "leadsCalled": 14,
+    "undisposed": 4
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "calls": 40,
+    "made": 40,
+    "received": 0,
+    "finished": 36,
+    "connected": 17,
+    "good": 12,
+    "talkSeconds": 3241,
+    "leadsCalled": 35,
+    "undisposed": 10
+   }
+  ],
+  "hours": [
+   {
+    "hour": 0,
+    "calls": 3,
+    "finished": 3,
+    "connected": 1
+   },
+   {
+    "hour": 1,
+    "calls": 4,
+    "finished": 4,
+    "connected": 2
+   },
+   {
+    "hour": 2,
+    "calls": 6,
+    "finished": 6,
+    "connected": 3
+   },
+   {
+    "hour": 3,
+    "calls": 6,
+    "finished": 5,
+    "connected": 1
+   },
+   {
+    "hour": 4,
+    "calls": 4,
+    "finished": 4,
+    "connected": 0
+   },
+   {
+    "hour": 5,
+    "calls": 8,
+    "finished": 7,
+    "connected": 3
+   },
+   {
+    "hour": 6,
+    "calls": 3,
+    "finished": 3,
+    "connected": 0
+   },
+   {
+    "hour": 7,
+    "calls": 3,
+    "finished": 3,
+    "connected": 1
+   },
+   {
+    "hour": 8,
+    "calls": 5,
+    "finished": 5,
+    "connected": 4
+   },
+   {
+    "hour": 9,
+    "calls": 7,
+    "finished": 7,
+    "connected": 4
+   },
+   {
+    "hour": 10,
+    "calls": 4,
+    "finished": 4,
+    "connected": 1
+   },
+   {
+    "hour": 11,
+    "calls": 2,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 12,
+    "calls": 3,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 13,
+    "calls": 2,
+    "finished": 2,
+    "connected": 0
+   },
+   {
+    "hour": 15,
+    "calls": 2,
+    "finished": 2,
+    "connected": 2
+   },
+   {
+    "hour": 16,
+    "calls": 2,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 17,
+    "calls": 3,
+    "finished": 3,
+    "connected": 1
+   },
+   {
+    "hour": 18,
+    "calls": 3,
+    "finished": 3,
+    "connected": 2
+   },
+   {
+    "hour": 19,
+    "calls": 3,
+    "finished": 3,
+    "connected": 2
+   },
+   {
+    "hour": 20,
+    "calls": 2,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 21,
+    "calls": 4,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 22,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 23,
+    "calls": 3,
+    "finished": 3,
+    "connected": 1
+   }
+  ],
+  "weekdays": [
+   {
+    "weekday": 1,
+    "calls": 15,
+    "finished": 15,
+    "connected": 9
+   },
+   {
+    "weekday": 2,
+    "calls": 8,
+    "finished": 7,
+    "connected": 4
+   },
+   {
+    "weekday": 4,
+    "calls": 12,
+    "finished": 11,
+    "connected": 5
+   },
+   {
+    "weekday": 5,
+    "calls": 19,
+    "finished": 18,
+    "connected": 5
+   },
+   {
+    "weekday": 6,
+    "calls": 13,
+    "finished": 13,
+    "connected": 5
+   },
+   {
+    "weekday": 0,
+    "calls": 16,
+    "finished": 14,
+    "connected": 6
+   }
+  ],
+  "cells": [
+   {
+    "hour": 21,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 1,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 4,
+    "weekday": 4,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 18,
+    "weekday": 5,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 2,
+    "weekday": 6,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 5,
+    "weekday": 4,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 5,
+    "weekday": 2,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 18,
+    "weekday": 6,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 15,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 5,
+    "weekday": 1,
+    "calls": 2,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 3,
+    "weekday": 2,
+    "calls": 3,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 13,
+    "weekday": 4,
+    "calls": 2,
+    "finished": 2,
+    "connected": 0
+   },
+   {
+    "hour": 8,
+    "weekday": 4,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 7,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 17,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 3,
+    "weekday": 5,
+    "calls": 2,
+    "finished": 2,
+    "connected": 0
+   },
+   {
+    "hour": 1,
+    "weekday": 5,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 3,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 0,
+    "weekday": 5,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 5,
+    "weekday": 0,
+    "calls": 2,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 7,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 11,
+    "weekday": 2,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 2,
+    "weekday": 2,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 19,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 20,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 19,
+    "weekday": 5,
+    "calls": 2,
+    "finished": 2,
+    "connected": 2
+   },
+   {
+    "hour": 7,
+    "weekday": 5,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 9,
+    "weekday": 5,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 10,
+    "weekday": 6,
+    "calls": 2,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 23,
+    "weekday": 5,
+    "calls": 2,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 21,
+    "weekday": 5,
+    "calls": 1,
+    "finished": 0,
+    "connected": 0
+   },
+   {
+    "hour": 2,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 4,
+    "weekday": 5,
+    "calls": 2,
+    "finished": 2,
+    "connected": 0
+   },
+   {
+    "hour": 0,
+    "weekday": 6,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 11,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 10,
+    "weekday": 5,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 18,
+    "weekday": 4,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 0,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 6,
+    "weekday": 4,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 21,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 0,
+    "connected": 0
+   },
+   {
+    "hour": 20,
+    "weekday": 6,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 2,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 5,
+    "weekday": 5,
+    "calls": 2,
+    "finished": 2,
+    "connected": 0
+   },
+   {
+    "hour": 9,
+    "weekday": 6,
+    "calls": 2,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 6,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 23,
+    "weekday": 6,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 6,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 21,
+    "weekday": 4,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 12,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 9,
+    "weekday": 0,
+    "calls": 2,
+    "finished": 2,
+    "connected": 2
+   },
+   {
+    "hour": 8,
+    "weekday": 6,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 9,
+    "weekday": 2,
+    "calls": 2,
+    "finished": 2,
+    "connected": 0
+   },
+   {
+    "hour": 22,
+    "weekday": 1,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 2,
+    "weekday": 5,
+    "calls": 2,
+    "finished": 2,
+    "connected": 0
+   },
+   {
+    "hour": 17,
+    "weekday": 0,
+    "calls": 2,
+    "finished": 2,
+    "connected": 0
+   },
+   {
+    "hour": 10,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   },
+   {
+    "hour": 8,
+    "weekday": 1,
+    "calls": 3,
+    "finished": 3,
+    "connected": 2
+   },
+   {
+    "hour": 15,
+    "weekday": 4,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 1,
+    "weekday": 4,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 1,
+    "weekday": 0,
+    "calls": 1,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 16,
+    "weekday": 6,
+    "calls": 2,
+    "finished": 2,
+    "connected": 1
+   },
+   {
+    "hour": 12,
+    "weekday": 4,
+    "calls": 2,
+    "finished": 1,
+    "connected": 1
+   },
+   {
+    "hour": 4,
+    "weekday": 6,
+    "calls": 1,
+    "finished": 1,
+    "connected": 0
+   }
+  ]
+ },
+ "disposition_summary": {
+  "key": "disposition_summary",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "totals": {
+   "dispositions": 70,
+   "linked": 39,
+   "unlinked": 31,
+   "followUpsSet": 27,
+   "outcomes": 4
+  },
+  "outcomes": [
+   {
+    "outcomeId": "00000000-0000-4000-8000-000000000708",
+    "outcome": "Not interested",
+    "count": 30,
+    "leads": 20
+   },
+   {
+    "outcomeId": "00000000-0000-4000-8000-000000000709",
+    "outcome": "Interested",
+    "count": 25,
+    "leads": 23
+   },
+   {
+    "outcomeId": "00000000-0000-4000-8000-000000000710",
+    "outcome": "Did not pick up",
+    "count": 11,
+    "leads": 11
+   },
+   {
+    "outcomeId": null,
+    "outcome": "No outcome chosen",
+    "count": 4,
+    "leads": 4
+   }
+  ],
+  "subOutcomes": [
+   {
+    "outcomeId": "00000000-0000-4000-8000-000000000708",
+    "subOutcomeId": "00000000-0000-4000-8000-000000000711",
+    "outcome": "Not interested",
+    "subOutcome": "Fees too high",
+    "count": 15,
+    "leads": 10
+   },
+   {
+    "outcomeId": "00000000-0000-4000-8000-000000000709",
+    "subOutcomeId": "00000000-0000-4000-8000-000000000712",
+    "outcome": "Interested",
+    "subOutcome": "Wants a visit",
+    "count": 13,
+    "leads": 11
+   }
+  ],
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "count": 18,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 10,
+     "00000000-0000-4000-8000-000000000709": 3,
+     "00000000-0000-4000-8000-000000000710": 4,
+     "": 1
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "count": 16,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 8,
+     "00000000-0000-4000-8000-000000000709": 4,
+     "00000000-0000-4000-8000-000000000710": 3,
+     "": 1
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "count": 12,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 4,
+     "00000000-0000-4000-8000-000000000709": 5,
+     "00000000-0000-4000-8000-000000000710": 2,
+     "": 1
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000704",
+    "person": "Person E",
+    "count": 11,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 2,
+     "00000000-0000-4000-8000-000000000709": 7,
+     "00000000-0000-4000-8000-000000000710": 1,
+     "": 1
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "count": 9,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 3,
+     "00000000-0000-4000-8000-000000000709": 5,
+     "00000000-0000-4000-8000-000000000710": 1
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000700",
+    "person": "Person A",
+    "count": 4,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 3,
+     "00000000-0000-4000-8000-000000000709": 1
+    }
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "dispositions": 29,
+    "linked": 13,
+    "unlinked": 16,
+    "followUpsSet": 12
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "dispositions": 12,
+    "linked": 11,
+    "unlinked": 1,
+    "followUpsSet": 2
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "dispositions": 29,
+    "linked": 15,
+    "unlinked": 14,
+    "followUpsSet": 13
+   }
+  ],
+  "sources": [
+   {
+    "source": "Walk-in",
+    "count": 25,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 9,
+     "00000000-0000-4000-8000-000000000709": 11,
+     "00000000-0000-4000-8000-000000000710": 2,
+     "": 3
+    }
+   },
+   {
+    "source": null,
+    "count": 24,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 15,
+     "00000000-0000-4000-8000-000000000709": 7,
+     "00000000-0000-4000-8000-000000000710": 2
+    }
+   },
+   {
+    "source": "Website",
+    "count": 15,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 5,
+     "00000000-0000-4000-8000-000000000709": 4,
+     "00000000-0000-4000-8000-000000000710": 6
+    }
+   },
+   {
+    "source": "Partner",
+    "count": 6,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 1,
+     "00000000-0000-4000-8000-000000000709": 3,
+     "00000000-0000-4000-8000-000000000710": 1,
+     "": 1
+    }
+   }
+  ],
+  "types": [
+   {
+    "typeId": null,
+    "type": "No opportunity",
+    "count": 39,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 20,
+     "00000000-0000-4000-8000-000000000709": 13,
+     "00000000-0000-4000-8000-000000000710": 5,
+     "": 1
+    }
+   },
+   {
+    "typeId": "00000000-0000-4000-8000-000000000713",
+    "type": "Type 1",
+    "count": 18,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 4,
+     "00000000-0000-4000-8000-000000000709": 7,
+     "00000000-0000-4000-8000-000000000710": 5,
+     "": 2
+    }
+   },
+   {
+    "typeId": "00000000-0000-4000-8000-000000000714",
+    "type": "Type 2",
+    "count": 13,
+    "byOutcome": {
+     "00000000-0000-4000-8000-000000000708": 6,
+     "00000000-0000-4000-8000-000000000709": 5,
+     "00000000-0000-4000-8000-000000000710": 1,
+     "": 1
+    }
+   }
+  ],
+  "interest": [
+   {
+    "interest": "HOT",
+    "count": 21
+   },
+   {
+    "interest": "WARM",
+    "count": 14
+   },
+   {
+    "interest": "COLD",
+    "count": 14
+   }
+  ],
+  "lostReasons": [
+   {
+    "reason": "Joined elsewhere",
+    "count": 6
+   }
+  ]
+ },
+ "disposition_log": {
+  "key": "disposition_log",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "totals": {
+   "dispositions": 70,
+   "linked": 39,
+   "unlinked": 31,
+   "followUpsSet": 27
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000700",
+    "person": "Person A",
+    "team": null,
+    "dispositions": 4,
+    "linked": 1,
+    "unlinked": 3,
+    "followUpsSet": 2
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "team": null,
+    "dispositions": 9,
+    "linked": 6,
+    "unlinked": 3,
+    "followUpsSet": 4
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "team": "Team A",
+    "dispositions": 18,
+    "linked": 8,
+    "unlinked": 10,
+    "followUpsSet": 6
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "dispositions": 12,
+    "linked": 11,
+    "unlinked": 1,
+    "followUpsSet": 2
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000704",
+    "person": "Person E",
+    "team": "Team A",
+    "dispositions": 11,
+    "linked": 5,
+    "unlinked": 6,
+    "followUpsSet": 6
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "team": null,
+    "dispositions": 16,
+    "linked": 8,
+    "unlinked": 8,
+    "followUpsSet": 7
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "dispositions": 29,
+    "linked": 13,
+    "unlinked": 16,
+    "followUpsSet": 12
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "dispositions": 12,
+    "linked": 11,
+    "unlinked": 1,
+    "followUpsSet": 2
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "dispositions": 29,
+    "linked": 15,
+    "unlinked": 14,
+    "followUpsSet": 13
+   }
+  ],
+  "days": [
+   {
+    "day": "2026-12-23",
+    "dispositions": 1,
+    "linked": 0,
+    "unlinked": 1,
+    "followUpsSet": 1
+   },
+   {
+    "day": "2026-12-22",
+    "dispositions": 7,
+    "linked": 4,
+    "unlinked": 3,
+    "followUpsSet": 3
+   },
+   {
+    "day": "2026-12-21",
+    "dispositions": 14,
+    "linked": 9,
+    "unlinked": 5,
+    "followUpsSet": 4
+   },
+   {
+    "day": "2026-12-20",
+    "dispositions": 12,
+    "linked": 6,
+    "unlinked": 6,
+    "followUpsSet": 6
+   },
+   {
+    "day": "2026-12-19",
+    "dispositions": 8,
+    "linked": 5,
+    "unlinked": 3,
+    "followUpsSet": 4
+   },
+   {
+    "day": "2026-12-18",
+    "dispositions": 13,
+    "linked": 9,
+    "unlinked": 4,
+    "followUpsSet": 4
+   },
+   {
+    "day": "2026-12-17",
+    "dispositions": 15,
+    "linked": 6,
+    "unlinked": 9,
+    "followUpsSet": 5
+   }
+  ]
+ },
+ "call_disposition_gaps": {
+  "key": "call_disposition_gaps",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "totals": {
+   "calls": 111,
+   "made": 83,
+   "received": 28,
+   "finished": 102,
+   "connected": 41,
+   "good": 28,
+   "talkSeconds": 8060,
+   "leadsCalled": 62,
+   "undisposed": 23,
+   "dispositions": 70,
+   "linked": 39,
+   "unlinked": 31,
+   "followUpsSet": 27
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000700",
+    "person": "Person A",
+    "team": null,
+    "calls": 11,
+    "made": 8,
+    "received": 3,
+    "finished": 8,
+    "connected": 4,
+    "good": 1,
+    "talkSeconds": 513,
+    "leadsCalled": 6,
+    "undisposed": 3,
+    "dispositions": 4,
+    "linked": 1,
+    "unlinked": 3,
+    "followUpsSet": 2
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "team": null,
+    "calls": 16,
+    "made": 8,
+    "received": 8,
+    "finished": 14,
+    "connected": 4,
+    "good": 3,
+    "talkSeconds": 823,
+    "leadsCalled": 7,
+    "undisposed": 2,
+    "dispositions": 9,
+    "linked": 6,
+    "unlinked": 3,
+    "followUpsSet": 4
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "team": "Team A",
+    "calls": 18,
+    "made": 14,
+    "received": 4,
+    "finished": 17,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 1200,
+    "leadsCalled": 10,
+    "undisposed": 4,
+    "dispositions": 18,
+    "linked": 8,
+    "unlinked": 10,
+    "followUpsSet": 6
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "calls": 26,
+    "made": 21,
+    "received": 5,
+    "finished": 26,
+    "connected": 9,
+    "good": 7,
+    "talkSeconds": 1944,
+    "leadsCalled": 14,
+    "undisposed": 4,
+    "dispositions": 12,
+    "linked": 11,
+    "unlinked": 1,
+    "followUpsSet": 2
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000704",
+    "person": "Person E",
+    "team": "Team A",
+    "calls": 10,
+    "made": 8,
+    "received": 2,
+    "finished": 9,
+    "connected": 4,
+    "good": 2,
+    "talkSeconds": 515,
+    "leadsCalled": 6,
+    "undisposed": 1,
+    "dispositions": 11,
+    "linked": 5,
+    "unlinked": 6,
+    "followUpsSet": 6
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "team": null,
+    "calls": 20,
+    "made": 18,
+    "received": 2,
+    "finished": 18,
+    "connected": 8,
+    "good": 7,
+    "talkSeconds": 1942,
+    "leadsCalled": 16,
+    "undisposed": 3,
+    "dispositions": 16,
+    "linked": 8,
+    "unlinked": 8,
+    "followUpsSet": 7
+   },
+   {
+    "personId": null,
+    "person": "Nobody",
+    "team": null,
+    "calls": 10,
+    "made": 6,
+    "received": 4,
+    "finished": 10,
+    "connected": 6,
+    "good": 5,
+    "talkSeconds": 1123,
+    "leadsCalled": 6,
+    "undisposed": 6,
+    "dispositions": 0,
+    "linked": 0,
+    "unlinked": 0,
+    "followUpsSet": 0
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "calls": 28,
+    "made": 22,
+    "received": 6,
+    "finished": 26,
+    "connected": 10,
+    "good": 5,
+    "talkSeconds": 1715,
+    "leadsCalled": 16,
+    "undisposed": 5,
+    "dispositions": 29,
+    "linked": 13,
+    "unlinked": 16,
+    "followUpsSet": 12
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "calls": 26,
+    "made": 21,
+    "received": 5,
+    "finished": 26,
+    "connected": 9,
+    "good": 7,
+    "talkSeconds": 1944,
+    "leadsCalled": 14,
+    "undisposed": 4,
+    "dispositions": 12,
+    "linked": 11,
+    "unlinked": 1,
+    "followUpsSet": 2
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "calls": 57,
+    "made": 40,
+    "received": 17,
+    "finished": 50,
+    "connected": 22,
+    "good": 16,
+    "talkSeconds": 4401,
+    "leadsCalled": 35,
+    "undisposed": 14,
+    "dispositions": 29,
+    "linked": 15,
+    "unlinked": 14,
+    "followUpsSet": 13
+   }
+  ],
+  "days": [
+   {
+    "day": "2026-12-23",
+    "calls": 0,
+    "made": 0,
+    "received": 0,
+    "finished": 0,
+    "connected": 0,
+    "good": 0,
+    "talkSeconds": 0,
+    "leadsCalled": 0,
+    "undisposed": 0,
+    "dispositions": 1,
+    "linked": 0,
+    "unlinked": 1,
+    "followUpsSet": 1
+   },
+   {
+    "day": "2026-12-22",
+    "calls": 10,
+    "made": 8,
+    "received": 2,
+    "finished": 9,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 999,
+    "leadsCalled": 7,
+    "undisposed": 3,
+    "dispositions": 7,
+    "linked": 4,
+    "unlinked": 3,
+    "followUpsSet": 3
+   },
+   {
+    "day": "2026-12-21",
+    "calls": 23,
+    "made": 15,
+    "received": 8,
+    "finished": 22,
+    "connected": 10,
+    "good": 10,
+    "talkSeconds": 2504,
+    "leadsCalled": 12,
+    "undisposed": 7,
+    "dispositions": 14,
+    "linked": 9,
+    "unlinked": 5,
+    "followUpsSet": 4
+   },
+   {
+    "day": "2026-12-20",
+    "calls": 22,
+    "made": 16,
+    "received": 6,
+    "finished": 19,
+    "connected": 7,
+    "good": 4,
+    "talkSeconds": 1433,
+    "leadsCalled": 16,
+    "undisposed": 5,
+    "dispositions": 12,
+    "linked": 6,
+    "unlinked": 6,
+    "followUpsSet": 6
+   },
+   {
+    "day": "2026-12-19",
+    "calls": 15,
+    "made": 13,
+    "received": 2,
+    "finished": 14,
+    "connected": 6,
+    "good": 4,
+    "talkSeconds": 1160,
+    "leadsCalled": 11,
+    "undisposed": 3,
+    "dispositions": 8,
+    "linked": 5,
+    "unlinked": 3,
+    "followUpsSet": 4
+   },
+   {
+    "day": "2026-12-18",
+    "calls": 24,
+    "made": 19,
+    "received": 5,
+    "finished": 23,
+    "connected": 6,
+    "good": 4,
+    "talkSeconds": 997,
+    "leadsCalled": 17,
+    "undisposed": 1,
+    "dispositions": 13,
+    "linked": 9,
+    "unlinked": 4,
+    "followUpsSet": 4
+   },
+   {
+    "day": "2026-12-17",
+    "calls": 17,
+    "made": 12,
+    "received": 5,
+    "finished": 15,
+    "connected": 6,
+    "good": 3,
+    "talkSeconds": 967,
+    "leadsCalled": 10,
+    "undisposed": 4,
+    "dispositions": 15,
+    "linked": 6,
+    "unlinked": 9,
+    "followUpsSet": 5
+   }
+  ]
+ },
+ "lead_coverage": {
+  "key": "lead_coverage",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "ALL_TIME",
+   "from": null,
+   "to": null,
+   "note": "This report shows how things stand now.",
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": null,
+   "to": null,
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [
+   "dates"
+  ],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "totals": {
+   "leads": 164,
+   "neverCalled": 26,
+   "neverConnected": 15,
+   "notFollowedUp": 101,
+   "callbackMissed": 20,
+   "averageAgeDays": 29.98780487804878,
+   "oldestNeverCalledDays": 60
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000700",
+    "person": "Person A",
+    "team": null,
+    "leads": 22,
+    "neverCalled": 4,
+    "neverConnected": 1,
+    "notFollowedUp": 13,
+    "callbackMissed": 3,
+    "averageAgeDays": 28.681818181818183,
+    "oldestNeverCalledDays": 60
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "team": null,
+    "leads": 32,
+    "neverCalled": 6,
+    "neverConnected": 4,
+    "notFollowedUp": 22,
+    "callbackMissed": 3,
+    "averageAgeDays": 33.375,
+    "oldestNeverCalledDays": 59
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "team": "Team A",
+    "leads": 28,
+    "neverCalled": 6,
+    "neverConnected": 1,
+    "notFollowedUp": 19,
+    "callbackMissed": 3,
+    "averageAgeDays": 30.178571428571427,
+    "oldestNeverCalledDays": 51
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "leads": 36,
+    "neverCalled": 7,
+    "neverConnected": 4,
+    "notFollowedUp": 16,
+    "callbackMissed": 2,
+    "averageAgeDays": 27.805555555555557,
+    "oldestNeverCalledDays": 42
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000704",
+    "person": "Person E",
+    "team": "Team A",
+    "leads": 18,
+    "neverCalled": 2,
+    "neverConnected": 4,
+    "notFollowedUp": 13,
+    "callbackMissed": 2,
+    "averageAgeDays": 32.22222222222222,
+    "oldestNeverCalledDays": 57
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "team": null,
+    "leads": 28,
+    "neverCalled": 1,
+    "neverConnected": 1,
+    "notFollowedUp": 18,
+    "callbackMissed": 7,
+    "averageAgeDays": 28.321428571428573,
+    "oldestNeverCalledDays": 26
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "leads": 46,
+    "neverCalled": 8,
+    "neverConnected": 5,
+    "notFollowedUp": 32,
+    "callbackMissed": 5,
+    "averageAgeDays": 30.97826086956522,
+    "oldestNeverCalledDays": 57
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "leads": 36,
+    "neverCalled": 7,
+    "neverConnected": 4,
+    "notFollowedUp": 16,
+    "callbackMissed": 2,
+    "averageAgeDays": 27.805555555555557,
+    "oldestNeverCalledDays": 42
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "leads": 82,
+    "neverCalled": 11,
+    "neverConnected": 6,
+    "notFollowedUp": 53,
+    "callbackMissed": 13,
+    "averageAgeDays": 30.390243902439025,
+    "oldestNeverCalledDays": 60
+   }
+  ],
+  "stages": [
+   {
+    "key": "NEW",
+    "stage": "New",
+    "limitDays": 5,
+    "leads": 40,
+    "neverCalled": 3,
+    "neverConnected": 4,
+    "notFollowedUp": 15,
+    "callbackMissed": 0,
+    "averageAgeDays": 31,
+    "oldestNeverCalledDays": 59
+   },
+   {
+    "key": "CONTACTED",
+    "stage": "Contacted",
+    "limitDays": 3,
+    "leads": 74,
+    "neverCalled": 12,
+    "neverConnected": 8,
+    "notFollowedUp": 50,
+    "callbackMissed": 13,
+    "averageAgeDays": 31.16216216216216,
+    "oldestNeverCalledDays": 57
+   },
+   {
+    "key": "QUALIFIED",
+    "stage": "Qualified",
+    "limitDays": 3,
+    "leads": 50,
+    "neverCalled": 11,
+    "neverConnected": 3,
+    "notFollowedUp": 36,
+    "callbackMissed": 7,
+    "averageAgeDays": 27.44,
+    "oldestNeverCalledDays": 60
+   }
+  ],
+  "limits": [
+   {
+    "stage": "New",
+    "days": 5
+   },
+   {
+    "stage": "Contacted",
+    "days": 3
+   },
+   {
+    "stage": "Qualified",
+    "days": 3
+   }
+  ]
+ },
+ "call_attempts": {
+  "key": "call_attempts",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "totals": {
+   "leads": 4,
+   "reached": 0,
+   "givenUp": 0,
+   "trying": 4,
+   "averageAttempts": null,
+   "attemptsWhenGivenUp": null
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "leads": 4,
+    "reached": 0,
+    "givenUp": 0,
+    "trying": 4,
+    "averageAttempts": null,
+    "attemptsWhenGivenUp": null
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "leads": 4,
+    "reached": 0,
+    "givenUp": 0,
+    "trying": 4,
+    "averageAttempts": null,
+    "attemptsWhenGivenUp": null
+   }
+  ],
+  "buckets": [
+   {
+    "attempts": 1,
+    "leads": 4,
+    "reached": 0,
+    "givenUp": 0,
+    "trying": 4
+   }
+  ]
+ },
+ "callback_follow_up": {
+  "key": "callback_follow_up",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "totals": {
+   "due": 34,
+   "done": 17,
+   "onTime": 11,
+   "late": 6,
+   "missed": 15,
+   "upcoming": 2
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000700",
+    "person": "Person A",
+    "team": null,
+    "due": 4,
+    "done": 2,
+    "onTime": 1,
+    "late": 1,
+    "missed": 2,
+    "upcoming": 0
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "team": null,
+    "due": 5,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 3,
+    "upcoming": 0
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "team": "Team A",
+    "due": 7,
+    "done": 3,
+    "onTime": 2,
+    "late": 1,
+    "missed": 3,
+    "upcoming": 1
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "due": 4,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 2,
+    "upcoming": 0
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000704",
+    "person": "Person E",
+    "team": "Team A",
+    "due": 5,
+    "done": 3,
+    "onTime": 2,
+    "late": 1,
+    "missed": 2,
+    "upcoming": 0
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "team": null,
+    "due": 9,
+    "done": 5,
+    "onTime": 2,
+    "late": 3,
+    "missed": 3,
+    "upcoming": 1
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "due": 12,
+    "done": 6,
+    "onTime": 4,
+    "late": 2,
+    "missed": 5,
+    "upcoming": 1
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "due": 4,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 2,
+    "upcoming": 0
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "due": 18,
+    "done": 9,
+    "onTime": 5,
+    "late": 4,
+    "missed": 8,
+    "upcoming": 1
+   }
+  ],
+  "days": [
+   {
+    "day": "2026-12-23",
+    "due": 4,
+    "done": 2,
+    "onTime": 2,
+    "late": 0,
+    "missed": 0,
+    "upcoming": 2
+   },
+   {
+    "day": "2026-12-22",
+    "due": 7,
+    "done": 3,
+    "onTime": 3,
+    "late": 0,
+    "missed": 4,
+    "upcoming": 0
+   },
+   {
+    "day": "2026-12-21",
+    "due": 6,
+    "done": 2,
+    "onTime": 0,
+    "late": 2,
+    "missed": 4,
+    "upcoming": 0
+   },
+   {
+    "day": "2026-12-20",
+    "due": 4,
+    "done": 3,
+    "onTime": 1,
+    "late": 2,
+    "missed": 1,
+    "upcoming": 0
+   },
+   {
+    "day": "2026-12-19",
+    "due": 6,
+    "done": 4,
+    "onTime": 3,
+    "late": 1,
+    "missed": 2,
+    "upcoming": 0
+   },
+   {
+    "day": "2026-12-18",
+    "due": 3,
+    "done": 2,
+    "onTime": 1,
+    "late": 1,
+    "missed": 1,
+    "upcoming": 0
+   },
+   {
+    "day": "2026-12-17",
+    "due": 4,
+    "done": 1,
+    "onTime": 1,
+    "late": 0,
+    "missed": 3,
+    "upcoming": 0
+   }
+  ]
+ },
+ "missed_calls": {
+  "key": "missed_calls",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "totals": {
+   "missedCalls": 11,
+   "calledBack": 0,
+   "gotThrough": 0,
+   "waiting": 11,
+   "minutesToCallBack": null,
+   "withinHour": 0
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-8000-000000000701",
+    "person": "Person F",
+    "team": null,
+    "missedCalls": 3,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 3,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000702",
+    "person": "Person C",
+    "team": "Team A",
+    "missedCalls": 3,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 3,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000703",
+    "person": "Person D",
+    "team": "Team B",
+    "missedCalls": 1,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 1,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   },
+   {
+    "personId": "00000000-0000-4000-8000-000000000705",
+    "person": "Person B",
+    "team": null,
+    "missedCalls": 2,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 2,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   },
+   {
+    "personId": null,
+    "person": "Nobody",
+    "team": null,
+    "missedCalls": 2,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 2,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   }
+  ],
+  "teams": [
+   {
+    "teamId": "00000000-0000-4000-8000-000000000706",
+    "team": "Team A",
+    "missedCalls": 3,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 3,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   },
+   {
+    "teamId": "00000000-0000-4000-8000-000000000707",
+    "team": "Team B",
+    "missedCalls": 1,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 1,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   },
+   {
+    "teamId": null,
+    "team": "No team",
+    "missedCalls": 7,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 7,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   }
+  ],
+  "days": [
+   {
+    "day": "2026-12-21",
+    "missedCalls": 5,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 5,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   },
+   {
+    "day": "2026-12-20",
+    "missedCalls": 3,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 3,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   },
+   {
+    "day": "2026-12-18",
+    "missedCalls": 2,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 2,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   },
+   {
+    "day": "2026-12-17",
+    "missedCalls": 1,
+    "calledBack": 0,
+    "gotThrough": 0,
+    "waiting": 1,
+    "minutesToCallBack": null,
+    "withinHour": 0
+   }
+  ]
+ },
+ "disposition_results": {
+  "key": "disposition_results",
+  "generatedAt": "2026-12-22T21:13:19.581Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "filters": {
+   "from": "2026-12-17",
+   "to": "2026-12-23",
+   "ownerIds": null,
+   "teamId": null,
+   "direction": null,
+   "outcomeId": null,
+   "source": null,
+   "typeId": null,
+   "hour": null,
+   "weekday": null,
+   "attempts": null
+  },
+  "ignored": [],
+  "manager": true,
+  "goodConversationSeconds": 120,
+  "firstResponseMinutes": 600,
+  "totals": {
+   "outcomeId": null,
+   "leads": 54,
+   "moved": 8,
+   "won": 4,
+   "lost": 3,
+   "daysToMove": 1.5855413814916088,
+   "daysToWin": 2.15558811828125
+  },
+  "outcomes": [
+   {
+    "outcomeId": "00000000-0000-4000-8000-000000000709",
+    "leads": 23,
+    "moved": 5,
+    "won": 2,
+    "lost": 1,
+    "daysToMove": 1.8373433901967593,
+    "daysToWin": 3.108675446296296,
+    "outcome": "Interested"
+   },
+   {
+    "outcomeId": "00000000-0000-4000-8000-000000000708",
+    "leads": 20,
+    "moved": 2,
+    "won": 2,
+    "lost": 2,
+    "daysToMove": 0.622514471880787,
+    "daysToWin": 1.2025007902662037,
+    "outcome": "Not interested"
+   },
+   {
+    "outcomeId": "00000000-0000-4000-8000-000000000710",
+    "leads": 11,
+    "moved": 1,
+    "won": 0,
+    "lost": 0,
+    "daysToMove": 2.2525851571875,
+    "daysToWin": null,
+    "outcome": "Did not pick up"
+   }
+  ]
+ },
+ "task_productivity": {
+  "reportKey": "task_productivity",
+  "generatedAt": "2026-12-22T21:37:34.283Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-10-23",
+   "to": "2026-12-12",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "created": 302,
+   "done": 129,
+   "onTime": 49,
+   "late": 56,
+   "doneNoDue": 24,
+   "openNow": 244,
+   "overdueNow": 166,
+   "openNoDue": 46,
+   "medianMinutes": 24835.949716666666
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000001",
+    "person": "junior",
+    "team": "Team 2",
+    "created": 43,
+    "done": 21,
+    "onTime": 12,
+    "late": 7,
+    "doneNoDue": 2,
+    "openNow": 30,
+    "overdueNow": 18,
+    "openNoDue": 7,
+    "medianMinutes": 21131.32175
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000002",
+    "person": "Partner B",
+    "team": null,
+    "created": 33,
+    "done": 18,
+    "onTime": 7,
+    "late": 8,
+    "doneNoDue": 3,
+    "openNow": 20,
+    "overdueNow": 12,
+    "openNoDue": 5,
+    "medianMinutes": 20586.176
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000003",
+    "person": "rep",
+    "team": null,
+    "created": 37,
+    "done": 18,
+    "onTime": 6,
+    "late": 8,
+    "doneNoDue": 4,
+    "openNow": 30,
+    "overdueNow": 23,
+    "openNoDue": 4,
+    "medianMinutes": 32530.5403
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "boss",
+    "team": null,
+    "created": 38,
+    "done": 15,
+    "onTime": 8,
+    "late": 6,
+    "doneNoDue": 1,
+    "openNow": 36,
+    "overdueNow": 25,
+    "openNoDue": 6,
+    "medianMinutes": 12525.907833333333
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Partner A",
+    "team": null,
+    "created": 40,
+    "done": 15,
+    "onTime": 6,
+    "late": 7,
+    "doneNoDue": 2,
+    "openNow": 29,
+    "overdueNow": 18,
+    "openNoDue": 6,
+    "medianMinutes": 32499.943116666665
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "admin",
+    "team": null,
+    "created": 29,
+    "done": 11,
+    "onTime": 2,
+    "late": 6,
+    "doneNoDue": 3,
+    "openNow": 27,
+    "overdueNow": 20,
+    "openNoDue": 5,
+    "medianMinutes": 36427.92706666666
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "lead",
+    "team": "Team 2",
+    "created": 27,
+    "done": 11,
+    "onTime": 2,
+    "late": 4,
+    "doneNoDue": 5,
+    "openNow": 26,
+    "overdueNow": 18,
+    "openNoDue": 4,
+    "medianMinutes": 37264.27395
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "created": 32,
+    "done": 11,
+    "onTime": 4,
+    "late": 4,
+    "doneNoDue": 3,
+    "openNow": 28,
+    "overdueNow": 19,
+    "openNoDue": 5,
+    "medianMinutes": 20731.43618333333
+   }
+  ],
+  "priorities": [
+   {
+    "priority": "URGENT",
+    "created": 75,
+    "done": 32,
+    "onTime": 11,
+    "late": 12,
+    "doneNoDue": 9,
+    "openNow": 65,
+    "overdueNow": 42,
+    "openNoDue": 16,
+    "medianMinutes": 20211.731341666666
+   },
+   {
+    "priority": "HIGH",
+    "created": 83,
+    "done": 37,
+    "onTime": 15,
+    "late": 17,
+    "doneNoDue": 5,
+    "openNow": 53,
+    "overdueNow": 35,
+    "openNoDue": 11,
+    "medianMinutes": 21131.32175
+   },
+   {
+    "priority": "MEDIUM",
+    "created": 73,
+    "done": 37,
+    "onTime": 14,
+    "late": 17,
+    "doneNoDue": 6,
+    "openNow": 61,
+    "overdueNow": 41,
+    "openNoDue": 11,
+    "medianMinutes": 25473.11373333333
+   },
+   {
+    "priority": "LOW",
+    "created": 71,
+    "done": 23,
+    "onTime": 9,
+    "late": 10,
+    "doneNoDue": 4,
+    "openNow": 65,
+    "overdueNow": 48,
+    "openNoDue": 8,
+    "medianMinutes": 29553.060666666668
+   }
+  ],
+  "trend": {
+   "grain": "day",
+   "rows": [
+    {
+     "day": "2026-10-23",
+     "created": 9,
+     "done": 3
+    },
+    {
+     "day": "2026-10-24",
+     "created": 5,
+     "done": 0
+    },
+    {
+     "day": "2026-10-25",
+     "created": 6,
+     "done": 3
+    },
+    {
+     "day": "2026-10-26",
+     "created": 8,
+     "done": 1
+    },
+    {
+     "day": "2026-10-27",
+     "created": 7,
+     "done": 3
+    },
+    {
+     "day": "2026-10-28",
+     "created": 1,
+     "done": 0
+    },
+    {
+     "day": "2026-10-29",
+     "created": 10,
+     "done": 1
+    },
+    {
+     "day": "2026-10-30",
+     "created": 6,
+     "done": 1
+    },
+    {
+     "day": "2026-10-31",
+     "created": 11,
+     "done": 1
+    },
+    {
+     "day": "2026-11-01",
+     "created": 7,
+     "done": 1
+    }
+   ]
+  },
+  "overdue": [
+   {
+    "taskId": "00000000-0000-4000-a000-000000000009",
+    "title": "Smoke task",
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "lead",
+    "team": "Team 2",
+    "priority": "HIGH",
+    "dueAt": "2026-09-18T15:08:04.457Z",
+    "overdueMinutes": 137189.4971
+   },
+   {
+    "taskId": "00000000-0000-4000-a000-000000000010",
+    "title": "Smoke task",
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "lead",
+    "team": "Team 2",
+    "priority": "URGENT",
+    "dueAt": "2026-09-20T00:07:03.420Z",
+    "overdueMinutes": 135210.51438333333
+   },
+   {
+    "taskId": "00000000-0000-4000-a000-000000000011",
+    "title": "Smoke task",
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "priority": "LOW",
+    "dueAt": "2026-09-20T07:54:01.184Z",
+    "overdueMinutes": 134743.55165
+   },
+   {
+    "taskId": "00000000-0000-4000-a000-000000000012",
+    "title": "Smoke task",
+    "personId": "00000000-0000-4000-a000-000000000003",
+    "person": "rep",
+    "team": null,
+    "priority": "URGENT",
+    "dueAt": "2026-09-22T09:46:26.178Z",
+    "overdueMinutes": 131751.13508333333
+   },
+   {
+    "taskId": "00000000-0000-4000-a000-000000000013",
+    "title": "Smoke task",
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "admin",
+    "team": null,
+    "priority": "LOW",
+    "dueAt": "2026-09-22T18:18:53.286Z",
+    "overdueMinutes": 131238.68328333335
+   },
+   {
+    "taskId": "00000000-0000-4000-a000-000000000014",
+    "title": "Smoke task",
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "boss",
+    "team": null,
+    "priority": "URGENT",
+    "dueAt": "2026-09-23T03:11:55.519Z",
+    "overdueMinutes": 130705.64606666667
+   },
+   {
+    "taskId": "00000000-0000-4000-a000-000000000015",
+    "title": "Smoke task",
+    "personId": "00000000-0000-4000-a000-000000000003",
+    "person": "rep",
+    "team": null,
+    "priority": "LOW",
+    "dueAt": "2026-09-25T07:56:09.288Z",
+    "overdueMinutes": 127541.41658333334
+   },
+   {
+    "taskId": "00000000-0000-4000-a000-000000000016",
+    "title": "Smoke task",
+    "personId": "00000000-0000-4000-a000-000000000002",
+    "person": "Partner B",
+    "team": null,
+    "priority": "LOW",
+    "dueAt": "2026-09-26T18:21:20.879Z",
+    "overdueMinutes": 125476.2234
+   }
+  ]
+ },
+ "form_results": {
+  "reportKey": "form_results",
+  "generatedAt": "2026-12-22T21:37:34.283Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-10-23",
+   "to": "2026-12-12",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "opportunities": true,
+  "totals": {
+   "submissions": 143,
+   "alreadyLeads": 42,
+   "leads": 107,
+   "converted": 18,
+   "opportunities": 50,
+   "won": 15
+  },
+  "forms": [
+   {
+    "formId": "00000000-0000-4000-a000-000000000017",
+    "form": "Form 2",
+    "live": true,
+    "submissions": 78,
+    "alreadyLeads": 22,
+    "leads": 65,
+    "converted": 12,
+    "opportunities": 24,
+    "won": 10
+   },
+   {
+    "formId": "00000000-0000-4000-a000-000000000018",
+    "form": "Form 1",
+    "live": true,
+    "submissions": 65,
+    "alreadyLeads": 20,
+    "leads": 59,
+    "converted": 9,
+    "opportunities": 28,
+    "won": 7
+   }
+  ],
+  "sources": [
+   {
+    "tagged": false,
+    "source": "No campaign tags on the link",
+    "medium": null,
+    "campaign": null,
+    "submissions": 83,
+    "alreadyLeads": 23,
+    "leads": 68,
+    "converted": 9,
+    "opportunities": 26,
+    "won": 7
+   },
+   {
+    "tagged": true,
+    "source": "google",
+    "medium": "cpc",
+    "campaign": "summer",
+    "submissions": 18,
+    "alreadyLeads": 7,
+    "leads": 17,
+    "converted": 6,
+    "opportunities": 6,
+    "won": 2
+   },
+   {
+    "tagged": true,
+    "source": "facebook",
+    "medium": "cpc",
+    "campaign": null,
+    "submissions": 17,
+    "alreadyLeads": 7,
+    "leads": 17,
+    "converted": 2,
+    "opportunities": 12,
+    "won": 4
+   },
+   {
+    "tagged": true,
+    "source": "facebook",
+    "medium": "cpc",
+    "campaign": "summer",
+    "submissions": 16,
+    "alreadyLeads": 4,
+    "leads": 15,
+    "converted": 3,
+    "opportunities": 6,
+    "won": 4
+   },
+   {
+    "tagged": true,
+    "source": "google",
+    "medium": "cpc",
+    "campaign": null,
+    "submissions": 9,
+    "alreadyLeads": 1,
+    "leads": 7,
+    "converted": 1,
+    "opportunities": 4,
+    "won": 1
+   }
+  ],
+  "questions": [
+   {
+    "formId": "00000000-0000-4000-a000-000000000017",
+    "form": "Form 2",
+    "question": "Email",
+    "required": false,
+    "conditional": false,
+    "submissions": 78,
+    "answered": 56
+   },
+   {
+    "formId": "00000000-0000-4000-a000-000000000018",
+    "form": "Form 1",
+    "question": "Your name",
+    "required": true,
+    "conditional": false,
+    "submissions": 65,
+    "answered": 65
+   },
+   {
+    "formId": "00000000-0000-4000-a000-000000000018",
+    "form": "Form 1",
+    "question": "City",
+    "required": false,
+    "conditional": false,
+    "submissions": 65,
+    "answered": 34
+   },
+   {
+    "formId": "00000000-0000-4000-a000-000000000018",
+    "form": "Form 1",
+    "question": "Budget",
+    "required": false,
+    "conditional": true,
+    "submissions": 65,
+    "answered": 22
+   }
+  ]
+ },
+ "admissions_funnel": {
+  "reportKey": "admissions_funnel",
+  "generatedAt": "2026-12-22T21:37:34.283Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-10-23",
+   "to": "2026-12-12",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "started": 129,
+   "open": 66,
+   "enrolled": 39,
+   "closed": 24,
+   "medianDaysToEnrol": 13.719715752314816,
+   "documentsWaiting": 66,
+   "overStageLimit": 53
+  },
+  "stages": [
+   {
+    "stage": "Applied",
+    "order": 1,
+    "isWon": false,
+    "isLost": false,
+    "now": 48,
+    "reached": 129
+   },
+   {
+    "stage": "Documents",
+    "order": 2,
+    "isWon": false,
+    "isLost": false,
+    "now": 12,
+    "reached": 66
+   },
+   {
+    "stage": "Interview",
+    "order": 3,
+    "isWon": false,
+    "isLost": false,
+    "now": 6,
+    "reached": 31
+   },
+   {
+    "stage": "Enrolled",
+    "order": 4,
+    "isWon": true,
+    "isLost": false,
+    "now": 39,
+    "reached": 39
+   },
+   {
+    "stage": "Withdrawn",
+    "order": 5,
+    "isWon": false,
+    "isLost": true,
+    "now": 24,
+    "reached": 24
+   }
+  ],
+  "programs": [
+   {
+    "program": "Programme 1",
+    "started": 69,
+    "open": 38,
+    "enrolled": 20,
+    "closed": 11,
+    "medianDaysToEnrol": 18.177415034722223
+   },
+   {
+    "program": "Programme 2",
+    "started": 60,
+    "open": 28,
+    "enrolled": 19,
+    "closed": 13,
+    "medianDaysToEnrol": 12.736997766203704
+   }
+  ],
+  "intakes": [
+   {
+    "program": "Programme 1",
+    "intake": "January",
+    "started": 27,
+    "open": 16,
+    "enrolled": 8,
+    "closed": 3,
+    "medianDaysToEnrol": 20.877736111111112
+   },
+   {
+    "program": "Programme 1",
+    "intake": "July",
+    "started": 24,
+    "open": 14,
+    "enrolled": 5,
+    "closed": 5,
+    "medianDaysToEnrol": 14.39431443287037
+   },
+   {
+    "program": "Programme 2",
+    "intake": "No intake chosen",
+    "started": 23,
+    "open": 9,
+    "enrolled": 6,
+    "closed": 8,
+    "medianDaysToEnrol": 16.692053408564817
+   },
+   {
+    "program": "Programme 2",
+    "intake": "January",
+    "started": 20,
+    "open": 10,
+    "enrolled": 7,
+    "closed": 3,
+    "medianDaysToEnrol": 4.946441168981481
+   },
+   {
+    "program": "Programme 1",
+    "intake": "No intake chosen",
+    "started": 18,
+    "open": 8,
+    "enrolled": 7,
+    "closed": 3,
+    "medianDaysToEnrol": 16.622869201388887
+   },
+   {
+    "program": "Programme 2",
+    "intake": "July",
+    "started": 17,
+    "open": 9,
+    "enrolled": 6,
+    "closed": 2,
+    "medianDaysToEnrol": 11.407538593750001
+   }
+  ],
+  "people": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "boss",
+    "team": null,
+    "started": 18,
+    "open": 10,
+    "enrolled": 5,
+    "closed": 3,
+    "medianDaysToEnrol": 12.859183379629629
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000019",
+    "person": "Partner C",
+    "team": null,
+    "started": 18,
+    "open": 8,
+    "enrolled": 5,
+    "closed": 5,
+    "medianDaysToEnrol": 12.736997766203704
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "lead",
+    "team": "Team 2",
+    "started": 16,
+    "open": 9,
+    "enrolled": 6,
+    "closed": 1,
+    "medianDaysToEnrol": 22.089057592592592
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "admin",
+    "team": null,
+    "started": 15,
+    "open": 9,
+    "enrolled": 2,
+    "closed": 4,
+    "medianDaysToEnrol": 32.2344072974537
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000003",
+    "person": "rep",
+    "team": null,
+    "started": 14,
+    "open": 6,
+    "enrolled": 4,
+    "closed": 4,
+    "medianDaysToEnrol": 11.009699739583333
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Partner A",
+    "team": null,
+    "started": 12,
+    "open": 5,
+    "enrolled": 7,
+    "closed": 0,
+    "medianDaysToEnrol": 9.555269675925926
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "started": 11,
+    "open": 8,
+    "enrolled": 1,
+    "closed": 2,
+    "medianDaysToEnrol": 1.3334342476851853
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000001",
+    "person": "junior",
+    "team": "Team 2",
+    "started": 10,
+    "open": 4,
+    "enrolled": 4,
+    "closed": 2,
+    "medianDaysToEnrol": 23.006226961805556
+   }
+  ],
+  "sources": [
+   {
+    "source": "Website",
+    "started": 63,
+    "open": 37,
+    "enrolled": 15,
+    "closed": 11,
+    "medianDaysToEnrol": 14.39431443287037
+   },
+   {
+    "source": "No source",
+    "started": 33,
+    "open": 19,
+    "enrolled": 10,
+    "closed": 4,
+    "medianDaysToEnrol": 20.84395120949074
+   },
+   {
+    "source": "Walk-in",
+    "started": 33,
+    "open": 10,
+    "enrolled": 14,
+    "closed": 9,
+    "medianDaysToEnrol": 11.62121605324074
+   }
+  ],
+  "documents": [
+   {
+    "document": "Marksheet",
+    "applications": 66,
+    "waiting": 54,
+    "missing": 26,
+    "toCheck": 12,
+    "rejected": 14,
+    "expired": 2,
+    "verified": 12
+   },
+   {
+    "document": "Photo",
+    "applications": 66,
+    "waiting": 54,
+    "missing": 30,
+    "toCheck": 7,
+    "rejected": 12,
+    "expired": 5,
+    "verified": 12
+   }
+  ],
+  "waiting": [
+   {
+    "applicationId": "00000000-0000-4000-a000-000000000020",
+    "number": "S-250",
+    "applicant": "Smoke lead",
+    "program": "Programme 2",
+    "stage": "Applied",
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "admin",
+    "team": null,
+    "days": 60.0016737037037,
+    "limitDays": 3
+   },
+   {
+    "applicationId": "00000000-0000-4000-a000-000000000021",
+    "number": "S-50",
+    "applicant": "Smoke lead",
+    "program": "Programme 2",
+    "stage": "Applied",
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "days": 59.34505462962963,
+    "limitDays": 3
+   },
+   {
+    "applicationId": "00000000-0000-4000-a000-000000000022",
+    "number": "S-100",
+    "applicant": "Smoke lead",
+    "program": "Programme 1",
+    "stage": "Applied",
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "boss",
+    "team": null,
+    "days": 59.143810277777774,
+    "limitDays": 3
+   },
+   {
+    "applicationId": "00000000-0000-4000-a000-000000000023",
+    "number": "S-76",
+    "applicant": "Smoke lead",
+    "program": "Programme 1",
+    "stage": "Applied",
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "lead",
+    "team": "Team 2",
+    "days": 58.34224462962963,
+    "limitDays": 3
+   },
+   {
+    "applicationId": "00000000-0000-4000-a000-000000000024",
+    "number": "S-153",
+    "applicant": "Smoke lead",
+    "program": "Programme 1",
+    "stage": "Applied",
+    "personId": "00000000-0000-4000-a000-000000000019",
+    "person": "Partner C",
+    "team": null,
+    "days": 57.82742501157407,
+    "limitDays": 3
+   },
+   {
+    "applicationId": "00000000-0000-4000-a000-000000000025",
+    "number": "S-35",
+    "applicant": "Smoke lead",
+    "program": "Programme 1",
+    "stage": "Applied",
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "lead",
+    "team": "Team 2",
+    "days": 57.410237789351854,
+    "limitDays": 3
+   },
+   {
+    "applicationId": "00000000-0000-4000-a000-000000000026",
+    "number": "S-91",
+    "applicant": "Smoke lead",
+    "program": "Programme 2",
+    "stage": "Applied",
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "days": 57.20562458333333,
+    "limitDays": 3
+   },
+   {
+    "applicationId": "00000000-0000-4000-a000-000000000027",
+    "number": "S-112",
+    "applicant": null,
+    "program": "Programme 1",
+    "stage": "Applied",
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "admin",
+    "team": null,
+    "days": 56.061744699074076,
+    "limitDays": 3
+   }
+  ]
+ },
+ "partner_performance": {
+  "reportKey": "partner_performance",
+  "generatedAt": "2026-12-22T21:37:34.283Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-10-23",
+   "to": "2026-12-12",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "opportunities": true,
+  "money": true,
+  "firstResponseMinutes": 120,
+  "firstResponse": {
+   "basis": "CLOCK_HOURS",
+   "workspaceHours": false,
+   "definition": "The first outgoing call, email, WhatsApp or meeting by a person. A call counts even if nobody answers. Automatic messages and voice bot calls don't count."
+  },
+  "totals": {
+   "partners": 3,
+   "withLeads": 3,
+   "leads": 41,
+   "convertedLeads": 8,
+   "opportunities": 35,
+   "won": 14,
+   "lost": 17,
+   "wonValue": 583166,
+   "openNow": 36,
+   "late": 41,
+   "firstResponseMinutes": null,
+   "commission": 14662,
+   "paid": 3888,
+   "toPay": 4374
+  },
+  "partners": [
+   {
+    "partnerId": "00000000-0000-4000-a000-000000000005",
+    "partner": "Partner 1",
+    "organisation": "Bright Partners",
+    "status": "ACTIVE",
+    "leads": 16,
+    "convertedLeads": 3,
+    "opportunities": 12,
+    "won": 1,
+    "lost": 5,
+    "wonValue": 62631,
+    "openNow": 10,
+    "late": 16,
+    "firstResponseMinutes": null,
+    "commission": 4648,
+    "paid": 3888,
+    "toPay": 3766
+   },
+   {
+    "partnerId": "00000000-0000-4000-a000-000000000019",
+    "partner": "Partner 3",
+    "organisation": null,
+    "status": "ACTIVE",
+    "leads": 14,
+    "convertedLeads": 1,
+    "opportunities": 13,
+    "won": 8,
+    "lost": 4,
+    "wonValue": 284234,
+    "openNow": 16,
+    "late": 14,
+    "firstResponseMinutes": null,
+    "commission": 5584,
+    "paid": 0,
+    "toPay": 608
+   },
+   {
+    "partnerId": "00000000-0000-4000-a000-000000000002",
+    "partner": "Partner 2",
+    "organisation": "Bright Partners",
+    "status": "ACTIVE",
+    "leads": 11,
+    "convertedLeads": 4,
+    "opportunities": 10,
+    "won": 5,
+    "lost": 8,
+    "wonValue": 236301,
+    "openNow": 10,
+    "late": 11,
+    "firstResponseMinutes": null,
+    "commission": 4430,
+    "paid": 0,
+    "toPay": 0
+   }
+  ],
+  "organisations": [
+   {
+    "organisation": "Bright Partners",
+    "partners": 2,
+    "leads": 27,
+    "convertedLeads": 7,
+    "opportunities": 22,
+    "won": 6,
+    "lost": 13,
+    "wonValue": 298932,
+    "openNow": 20,
+    "late": 27,
+    "firstResponseMinutes": null,
+    "commission": 9078,
+    "paid": 3888,
+    "toPay": 3766
+   }
+  ]
+ },
+ "campaign_influence": {
+  "reportKey": "campaign_influence",
+  "generatedAt": "2026-12-22T21:37:34.283Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-10-23",
+   "to": "2026-12-12",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "influenceDays": 90,
+  "totals": {
+   "opportunities": 88,
+   "open": 25,
+   "won": 34,
+   "lost": 29,
+   "openValue": 829781,
+   "wonValue": 1425008,
+   "createdAfter": 64,
+   "clicked": 25,
+   "allOpportunities": 168
+  },
+  "campaigns": [
+   {
+    "campaignId": "00000000-0000-4000-a000-000000000028",
+    "engine": "LEGACY",
+    "name": "Fee reminder",
+    "channel": "WHATSAPP",
+    "opportunities": 61,
+    "open": 18,
+    "won": 24,
+    "lost": 19,
+    "openValue": 712151,
+    "wonValue": 1088661,
+    "createdAfter": 41,
+    "clicked": 14
+   },
+   {
+    "campaignId": "00000000-0000-4000-a000-000000000029",
+    "engine": "LEGACY",
+    "name": "Welcome",
+    "channel": "EMAIL",
+    "opportunities": 47,
+    "open": 14,
+    "won": 17,
+    "lost": 16,
+    "openValue": 411807,
+    "wonValue": 656771,
+    "createdAfter": 32,
+    "clicked": 12
+   }
+  ],
+  "people": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "boss",
+    "team": null,
+    "opportunities": 15,
+    "open": 3,
+    "won": 5,
+    "lost": 7,
+    "openValue": 114016,
+    "wonValue": 326972,
+    "createdAfter": 11,
+    "clicked": 2
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000019",
+    "person": "Partner C",
+    "team": null,
+    "opportunities": 15,
+    "open": 6,
+    "won": 7,
+    "lost": 2,
+    "openValue": 154316,
+    "wonValue": 213979,
+    "createdAfter": 7,
+    "clicked": 2
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "opportunities": 12,
+    "open": 2,
+    "won": 5,
+    "lost": 5,
+    "openValue": 136179,
+    "wonValue": 204581,
+    "createdAfter": 8,
+    "clicked": 5
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "admin",
+    "team": null,
+    "opportunities": 9,
+    "open": 1,
+    "won": 4,
+    "lost": 4,
+    "openValue": 11115,
+    "wonValue": 96738,
+    "createdAfter": 8,
+    "clicked": 3
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000001",
+    "person": "junior",
+    "team": "Team 2",
+    "opportunities": 8,
+    "open": 3,
+    "won": 2,
+    "lost": 3,
+    "openValue": 80872,
+    "wonValue": 134644,
+    "createdAfter": 7,
+    "clicked": 4
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "lead",
+    "team": "Team 2",
+    "opportunities": 7,
+    "open": 4,
+    "won": 3,
+    "lost": 0,
+    "openValue": 107509,
+    "wonValue": 71471,
+    "createdAfter": 7,
+    "clicked": 2
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Partner A",
+    "team": null,
+    "opportunities": 6,
+    "open": 2,
+    "won": 1,
+    "lost": 3,
+    "openValue": 90418,
+    "wonValue": 62631,
+    "createdAfter": 6,
+    "clicked": 2
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000002",
+    "person": "Partner B",
+    "team": null,
+    "opportunities": 6,
+    "open": 2,
+    "won": 2,
+    "lost": 2,
+    "openValue": 61521,
+    "wonValue": 134255,
+    "createdAfter": 3,
+    "clicked": 2
+   }
+  ],
+  "records": [
+   {
+    "opportunityId": "00000000-0000-4000-a000-000000000030",
+    "title": "Smoke deal",
+    "amount": 88093,
+    "createdAt": "2026-09-25T21:34:55.915Z",
+    "closedAt": "2026-11-27T21:42:13.120Z",
+    "campaigns": 1,
+    "clicked": false,
+    "personId": "00000000-0000-4000-a000-000000000001",
+    "person": "junior",
+    "team": "Team 2",
+    "result": "Lost"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-a000-000000000031",
+    "title": "Smoke deal",
+    "amount": 87163,
+    "createdAt": "2026-10-16T17:41:09.724Z",
+    "closedAt": "2026-11-19T09:07:18.130Z",
+    "campaigns": 1,
+    "clicked": false,
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "boss",
+    "team": null,
+    "result": "Won"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-a000-000000000032",
+    "title": "Smoke deal",
+    "amount": 83486,
+    "createdAt": "2026-10-27T23:34:51.520Z",
+    "closedAt": "2026-11-24T03:41:58.286Z",
+    "campaigns": 1,
+    "clicked": false,
+    "personId": "00000000-0000-4000-a000-000000000002",
+    "person": "Partner B",
+    "team": null,
+    "result": "Won"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-a000-000000000033",
+    "title": "Smoke deal",
+    "amount": 83030,
+    "createdAt": "2026-12-04T23:52:00.417Z",
+    "closedAt": null,
+    "campaigns": 2,
+    "clicked": false,
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "result": "Open"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-a000-000000000034",
+    "title": "Smoke deal",
+    "amount": 82759,
+    "createdAt": "2026-11-22T01:03:12.973Z",
+    "closedAt": "2026-12-06T13:20:08.445Z",
+    "campaigns": 2,
+    "clicked": false,
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "result": "Won"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-a000-000000000035",
+    "title": "Smoke deal",
+    "amount": 82682,
+    "createdAt": "2026-08-25T07:37:16.842Z",
+    "closedAt": "2026-11-21T13:51:28.072Z",
+    "campaigns": 1,
+    "clicked": false,
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "boss",
+    "team": null,
+    "result": "Won"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-a000-000000000036",
+    "title": "Smoke deal",
+    "amount": 82321,
+    "createdAt": "2026-11-11T09:47:47.649Z",
+    "closedAt": "2026-12-11T18:28:12.340Z",
+    "campaigns": 1,
+    "clicked": true,
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "result": "Lost"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-a000-000000000037",
+    "title": "Smoke deal",
+    "amount": 75193,
+    "createdAt": "2026-09-01T04:48:11.490Z",
+    "closedAt": "2026-11-03T12:20:49.074Z",
+    "campaigns": 2,
+    "clicked": true,
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Partner A",
+    "team": null,
+    "result": "Lost"
+   }
+  ]
+ },
+ "gamification_activity": {
+  "reportKey": "gamification_activity",
+  "generatedAt": "2026-12-22T21:37:34.283Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-10-23",
+   "to": "2026-12-12",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "money": true,
+  "totals": {
+   "earned": 1250,
+   "earners": 9,
+   "adjusted": 231,
+   "spent": 344,
+   "balance": 2389,
+   "badges": 5,
+   "requests": 26,
+   "waiting": 10
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000002",
+    "person": "Partner B",
+    "team": null,
+    "earned": 176,
+    "awards": 12,
+    "adjusted": 23,
+    "spent": 125,
+    "balance": 209,
+    "lastEarnedAt": "2026-12-20T13:49:37.512Z",
+    "badges": 1
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000019",
+    "person": "Partner C",
+    "team": null,
+    "earned": 174,
+    "awards": 10,
+    "adjusted": 5,
+    "spent": 120,
+    "balance": 200,
+    "lastEarnedAt": "2026-12-20T20:31:18.512Z",
+    "badges": 0
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "boss",
+    "team": null,
+    "earned": 151,
+    "awards": 12,
+    "adjusted": 23,
+    "spent": -64,
+    "balance": 487,
+    "lastEarnedAt": "2026-12-20T10:10:18.638Z",
+    "badges": 1
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Partner A",
+    "team": null,
+    "earned": 149,
+    "awards": 12,
+    "adjusted": 42,
+    "spent": 22,
+    "balance": 340,
+    "lastEarnedAt": "2026-12-21T04:41:10.974Z",
+    "badges": 0
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "lead",
+    "team": "Team 2",
+    "earned": 145,
+    "awards": 9,
+    "adjusted": 47,
+    "spent": 16,
+    "balance": 273,
+    "lastEarnedAt": "2026-12-20T05:35:40.719Z",
+    "badges": 1
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "manager",
+    "team": "Team 1",
+    "earned": 142,
+    "awards": 9,
+    "adjusted": 33,
+    "spent": 17,
+    "balance": 237,
+    "lastEarnedAt": "2026-12-21T11:09:44.306Z",
+    "badges": 1
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "admin",
+    "team": null,
+    "earned": 130,
+    "awards": 9,
+    "adjusted": 24,
+    "spent": 60,
+    "balance": 301,
+    "lastEarnedAt": "2026-12-20T15:12:48.739Z",
+    "badges": 0
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000003",
+    "person": "rep",
+    "team": null,
+    "earned": 98,
+    "awards": 10,
+    "adjusted": 17,
+    "spent": -4,
+    "balance": 224,
+    "lastEarnedAt": "2026-12-20T18:22:54.092Z",
+    "badges": 1
+   }
+  ],
+  "trend": {
+   "grain": "day",
+   "rows": [
+    {
+     "day": "2026-10-23",
+     "earned": 28
+    },
+    {
+     "day": "2026-10-24",
+     "earned": 43
+    },
+    {
+     "day": "2026-10-25",
+     "earned": 20
+    },
+    {
+     "day": "2026-10-26",
+     "earned": 23
+    },
+    {
+     "day": "2026-10-27",
+     "earned": 36
+    },
+    {
+     "day": "2026-10-28",
+     "earned": 0
+    },
+    {
+     "day": "2026-10-29",
+     "earned": 20
+    },
+    {
+     "day": "2026-10-30",
+     "earned": 24
+    },
+    {
+     "day": "2026-10-31",
+     "earned": 29
+    },
+    {
+     "day": "2026-11-01",
+     "earned": 62
+    }
+   ]
+  },
+  "rules": [
+   {
+    "rule": "Deleted rule",
+    "on": false,
+    "awards": 29,
+    "points": 451,
+    "people": 9
+   },
+   {
+    "rule": "Old",
+    "on": false,
+    "awards": 31,
+    "points": 435,
+    "people": 9
+   },
+   {
+    "rule": "Lead won",
+    "on": true,
+    "awards": 28,
+    "points": 364,
+    "people": 9
+   },
+   {
+    "rule": "Unused",
+    "on": true,
+    "awards": 0,
+    "points": 0,
+    "people": 0
+   }
+  ],
+  "badges": [
+   {
+    "badge": "Star",
+    "earned": 5,
+    "people": 5
+   }
+  ],
+  "rewards": [
+   {
+    "reward": "Reward without a name",
+    "requests": 10,
+    "waiting": 4,
+    "given": 5,
+    "declined": 1,
+    "points": 180,
+    "value": 500
+   },
+   {
+    "reward": "Voucher",
+    "requests": 10,
+    "waiting": 3,
+    "given": 3,
+    "declined": 4,
+    "points": 120,
+    "value": 300
+   },
+   {
+    "reward": "Mug",
+    "requests": 6,
+    "waiting": 3,
+    "given": 1,
+    "declined": 2,
+    "points": 80,
+    "value": 100
+   }
+  ]
+ },
+ "payout_disputes": {
+  "reportKey": "payout_disputes",
+  "generatedAt": "2026-12-22T21:37:34.283Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-10-23",
+   "to": "2026-12-12",
+   "note": "Disputes belong to partners, so the person and team filters don't apply.",
+   "ignoredFilters": []
+  },
+  "admin": true,
+  "totals": {
+   "raised": 24,
+   "open": 6,
+   "resolved": 9,
+   "dismissed": 9,
+   "medianDays": 0.38546855324074075,
+   "openNow": 12,
+   "openValue": 13684,
+   "heldNow": 5,
+   "heldValue": 10960
+  },
+  "partners": [
+   {
+    "partner": "Partner 3",
+    "raised": 9,
+    "open": 1,
+    "resolved": 4,
+    "dismissed": 4,
+    "medianDays": 0.24402321180555556
+   },
+   {
+    "partner": "Partner 2",
+    "raised": 8,
+    "open": 4,
+    "resolved": 3,
+    "dismissed": 1,
+    "medianDays": 0.8146428703703703
+   },
+   {
+    "partner": "Partner 1",
+    "raised": 7,
+    "open": 1,
+    "resolved": 2,
+    "dismissed": 4,
+    "medianDays": 0.38546855324074075
+   }
+  ],
+  "people": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "admin",
+    "team": null,
+    "raised": 18,
+    "open": 0,
+    "resolved": 9,
+    "dismissed": 9,
+    "medianDays": 0.38546855324074075
+   }
+  ],
+  "openDisputes": [
+   {
+    "partner": "Partner 1",
+    "cycle": "Cycle 1",
+    "payoutStatus": "APPROVED",
+    "amount": 3751,
+    "reason": "Amount looks low",
+    "raisedAt": "2026-09-16T12:25:20.214Z",
+    "days": 97.38349616898148
+   },
+   {
+    "partner": "Partner 3",
+    "cycle": "Cycle 2",
+    "payoutStatus": "DRAFT",
+    "amount": 608,
+    "reason": "Amount looks low",
+    "raisedAt": "2026-10-08T11:41:43.827Z",
+    "days": 75.41377842592593
+   },
+   {
+    "partner": "Partner 3",
+    "cycle": "Cycle 1",
+    "payoutStatus": "DRAFT",
+    "amount": 2996,
+    "reason": "Amount looks low",
+    "raisedAt": "2026-10-16T10:13:27.071Z",
+    "days": 67.47508347222222
+   },
+   {
+    "partner": "Partner 3",
+    "cycle": "Cycle 3",
+    "payoutStatus": "APPROVED",
+    "amount": 2481,
+    "reason": "Amount looks low",
+    "raisedAt": "2026-10-17T09:14:22.867Z",
+    "days": 66.51610435185185
+   },
+   {
+    "partner": "Partner 2",
+    "cycle": "Cycle 2",
+    "payoutStatus": "PAID",
+    "amount": 877,
+    "reason": "Amount looks low",
+    "raisedAt": "2026-10-18T03:48:59.737Z",
+    "days": 65.74206650462963
+   },
+   {
+    "partner": "Partner 1",
+    "cycle": "Cycle 1",
+    "payoutStatus": "APPROVED",
+    "amount": 3751,
+    "reason": "Amount looks low",
+    "raisedAt": "2026-10-19T02:49:28.497Z",
+    "days": 64.78340030092592
+   },
+   {
+    "partner": "Partner 2",
+    "cycle": "Cycle 1",
+    "payoutStatus": "APPROVED",
+    "amount": 1239,
+    "reason": "Amount looks low",
+    "raisedAt": "2026-11-12T11:50:18.534Z",
+    "days": 40.407821168981485
+   },
+   {
+    "partner": "Partner 2",
+    "cycle": "Cycle 2",
+    "payoutStatus": "PAID",
+    "amount": 877,
+    "reason": "Amount looks low",
+    "raisedAt": "2026-11-18T18:10:47.769Z",
+    "days": 34.14359391203703
+   }
+  ],
+  "held": [
+   {
+    "partner": "Partner 1",
+    "cycle": "Cycle 1",
+    "amount": 3751,
+    "reason": "KYC pending",
+    "heldAt": "2026-12-04T04:35:20.435Z",
+    "days": 18.7098825,
+    "heldBy": "admin"
+   },
+   {
+    "partner": "Partner 1",
+    "cycle": "Cycle 3",
+    "amount": 15,
+    "reason": "No reason given",
+    "heldAt": "2026-12-07T12:46:08.731Z",
+    "days": 15.369045740740741,
+    "heldBy": "admin"
+   },
+   {
+    "partner": "Partner 3",
+    "cycle": "Cycle 1",
+    "amount": 2996,
+    "reason": "No reason given",
+    "heldAt": "2026-12-17T17:37:47.068Z",
+    "days": 5.16651869212963,
+    "heldBy": "admin"
+   },
+   {
+    "partner": "Partner 2",
+    "cycle": "Cycle 3",
+    "amount": 1717,
+    "reason": "KYC pending",
+    "heldAt": "2026-12-18T19:28:55.618Z",
+    "days": 4.089336400462963,
+    "heldBy": "admin"
+   },
+   {
+    "partner": "Partner 3",
+    "cycle": "Cycle 3",
+    "amount": 2481,
+    "reason": "No reason given",
+    "heldAt": "2026-12-19T23:23:13.366Z",
+    "days": 2.9266309837962963,
+    "heldBy": "admin"
+   }
+  ]
+ }
+}

@@ -10,6 +10,10 @@ import { AudioLines, BarChart3 as AnalyticsIcon, BellOff, Eye, Filter as FilterI
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
 import { Opportunity, OpportunityType } from "@/types/opportunities";
 import { PaginatedResponse } from "@/types/common";
+import { useTeams } from "@/components/records/use-teams";
+import { canFilterByOwnerTeam, OWNER_TEAM_FIELD } from "@/lib/owner-team-filter";
+import { isPartnerUser } from "@/lib/navigation-access";
+import { useAuth } from "@/providers/auth-provider";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { DataTable } from "@/components/ui/data-table";
@@ -41,10 +45,12 @@ import { ImportButton } from "@/components/imports/import-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useUrlState } from "@/hooks/use-url-state";
-import { useRecordAccess } from "@/hooks/use-record-access";
+import { useUrlPaging } from "@/hooks/use-url-paging";
+import { useListScrollRestore } from "@/components/records/use-list-url";
+import { useCanAnyType, useRecordAccess } from "@/hooks/use-record-access";
 import { getSavedViewMode, saveViewMode } from "@/lib/workspace-layout";
 import { deleteOpportunitiesInBatches, fetchMatchingIds, plural, reassignOwnersInBatches, showBulkResult } from "@/lib/bulk-selection";
-import { chipsFromGroups, EMPTY_FILTERS, groupsToFilterConfig, groupsToQuery, parseGroups } from "@/lib/filter-groups";
+import { chipsFromGroups, groupsToFilterConfig, groupsToQuery, parseGroups } from "@/lib/filter-groups";
 import { useRecordsChanged } from "@/lib/records-events";
 import { storageGet, storageRemove, storageSet } from "@/lib/storage";
 import { formatWorkspaceDate, isPastDate } from "@/lib/date-format";
@@ -54,11 +60,13 @@ import { statusDisplay } from "@/lib/display/status";
 import { cn } from "@/lib/utils";
 import { CreateOpportunityDialog } from "./create-opportunity-dialog";
 import { EditOpportunityDialog } from "./edit-opportunity-dialog";
+import { boardTypeToOpen } from "@/components/opportunities/board-type";
 
 // Stage charts load only when someone opens them (round-2 plan P4).
 const OpportunityStageAnalytics = dynamic(() => import("@/components/opportunities/opportunity-stage-analytics").then((mod) => mod.OpportunityStageAnalytics), { ssr: false });
 
 const SELECTED_TYPE_STORAGE_KEY = "unnatify.opportunities.selectedTypeId";
+const BOARD_TYPE_STORAGE_KEY = "unnatify.opportunities.boardTypeId";
 const VIEWS = ["all", "OPEN", "WON", "LOST"] as const;
 type View = (typeof VIEWS)[number];
 type Mode = "LIST" | "KANBAN" | "ANALYTICS";
@@ -95,19 +103,29 @@ export default function OpportunitiesPage() {
     });
     const setMode = (next: Mode) => { setModeState(next); saveViewMode("opportunities", next); };
 
-    const [urlFilters, setUrlFilters] = useState("");
-    const [filters, setFilters] = useState<FilterConfig>(EMPTY_FILTERS);
-    const [filterGroups, setFilterGroups] = useState<FilterGroup[]>([]);
+    // Search, filters, type and page are all in the address, so going back from a record shows the same list.
+    const [urlFilters, setUrlFilters] = useUrlState<string>("filters", "");
+    const filterGroups = useMemo<FilterGroup[]>(() => parseGroups(urlFilters), [urlFilters]);
+    const filters = useMemo<FilterConfig>(() => groupsToFilterConfig(filterGroups), [filterGroups]);
     const [filterOpen, setFilterOpen] = useState(false);
     const [data, setData] = useState<Opportunity[]>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [totalItems, setTotalItems] = useState(0);
-    const [paginationModel, setPaginationModel] = useState({ page: 0, pageSize: 25 });
+    const { paging, ready, firstPage, changePaging } = useUrlPaging();
     const [counts, setCounts] = useState<Record<View, number>>({ all: 0, OPEN: 0, WON: 0, LOST: 0 });
     const [opportunityTypes, setOpportunityTypes] = useState<OpportunityType[]>([]);
-    const [selectedTypeId, setSelectedTypeId] = useState<string>("ALL");
+    const [typesLoaded, setTypesLoaded] = useState(false);
+    const [chosenTypeId, setSelectedTypeId] = useUrlState<string>("type", "ALL");
+    // The board shows one type at a time: with "All types" chosen it opens the last used type, else the
+    // one with the most open deals. The list keeps "All types".
+    const [boardTypeId, setBoardTypeId] = useState<string | null>(null);
+    const selectedTypeId = mode === "KANBAN" && chosenTypeId === "ALL" ? boardTypeId ?? "ALL" : chosenTypeId;
+    const findingBoardType = mode === "KANBAN" && selectedTypeId === "ALL" && (!typesLoaded || opportunityTypes.length > 0);
     const [users, setUsers] = useState<any[]>([]);
+    const { user } = useAuth();
+    const teamFilterOn = canFilterByOwnerTeam(user);
+    const teams = useTeams(teamFilterOn);
 
     const [selectedRows, setSelectedRows] = useState<string[]>([]);
     const [isAllSelected, setIsAllSelected] = useState(false);
@@ -116,14 +134,6 @@ export default function OpportunitiesPage() {
     const [bulkAssignReason, setBulkAssignReason] = useState("");
     const [bulkBusy, setBulkBusy] = useState(false);
     const [opportunityToEdit, setOpportunityToEdit] = useState<Opportunity | null>(null);
-
-    useEffect(() => {
-        const raw = new URLSearchParams(window.location.search).get("filters") ?? "";
-        setUrlFilters(raw);
-        const groups = parseGroups(raw);
-        setFilterGroups(groups);
-        setFilters(groupsToFilterConfig(groups));
-    }, []);
 
     const filtersWithView = useCallback((viewValue: View) => {
         const groups = parseGroups(urlFilters);
@@ -141,13 +151,14 @@ export default function OpportunitiesPage() {
     }, [selectedTypeId, filtersWithView, search, view]);
 
     const fetchData = useCallback(async () => {
+        if (!ready || findingBoardType) return;
         setLoading(true);
         setFetchError(null);
         const signal = nextFetchSignal();
         try {
             const params = listParams({
-                page: mode === "LIST" ? String(paginationModel.page + 1) : "1",
-                limit: mode === "LIST" ? String(paginationModel.pageSize) : "500",
+                page: mode === "LIST" ? String(paging.page + 1) : "1",
+                limit: mode === "LIST" ? String(paging.pageSize) : "500",
             });
             if (sort) { params.set("sort", sort.id); params.set("dir", sort.desc ? "desc" : "asc"); }
             const response = await apiFetch<PaginatedResponse<Opportunity> | Opportunity[]>(`/opportunities?${params.toString()}`, { signal });
@@ -164,12 +175,14 @@ export default function OpportunitiesPage() {
         } finally {
             if (!signal.aborted) setLoading(false);
         }
-    }, [listParams, mode, paginationModel, sort, nextFetchSignal]);
+    }, [listParams, mode, paging, sort, nextFetchSignal, findingBoardType, ready]);
     useEffect(() => { fetchData(); }, [fetchData]);
+    useListScrollRestore(!loading && data.length > 0);
     useRecordsChanged(["opportunity"], fetchData);
 
     // Counts for the quick views, for the current type and search.
     const fetchCounts = useCallback(async () => {
+        if (!ready || findingBoardType) return;
         const signal = nextCountSignal();
         const entries = await Promise.all(VIEWS.map(async (value) => {
             try {
@@ -181,21 +194,50 @@ export default function OpportunitiesPage() {
             }
         }));
         if (!signal.aborted) setCounts(Object.fromEntries(entries) as Record<View, number>);
-    }, [listParams, nextCountSignal]);
+    }, [listParams, nextCountSignal, findingBoardType, ready]);
     useEffect(() => { fetchCounts(); }, [fetchCounts]);
+
+    // Partners may not list the workspace's people, so they don't ask.
+    const canListUsers = !!user && !isPartnerUser(user as Parameters<typeof isPartnerUser>[0]);
+    useEffect(() => {
+        if (!canListUsers) return;
+        apiFetch<any[]>("/users").then((rows) => setUsers(Array.isArray(rows) ? rows : [])).catch(() => undefined);
+    }, [canListUsers]);
 
     useEffect(() => {
         apiFetch<OpportunityType[]>("/opportunity-types").then((rows) => {
             const types = Array.isArray(rows) ? rows : [];
             setOpportunityTypes(types);
             const saved = storageGet(SELECTED_TYPE_STORAGE_KEY);
-            if (saved && types.some((type) => type.id === saved)) setSelectedTypeId(saved);
-        }).catch(() => undefined);
-        apiFetch<any[]>("/users").then((rows) => setUsers(Array.isArray(rows) ? rows : [])).catch(() => undefined);
+            // A link with its own type or filters is shown as it is, not with the type used last time.
+            const params = new URLSearchParams(window.location.search);
+            const linkedType = params.get("type");
+            if (linkedType && !types.some((type) => type.id === linkedType)) setSelectedTypeId("ALL");
+            const fromLink = params.has("filters") || !!linkedType;
+            if (saved && !fromLink && types.some((type) => type.id === saved)) setSelectedTypeId(saved);
+        }).catch(() => undefined).finally(() => setTypesLoaded(true));
+        // Once, when the page opens.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    useEffect(() => {
+        if (mode !== "KANBAN" || chosenTypeId !== "ALL" || boardTypeId || !opportunityTypes.length) return;
+        const lastUsed = storageGet(BOARD_TYPE_STORAGE_KEY);
+        if (opportunityTypes.length === 1 || opportunityTypes.some((type) => type.id === lastUsed)) {
+            setBoardTypeId(boardTypeToOpen(opportunityTypes, lastUsed));
+            return;
+        }
+        let active = true;
+        const open = JSON.stringify([{ id: "view", logic: "AND", conditions: [{ id: "view", field: "stageCategory", operator: "equals", value: "OPEN" }] }]);
+        Promise.all(opportunityTypes.map((type) => apiFetch<PaginatedResponse<Opportunity>>(`/opportunities?${new URLSearchParams({ page: "1", limit: "1", opportunityTypeId: type.id, filters: open }).toString()}`)
+            .then((response) => [type.id, Number(response?.meta?.total ?? 0)] as const)
+            .catch(() => [type.id, 0] as const)))
+            .then((entries) => { if (active) setBoardTypeId(boardTypeToOpen(opportunityTypes, null, Object.fromEntries(entries))); });
+        return () => { active = false; };
+    }, [mode, chosenTypeId, boardTypeId, opportunityTypes]);
+
     const resetPaging = () => {
-        setPaginationModel((current) => ({ ...current, page: 0 }));
+        firstPage();
         setSelectedRows([]);
         setIsAllSelected(false);
     };
@@ -203,18 +245,20 @@ export default function OpportunitiesPage() {
     const handleTypeChange = (value: string) => {
         setSelectedTypeId(value);
         if (value === "ALL") storageRemove(SELECTED_TYPE_STORAGE_KEY);
-        else storageSet(SELECTED_TYPE_STORAGE_KEY, value);
+        else {
+            storageSet(SELECTED_TYPE_STORAGE_KEY, value);
+            storageSet(BOARD_TYPE_STORAGE_KEY, value);
+            setBoardTypeId(value);
+        }
         resetPaging();
     };
 
     const applyFilterGroups = useCallback((groups: FilterGroup[]) => {
-        setFilterGroups(groups);
-        setFilters(groupsToFilterConfig(groups));
         setUrlFilters(groupsToQuery(groups));
-        setPaginationModel((current) => ({ ...current, page: 0 }));
+        firstPage();
         setSelectedRows([]);
         setIsAllSelected(false);
-    }, []);
+    }, [setUrlFilters, firstPage]);
 
     const previewFilterCount = useCallback(async (groups: FilterGroup[]) => {
         const params = new URLSearchParams({ page: "1", limit: "1" });
@@ -230,7 +274,8 @@ export default function OpportunitiesPage() {
     // The type picked in the toolbar narrows the checks; "All types" uses the module-wide setting.
     const scopeTypeId = selectedTypeId !== "ALL" ? selectedTypeId : null;
     const canCreate = opportunityTypes.length ? opportunityTypes.some((type) => can("opportunities", "create", type.id)) : can("opportunities", "create");
-    const canExport = can("opportunities", "export", scopeTypeId);
+    const canExportAny = useCanAnyType("opportunities", "export");
+    const canExport = scopeTypeId ? can("opportunities", "export", scopeTypeId) : canExportAny;
     const canDelete = can("opportunities", "delete", scopeTypeId);
     const canEditScope = can("opportunities", "edit", scopeTypeId);
     const canAssign = canChangeOwner("opportunities", scopeTypeId);
@@ -293,7 +338,7 @@ export default function OpportunitiesPage() {
             ),
         },
         {
-            accessorKey: 'amount', id: "amount", header: () => <span className="block text-right">Value</span>, enableSorting: true, size: 120,
+            accessorKey: 'amount', id: "amount", meta: { label: "Value" }, header: () => <span className="block text-right">Value</span>, enableSorting: true, size: 120,
             cell: ({ row }) => <span className="block text-right tabular-nums">{formatMoney(row.original.amount ?? 0)}</span>,
         },
         {
@@ -357,22 +402,27 @@ export default function OpportunitiesPage() {
         { key: "amount", label: "Value", type: "number" },
         { key: "priority", label: "Priority", type: "select", options: [{ label: "Low", value: "LOW" }, { label: "Medium", value: "MEDIUM" }, { label: "High", value: "HIGH" }] },
         { key: "stageId", label: "Stage", type: "select", options: (selectedType?.stages ?? allStages).map((stage: any) => ({ label: stage.label || stage.name, value: stage.id })) },
-        { key: "expectedCloseDate", label: "Close date", type: "date" },
+        { key: "expectedCloseDate", label: "Expected close date", type: "date" },
+        { key: "closedAt", label: "Closed on", type: "date" },
         { key: "predictiveScoreBand", label: "Score band", type: "select", options: [{ label: "Hot", value: "HOT" }, { label: "Warm", value: "WARM" }, { label: "Cold", value: "COLD" }, { label: "At risk", value: "RISK" }] },
         { key: "predictiveWinProbability", label: "Likelihood to win", type: "number" },
         { key: "predictiveStallRisk", label: "Stall risk", type: "number" },
         { key: "ownerId", label: "Owner", type: "user", options: users.map((u) => ({ label: u.name || u.email, value: u.id })) },
+        ...(teamFilterOn ? [{ key: OWNER_TEAM_FIELD, label: "Owner's team", type: "select" as const, options: teams.map((team) => ({ label: team.name, value: team.id })) }] : []),
         { key: "createdAt", label: "Created", type: "date" },
         { key: "tags", label: "Tags", type: "tags" },
         ...customFieldFilterFields(customFieldDefinitions),
-    ], modelScoringOn), [selectedType, allStages, users, customFieldDefinitions, modelScoringOn]);
+    ], modelScoringOn), [selectedType, allStages, users, teamFilterOn, teams, customFieldDefinitions, modelScoringOn]);
 
-    const fieldLabels: Record<string, string> = Object.fromEntries(filterFields.map((field) => [field.key, field.label]));
+    const fieldLabels: Record<string, string> = { [OWNER_TEAM_FIELD]: "Owner's team", opportunityTypeId: "Type", stageCategory: "Outcome", ...Object.fromEntries(filterFields.map((field) => [field.key, field.label])) };
     const chips = chipsFromGroups(filterGroups, applyFilterGroups, {
         field: (field) => fieldLabels[field] ?? field,
         value: (field, value) => {
             if (field === "stageId") return allStages.find((stage: any) => stage.id === value)?.name ?? "a stage";
             if (field === "ownerId") return users.find((user) => user.id === value)?.name ?? "a user";
+            if (field === OWNER_TEAM_FIELD) return teams.find((team) => team.id === value)?.name ?? "a team";
+            if (field === "opportunityTypeId") return opportunityTypes.find((type) => type.id === value)?.name ?? "a type";
+            if (field === "stageCategory") return ({ OPEN: "Open", WON: "Won", LOST: "Lost" } as Record<string, string>)[String(value)] ?? String(value ?? "");
             if (field === "priority") return statusDisplay("priority", value).label;
             return String(value ?? "");
         },
@@ -452,13 +502,16 @@ export default function OpportunitiesPage() {
             onClearAll={() => applyFilterGroups([])}
             actions={<>
                 {opportunityTypes.length > 0 && (
-                    <Select value={selectedTypeId} onValueChange={handleTypeChange}>
-                        <SelectTrigger size="sm" aria-label="Opportunity type" className="w-48"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="ALL">All types</SelectItem>
-                            {opportunityTypes.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}
-                        </SelectContent>
-                    </Select>
+                    <div className="flex items-center gap-1.5">
+                        {mode === "KANBAN" ? <Label htmlFor="opportunities-type" className="text-sm text-muted-foreground">Opportunity type</Label> : null}
+                        <Select value={mode === "KANBAN" && selectedTypeId === "ALL" ? "" : selectedTypeId} onValueChange={(value) => { if (value) handleTypeChange(value); }}>
+                            <SelectTrigger id="opportunities-type" size="sm" aria-label={mode === "KANBAN" ? undefined : "Opportunity type"} className="w-48"><SelectValue placeholder="Choose a type" /></SelectTrigger>
+                            <SelectContent>
+                                {mode === "KANBAN" ? null : <SelectItem value="ALL">All types</SelectItem>}
+                                {opportunityTypes.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}
+                            </SelectContent>
+                        </Select>
+                    </div>
                 )}
                 <Button variant="outline" size="sm" onClick={() => setFilterOpen(true)}><FilterIcon className="size-4" />Filters{chips.length ? ` (${chips.length})` : ""}</Button>
             </>}
@@ -470,7 +523,7 @@ export default function OpportunitiesPage() {
             <div className="flex h-full flex-grow flex-col">
                 <PageHeader
                     title="Opportunities"
-                    meta={<span className="tabular-nums">{formatCount(counts.all)} opportunities</span>}
+                    meta={<span className="tabular-nums">{formatCount(counts.all)} {counts.all === 1 ? "opportunity" : "opportunities"}</span>}
                     primaryAction={canCreate ? <CreateOpportunityDialog onSuccess={() => { fetchData(); fetchCounts(); }} /> : undefined}
                     secondaryActions={<>
                         <SegmentedControl
@@ -486,7 +539,7 @@ export default function OpportunitiesPage() {
                         <ImportButton module="OPPORTUNITY" />
                         {canExport ? <QueueExportButton
                             moduleName="OPPORTUNITIES"
-                            filters={{ ...filters, opportunityTypeId: selectedTypeId !== "ALL" ? selectedTypeId : null, viewMode: mode, urlFilters: filtersWithView(view) }}
+                            filters={{ ...filters, opportunityTypeId: selectedTypeId !== "ALL" ? selectedTypeId : null, viewMode: mode, urlFilters: filtersWithView(view), q: search.trim() || null }}
                             selectedIds={isAllSelected ? [] : selectedRows}
                             currentPageIds={data.map((opportunity) => opportunity.id)}
                             totalItems={totalItems}
@@ -515,10 +568,10 @@ export default function OpportunitiesPage() {
                         isAllSelected={isAllSelected}
                         onSelectAllFiltered={() => { setSelectedRows(data.map((item) => item.id)); setIsAllSelected(true); }}
                         onClearSelection={clearSelection}
-                        pageIndex={paginationModel.page}
-                        pageSize={paginationModel.pageSize}
+                        pageIndex={paging.page}
+                        pageSize={paging.pageSize}
                         pageSizeOptions={[25, 50, 100]}
-                        onPaginationChange={({ pageIndex, pageSize }) => setPaginationModel({ page: pageIndex, pageSize })}
+                        onPaginationChange={changePaging}
                         toolbarActions={toolbar}
                         rowActions={(opportunity) => (
                             <>
@@ -557,16 +610,10 @@ export default function OpportunitiesPage() {
                 ) : mode === "KANBAN" ? (
                     <div className="space-y-3">
                         <div className="rounded-xl border bg-card px-3 py-1.5">{toolbar}</div>
-                        {!selectedType ? (
-                            <EmptyState
-                                icon={<KanbanIcon />}
-                                title="Choose an opportunity type"
-                                description="Each type has its own stages, so the board shows one type at a time."
-                                action={<Select value={selectedTypeId} onValueChange={handleTypeChange}>
-                                    <SelectTrigger aria-label="Opportunity type for the board" className="w-56"><SelectValue placeholder="Choose a type" /></SelectTrigger>
-                                    <SelectContent>{opportunityTypes.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}</SelectContent>
-                                </Select>}
-                            />
+                        {findingBoardType ? (
+                            <div className="h-80 animate-pulse rounded-xl bg-muted" aria-busy="true" />
+                        ) : !selectedType ? (
+                            <EmptyState icon={<KanbanIcon />} title="No opportunity types to show" description="Each type has its own stages, and the board shows one type at a time." />
                         ) : loading ? (
                             <div className="h-80 animate-pulse rounded-xl bg-muted" aria-busy="true" />
                         ) : (

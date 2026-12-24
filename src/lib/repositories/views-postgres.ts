@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { createUserNotification } from "@/lib/server/notifications";
+import { smartViewModuleLabel } from "@/components/views/smart-view-fields";
 import { SmartViewModule, SmartViewTab } from "@/types/smart-views";
 
 type TenantUser = {
@@ -79,10 +80,12 @@ function normalizeSavedViewConfig(config: any = {}) {
         countChips: config.countChips,
         quickActions: config.quickActions,
       }];
+  const moduleOf = (tab: any) => String(tab.module || legacyModule).toUpperCase() as SmartViewModule;
   const tabs = rawTabs.map((tab: any, index: number) => ({
     id: String(tab.id || `tab-${index + 1}`),
-    name: String(tab.name || `Tab ${index + 1}`),
-    module: String(tab.module || legacyModule).toUpperCase() as SmartViewModule,
+    // A view from before tabs had names called its only one "Default": it is called after its records.
+    name: tab.name && tab.name !== "Default" ? String(tab.name) : smartViewModuleLabel(moduleOf(tab)),
+    module: moduleOf(tab),
     filters: tab.filters ?? { conditions: [], logic: "AND" },
     density: tab.density ?? config.density ?? "comfortable",
     columns: Array.isArray(tab.columns) ? tab.columns : Array.isArray(config.columns) ? config.columns : [],
@@ -121,6 +124,19 @@ function normalizeSavedViewConfig(config: any = {}) {
   };
 }
 
+// Filters, columns and so on sent without tabs describe the first tab: that's what the views page
+// opens and what the view's record count reads. The other tabs stay as they are.
+function withTopLevelView(tabs: any[], input: Partial<SavedViewInput>) {
+  const patch: Record<string, unknown> = {};
+  if (input.filters) patch.filters = input.filters;
+  if (input.density) patch.density = input.density;
+  if (Array.isArray(input.columns)) patch.columns = input.columns;
+  if (input.sort !== undefined) patch.sort = input.sort;
+  if (input.groupBy !== undefined) patch.groupBy = input.groupBy;
+  if (Array.isArray(input.quickActions)) patch.quickActions = input.quickActions;
+  return tabs.map((tab, index) => (index === 0 ? { ...tab, ...patch } : tab));
+}
+
 function buildSavedViewConfig(input: Partial<SavedViewInput>, existing: any = {}) {
   const normalized = normalizeSavedViewConfig(existing);
   const scope = input.scope ?? normalized.scope;
@@ -138,7 +154,7 @@ function buildSavedViewConfig(input: Partial<SavedViewInput>, existing: any = {}
         countChips: tab.countChips ?? [],
         quickActions: tab.quickActions ?? input.quickActions ?? [],
       }))
-    : normalized.tabs;
+    : withTopLevelView(normalized.tabs, input);
   const primaryTab = tabs[0];
   return {
     ...normalized,
@@ -310,7 +326,7 @@ async function notifySavedViewChanged(user: TenantUser, row: any, reason: "updat
   if (config.scope !== "SHARED" && config.scope !== "ROLE") return;
   const targets = await resolveSavedViewShareTargets(user.tenantId, config);
   const actorName = user.name || user.email || "A teammate";
-  const title = reason === "commented" ? "New comment on a shared Smart View" : "Shared Smart View updated";
+  const title = reason === "commented" ? "New comment on a shared view" : "Shared view updated";
   const message = reason === "commented"
     ? `${actorName} commented on "${row.name}".`
     : `"${row.name}" was updated by ${actorName}.`;
@@ -367,10 +383,10 @@ export async function listSavedViewsForTenant(user: TenantUser, module: string) 
     })
     .map(serializeSavedView);
 
-  // Duplicate-View suggestion: same module + identical primary-tab filters as another View
-  // visible to this user. A simple, bounded heuristic -- exact filter match, not fuzzy
+  // Duplicate-View suggestion: the same tabs (record type and filters, in the same order) as another
+  // View visible to this user; one tab in common isn't a copy. A simple, bounded heuristic -- exact filter match, not fuzzy
   // similarity -- deliberately, so it flags genuine copies rather than guessing intent.
-  const duplicateKey = (view: any) => `${String(view.tabs?.[0]?.module ?? "").toUpperCase()}::${JSON.stringify(view.tabs?.[0]?.filters ?? {})}`;
+  const duplicateKey = (view: any) => JSON.stringify((view.tabs ?? []).map((tab: any) => [String(tab?.module ?? "").toUpperCase(), tab?.filters ?? {}]));
   const idsByKey = new Map<string, string[]>();
   for (const view of visible) {
     const key = duplicateKey(view);
@@ -531,8 +547,8 @@ export async function requestSavedViewAccessForTenant(user: TenantUser, id: stri
   await createUserNotification({
     tenantId: user.tenantId,
     userId: row.createdBy,
-    title: "Smart View access requested",
-    message: `${requesterName} requested access to your Smart View "${row.name}".`,
+    title: "View access requested",
+    message: `${requesterName} requested access to your view "${row.name}".`,
     data: { type: "VIEW_ACCESS_REQUEST", viewId: id, requesterId: user.id },
     category: "VIEWS",
   });

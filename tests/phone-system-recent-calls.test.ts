@@ -1,6 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
+const auth = vi.hoisted(() => ({ user: null as any }));
+vi.mock("@/providers/auth-provider", () => ({ useAuth: () => ({ user: auth.user }) }));
+
 import { callLogNotes } from "@/app/dashboard/settings/integrations/phone-system/call-log-notes";
 import { RecentCallsCard } from "@/app/dashboard/settings/integrations/phone-system/recent-calls";
 
@@ -31,6 +36,15 @@ describe("RecentCallsCard", () => {
     expect(out).toContain("Outcome sent");
     expect(out).toContain("Unmapped status: PARKED");
     expect(out.match(/Unmapped status/g)).toHaveLength(1);
+  });
+  it("offers the file only to people whose template allows exporting leads", () => {
+    const page = () => renderToStaticMarkup(createElement(RecentCallsCard, { callLogs: [call("c1", null)] }));
+    const person = (exports: boolean) => ({ role: { permissions: { modules: { leads: "full" } } }, permissionTemplates: [{ permissions: { actions: { lead: { view: true, export: exports } } } }] });
+    auth.user = person(true);
+    expect(page()).toContain("Export all calls");
+    auth.user = person(false);
+    expect(page()).not.toContain("Export all calls");
+    auth.user = null;
   });
   it("says so when there are no calls", () => {
     expect(renderToStaticMarkup(createElement(RecentCallsCard, { callLogs: [] }))).toContain("No call logs yet.");

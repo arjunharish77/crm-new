@@ -43,7 +43,7 @@ export function InstallPermissionsPanel({
 
     useEffect(() => { load(); }, [load]);
 
-    if (loading) return <p role="status" className="py-6 text-sm text-muted-foreground">Loading permissions…</p>;
+    if (loading) return <p role="status" className="py-4 text-sm text-muted-foreground">Loading permissions…</p>;
     if (loadError) return <ErrorState variant="inline" description={loadError} onRetry={load} />;
 
     const grantedScope = new Map(grants.map((grant) => [grant.moduleKey, grant.scope]));

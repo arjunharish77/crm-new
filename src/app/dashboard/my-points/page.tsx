@@ -15,6 +15,7 @@ import { TableSkeleton } from "@/components/common/skeletons";
 import { EmptyState } from "@/components/common/empty-state";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
+import { formatMoney } from "@/lib/display/format";
 import { humanizeEnum } from "@/lib/display/status";
 import { useFeature } from "@/components/auth/feature-gate";
 
@@ -144,7 +145,7 @@ export default function MyPointsPage() {
     const nothingYet = rewards.length === 0 && redemptions.length === 0 && badges.length === 0 && ledger.length === 0;
 
     return (
-        <div className="mx-auto min-w-0 max-w-[1000px]">
+        <div className="min-w-0 max-w-[1080px]">
             <PageHeader
                 title="My points"
                 description="Points you've earned, rewards you can redeem, and badges."
@@ -156,10 +157,10 @@ export default function MyPointsPage() {
             ) : pointsFailed ? (
                 <ErrorState description="Your points couldn't be loaded." onRetry={fetchAll} />
             ) : (
-                <div className="space-y-6">
+                <div className="space-y-4">
                     <div className="rounded-xl border bg-card p-5">
                         <p className="text-sm text-muted-foreground">Your balance</p>
-                        <p className="mt-1 text-3xl font-semibold tabular-nums">{balance.toLocaleString()} <span className="text-base font-normal text-muted-foreground">points</span></p>
+                        <p className="mt-1 text-2xl font-semibold tabular-nums">{balance.toLocaleString()} <span className="text-base font-normal text-muted-foreground">points</span></p>
                     </div>
 
                     {nothingYet ? (
@@ -183,7 +184,7 @@ export default function MyPointsPage() {
                                                 </div>
                                                 <Badge tone="neutral" className="shrink-0 tabular-nums">{cost.toLocaleString()} pts</Badge>
                                             </div>
-                                            {reward.monetaryAmount ? <p className="mt-2 text-xs text-muted-foreground">Value: ₹{Number(reward.monetaryAmount).toLocaleString()}</p> : null}
+                                            {reward.monetaryAmount ? <p className="mt-2 text-xs text-muted-foreground">Value: {formatMoney(reward.monetaryAmount)}</p> : null}
                                             {reward.thirdPartyProvider ? <p className="mt-1 text-xs text-muted-foreground">From {reward.thirdPartyProvider}</p> : null}
                                             <div className="mt-auto pt-4">
                                                 <Button
@@ -237,7 +238,7 @@ export default function MyPointsPage() {
                                         <Tooltip>
                                             <TooltipTrigger asChild>
                                                 <div tabIndex={userBadge.Badge?.description ? 0 : undefined} className="rounded-xl border bg-card p-4 text-center">
-                                                    <p className="text-3xl leading-none" aria-hidden>{userBadge.Badge?.iconEmoji ?? "🏆"}</p>
+                                                    <p className="text-2xl leading-none" aria-hidden>{userBadge.Badge?.iconEmoji ?? "🏆"}</p>
                                                     <p className="mt-2 break-words text-sm font-medium">{userBadge.Badge?.name}</p>
                                                     <p className="text-xs text-muted-foreground">{formatWorkspaceDateTime(userBadge.earnedAt)}</p>
                                                 </div>

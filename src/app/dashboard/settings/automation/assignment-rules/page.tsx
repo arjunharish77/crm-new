@@ -1,8 +1,9 @@
 "use client";
 
+import { useRecordAccess } from "@/hooks/use-record-access";
 import { PageHeader } from "@/components/layout/page-header";
 
-import { Fragment, useEffect, useState, useCallback } from "react";
+import { Fragment, useEffect, useMemo, useState, useCallback, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import {
     closestCenter,
@@ -21,14 +22,15 @@ import {
     verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Plus, Pencil, Route, Trash2, Workflow, GripVertical, FlaskConical, Star, History, ChevronDown, ChevronRight, Folder as FolderIcon } from "lucide-react";
+import { Archive, Plus, Pencil, Route, GripVertical, FlaskConical, Star, History, TriangleAlert, ChevronDown, ChevronRight, Folder as FolderIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EmptyState } from "@/components/common/empty-state";
 import { RuleBuilder } from "./rule-builder";
+import { describeRuleOrder, ruleSections } from "./rule-order";
 import { SimulateDistributionDialog } from "@/components/admin/simulate-distribution-dialog";
 import { motion } from "framer-motion";
 import { fadeInUp } from "@/lib/motion";
@@ -43,62 +45,84 @@ import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
 import { humanizeEnum } from "@/lib/display/status";
 
-function SortableRuleRow({ rule, folderName, onEdit, onDelete }: { rule: any; folderName?: string; onEdit: () => void; onDelete: () => void }) {
-    const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: rule.id });
+type RuleRowProps = {
+    rule: any;
+    position: number;
+    warning: string | null;
+    folderName?: string;
+    onEdit: () => void;
+    onDelete: () => void;
+};
+
+function RuleCard({ rule, position, warning, folderName, onEdit, onDelete, handle, className }: RuleRowProps & { handle?: ReactNode; className?: string }) {
+    return (
+        // A plain row (settings standard, 24 Dec 2026): the box is around the list, not around each rule.
+        <div className={cn("flex flex-wrap items-center justify-between gap-3 bg-card px-3 py-1.5", className)}>
+            <div className="flex min-w-0 flex-1 basis-52 items-center gap-3">
+                {handle ?? <span className="w-[26px] shrink-0" aria-hidden />}
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+                    <span className="sr-only">Rule </span>{position}
+                </span>
+                <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <p className="break-words text-sm font-semibold">{rule.name}</p>
+                        {folderName && (
+                            <Badge variant="outline" className="max-w-full gap-1 whitespace-normal break-all rounded-md">
+                                <FolderIcon className="size-3" />
+                                {folderName}
+                            </Badge>
+                        )}
+                        {rule.isDefault && (
+                            <Badge variant="secondary" className="gap-1 rounded-md">
+                                <Star className="size-3" />
+                                Default, always last
+                            </Badge>
+                        )}
+                        <Badge tone={rule.isActive ? "success" : "neutral"}>{rule.isActive ? "Active" : "Paused"}</Badge>
+                    </div>
+                    {rule.description && <p className="mt-0.5 break-words text-xs text-muted-foreground">{rule.description}</p>}
+                    {warning && (
+                        <p className="mt-1 flex items-start gap-1.5 break-words text-xs text-status-warning-foreground">
+                            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                            {warning}
+                        </p>
+                    )}
+                </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+                <Button variant="ghost" size="icon-sm" aria-label={`Edit ${rule.name}`} onClick={onEdit}>
+                    <Pencil className="size-4" />
+                </Button>
+                {/* Archives at once, with Undo in the message and 30 days to restore: so "Archive", not "Delete". */}
+                <Button variant="ghost" size="icon-sm" aria-label={`Archive ${rule.name}`} title="Archive (can be restored for 30 days)" onClick={onDelete}>
+                    <Archive className="size-4" />
+                </Button>
+            </div>
+        </div>
+    );
+}
+
+function SortableRuleRow(props: RuleRowProps) {
+    const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: props.rule.id });
     const style = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.5 : 1, zIndex: isDragging ? 1 : 0 };
 
     return (
         <div ref={setNodeRef} style={style}>
-            <Card className={cn("flex-row flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3", isDragging && "border-primary shadow-md")}>
-                <div className="flex min-w-0 flex-1 basis-52 items-center gap-3">
+            <RuleCard
+                {...props}
+                className={cn(isDragging && "shadow-menu")}
+                handle={
                     <button
                         type="button"
                         className="cursor-grab rounded-md p-1 text-muted-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/30"
-                        aria-label={`Drag ${rule.name}`}
+                        aria-label={`Move ${props.rule.name}`}
                         {...attributes}
                         {...listeners}
                     >
                         <GripVertical size={18} />
                     </button>
-                    <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <p className="break-words text-sm font-semibold">{rule.name}</p>
-                            <Badge variant="outline" className="rounded-md">{rule.entityType}</Badge>
-                            {folderName && (
-                                <Badge variant="outline" className="max-w-full gap-1 whitespace-normal break-all rounded-md">
-                                    <FolderIcon className="size-3" />
-                                    {folderName}
-                                </Badge>
-                            )}
-                            {rule.isDefault && (
-                                <Badge variant="secondary" className="max-w-full gap-1 whitespace-normal break-all rounded-md">
-                                    <Star className="size-3" />
-                                    Default
-                                </Badge>
-                            )}
-                            <Badge
-                                variant="outline"
-                                className={cn(
-                                    "font-semibold uppercase",
-                                    rule.isActive ? "border-tertiary/25 bg-tertiary/10 text-tertiary" : "border-border bg-muted text-muted-foreground"
-                                )}
-                            >
-                                {rule.isActive ? "Active" : "Paused"}
-                            </Badge>
-                        </div>
-                        {rule.description && <p className="mt-0.5 break-words text-xs text-muted-foreground">{rule.description}</p>}
-                    </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                    <span className="mr-1 inline-flex rounded-md border border-primary/20 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">P{rule.priority}</span>
-                    <Button variant="ghost" size="icon-sm" aria-label={`Edit ${rule.name}`} onClick={onEdit}>
-                        <Pencil className="size-4" />
-                    </Button>
-                    <Button variant="ghost" size="icon-sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" aria-label={`Delete ${rule.name}`} onClick={onDelete}>
-                        <Trash2 className="size-4" />
-                    </Button>
-                </div>
-            </Card>
+                }
+            />
         </div>
     );
 }
@@ -149,11 +173,17 @@ export default function AssignmentSettingsPage() {
     }, [fetchRules, fetchRuleSets]);
 
     const ruleSetNameById = new Map(ruleSets.map((ruleSet) => [ruleSet.id, ruleSet.name]));
-    const visibleRules = rules.filter((rule) => {
+    const inFolder = (rule: any) => {
         if (folderFilter === ALL_FOLDERS) return true;
         if (folderFilter === UNGROUPED) return !rule.ruleSetId;
         return rule.ruleSetId === folderFilter;
-    });
+    };
+    // Numbers and warnings come from the whole list, so a folder shows each rule's real place.
+    const sections = useMemo(
+        () => ruleSections<any>(rules).map((section) => ({ ...section, rows: describeRuleOrder(section.rules) })),
+        [rules],
+    );
+    const hasVisibleRules = rules.some(inFolder);
 
     const handleCreate = () => {
         setSelectedRule(null);
@@ -165,7 +195,7 @@ export default function AssignmentSettingsPage() {
         setIsBuilderOpen(true);
     };
 
-    // Delete archives the rule (decision 31): it stops assigning at once; Undo in the toast,
+    // The Archive button archives the rule (decision 31): it stops assigning at once; Undo in the toast,
     // restore from Archived for 30 days.
     const handleDelete = async (id: string) => {
         const rule = rules.find((item) => item.id === id);
@@ -184,32 +214,37 @@ export default function AssignmentSettingsPage() {
             fetchRules();
             fetchRuleSets();
         } catch (error) {
-            toast.error("Failed to save rule");
+            toast.error("The rule could not be saved. Try again.");
             throw error;
         }
     };
 
-    // Drag order becomes priority order top-to-bottom (highest priority first) -- matches
-    // distribution-engine's `order by priority desc`.
-    const handleDragEnd = (event: DragEndEvent) => {
+    // The order on screen, top to bottom, becomes the order the rules are tried in. Default rules
+    // aren't draggable: they always come last.
+    const handleDragEnd = async (event: DragEndEvent) => {
         const { active, over } = event;
         if (!over || active.id === over.id) return;
-        setRules((items) => {
-            const oldIndex = items.findIndex((item) => item.id === active.id);
-            const newIndex = items.findIndex((item) => item.id === over.id);
-            const newOrder = arrayMove(items, oldIndex, newIndex);
-            apiFetch("/assignment/rules/reorder", {
+        const ordered = sections.flatMap((section) => section.rules);
+        const oldIndex = ordered.findIndex((rule) => rule.id === active.id);
+        const newIndex = ordered.findIndex((rule) => rule.id === over.id);
+        if (oldIndex < 0 || newIndex < 0) return;
+        const newOrder = arrayMove(ordered, oldIndex, newIndex).map((rule, index, all) => ({ ...rule, priority: all.length - index }));
+        setRules(newOrder);
+        try {
+            await apiFetch("/assignment/rules/reorder", {
                 method: "PUT",
                 body: JSON.stringify({ ids: newOrder.map((rule) => rule.id) }),
-            }).catch(() => toast.error("Failed to save new order"));
-            return newOrder;
-        });
+            });
+        } catch {
+            toast.error("The new order could not be saved.");
+            fetchRules();
+        }
     };
 
     return (
         <motion.div variants={fadeInUp} initial="initial" animate="animate" className="min-w-0">
-            <PageHeader title="Assignment rules" description="Route leads and opportunities using conditions. Drag rules to change their priority." actions={
-                <div className="flex max-w-full flex-wrap gap-2">
+            <PageHeader title="Assignment rules" description="Decide who gets each new lead or opportunity. Rules are tried from the top, and the first one that fits is used." secondaryActions={
+                <>
                     <Select value={folderFilter} onValueChange={setFolderFilter}>
                         <SelectTrigger aria-label="Rule folder" className="w-44 max-w-full">
                             <SelectValue />
@@ -230,89 +265,69 @@ export default function AssignmentSettingsPage() {
                         <History className="size-4" />
                         Simulation history
                     </Button>
-                    <Button onClick={handleCreate}>
-                        <Plus className="size-4" />
-                        Create Rule
-                    </Button>
-                </div>
+                </>
+            } primaryAction={
+                <Button onClick={handleCreate}>
+                    <Plus className="size-4" />
+                    Add rule
+                </Button>
             } />
 
-            <div className="overflow-hidden rounded-xl border bg-card">
-                <div className="flex items-center gap-3 bg-primary/[0.02] p-4">
-                    <div className="flex rounded-xl bg-primary/10 p-2 text-primary">
-                        <Workflow className="size-4" />
-                    </div>
-                    <span className="text-sm font-bold">Routing Logic</span>
-                </div>
-                <div className="border-b" />
-                <div className="p-3">
+            <div className="min-w-0 space-y-4">
+                <div>
                     {loading ? (
-                        <p className="p-4 text-sm text-muted-foreground">Loading...</p>
+                        <Skeleton className="h-32 w-full" aria-label="Loading" />
                     ) : loadError ? (
-                        <div role="alert" className="p-4 text-sm">Unable to load assignment rules. <Button variant="outline" size="sm" onClick={fetchRules}>Retry</Button></div>
-                    ) : visibleRules.length === 0 ? (
+                        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">Unable to load assignment rules. <Button variant="outline" size="sm" onClick={fetchRules}>Retry</Button></div>
+                    ) : !hasVisibleRules ? (
                         <EmptyState
                             icon={<Route className="size-10 text-muted-foreground opacity-50" />}
-                            title="No assignment rules found"
-                            description="Create a rule to start routing records automatically."
+                            title={rules.length === 0 ? "No assignment rules yet" : "No rules in this folder"}
+                            description={rules.length === 0 ? "Add a rule to give new leads or opportunities to people automatically." : "Choose another folder, or move a rule here by editing it."}
                         />
-                    ) : folderFilter === ALL_FOLDERS ? (
-                        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                            <SortableContext items={visibleRules.map((rule) => rule.id)} strategy={verticalListSortingStrategy}>
-                                <div className="space-y-2">
-                                    {visibleRules.map((rule) => (
-                                        <SortableRuleRow
-                                            key={rule.id}
-                                            rule={rule}
-                                            folderName={rule.ruleSetId ? ruleSetNameById.get(rule.ruleSetId) : undefined}
-                                            onEdit={() => handleEdit(rule)}
-                                            onDelete={() => handleDelete(rule.id)}
-                                        />
-                                    ))}
-                                </div>
-                            </SortableContext>
-                        </DndContext>
                     ) : (
-                        // Drag-reorder is disabled while a folder filter narrows the visible list --
-                        // priority order is a single flat sequence across every rule regardless of
-                        // folder, and reordering against a partial view would silently reshuffle
-                        // hidden rules' relative position in a way the user can't see.
-                        <div className="space-y-2">
-                            {visibleRules.map((rule) => (
-                                <Card key={rule.id} className="flex-row flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3">
-                                    <div className="flex min-w-0 flex-1 basis-52 items-center gap-3 pl-[26px]">
-                                        <div className="min-w-0">
-                                            <div className="flex flex-wrap items-center gap-2">
-                                                <p className="break-words text-sm font-semibold">{rule.name}</p>
-                                                <Badge variant="outline" className="rounded-md">{rule.entityType}</Badge>
-                                                {rule.isDefault && (
-                                                    <Badge variant="secondary" className="max-w-full gap-1 whitespace-normal break-all rounded-md">
-                                                        <Star className="size-3" />
-                                                        Default
-                                                    </Badge>
-                                                )}
-                                            </div>
-                                            {rule.description && <p className="mt-0.5 break-words text-xs text-muted-foreground">{rule.description}</p>}
+                        <div className="space-y-4">
+                            {folderFilter !== ALL_FOLDERS && (
+                                <p className="px-1 text-xs text-muted-foreground">Numbers show each rule&apos;s place among all rules. Choose All folders to change the order.</p>
+                            )}
+                            {sections.map((section) => {
+                                const rows = section.rows.filter((row) => inFolder(row.rule));
+                                if (rows.length === 0) return null;
+                                const rowProps = (row: (typeof rows)[number]) => ({
+                                    ...row,
+                                    folderName: row.rule.ruleSetId ? ruleSetNameById.get(row.rule.ruleSetId) : undefined,
+                                    onEdit: () => handleEdit(row.rule),
+                                    onDelete: () => handleDelete(row.rule.id),
+                                });
+                                // Reordering needs every rule on screen: in a folder, hidden rules would
+                                // move without anyone seeing it.
+                                const movable = folderFilter === ALL_FOLDERS ? rows.filter((row) => !row.rule.isDefault) : [];
+                                const fixed = rows.filter((row) => !movable.includes(row));
+                                return (
+                                    <section key={section.entityType} aria-label={section.title} className="space-y-1.5">
+                                        <h2 className="px-1 text-xs font-semibold text-muted-foreground">{section.title}</h2>
+                                        <div className="overflow-hidden rounded-lg border bg-card [&>*+*]:border-t">
+                                            {movable.length > 0 && (
+                                                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                                                    <SortableContext items={movable.map((row) => row.rule.id)} strategy={verticalListSortingStrategy}>
+                                                        <div className="divide-y">
+                                                            {movable.map((row) => <SortableRuleRow key={row.rule.id} {...rowProps(row)} />)}
+                                                        </div>
+                                                    </SortableContext>
+                                                </DndContext>
+                                            )}
+                                            {fixed.map((row) => <RuleCard key={row.rule.id} {...rowProps(row)} />)}
                                         </div>
-                                    </div>
-                                    <div className="flex shrink-0 items-center gap-1">
-                                        <span className="mr-1 inline-flex rounded-md border border-primary/20 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">P{rule.priority}</span>
-                                        <Button variant="ghost" size="icon-sm" aria-label={`Edit ${rule.name}`} onClick={() => handleEdit(rule)}>
-                                            <Pencil className="size-4" />
-                                        </Button>
-                                        <Button variant="ghost" size="icon-sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" aria-label={`Delete ${rule.name}`} onClick={() => handleDelete(rule.id)}>
-                                            <Trash2 className="size-4" />
-                                        </Button>
-                                    </div>
-                                </Card>
-                            ))}
+                                    </section>
+                                );
+                            })}
                         </div>
                     )}
                 </div>
                 <ArchivedItemsSection kind="assignment-rule" basePath="/assignment/rules" noun="assignment rule" title="Archived rules" refreshToken={archiveToken} onChange={() => fetchRules()} />
             </div>
 
-            <RuleBuilder open={isBuilderOpen} setOpen={setIsBuilderOpen} rule={selectedRule} onSave={handleSave} />
+            <RuleBuilder open={isBuilderOpen} setOpen={setIsBuilderOpen} rule={selectedRule} rules={rules} onSave={handleSave} />
             <SimulateDistributionDialog open={simulateOpen} onClose={() => setSimulateOpen(false)} />
             <SimulationHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} rules={rules} />
         </motion.div>
@@ -351,6 +366,7 @@ function simulationRecordLabel(simulation: DistributionSimulation) {
 // Every run of the Simulate dialog, and every in-builder draft simulation, is saved
 // (DistributionSimulation). This lists them so an admin can look back at past dry runs.
 function SimulationHistoryDialog({ open, onClose, rules }: { open: boolean; onClose: () => void; rules: any[] }) {
+    const { can } = useRecordAccess();
     const [entityType, setEntityType] = useState<"ALL" | "LEAD" | "OPPORTUNITY">("ALL");
     const [simulations, setSimulations] = useState<DistributionSimulation[]>([]);
     const [users, setUsers] = useState<Array<{ id: string; name?: string | null; email?: string | null }>>([]);
@@ -404,7 +420,7 @@ function SimulationHistoryDialog({ open, onClose, rules }: { open: boolean; onCl
             title="Simulation history"
             subtitle="Past dry runs from Simulate and the rule builder. Nothing here assigned a record."
             icon={<History className="size-5" />}
-            maxWidth="lg"
+            maxWidth="md"
             fullWidth
         >
             <div className="space-y-3 pb-1">
@@ -421,7 +437,7 @@ function SimulationHistoryDialog({ open, onClose, rules }: { open: boolean; onCl
                 </div>
 
                 {loading ? (
-                    <p className="py-6 text-center text-sm text-muted-foreground">Loading simulations...</p>
+                    <p className="py-4 text-center text-sm text-muted-foreground">Loading simulations…</p>
                 ) : loadError ? (
                     <ErrorState variant="inline" description="Simulation history couldn't be loaded." onRetry={() => setReloadKey((key) => key + 1)} />
                 ) : simulations.length === 0 ? (
@@ -434,7 +450,7 @@ function SimulationHistoryDialog({ open, onClose, rules }: { open: boolean; onCl
                 ) : (
                     <>
                         <div className="overflow-x-auto rounded-lg border">
-                            <Table>
+                            <Table exportName={can("leads", "export") ? "Assignment log" : undefined}>
                                 <TableHeader>
                                     <TableRow>
                                         <TableHead className="w-8"><span className="sr-only">Details</span></TableHead>
@@ -445,7 +461,7 @@ function SimulationHistoryDialog({ open, onClose, rules }: { open: boolean; onCl
                                         <TableHead>Run by</TableHead>
                                     </TableRow>
                                 </TableHeader>
-                                <TableBody>
+                                <TableBody autoPage={false}>
                                     {simulations.map((simulation) => {
                                         const expanded = expandedId === simulation.id;
                                         const assignee = userName(simulation.result?.assignedUserId, simulation);

@@ -1,5 +1,6 @@
-// Communications P3 WP-3O (P3-Q17): the Communications section of the main navigation. Campaigns,
-// Templates, Senders, Domains, Reports and the Email setup checklist; Journeys stay under Marketing.
+// Communications P3 WP-3O (P3-Q17): the Communications section of the main navigation. Campaigns (every
+// channel since owner decision Q3, 23 Dec 2026), Templates, Senders, Domains, Reports and the Email setup
+// checklist; Journeys and campaign costs stay under Marketing & automation.
 //
 // Visibility follows the same rules the APIs enforce, read from GET /api/communications/entitlements
 // (feature keys + this person's Communications actions, WP-A registry). A section shows when its action is
@@ -8,6 +9,8 @@
 // src/hooks/use-communications-access.ts fetches the facts; tests call these functions directly.
 
 export const COMMUNICATIONS_BASE = "/dashboard/communications";
+/** One home for every email setting (owner, 24 Dec 2026): the Email page in Settings › Messaging & AI. */
+export const EMAIL_SETTINGS_HREF = "/dashboard/settings/messaging/email";
 
 export type CommunicationsSectionKey = "campaigns" | "templates" | "senders" | "domains" | "reports" | "setup";
 
@@ -21,12 +24,13 @@ export type CommunicationsSection = {
 };
 
 export const COMMUNICATIONS_SECTIONS: readonly CommunicationsSection[] = [
-  { key: "campaigns", title: "Campaigns", navName: "Email campaigns", href: `${COMMUNICATIONS_BASE}/campaigns`, description: "Email campaigns: compose, review, schedule, send and follow each send." },
+  { key: "campaigns", title: "Campaigns", navName: "Campaigns", href: `${COMMUNICATIONS_BASE}/campaigns`, description: "Every email, WhatsApp and SMS campaign: create, review, schedule, send and follow each send." },
   { key: "templates", title: "Templates", navName: "Email templates", href: `${COMMUNICATIONS_BASE}/templates`, description: "Email templates built with drag-and-drop blocks, rich text or custom HTML." },
-  { key: "senders", title: "Senders", navName: "Email senders", href: `${COMMUNICATIONS_BASE}/senders`, description: "Shared and personal sender addresses, who can use each, defaults and Reply-To." },
-  { key: "domains", title: "Domains", navName: "Email domains", href: `${COMMUNICATIONS_BASE}/domains`, description: "The domains your email comes from and their DNS records." },
+  // For people who aren't workspace admins: the senders they may use and their own personal sender.
+  // Admins manage senders, domains and the rest in one place, Settings › Messaging & AI › Email ("Email setup" below).
+  { key: "senders", title: "Senders", navName: "Email senders", href: `${COMMUNICATIONS_BASE}/senders`, description: "The sender addresses you can use, and your own personal sender." },
   { key: "reports", title: "Reports", navName: "Email reports", href: `${COMMUNICATIONS_BASE}/reports`, description: "Email delivery, credits and suppression reports, and campaign analytics." },
-  { key: "setup", title: "Email setup", navName: "Email setup", href: `${COMMUNICATIONS_BASE}/setup`, description: "What this workspace needs before it can send email, and who fixes each item." },
+  { key: "setup", title: "Email setup", navName: "Email setup", href: EMAIL_SETTINGS_HREF, description: "What this workspace needs before it can send email, and every email setting: domains, senders, routing, credits and alerts." },
 ];
 
 export type CommunicationsActionEntry = { allowed: boolean; code?: string };
@@ -83,9 +87,10 @@ export function communicationsAccess(entitlements: CommunicationsEntitlements | 
     campaignManage,
     campaignApprove,
     templates: actionUsable(entitlements, "communication.template.manage"),
-    // Admins manage senders; anyone who may send email sees their usable and personal senders. The
-    // sender pages need verified domains, so the domains feature must be on too.
-    senders: domainsOn && (actionUsable(entitlements, "communication.sender.manage") || actionUsable(entitlements, "communication.send")),
+    // Anyone who may send email sees their usable and personal senders. The sender pages need
+    // verified domains, so the domains feature must be on too.
+    // In the main menu only for people who aren't admins (their own senders); admins open the Senders tab of Email setup.
+    senders: !context.isTenantAdmin && domainsOn && (actionUsable(entitlements, "communication.sender.manage") || actionUsable(entitlements, "communication.send")),
     domains: actionUsable(entitlements, "communication.domain.manage"),
     // WP-M email reports (Reports read right) or WP-3L campaign analytics (an email campaign right).
     reports: actionUsable(entitlements, "communication.report.export") || campaigns,

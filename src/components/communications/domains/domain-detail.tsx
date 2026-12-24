@@ -9,6 +9,7 @@ import { domainStateText } from "@/lib/communication-domains/records";
 import { DnsRecordsList } from "./dns-records-list";
 import { DomainStatusBadge } from "./domain-status-badge";
 import type { DomainDetailView } from "./types";
+import { emailSettingsHref } from "@/components/communications/email-settings-links";
 
 // Step 3 of the wizard: progress, the next automatic check, "Check now", and, once verified, the next
 // step (add a sender on this domain). UI audit 2026-12-16 (DO-01/02/03): no stale "sending isn't
@@ -48,10 +49,10 @@ export function DomainDetail({ domain, checking, onCheck, onRequestRemoval, retr
     const setupFailed = domain.state === "FAILED";
     const restart = domain.dkimRestart ?? null;
     return (
-        <div className="min-w-0 space-y-5" data-domain-state={domain.state}>
+        <div className="min-w-0 space-y-3" data-domain-state={domain.state}>
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1">
-                    <h2 className="break-all text-base font-semibold">{domain.displayDomain}</h2>
+                    <h2 className="break-all text-sm font-semibold">{domain.displayDomain}</h2>
                     {domain.displayDomain !== domain.domain ? <p className="break-all text-xs text-muted-foreground">{domain.domain}</p> : null}
                     <p className="text-sm text-muted-foreground">Bounce subdomain: <span className="break-all">{domain.mailFromDomain}</span></p>
                 </div>
@@ -62,7 +63,7 @@ export function DomainDetail({ domain, checking, onCheck, onRequestRemoval, retr
             {domain.state === "VERIFIED" ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm" data-sending-note>
                     <p className="min-w-0">Verified. Next: add a sender on this domain.</p>
-                    <Button asChild size="sm" variant="outline"><Link href="/dashboard/communications/senders">Add a sender</Link></Button>
+                    <Button asChild size="sm" variant="outline"><Link href={emailSettingsHref("senders")}>Add a sender</Link></Button>
                 </div>
             ) : null}
             {timedOut ? (

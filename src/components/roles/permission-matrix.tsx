@@ -99,7 +99,7 @@ export function PermissionMatrix({ permissions, recordAccess, onChange }: Permis
 
     return (
         <div>
-            <div className="mb-6">
+            <div className="mb-4">
                 <p className="mb-1 text-sm font-semibold">Record Visibility Scope</p>
                 <p className="mb-2 text-xs text-muted-foreground">
                     Determines which records the user can see based on ownership.
@@ -118,7 +118,7 @@ export function PermissionMatrix({ permissions, recordAccess, onChange }: Permis
 
             <p className="mb-2 text-sm font-semibold">Module Permissions</p>
             <div className="overflow-hidden rounded-lg border border-border">
-                <Table>
+                <Table exportName="Role permissions">
                     <TableHeader>
                         <TableRow className="bg-muted/50 hover:bg-muted/50">
                             <TableHead className="font-semibold">Module</TableHead>

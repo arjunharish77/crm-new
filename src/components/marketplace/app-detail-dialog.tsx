@@ -55,7 +55,7 @@ export function AppDetailDialog({ app, onClose }: { app: AppDetailTarget | null;
         >
             {app && (
                 <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="py-2">
-                    <TabsList className="max-w-full flex-wrap">
+                    <TabsList>
                         <TabsTrigger value="permissions">Permissions</TabsTrigger>
                         <TabsTrigger value="record-access">Record access</TabsTrigger>
                         <TabsTrigger value="credentials">Credentials</TabsTrigger>

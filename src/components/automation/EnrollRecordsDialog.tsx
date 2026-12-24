@@ -68,7 +68,7 @@ export function EnrollRecordsDialog({ open, onClose, automationId, automationNam
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Enroll Records"
+            title="Enroll records"
             subtitle={automationName}
             icon={<UserPlus className="size-5" />}
             maxWidth="md"
@@ -79,9 +79,9 @@ export function EnrollRecordsDialog({ open, onClose, automationId, automationNam
 
             <div className="mb-3 space-y-3 rounded-lg border bg-muted/30 p-4">
                 <div className="space-y-2">
-                    <Label>Entity Type</Label>
+                    <Label>Entity type</Label>
                     <Select value={entityType} onValueChange={(value) => { setEntityType(value as any); setSelectedIds([]); setResult(null); }}>
-                        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectTrigger aria-label="Entity type" className="w-full"><SelectValue /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value="LEAD">Lead</SelectItem>
                             <SelectItem value="OPPORTUNITY">Opportunity</SelectItem>
@@ -94,7 +94,7 @@ export function EnrollRecordsDialog({ open, onClose, automationId, automationNam
                 </div>
                 <Button onClick={enroll} disabled={enrolling || selectedIds.length === 0} className="w-full">
                     {enrolling ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                    {enrolling ? 'Enrolling...' : `Enroll ${selectedIds.length || ''} Record${selectedIds.length === 1 ? '' : 's'}`}
+                    {enrolling ? 'Enrolling…' : `Enroll ${selectedIds.length || ''} Record${selectedIds.length === 1 ? '' : 's'}`}
                 </Button>
             </div>
 
@@ -112,7 +112,7 @@ export function EnrollRecordsDialog({ open, onClose, automationId, automationNam
                 <div>
                     <div className="mb-2 flex items-center gap-3">
                         <div className="h-px flex-1 bg-border" />
-                        <span className="text-xs font-semibold text-muted-foreground">Enrollment History</span>
+                        <span className="text-xs font-semibold text-muted-foreground">Enrollment history</span>
                         <div className="h-px flex-1 bg-border" />
                     </div>
                     <div className="max-h-40 space-y-1 overflow-y-auto">

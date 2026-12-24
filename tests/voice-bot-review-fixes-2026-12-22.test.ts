@@ -78,7 +78,7 @@ describe("the four wave-F choices (decisions 37–40)", () => {
     it("37: a bot-dialled campaign shows the bot's retry rules instead of its own retry fields", () => {
         const page = read("src/app/dashboard/settings/calling/campaigns/page.tsx");
         const botBranch = page.indexOf('data-testid="campaign-bot-retries"');
-        const retryFields = page.indexOf("<Label>Max Attempts</Label>");
+        const retryFields = page.indexOf("<Label>Max attempts</Label>");
         expect(botBranch).toBeGreaterThan(-1);
         expect(page).toContain("{botDialled ? (");
         expect(page).toContain("retry rules.");

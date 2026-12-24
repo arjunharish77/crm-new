@@ -1,19 +1,19 @@
 'use client';
 
+import { useRecordAccess } from "@/hooks/use-record-access";
 import { PageHeader } from "@/components/layout/page-header";
 
 import React, { useEffect, useState } from 'react';
 import {
     Plus,
     Gauge,
-    Trash2,
+    Archive,
     Pencil,
     Play,
     TrendingUp,
     TrendingDown,
     Info,
     Loader2,
-    BrainCircuit,
     History,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -25,9 +25,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { IconButton } from '@/components/ui/icon-button';
+import { PageTabs, usePageTab } from '@/components/common/page-tabs';
 import {
     Select,
     SelectContent,
@@ -54,7 +56,9 @@ import { StatusBadge } from '@/components/common/status-badge';
 import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { formatCount } from '@/lib/display/format';
 import { humanizeEnum } from '@/lib/display/status';
+import { leadStatusKey, useLeadStatuses } from '@/hooks/use-lead-statuses';
 import type { PredictiveRecordScore } from '@/types/leads';
+import { plainStatus } from "@/lib/display/labels";
 
 interface ScoringRule {
     id: string;
@@ -134,7 +138,7 @@ interface ScoringModelSummary {
 }
 
 const FIELD_OPTIONS = [
-    { value: 'source', label: 'Lead Source' },
+    { value: 'source', label: 'Lead source' },
     { value: 'company', label: 'Company' },
     { value: 'status', label: 'Status' },
     { value: 'email', label: 'Email' },
@@ -151,6 +155,10 @@ const OPERATOR_OPTIONS = [
     { value: 'IS_SET', label: 'Is set (has any value)', needsValue: false },
     { value: 'IS_NOT_SET', label: 'Is not set (empty)', needsValue: false },
 ];
+
+const OPERATOR_WORDS: Record<string, string> = {
+    EQUALS: 'is', NOT_EQUALS: "isn't", CONTAINS: 'contains', GT: 'is more than', LT: 'is less than', IS_SET: 'is filled in', IS_NOT_SET: 'is empty',
+};
 
 const EMPTY_RULE = {
     name: '',
@@ -176,6 +184,17 @@ const DEFAULT_SELF_LEARNING_SETTINGS: SelfLearningSettings = {
     lastRecomputedAt: null,
 };
 
+// The two cards of "Predictive scoring controls" and "Current state"; the loading placeholders use it too.
+const SETTINGS_GRID = "grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]";
+
+const SECTIONS = [
+    { value: 'rules', label: 'Rules' },
+    { value: 'self-learning', label: 'Model settings' },
+    { value: 'models', label: 'Model versions' },
+    { value: 'scores', label: 'Scores' },
+    { value: 'features', label: 'Features' },
+] as const;
+
 export default function LeadScoringAdminPage() {
     const confirm = useConfirm();
     const [archiveToken, setArchiveToken] = useState(0);
@@ -183,9 +202,11 @@ export default function LeadScoringAdminPage() {
     const askText = useAskText();
     // Model scoring is switched off platform-wide: only the rule-based section exists then.
     const modelScoringOn = useModuleEnabled('PREDICTIVE_SCORING');
-    const [chosenSection, setActiveSection] = useState('self-learning');
+    // One topic on screen at a time (settings standard, 24 Dec 2026); the rules come first, as they always apply.
+    const [chosenSection, setActiveSection] = usePageTab(SECTIONS, 'rules', 'section');
     const activeSection = modelScoringOn ? chosenSection : 'rules';
     const [loadErrors, setLoadErrors] = useState<Record<string, boolean>>({});
+    const { active: leadStatuses, display: displayStatus } = useLeadStatuses();
     const [rules, setRules] = useState<ScoringRule[]>([]);
     const [loading, setLoading] = useState(true);
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -445,21 +466,30 @@ export default function LeadScoringAdminPage() {
     };
 
     const needsValue = OPERATOR_OPTIONS.find(o => o.value === form.operator)?.needsValue ?? true;
+    // A status rule stores the status's key; people see and pick its name.
+    const pickStatus = form.fieldKey === 'status' && ['EQUALS', 'NOT_EQUALS'].includes(form.operator) && leadStatuses.length > 0;
+    const ruleCondition = (rule: { fieldKey: string; operator: string; value?: string | null }) => {
+        const field = FIELD_OPTIONS.find(o => o.value === rule.fieldKey)?.label ?? humanizeEnum(rule.fieldKey);
+        const value = rule.value ? (rule.fieldKey === 'status' ? displayStatus(rule.value).label : rule.value) : '';
+        return `${field} ${OPERATOR_WORDS[rule.operator] ?? humanizeEnum(rule.operator).toLowerCase()}${value ? ` “${value}”` : ''}`;
+    };
 
     return (
         <div>
-            <PageHeader title="Lead scoring" description={modelScoringOn ? "Scoring rules and the learned model." : "Score leads with rules: each matching rule adds or takes away points (0–100)."} actions={
-                <div className="flex max-w-full flex-wrap gap-2">
+            <PageHeader title="Lead scoring" description={modelScoringOn ? "Scoring rules and the learned model." : "Score leads with rules: each matching rule adds or takes away points (0–100)."}
+                secondaryActions={activeSection === 'rules' ? (
                     <Button variant="outline" onClick={handleRecomputeAll} disabled={recomputing || loading || !!loadErrors.rules}>
                         {recomputing ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                        Recompute All
+                        Recompute all
                     </Button>
+                ) : undefined}
+                primaryAction={activeSection === 'rules' ? (
                     <Button onClick={handleAdd}>
                         <Plus className="size-4" />
-                        Add Rule
+                        Add rule
                     </Button>
-                </div>
-            } />
+                ) : undefined}
+            />
 
             {!modelScoringOn && (
                 <Alert variant="info" className="mb-4">
@@ -468,36 +498,32 @@ export default function LeadScoringAdminPage() {
                 </Alert>
             )}
 
-            <Tabs value={activeSection} onValueChange={setActiveSection} className="space-y-4">
-                {modelScoringOn && (
-                    <TabsList>
-                        <TabsTrigger value="self-learning">Predictive</TabsTrigger>
-                        <TabsTrigger value="features">Features</TabsTrigger>
-                        <TabsTrigger value="rules">Rules</TabsTrigger>
-                    </TabsList>
-                )}
+            <div className="space-y-4">
+                {modelScoringOn && <PageTabs tabs={SECTIONS} value={activeSection} onChange={setActiveSection} label="Lead scoring" />}
 
                 {modelScoringOn && (<>
-                <TabsContent value="self-learning" forceMount hidden={activeSection !== "self-learning"} className="space-y-4">
-                    <Alert variant="info">
-                        <BrainCircuit />
-                        <AlertDescription>
-                            Predictive Scoring uses explainable feature snapshots plus historic conversion/win-rate calibration. Rule scoring remains the fallback when predictive scoring is disabled or confidence is low.
-                        </AlertDescription>
-                    </Alert>
+                <div role="tabpanel" aria-labelledby="tab-self-learning" hidden={activeSection !== "self-learning"} className="space-y-3">
+                    <p className="text-sm text-muted-foreground">The learned score compares each record with ones you won and lost before. Your rules are used when it is off or not sure enough.</p>
 
-                    {loadingSelfLearning ? (
-                        <div className="flex justify-center py-12">
-                            <Loader2 className="size-6 animate-spin text-primary" />
-                        </div>
-                    ) : loadErrors.settings ? (
+                    {loadErrors.settings && !loadingSelfLearning ? (
                         <div role="alert" className="rounded-lg border p-4 text-sm">Failed to load predictive scoring settings. <Button variant="outline" size="sm" onClick={fetchSelfLearningSettings}>Retry</Button></div>
                     ) : (
-                        <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
+                        // The form is laid out from the start and only hidden while its values load, with
+                        // placeholders over it, so it takes its final height at once and the cards below
+                        // don't move when the settings arrive (UI review 23 Dec 2026, S2).
+                        <div className="relative" aria-busy={loadingSelfLearning || undefined}>
+                        {loadingSelfLearning ? (
+                            <div role="status" className={cn(SETTINGS_GRID, "absolute inset-0")}>
+                                <span className="sr-only">Loading predictive scoring settings</span>
+                                <Skeleton className="rounded-xl" />
+                                <Skeleton className="rounded-xl" />
+                            </div>
+                        ) : null}
+                        <div className={cn(SETTINGS_GRID, loadingSelfLearning && "invisible")}>
                             <div className="rounded-xl border bg-card p-4">
                                 <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
                                     <div>
-                                        <h2 className="text-sm font-bold">Predictive Scoring Controls</h2>
+                                        <h2 className="text-sm font-bold">Predictive scoring controls</h2>
                                         <p className="mt-1 text-xs text-muted-foreground">Enable scoring, choose target modules, and configure the historical data window.</p>
                                     </div>
                                     <div className="flex items-center gap-2">
@@ -510,18 +536,18 @@ export default function LeadScoringAdminPage() {
                                     </div>
                                 </div>
 
-                                <div className="grid min-w-0 gap-4 2xl:grid-cols-2">
+                                <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-3">
                                     <div className="space-y-2">
-                                        <Label>Target Modules</Label>
-                                        <div className="grid gap-2 rounded-lg border p-3">
-                                            <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                                        <Label>Target modules</Label>
+                                        <div className="flex h-8 items-center gap-4">
+                                            <label className="flex items-center gap-2 text-sm">
                                                 Leads
                                                 <Switch
                                                     checked={selfLearningSettings.targetModules.includes('LEAD')}
                                                     onCheckedChange={(checked) => toggleTargetModule('LEAD', checked)}
                                                 />
                                             </label>
-                                            <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                                            <label className="flex items-center gap-2 text-sm">
                                                 Opportunities
                                                 <Switch
                                                     checked={selfLearningSettings.targetModules.includes('OPPORTUNITY')}
@@ -531,8 +557,9 @@ export default function LeadScoringAdminPage() {
                                         </div>
                                     </div>
                                     <div className="space-y-2">
-                                        <Label htmlFor="scoring-minimum-historical-records">Minimum Historical Records</Label>
+                                        <Label htmlFor="scoring-minimum-historical-records">Minimum historical records</Label>
                                         <Input id="scoring-minimum-historical-records"
+                                            className="w-28"
                                             type="number"
                                             min={1}
                                             value={selfLearningSettings.minimumHistoricalRecords}
@@ -540,12 +567,12 @@ export default function LeadScoringAdminPage() {
                                         />
                                     </div>
                                     <div className="space-y-2">
-                                        <Label htmlFor="scoring-lookback-window">Lookback Window</Label>
+                                        <Label htmlFor="scoring-lookback-window">Lookback window</Label>
                                         <Select
                                             value={String(selfLearningSettings.lookbackDays)}
                                             onValueChange={(value) => setSelfLearningSettings((current) => ({ ...current, lookbackDays: Number(value) }))}
                                         >
-                                            <SelectTrigger id="scoring-lookback-window" className="w-full"><SelectValue /></SelectTrigger>
+                                            <SelectTrigger id="scoring-lookback-window" className="w-44"><SelectValue /></SelectTrigger>
                                             <SelectContent>
                                                 <SelectItem value="90">Last 90 days</SelectItem>
                                                 <SelectItem value="180">Last 180 days</SelectItem>
@@ -555,12 +582,12 @@ export default function LeadScoringAdminPage() {
                                         </Select>
                                     </div>
                                     <div className="space-y-2">
-                                        <Label htmlFor="scoring-retrain-cadence">Retrain Cadence</Label>
+                                        <Label htmlFor="scoring-retrain-cadence">Retrain cadence</Label>
                                         <Select
                                             value={selfLearningSettings.retrainCadence}
                                             onValueChange={(value) => setSelfLearningSettings((current) => ({ ...current, retrainCadence: value as SelfLearningSettings['retrainCadence'] }))}
                                         >
-                                            <SelectTrigger id="scoring-retrain-cadence" className="w-full"><SelectValue /></SelectTrigger>
+                                            <SelectTrigger id="scoring-retrain-cadence" className="w-36"><SelectValue /></SelectTrigger>
                                             <SelectContent>
                                                 <SelectItem value="MANUAL">Manual</SelectItem>
                                                 <SelectItem value="WEEKLY">Weekly</SelectItem>
@@ -569,8 +596,9 @@ export default function LeadScoringAdminPage() {
                                         </Select>
                                     </div>
                                     <div className="space-y-2">
-                                        <Label htmlFor="scoring-feature-retention-days">Feature Retention Days</Label>
+                                        <Label htmlFor="scoring-feature-retention-days">Feature retention days</Label>
                                         <Input id="scoring-feature-retention-days"
+                                            className="w-28"
                                             type="number"
                                             min={30}
                                             value={selfLearningSettings.featureRetentionDays ?? 365}
@@ -582,11 +610,11 @@ export default function LeadScoringAdminPage() {
                                 <div className="mt-4 flex flex-wrap gap-2">
                                     <Button onClick={handleSaveSelfLearningSettings} disabled={savingSelfLearning}>
                                         {savingSelfLearning ? <Loader2 className="size-4 animate-spin" /> : null}
-                                        Save Settings
+                                        Save settings
                                     </Button>
                                     <Button variant="outline" onClick={handleSelfLearningRecompute} disabled={recomputingSelfLearning || selfLearningSettings.targetModules.length === 0}>
                                         {recomputingSelfLearning ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                                        Recompute Scores
+                                        Recompute scores
                                     </Button>
                                 </div>
                             </div>
@@ -594,7 +622,7 @@ export default function LeadScoringAdminPage() {
                             <div className="rounded-xl border bg-card p-4">
                                 <div className="mb-4 flex items-center gap-2">
                                     <History className="size-4 text-primary" />
-                                    <h2 className="text-sm font-bold">Current State</h2>
+                                    <h2 className="text-sm font-bold">Current state</h2>
                                 </div>
                                 <div className="space-y-3 text-sm">
                                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -615,26 +643,27 @@ export default function LeadScoringAdminPage() {
                                 </div>
                             </div>
                         </div>
+                        </div>
                     )}
 
+                </div>
+
+                <div role="tabpanel" aria-labelledby="tab-models" hidden={activeSection !== "models"}>
                     <div className="rounded-xl border bg-card p-4">
-                        <div className="mb-4 flex items-center gap-2">
-                            <BrainCircuit className="size-4 text-primary" />
-                            <h2 className="text-sm font-bold">Model Versions</h2>
-                        </div>
-                        <p className="mb-4 text-xs text-muted-foreground">
+                        <p className="mb-3 text-xs text-muted-foreground">
                             Every recompute trains a new candidate version and evaluates it on held-out data it never saw during training. Nothing changes live scores until you promote a version — promoting retires whichever version was previously active. Promoting an older version is how you roll back.
                         </p>
                         {loadingModels ? (
-                            <div className="flex justify-center py-8">
+                            // As tall as the "No model versions yet" line it usually becomes.
+                            <div className="flex justify-center py-4">
                                 <Loader2 className="size-5 animate-spin text-muted-foreground" />
                             </div>
                         ) : loadErrors.models ? (
                         <div role="alert" className="rounded-lg border p-4 text-sm">Failed to load scoring model versions. <Button variant="outline" size="sm" onClick={fetchModelVersions}>Retry</Button></div>
                     ) : modelSummaries.length === 0 ? (
-                            <p className="py-6 text-center text-sm text-muted-foreground">No model versions yet — run a predictive score recompute to train the first one.</p>
+                            <p className="py-4 text-center text-sm text-muted-foreground">No model versions yet — run a predictive score recompute to train the first one.</p>
                         ) : (
-                            <div className="space-y-6">
+                            <div className="space-y-4">
                                 {modelSummaries.map((model) => (
                                     <div key={model.id}>
                                         <div className="mb-2 flex items-center gap-2">
@@ -642,7 +671,7 @@ export default function LeadScoringAdminPage() {
                                             <span className="text-sm font-semibold">{model.name}</span>
                                         </div>
                                         <div className="overflow-x-auto">
-                                            <Table>
+                                            <Table exportName="Scoring model versions">
                                                 <TableHeader>
                                                     <TableRow>
                                                         <TableHead>Version</TableHead>
@@ -663,7 +692,7 @@ export default function LeadScoringAdminPage() {
                                                             <TableCell className="font-medium">v{version.versionNumber}</TableCell>
                                                             <TableCell>
                                                                 <Badge variant={version.status === 'PROMOTED' ? 'default' : version.status === 'RETIRED' ? 'outline' : 'secondary'}>
-                                                                    {version.status}
+                                                                    {plainStatus(version.status)}
                                                                 </Badge>
                                                             </TableCell>
                                                             <TableCell>
@@ -681,8 +710,8 @@ export default function LeadScoringAdminPage() {
                                                                         {version.algorithm === 'GRADIENT_BOOSTED_TREES_V1'
                                                                             ? 'Gradient-boosted trees from the dedicated ML service won model comparison on held-out records.'
                                                                             : version.algorithm === 'LOGISTIC_REGRESSION_V1'
-                                                                            ? 'A logistic regression model was fit on this tenant\'s data and outperformed the fixed heuristic on held-out records, so it was used.'
-                                                                            : 'The fixed weighted-calibration heuristic was used -- either there wasn\'t enough contrast in the data to fit a model, or it didn\'t beat the heuristic on held-out records.'}
+                                                                            ? 'Learned from this workspace\'s own records, because that predicted better than the standard weights.'
+                                                                            : 'Uses the standard weights: there aren\'t enough different results yet, or learning from them didn\'t predict better.'}
                                                                     </TooltipContent>
                                                                 </Tooltip>
                                                             </TableCell>
@@ -731,38 +760,41 @@ export default function LeadScoringAdminPage() {
                             </div>
                         )}
                     </div>
-                    <ScorePreviewSection />
-                </TabsContent>
+                </div>
 
-                <TabsContent value="features" forceMount hidden={activeSection !== "features"} className="space-y-4">
+                <div role="tabpanel" aria-labelledby="tab-scores" hidden={activeSection !== "scores"}>
+                    <ScorePreviewSection />
+                </div>
+
+                <div role="tabpanel" aria-labelledby="tab-features" hidden={activeSection !== "features"}>
                     <div className="rounded-xl border bg-card p-4">
                         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                             <div>
-                                <h2 className="text-sm font-bold">Feature Catalog</h2>
+                                <h2 className="text-sm font-bold">Feature catalog</h2>
                                 <p className="mt-1 text-xs text-muted-foreground">
                                     Include or exclude scoring inputs, mark sensitive fields, prohibit restricted fields, and preview coverage before training.
                                 </p>
                             </div>
                             <Button variant="outline" onClick={handleProfileFeatures} disabled={profilingFeatures}>
                                 {profilingFeatures ? <Loader2 className="size-4 animate-spin" /> : <Gauge className="size-4" />}
-                                Profile Coverage
+                                Profile coverage
                             </Button>
                         </div>
 
                         {loadingFeatureCatalog ? (
-                            <div className="flex justify-center py-8">
+                            <div className="flex justify-center py-5">
                                 <Loader2 className="size-5 animate-spin text-muted-foreground" />
                             </div>
                         ) : loadErrors.features ? (
                         <div role="alert" className="rounded-lg border p-4 text-sm">Failed to load scoring feature catalog. <Button variant="outline" size="sm" onClick={fetchFeatureCatalog}>Retry</Button></div>
                     ) : featureCatalog.length === 0 ? (
-                            <div className="rounded-lg border border-dashed p-6 text-center">
+                            <div className="rounded-lg border border-dashed p-4 text-center">
                                 <p className="text-sm font-semibold">No profiled features yet</p>
                                 <p className="mt-1 text-xs text-muted-foreground">Run a predictive recompute, then profile coverage to inspect available model inputs.</p>
                             </div>
                         ) : (
                             <div className="overflow-x-auto rounded-lg border">
-                                <Table>
+                                <Table exportName="Scoring features">
                                     <TableHeader>
                                         <TableRow>
                                             <TableHead>Feature</TableHead>
@@ -781,27 +813,27 @@ export default function LeadScoringAdminPage() {
                                                     <p className="text-sm font-semibold">{item.label}</p>
                                                     <p className="text-xs text-muted-foreground">{item.fieldKey}</p>
                                                 </TableCell>
-                                                <TableCell><Badge variant="outline">{item.targetModule}</Badge></TableCell>
-                                                <TableCell className="text-xs text-muted-foreground">{item.source}</TableCell>
+                                                <TableCell><Badge variant="outline">{humanizeEnum(item.targetModule)}</Badge></TableCell>
+                                                <TableCell className="text-xs text-muted-foreground">{humanizeEnum(item.source)}</TableCell>
                                                 <TableCell className="text-sm">
                                                     {item.coveragePercent == null ? '—' : `${item.coveragePercent}%`}
                                                     <p className="text-xs text-muted-foreground">{item.nonNullCount ?? 0} values</p>
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Switch
+                                                    <Switch aria-label={`Use ${item.label}`}
                                                         checked={item.isIncluded && !item.isProhibited}
                                                         disabled={item.isProhibited}
                                                         onCheckedChange={(checked) => updateFeatureFlag(item, { isIncluded: checked })}
                                                     />
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Switch
+                                                    <Switch aria-label={`Mark ${item.label} as sensitive`}
                                                         checked={item.isSensitive}
                                                         onCheckedChange={(checked) => updateFeatureFlag(item, { isSensitive: checked })}
                                                     />
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Switch
+                                                    <Switch aria-label={`Never use ${item.label}`}
                                                         checked={item.isProhibited}
                                                         onCheckedChange={(checked) => updateFeatureFlag(item, { isProhibited: checked, isIncluded: checked ? false : item.isIncluded })}
                                                     />
@@ -813,40 +845,43 @@ export default function LeadScoringAdminPage() {
                             </div>
                         )}
                     </div>
-                </TabsContent>
+                </div>
 
                 </>)}
 
-                <TabsContent value="rules" forceMount hidden={activeSection !== "rules"} className="space-y-4">
-                    <Alert variant="info">
-                        <Info />
-                        <AlertDescription>
-                            Rules are evaluated in order. The <strong>Score Change</strong> can be positive (add points) or negative (subtract points). Final score is clamped to <strong>0–100</strong>.
-                        </AlertDescription>
-                    </Alert>
+                <div role={modelScoringOn ? "tabpanel" : undefined} aria-labelledby={modelScoringOn ? "tab-rules" : undefined} hidden={activeSection !== "rules"} className="space-y-3">
+                    {modelScoringOn ? <p className="text-sm text-muted-foreground">Each matching rule adds points or, with a minus sign, takes them away. The final score is always between 0 and 100.</p> : null}
 
-                    {loading ? (
-                        <div className="flex justify-center py-12">
-                            <Loader2 className="size-6 animate-spin text-primary" />
-                        </div>
-                    ) : loadErrors.rules ? (
+                    {loadErrors.rules && !loading ? (
                         <div role="alert" className="rounded-lg border p-4 text-sm">Failed to load scoring rules. <Button variant="outline" size="sm" onClick={fetchRules}>Retry</Button></div>
                     ) : (
-                        <div className="overflow-hidden rounded-xl border">
-                            <Table>
+                        <div className="overflow-hidden rounded-xl border bg-card">
+                            <Table exportName="Scoring rules" data-phone-cards>
                                 <TableHeader>
-                                    <TableRow className="bg-muted/50 hover:bg-muted/50">
-                                        <TableHead>Rule Name</TableHead>
+                                    <TableRow>
+                                        <TableHead>Rule</TableHead>
                                         <TableHead>Condition</TableHead>
-                                        <TableHead>Score Δ</TableHead>
-                                        <TableHead>Status</TableHead>
-                                        <TableHead />
+                                        <TableHead>Points</TableHead>
+                                        <TableHead>On</TableHead>
+                                        <TableHead><span className="sr-only">Actions</span></TableHead>
                                     </TableRow>
                                 </TableHeader>
-                                <TableBody>
-                                    {rules.length === 0 ? (
+                                <TableBody aria-busy={loading || undefined}>
+                                    {loading && rules.length === 0 ? (
+                                        // The table is there from the start, with rows the size of real ones while
+                                        // the rules first load; a reload after a change keeps the rows on screen.
+                                        Array.from({ length: 3 }).map((_, rowIndex) => (
+                                            <TableRow key={`loading-${rowIndex}`} className="hover:bg-transparent">
+                                                <TableCell>{rowIndex === 0 ? <span role="status" className="sr-only">Loading scoring rules</span> : null}<Skeleton className="h-4 w-40" /></TableCell>
+                                                <TableCell><Skeleton className="h-4 w-56" /></TableCell>
+                                                <TableCell><Skeleton className="h-4 w-12" /></TableCell>
+                                                <TableCell><Skeleton className="h-4 w-8" /></TableCell>
+                                                <TableCell><Skeleton className="ml-auto h-7 w-14" /></TableCell>
+                                            </TableRow>
+                                        ))
+                                    ) : rules.length === 0 ? (
                                         <TableRow>
-                                            <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                                            <TableCell colSpan={5} className="py-5 text-center text-muted-foreground">
                                                 No rules yet. Add one to start scoring leads automatically.
                                             </TableCell>
                                         </TableRow>
@@ -855,20 +890,16 @@ export default function LeadScoringAdminPage() {
                                             .sort((a, b) => a.order - b.order)
                                             .map(rule => (
                                                 <TableRow key={rule.id} className={cn(!rule.isActive && "opacity-50")}>
-                                                    <TableCell>
-                                                        <p className="text-sm font-semibold">{rule.name}</p>
-                                                        {rule.description && (
-                                                            <p className="text-xs text-muted-foreground">{rule.description}</p>
-                                                        )}
+                                                    <TableCell className="w-full max-w-0">
+                                                        <div className="flex min-w-0 items-baseline gap-2">
+                                                            <span className="shrink-0 font-medium">{rule.name}</span>
+                                                            {rule.description ? <span className="min-w-0 truncate text-muted-foreground" title={rule.description}>{rule.description}</span> : null}
+                                                        </div>
                                                     </TableCell>
-                                                    <TableCell>
-                                                        <p className="font-mono text-xs">
-                                                            <strong>{rule.fieldKey}</strong>{' '}
-                                                            {rule.operator.replace(/_/g, ' ').toLowerCase()}{' '}
-                                                            {rule.value ? <em>&quot;{rule.value}&quot;</em> : ''}
-                                                        </p>
+                                                    <TableCell data-label="Condition">
+                                                        <p className="text-sm">{ruleCondition(rule)}</p>
                                                     </TableCell>
-                                                    <TableCell>
+                                                    <TableCell data-label="Points">
                                                         <Badge
                                                             variant="outline"
                                                             className={cn(
@@ -884,32 +915,13 @@ export default function LeadScoringAdminPage() {
                                                             {rule.scoreChange >= 0 ? '+' : ''}{rule.scoreChange}
                                                         </Badge>
                                                     </TableCell>
-                                                    <TableCell>
-                                                        <Switch checked={rule.isActive} onCheckedChange={() => handleToggle(rule)} />
+                                                    <TableCell data-label="On" className="py-0.5">
+                                                        <Switch aria-label={`${rule.name} is on`} checked={rule.isActive} onCheckedChange={() => handleToggle(rule)} />
                                                     </TableCell>
-                                                    <TableCell className="text-right">
+                                                    <TableCell className="py-0.5">
                                                         <div className="flex justify-end gap-0.5">
-                                                            <Tooltip>
-                                                                <TooltipTrigger asChild>
-                                                                    <Button variant="ghost" size="icon-sm" onClick={() => handleEdit(rule)}>
-                                                                        <Pencil className="size-4" />
-                                                                    </Button>
-                                                                </TooltipTrigger>
-                                                                <TooltipContent>Edit</TooltipContent>
-                                                            </Tooltip>
-                                                            <Tooltip>
-                                                                <TooltipTrigger asChild>
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="icon-sm"
-                                                                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                                                        onClick={() => handleDelete(rule.id)}
-                                                                    >
-                                                                        <Trash2 className="size-4" />
-                                                                    </Button>
-                                                                </TooltipTrigger>
-                                                                <TooltipContent>Delete</TooltipContent>
-                                                            </Tooltip>
+                                                            <IconButton label={`Edit ${rule.name}`} onClick={() => handleEdit(rule)}><Pencil className="size-4" /></IconButton>
+                                                            <IconButton label={`Archive ${rule.name}`} onClick={() => handleDelete(rule.id)} className="text-muted-foreground"><Archive className="size-4" /></IconButton>
                                                         </div>
                                                     </TableCell>
                                                 </TableRow>
@@ -919,21 +931,22 @@ export default function LeadScoringAdminPage() {
                             </Table>
                         </div>
                     )}
-                </TabsContent>
-            </Tabs>
+                    <ArchivedItemsSection kind="lead-scoring-rule" basePath="/lead-scoring/rules" noun="scoring rule" title="Archived rules" refreshToken={archiveToken} onChange={() => fetchRules()} />
+                </div>
+            </div>
 
             {/* Add/Edit Dialog */}
             <StandardDialog
                 open={dialogOpen}
                 onClose={() => setDialogOpen(false)}
-                title={editingRule ? 'Edit Scoring Rule' : 'New Scoring Rule'}
+                title={editingRule ? 'Edit scoring rule' : 'Add scoring rule'}
                 maxWidth="sm"
                 actions={
                     <>
                         <Button variant="ghost" onClick={() => setDialogOpen(false)}>Cancel</Button>
                         <Button onClick={handleSave} disabled={!form.name.trim() || saving}>
                             {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-                            {saving ? 'Saving...' : editingRule ? 'Update Rule' : 'Create Rule'}
+                            {saving ? 'Saving…' : editingRule ? 'Save changes' : 'Add rule'}
                         </Button>
                     </>
                 }
@@ -962,7 +975,7 @@ export default function LeadScoringAdminPage() {
                             <Label htmlFor="scoring-field">Field</Label>
                             <Select
                                 value={form.fieldKey}
-                                onValueChange={value => setForm(f => ({ ...f, fieldKey: value }))}
+                                onValueChange={value => setForm(f => ({ ...f, fieldKey: value, value: value === 'status' || f.fieldKey === 'status' ? '' : f.value }))}
                             >
                                 <SelectTrigger id="scoring-field" className="w-full">
                                     <SelectValue />
@@ -994,16 +1007,25 @@ export default function LeadScoringAdminPage() {
                     {needsValue && (
                         <div className="space-y-2">
                             <Label htmlFor="rule-value">Value</Label>
-                            <Input
-                                id="rule-value"
-                                value={form.value}
-                                onChange={e => setForm(f => ({ ...f, value: e.target.value }))}
-                                placeholder='e.g. "Website" or "50"'
-                            />
+                            {pickStatus ? (
+                                <Select value={leadStatusKey(form.value)} onValueChange={value => setForm(f => ({ ...f, value }))}>
+                                    <SelectTrigger id="rule-value" className="w-full"><SelectValue placeholder="Choose a status" /></SelectTrigger>
+                                    <SelectContent>
+                                        {leadStatuses.map(status => <SelectItem key={status.key} value={status.key}>{displayStatus(status.key).label}</SelectItem>)}
+                                    </SelectContent>
+                                </Select>
+                            ) : (
+                                <Input
+                                    id="rule-value"
+                                    value={form.value}
+                                    onChange={e => setForm(f => ({ ...f, value: e.target.value }))}
+                                    placeholder="Website, or 50"
+                                />
+                            )}
                         </div>
                     )}
 
-                    <p className="pt-1 text-sm font-bold">Score Impact</p>
+                    <p className="pt-1 text-sm font-bold">Score impact</p>
                     <div className="flex flex-wrap items-center gap-4">
                         <div className="w-40 space-y-2">
                             <Label htmlFor="rule-score-change">Score change</Label>
@@ -1025,7 +1047,7 @@ export default function LeadScoringAdminPage() {
                             />
                             <p className="text-xs text-muted-foreground">Lower = first</p>
                         </div>
-                        <div className="flex items-center gap-2 pt-6">
+                        <div className="flex items-center gap-2 pt-4">
                             <Switch
                                 id="rule-active"
                                 checked={form.isActive}
@@ -1036,7 +1058,6 @@ export default function LeadScoringAdminPage() {
                     </div>
                 </div>
             </StandardDialog>
-            <ArchivedItemsSection kind="lead-scoring-rule" basePath="/lead-scoring/rules" noun="scoring rule" title="Archived rules" refreshToken={archiveToken} onChange={() => fetchRules()} />
         </div>
     );
 }
@@ -1047,6 +1068,7 @@ const SCORE_PREVIEW_LIMIT = 500;
 // "Score preview" -- the live predictive scores records have right now, so an admin can see
 // what the current model and settings actually produce before or after a recompute.
 function ScorePreviewSection() {
+    const { can } = useRecordAccess();
     const moduleEnabled = useModuleEnabled('PREDICTIVE_SCORING');
     const [recordType, setRecordType] = useState<'LEAD' | 'OPPORTUNITY'>('LEAD');
     const [scores, setScores] = useState<PredictiveRecordScore[]>([]);
@@ -1099,7 +1121,7 @@ function ScorePreviewSection() {
             {!moduleEnabled ? (
                 <ErrorState kind="module" variant="inline" description="Turn on Predictive scoring in Settings › Modules to see scores." />
             ) : loading ? (
-                <div className="flex justify-center py-8">
+                <div className="flex justify-center py-5">
                     <Loader2 className="size-5 animate-spin text-muted-foreground" />
                 </div>
             ) : loadError ? (
@@ -1114,7 +1136,7 @@ function ScorePreviewSection() {
                 <>
                     {/* Up to 500 rows: scroll inside the card so the rest of the page stays reachable. */}
                     <div className="max-h-120 overflow-auto rounded-lg border">
-                        <Table>
+                        <Table exportName={can("leads", "export") ? "Scores" : undefined}>
                             <TableHeader className="sticky top-0 z-10 bg-card">
                                 <TableRow>
                                     <TableHead>Record</TableHead>

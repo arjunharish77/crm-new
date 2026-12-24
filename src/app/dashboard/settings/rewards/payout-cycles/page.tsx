@@ -12,7 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SettingsSections } from "@/components/layout/settings-sections";
-import { CalendarDays, FileText, Building2, ShieldCheck } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Section } from "@/components/common/section";
 import { toast } from "sonner";
 import { TableSkeleton } from "@/components/common/skeletons";
 import { EmptyState } from "@/components/common/empty-state";
@@ -197,7 +198,7 @@ export default function PayoutCyclesPage() {
     if (!payoutsEnabled) {
         return (
             <div className="@container/payouts min-w-0">
-                <EmptyState title="Payouts isn't enabled" description="Enable the Payouts feature flag for this tenant to configure cycles, commission, and invoicing." />
+                <EmptyState title="Payouts aren't turned on" description="Ask Unnatify to turn them on for this workspace." />
             </div>
         );
     }
@@ -205,376 +206,319 @@ export default function PayoutCyclesPage() {
     if (settingsError) return <div className="min-w-0"><PageHeader title="Payout rules" /><ErrorState description="Payout settings could not be loaded." onRetry={fetchSettings} /></div>;
     if (!settingsLoaded) return <div className="min-w-0"><PageHeader title="Payout rules" /><TableSkeleton rows={4} columns={2} /></div>;
 
+    const field = "min-w-0 space-y-1";
+    const row = "flex min-w-0 flex-wrap items-start gap-x-5 gap-y-3";
+    const panel = "gap-0 px-4 py-1";
     return (
         <div className="@container/payouts min-w-0">
             <PageHeader
                 title="Payout rules"
-                description="Cycle length, tax and invoices, approvals, who sees payouts, and your billing identity."
-                secondaryActions={<Button variant="outline" asChild><Link href="/dashboard/payouts">Open Payouts</Link></Button>}
+                description="Payout periods, tax and invoices, approvals, who sees payouts, and your billing identity."
+                secondaryActions={<Button variant="outline" asChild><Link href="/dashboard/payouts">Open payouts</Link></Button>}
+                // One save for every tab: it always sent all the settings, whichever tab's button was pressed.
+                primaryAction={<Button onClick={handleSaveSettings} isLoading={savingSettings} disabled={!settingsLoaded || !targetsLoaded}>Save changes</Button>}
             />
             {targetsError && <ErrorState description="Payout visibility options could not be loaded. Saving is unavailable until they load." onRetry={fetchTargets} />}
-            <div className="mt-4">
             <SettingsSections
                 label="Payout rules"
                 sections={[
                     { id: "cycle-rules", label: "Cycle rules", content: (
-                        <>
-                <div className="rounded-xl border bg-card p-4">
-                    <div className="mb-4 flex items-start gap-3">
-                        <div className="rounded-lg bg-primary/10 p-2 text-primary">
-                            <CalendarDays className="size-4" />
-                        </div>
-                        <div>
-                            <h2 className="text-sm font-bold">Cycle Rules</h2>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                                Controls how the next payout period is generated and where calendar cycles anchor.
-                            </p>
-                        </div>
-                    </div>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-2">
-                            <Label htmlFor="payout-field-1">Frequency</Label>
-                            <Select
-                                disabled={!settingsLoaded}
-                                value={settings.cycleFrequency}
-                                onValueChange={(v) => setSettings((s) => ({ ...s, cycleFrequency: v as PayoutSettings["cycleFrequency"] }))}
-                            >
-                                <SelectTrigger id="payout-field-1" className="w-full">
-                                    <SelectValue placeholder="Frequency" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="MONTHLY">Monthly</SelectItem>
-                                    <SelectItem value="BIWEEKLY">Bi-weekly</SelectItem>
-                                    <SelectItem value="CUSTOM_DAYS">Custom interval</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="payout-field-2">Anchor Day</Label>
-                            <Select
-                                disabled={!settingsLoaded}
-                                value={String(settings.cycleAnchorDay ?? 1)}
-                                onValueChange={(value) => setSettings((s) => ({ ...s, cycleAnchorDay: Number(value) }))}
-                            >
-                                <SelectTrigger id="payout-field-2" className="w-full">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {Array.from({ length: 28 }).map((_, index) => (
-                                        <SelectItem key={index + 1} value={String(index + 1)}>
-                                            Day {index + 1}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        {settings.cycleFrequency === "CUSTOM_DAYS" && (
-                            <div className="space-y-2 sm:col-span-2">
-                                <Label htmlFor="payout-field-3">Custom Interval</Label>
-                                <Select
-                                    value={String(settings.customIntervalDays ?? 30)}
-                                    onValueChange={(value) => setSettings((s) => ({ ...s, customIntervalDays: Number(value) }))}
-                                >
-                                    <SelectTrigger id="payout-field-3" className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="7">Every 7 days</SelectItem>
-                                        <SelectItem value="14">Every 14 days</SelectItem>
-                                        <SelectItem value="30">Every 30 days</SelectItem>
-                                        <SelectItem value="45">Every 45 days</SelectItem>
-                                        <SelectItem value="60">Every 60 days</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                        )}
-                    </div>
-                    <div className="mt-4 flex flex-wrap items-center gap-2">
-                        <Button onClick={handleSaveSettings} disabled={savingSettings || !settingsLoaded || !targetsLoaded}>
-                            {savingSettings ? "Saving..." : "Save Settings"}
-                        </Button>
-                    </div>
-                </div>
-                        </>
+                        <Card className={panel}>
+                            <Section layout="split" title="Payout period" description="How often a payout period starts, and on which day of the month.">
+                                <div className={row}>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-1">Frequency</Label>
+                                        <Select
+                                            disabled={!settingsLoaded}
+                                            value={settings.cycleFrequency}
+                                            onValueChange={(v) => setSettings((s) => ({ ...s, cycleFrequency: v as PayoutSettings["cycleFrequency"] }))}
+                                        >
+                                            <SelectTrigger id="payout-field-1" className="w-48">
+                                                <SelectValue placeholder="Frequency" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="MONTHLY">Monthly</SelectItem>
+                                                <SelectItem value="BIWEEKLY">Bi-weekly</SelectItem>
+                                                <SelectItem value="CUSTOM_DAYS">Custom interval</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-2">Anchor day</Label>
+                                        <Select
+                                            disabled={!settingsLoaded}
+                                            value={String(settings.cycleAnchorDay ?? 1)}
+                                            onValueChange={(value) => setSettings((s) => ({ ...s, cycleAnchorDay: Number(value) }))}
+                                        >
+                                            <SelectTrigger id="payout-field-2" className="w-32">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {Array.from({ length: 28 }).map((_, index) => (
+                                                    <SelectItem key={index + 1} value={String(index + 1)}>
+                                                        Day {index + 1}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    {settings.cycleFrequency === "CUSTOM_DAYS" && (
+                                        <div className={field}>
+                                            <Label htmlFor="payout-field-3">Custom interval</Label>
+                                            <Select
+                                                value={String(settings.customIntervalDays ?? 30)}
+                                                onValueChange={(value) => setSettings((s) => ({ ...s, customIntervalDays: Number(value) }))}
+                                            >
+                                                <SelectTrigger id="payout-field-3" className="w-44">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="7">Every 7 days</SelectItem>
+                                                    <SelectItem value="14">Every 14 days</SelectItem>
+                                                    <SelectItem value="30">Every 30 days</SelectItem>
+                                                    <SelectItem value="45">Every 45 days</SelectItem>
+                                                    <SelectItem value="60">Every 60 days</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    )}
+                                </div>
+                            </Section>
+                        </Card>
                     ) },
                     { id: "tax-invoice", label: "Tax and invoices", content: (
-                        <>
-                <div className="rounded-xl border bg-card p-4">
-                    <div className="mb-4 flex items-start gap-3">
-                        <div className="rounded-lg bg-tertiary/10 p-2 text-tertiary">
-                            <FileText className="size-4" />
-                        </div>
-                        <div>
-                            <h2 className="text-sm font-bold">Invoice & Tax Rules</h2>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                                Applies to partner-generated invoices and finance exports for approved payouts.
-                            </p>
-                        </div>
-                    </div>
-                    <div className="grid gap-4 @min-[850px]/payouts:grid-cols-3">
-                        <div className="space-y-2">
-                            <Label htmlFor="payout-field-4">Default HSN/SAC Code</Label>
-                            <Input id="payout-field-4"
-                                value={settings.defaultHsnSacCode}
-                                onChange={(e) => setSettings((s) => ({ ...s, defaultHsnSacCode: e.target.value }))}
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="payout-field-5">GST Rate (%)</Label>
-                            <Select
-                                value={String(settings.gstRatePercent)}
-                                onValueChange={(value) => setSettings((s) => ({ ...s, gstRatePercent: Number(value) }))}
-                            >
-                                <SelectTrigger id="payout-field-5" className="w-full">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {GST_RATE_OPTIONS.map((option) => (
-                                        <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="payout-field-6">Invoice Number Pattern</Label>
-                            <Select
-                                value={settings.invoiceNumberPattern}
-                                onValueChange={(value) => setSettings((s) => ({ ...s, invoiceNumberPattern: value }))}
-                            >
-                                <SelectTrigger id="payout-field-6" className="w-full">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {INVOICE_PATTERN_OPTIONS.map((option) => (
-                                        <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                    </div>
-                    <Button className="mt-4" onClick={handleSaveSettings} disabled={savingSettings || !settingsLoaded || !targetsLoaded}>
-                        {savingSettings ? "Saving..." : "Save Tax Rules"}
-                    </Button>
-                </div>
-                        </>
+                        <Card className={panel}>
+                            <Section layout="split" title="Invoices and tax" description="For the invoices partners make and the finance export of approved payouts.">
+                                <div className={row}>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-4">Default HSN/SAC code</Label>
+                                        <Input id="payout-field-4"
+                                            className="w-40"
+                                            value={settings.defaultHsnSacCode}
+                                            onChange={(e) => setSettings((s) => ({ ...s, defaultHsnSacCode: e.target.value }))}
+                                        />
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-5">GST rate (%)</Label>
+                                        <Select
+                                            value={String(settings.gstRatePercent)}
+                                            onValueChange={(value) => setSettings((s) => ({ ...s, gstRatePercent: Number(value) }))}
+                                        >
+                                            <SelectTrigger id="payout-field-5" className="w-32">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {GST_RATE_OPTIONS.map((option) => (
+                                                    <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-6">Invoice number pattern</Label>
+                                        <Select
+                                            value={settings.invoiceNumberPattern}
+                                            onValueChange={(value) => setSettings((s) => ({ ...s, invoiceNumberPattern: value }))}
+                                        >
+                                            <SelectTrigger id="payout-field-6" className="w-64 max-w-full">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {INVOICE_PATTERN_OPTIONS.map((option) => (
+                                                    <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+                            </Section>
+                        </Card>
                     ) },
                     { id: "finance-controls", label: "Approvals and finance controls", content: (
-                        <>
-            <div className="rounded-xl border bg-card p-4">
-                <div className="mb-4 flex items-start gap-3">
-                    <div className="rounded-lg bg-primary/10 p-2 text-primary">
-                        <ShieldCheck className="size-4" />
-                    </div>
-                    <div>
-                        <h2 className="text-sm font-bold">Approval & Finance Controls</h2>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                            Enforced on approve/pay actions so finance controls are not just UI hints.
-                        </p>
-                    </div>
-                </div>
-                <div className="grid gap-4 @min-[1000px]/payouts:grid-cols-4">
-                    <div className="space-y-2">
-                        <Label htmlFor="payout-field-7">Minimum Payout Amount</Label>
-                        <Input id="payout-field-7"
-                            type="number"
-                            value={settings.minimumPayoutAmount}
-                            onChange={(e) => setSettings((s) => ({ ...s, minimumPayoutAmount: Number(e.target.value) || 0 }))}
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="payout-field-8">Approval Mode</Label>
-                        <Select
-                            value={settings.approvalMode}
-                            onValueChange={(value) => setSettings((s) => ({ ...s, approvalMode: value as PayoutSettings["approvalMode"] }))}
-                        >
-                            <SelectTrigger id="payout-field-8" className="w-full">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="MANUAL">Manual approval</SelectItem>
-                                <SelectItem value="AUTO_BELOW_THRESHOLD">Auto below threshold</SelectItem>
-                            </SelectContent>
-                        </Select>
-                    </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="payout-field-9">Auto-Approve Below</Label>
-                        <Input id="payout-field-9"
-                            type="number"
-                            value={settings.autoApproveBelowAmount ?? ""}
-                            onChange={(e) => setSettings((s) => ({ ...s, autoApproveBelowAmount: e.target.value ? Number(e.target.value) : null }))}
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="payout-field-10">Hold Reasons</Label>
-                        <Input id="payout-field-10"
-                            value={(settings.holdReasons ?? []).join(", ")}
-                            onChange={(e) => setSettings((s) => ({ ...s, holdReasons: e.target.value.split(",").map((item) => item.trim()).filter(Boolean) }))}
-                        />
-                    </div>
-                </div>
-                <div className="mt-4 grid gap-4 @min-[850px]/payouts:grid-cols-3">
-                    <label className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface-container-low p-3">
-                        <span className="text-sm font-semibold">Require invoice before payment</span>
-                        <Switch
-                            checked={settings.requireInvoiceBeforePayment}
-                            onCheckedChange={(checked) => setSettings((s) => ({ ...s, requireInvoiceBeforePayment: checked }))}
-                        />
-                    </label>
-                    <label className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface-container-low p-3">
-                        <span className="text-sm font-semibold">Allow partner self-invoice</span>
-                        <Switch
-                            checked={settings.allowPartnerSelfInvoice}
-                            onCheckedChange={(checked) => setSettings((s) => ({ ...s, allowPartnerSelfInvoice: checked }))}
-                        />
-                    </label>
-                    <div className="space-y-2">
-                        <Label htmlFor="payout-field-11">Adjustment Reasons</Label>
-                        <Input id="payout-field-11"
-                            value={(settings.adjustmentReasons ?? []).join(", ")}
-                            onChange={(e) => setSettings((s) => ({ ...s, adjustmentReasons: e.target.value.split(",").map((item) => item.trim()).filter(Boolean) }))}
-                        />
-                    </div>
-                </div>
-                <Button className="mt-4" onClick={handleSaveSettings} disabled={savingSettings || !settingsLoaded || !targetsLoaded}>
-                    {savingSettings ? "Saving..." : "Save Finance Controls"}
-                </Button>
-            </div>
-                        </>
+                        <Card className={panel}>
+                            <Section layout="split" title="Approval" description="Checked when a payout is approved or paid.">
+                                <div className={row}>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-8">Approval mode</Label>
+                                        <Select
+                                            value={settings.approvalMode}
+                                            onValueChange={(value) => setSettings((s) => ({ ...s, approvalMode: value as PayoutSettings["approvalMode"] }))}
+                                        >
+                                            <SelectTrigger id="payout-field-8" className="w-56">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="MANUAL">Manual approval</SelectItem>
+                                                <SelectItem value="AUTO_BELOW_THRESHOLD">Auto below threshold</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-9">Auto-approve below</Label>
+                                        <Input id="payout-field-9"
+                                            type="number"
+                                            className="w-32"
+                                            value={settings.autoApproveBelowAmount ?? ""}
+                                            onChange={(e) => setSettings((s) => ({ ...s, autoApproveBelowAmount: e.target.value ? Number(e.target.value) : null }))}
+                                        />
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-7">Minimum payout amount</Label>
+                                        <Input id="payout-field-7"
+                                            type="number"
+                                            className="w-32"
+                                            value={settings.minimumPayoutAmount}
+                                            onChange={(e) => setSettings((s) => ({ ...s, minimumPayoutAmount: Number(e.target.value) || 0 }))}
+                                        />
+                                    </div>
+                                </div>
+                            </Section>
+                            <Section layout="split" title="Invoices" description="Whether a payout needs an invoice, and who may make it.">
+                                <label className="flex items-center gap-2 text-sm">
+                                    <Switch
+                                        checked={settings.requireInvoiceBeforePayment}
+                                        onCheckedChange={(checked) => setSettings((s) => ({ ...s, requireInvoiceBeforePayment: checked }))}
+                                    />
+                                    Require invoice before payment
+                                </label>
+                                <label className="flex items-center gap-2 text-sm">
+                                    <Switch
+                                        checked={settings.allowPartnerSelfInvoice}
+                                        onCheckedChange={(checked) => setSettings((s) => ({ ...s, allowPartnerSelfInvoice: checked }))}
+                                    />
+                                    Allow partner self-invoice
+                                </label>
+                            </Section>
+                            <Section layout="split" title="Reasons" description="The reasons people can pick when they hold or adjust a payout. Separate them with commas.">
+                                <div className={row}>
+                                    <div className={`${field} w-full max-w-md`}>
+                                        <Label htmlFor="payout-field-10">Hold reasons</Label>
+                                        <Input id="payout-field-10"
+                                            value={(settings.holdReasons ?? []).join(", ")}
+                                            onChange={(e) => setSettings((s) => ({ ...s, holdReasons: e.target.value.split(",").map((item) => item.trim()).filter(Boolean) }))}
+                                        />
+                                    </div>
+                                    <div className={`${field} w-full max-w-md`}>
+                                        <Label htmlFor="payout-field-11">Adjustment reasons</Label>
+                                        <Input id="payout-field-11"
+                                            value={(settings.adjustmentReasons ?? []).join(", ")}
+                                            onChange={(e) => setSettings((s) => ({ ...s, adjustmentReasons: e.target.value.split(",").map((item) => item.trim()).filter(Boolean) }))}
+                                        />
+                                    </div>
+                                </div>
+                            </Section>
+                        </Card>
                     ) },
                     { id: "visibility", label: "Who sees payouts", content: (
-                        <>
-            <div className="rounded-xl border bg-card p-4">
-                <div className="mb-4 flex items-start gap-3">
-                    <div className="rounded-lg bg-secondary/10 p-2 text-secondary">
-                        <ShieldCheck className="size-4" />
-                    </div>
-                    <div>
-                        <h2 className="text-sm font-bold">Payout Module Visibility</h2>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                            Choose which partner logins, internal teams, sales groups, or partner organizations can see payout self-service.
-                        </p>
-                    </div>
-                </div>
-                <div className="max-w-sm space-y-2">
-                    <Label htmlFor="payout-field-12">Visibility Mode</Label>
-                    <Select
-                        value={settings.payoutVisibilityConfig?.mode ?? "ALL_PARTNERS"}
-                        onValueChange={(value) => setSettings((current) => ({
-                            ...current,
-                            payoutVisibilityConfig: { ...(current.payoutVisibilityConfig ?? DEFAULT_SETTINGS.payoutVisibilityConfig), mode: value as "ALL_PARTNERS" | "SELECTED" },
-                        }))}
-                    >
-                        <SelectTrigger id="payout-field-12" className="w-full"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="ALL_PARTNERS">All active partners</SelectItem>
-                            <SelectItem value="SELECTED">Selected users, teams, groups, and partner orgs</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </div>
-                {settings.payoutVisibilityConfig?.mode === "SELECTED" ? (
-                    <div className="mt-4 grid gap-4 @min-[1000px]/payouts:grid-cols-2">
-                        <TargetChecklist title="Users" items={users} selected={settings.payoutVisibilityConfig.userIds} onToggle={(id, checked) => toggleVisibilityTarget("userIds", id, checked)} />
-                        <TargetChecklist title="Teams" items={teams} selected={settings.payoutVisibilityConfig.teamIds} onToggle={(id, checked) => toggleVisibilityTarget("teamIds", id, checked)} />
-                        <TargetChecklist title="Sales Groups" items={salesGroups} selected={settings.payoutVisibilityConfig.salesGroupIds} onToggle={(id, checked) => toggleVisibilityTarget("salesGroupIds", id, checked)} />
-                        <TargetChecklist title="Partner Organizations" items={partnerOrgs} selected={settings.payoutVisibilityConfig.partnerOrganizationIds} onToggle={(id, checked) => toggleVisibilityTarget("partnerOrganizationIds", id, checked)} />
-                    </div>
-                ) : null}
-                <Button className="mt-4" onClick={handleSaveSettings} disabled={savingSettings || !settingsLoaded || !targetsLoaded}>
-                    {savingSettings ? "Saving..." : "Save Visibility"}
-                </Button>
-            </div>
-                        </>
+                        <Card className={panel}>
+                            <Section layout="split" title="Who sees payouts" description="Which partner logins, teams, sales groups or partner organizations see their own payouts.">
+                                <div className={field}>
+                                    <Label htmlFor="payout-field-12">Visibility mode</Label>
+                                    <Select
+                                        value={settings.payoutVisibilityConfig?.mode ?? "ALL_PARTNERS"}
+                                        onValueChange={(value) => setSettings((current) => ({
+                                            ...current,
+                                            payoutVisibilityConfig: { ...(current.payoutVisibilityConfig ?? DEFAULT_SETTINGS.payoutVisibilityConfig), mode: value as "ALL_PARTNERS" | "SELECTED" },
+                                        }))}
+                                    >
+                                        <SelectTrigger id="payout-field-12" className="w-96 max-w-full"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="ALL_PARTNERS">All active partners</SelectItem>
+                                            <SelectItem value="SELECTED">Selected users, teams, groups, and partner orgs</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                {settings.payoutVisibilityConfig?.mode === "SELECTED" ? (
+                                    <div className="grid gap-3 sm:grid-cols-2 @min-[1100px]/payouts:grid-cols-4">
+                                        <TargetChecklist title="Users" items={users} selected={settings.payoutVisibilityConfig.userIds} onToggle={(id, checked) => toggleVisibilityTarget("userIds", id, checked)} />
+                                        <TargetChecklist title="Teams" items={teams} selected={settings.payoutVisibilityConfig.teamIds} onToggle={(id, checked) => toggleVisibilityTarget("teamIds", id, checked)} />
+                                        <TargetChecklist title="Sales groups" items={salesGroups} selected={settings.payoutVisibilityConfig.salesGroupIds} onToggle={(id, checked) => toggleVisibilityTarget("salesGroupIds", id, checked)} />
+                                        <TargetChecklist title="Partner organizations" items={partnerOrgs} selected={settings.payoutVisibilityConfig.partnerOrganizationIds} onToggle={(id, checked) => toggleVisibilityTarget("partnerOrganizationIds", id, checked)} />
+                                    </div>
+                                ) : null}
+                            </Section>
+                        </Card>
                     ) },
                     { id: "billing", label: "Billing identity", content: (
-                        <>
-            <div className="rounded-xl border bg-card p-4">
-                <div className="mb-4 flex items-start gap-3">
-                    <div className="rounded-lg bg-secondary/10 p-2 text-secondary">
-                        <Building2 className="size-4" />
-                    </div>
-                    <div>
-                        <h2 className="text-sm font-bold">Company Billing Identity</h2>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                            Required before any partner can generate an invoice. Partners invoice this business for commission.
-                        </p>
-                    </div>
-                </div>
-                <div className="space-y-4">
-                    <div className="grid gap-4 @min-[850px]/payouts:grid-cols-3">
-                        <div className="space-y-2">
-                            <Label htmlFor="payout-field-13">Company Legal Name</Label>
-                            <Input id="payout-field-13"
-                                value={settings.companyLegalName}
-                                onChange={(e) => setSettings((s) => ({ ...s, companyLegalName: e.target.value }))}
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="payout-field-14">Company GSTIN</Label>
-                            <Input id="payout-field-14"
-                                value={settings.companyGstin}
-                                onChange={(e) => setSettings((s) => ({ ...s, companyGstin: e.target.value.toUpperCase() }))}
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="payout-field-15">Company State</Label>
-                            <Select
-                                value={settings.companyState || "__none__"}
-                                onValueChange={(value) => setSettings((s) => ({ ...s, companyState: value === "__none__" ? "" : value }))}
-                            >
-                                <SelectTrigger id="payout-field-15" className="w-full">
-                                    <SelectValue placeholder="Select state" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="__none__">Select state</SelectItem>
-                                    {INDIAN_STATE_OPTIONS.map((state) => (
-                                        <SelectItem key={state} value={state}>{state}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <p className="text-xs text-muted-foreground">Used for CGST+SGST vs IGST place-of-supply logic</p>
-                        </div>
-                    </div>
-                    <div className="grid gap-4 @min-[1000px]/payouts:grid-cols-4">
-                        <div className="space-y-2 sm:col-span-2">
-                            <Label htmlFor="payout-field-16">Address Line 1</Label>
-                            <Input id="payout-field-16"
-                                value={settings.companyAddress?.line1 ?? ""}
-                                onChange={(e) => updateCompanyAddress({ line1: e.target.value })}
-                            />
-                        </div>
-                        <div className="space-y-2 sm:col-span-2">
-                            <Label htmlFor="payout-field-17">Address Line 2</Label>
-                            <Input id="payout-field-17"
-                                value={settings.companyAddress?.line2 ?? ""}
-                                onChange={(e) => updateCompanyAddress({ line2: e.target.value })}
-                            />
-                        </div>
-                        <div className="space-y-2 sm:col-span-2">
-                            <Label htmlFor="payout-field-18">City</Label>
-                            <Input id="payout-field-18"
-                                value={settings.companyAddress?.city ?? ""}
-                                onChange={(e) => updateCompanyAddress({ city: e.target.value })}
-                            />
-                        </div>
-                        <div className="space-y-2 sm:col-span-2">
-                            <Label htmlFor="payout-field-19">Postal Code</Label>
-                            <Input id="payout-field-19"
-                                value={settings.companyAddress?.postalCode ?? ""}
-                                onChange={(e) => updateCompanyAddress({ postalCode: e.target.value })}
-                            />
-                        </div>
-                    </div>
-                    <Button onClick={handleSaveSettings} disabled={savingSettings || !settingsLoaded || !targetsLoaded}>
-                        {savingSettings ? "Saving..." : "Save Billing Identity"}
-                    </Button>
-                </div>
-            </div>
-                        </>
+                        <Card className={panel}>
+                            <Section layout="split" title="Company" description="Partners invoice this business for their commission. Needed before a partner can make an invoice.">
+                                <div className={row}>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-13">Company legal name</Label>
+                                        <Input id="payout-field-13"
+                                            className="w-72 max-w-full"
+                                            value={settings.companyLegalName}
+                                            onChange={(e) => setSettings((s) => ({ ...s, companyLegalName: e.target.value }))}
+                                        />
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-14">Company GSTIN</Label>
+                                        <Input id="payout-field-14"
+                                            className="w-48"
+                                            value={settings.companyGstin}
+                                            onChange={(e) => setSettings((s) => ({ ...s, companyGstin: e.target.value.toUpperCase() }))}
+                                        />
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-15">Company state</Label>
+                                        <Select
+                                            value={settings.companyState || "__none__"}
+                                            onValueChange={(value) => setSettings((s) => ({ ...s, companyState: value === "__none__" ? "" : value }))}
+                                        >
+                                            <SelectTrigger id="payout-field-15" className="w-56">
+                                                <SelectValue placeholder="Select state" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="__none__">Select state</SelectItem>
+                                                {INDIAN_STATE_OPTIONS.map((state) => (
+                                                    <SelectItem key={state} value={state}>{state}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                        <p className="text-xs text-muted-foreground">Decides CGST + SGST or IGST.</p>
+                                    </div>
+                                </div>
+                            </Section>
+                            <Section layout="split" title="Address" description="Printed on partner invoices.">
+                                <div className={row}>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-16">Address line 1</Label>
+                                        <Input id="payout-field-16"
+                                            className="w-72 max-w-full"
+                                            value={settings.companyAddress?.line1 ?? ""}
+                                            onChange={(e) => updateCompanyAddress({ line1: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-17">Address line 2</Label>
+                                        <Input id="payout-field-17"
+                                            className="w-72 max-w-full"
+                                            value={settings.companyAddress?.line2 ?? ""}
+                                            onChange={(e) => updateCompanyAddress({ line2: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-18">City</Label>
+                                        <Input id="payout-field-18"
+                                            className="w-48"
+                                            value={settings.companyAddress?.city ?? ""}
+                                            onChange={(e) => updateCompanyAddress({ city: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className={field}>
+                                        <Label htmlFor="payout-field-19">Postal code</Label>
+                                        <Input id="payout-field-19"
+                                            className="w-32"
+                                            value={settings.companyAddress?.postalCode ?? ""}
+                                            onChange={(e) => updateCompanyAddress({ postalCode: e.target.value })}
+                                        />
+                                    </div>
+                                </div>
+                            </Section>
+                        </Card>
                     ) },
                 ]}
             />
-            </div>
-
         </div>
     );
 }
@@ -591,23 +535,20 @@ function TargetChecklist({
     onToggle: (id: string, checked: boolean) => void;
 }) {
     return (
-        <div className="rounded-xl border bg-surface-container-low p-3">
-            <div className="mb-2 text-xs font-bold uppercase text-muted-foreground">{title}</div>
-            <div className="max-h-56 space-y-2 overflow-auto pr-1">
+        <div className="min-w-0 rounded-lg border">
+            <div className="border-b px-3 py-1.5 text-xs font-semibold text-muted-foreground">{title}</div>
+            <div className="max-h-56 divide-y overflow-auto">
                 {items.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No options found.</p>
+                    <p className="px-3 py-2 text-xs text-muted-foreground">No options found.</p>
                 ) : items.map((item) => {
                     const label = item.name || item.legalBusinessName || item.email || item.id;
                     return (
-                        <label key={item.id} className="flex items-start gap-2 rounded-lg bg-card p-2 text-sm">
+                        <label key={item.id} className="flex min-h-8 items-center gap-2 px-3 py-1 text-sm hover:bg-muted" title={item.email || undefined}>
                             <Checkbox
                                 checked={selected.includes(item.id)}
                                 onCheckedChange={(checked) => onToggle(item.id, checked === true)}
                             />
-                            <span className="min-w-0">
-                                <span className="block truncate font-medium">{label}</span>
-                                {item.email ? <span className="block truncate text-xs text-muted-foreground">{item.email}</span> : null}
-                            </span>
+                            <span className="min-w-0 truncate">{label}</span>
                         </label>
                     );
                 })}

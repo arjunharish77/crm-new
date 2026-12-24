@@ -35,6 +35,9 @@ function optionLabel(opt: any) {
     return typeof opt === 'string' ? opt : opt.label;
 }
 
+// Phones show the @ keyboard and don't capitalise or correct an address.
+const EMAIL_INPUT = { inputMode: 'email', autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
+
 export function DynamicField({ field, value, onChange, error, helperText }: DynamicFieldProps) {
     const label = `${field.label}${field.required ? ' *' : ''}`;
     const instanceId = React.useId();
@@ -50,6 +53,8 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
         </div>;
     }
 
+    const isEmail = field.type === 'EMAIL' || field.key === 'email' || field.key === 'lead.email';
+
     switch (field.type) {
         case 'TEXT':
             return (
@@ -58,6 +63,7 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
                     <Input
                         id={fieldId}
                         value={value || ''}
+                        {...(isEmail ? EMAIL_INPUT : {})}
                         onChange={(e) => onChange(e.target.value)}
                         aria-invalid={!!error}
                         aria-describedby={message ? messageId : undefined}
@@ -233,6 +239,7 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
                     <Input
                         id={fieldId}
                         value={value || ''}
+                        {...(isEmail ? EMAIL_INPUT : {})}
                         onChange={(e) => onChange(e.target.value)}
                         aria-invalid={!!error}
                         aria-describedby={message ? messageId : undefined}

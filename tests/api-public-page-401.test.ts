@@ -49,9 +49,9 @@ describe("isPublicPagePath", () => {
 });
 
 describe("inbound-call popup", () => {
-  it("loads lead statuses only for a signed-in user", () => {
+  it("loads lead statuses only for a signed-in user, and only once a call popup is showing", () => {
     const source = readFileSync("src/providers/inbound-call-popup-provider.tsx", "utf8");
-    expect(source).toContain("useLeadStatuses({ enabled: !!user })");
+    expect(source).toContain("useLeadStatuses({ enabled: !!user && queue.length > 0 })");
     expect(source).not.toMatch(/useLeadStatuses\(\)/);
   });
 });

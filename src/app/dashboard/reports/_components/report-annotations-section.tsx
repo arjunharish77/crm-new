@@ -2,50 +2,64 @@
 
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
-import { formatWorkspaceDate } from "@/lib/date-format";
+import { formatWorkspaceDate, getDisplaySettings } from "@/lib/date-format";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Card } from "@/components/ui/card";
+import { IconButton } from "@/components/ui/icon-button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { PageHeader } from "@/components/layout/page-header";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Plus, Trash2 } from "lucide-react";
+import { SelectItem } from "@/components/ui/select";
+import { useConfirm } from "@/components/common/dialogs-provider";
+import { EmptyState } from "@/components/common/empty-state";
+import { ErrorState } from "@/components/common/error-state";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { UnsavedGuard } from "@/app/dashboard/settings/components/unsaved-guard";
+import { SelectField } from "@/components/voice-bots/builder/select-field";
+import { humanizeEnum } from "@/lib/display/status";
+import { Plus, StickyNote, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { useModuleAccess } from "@/hooks/use-module-access";
 
 
 const ANNOTATION_CATEGORIES = [
     { value: "CAMPAIGN", label: "Campaign" },
     { value: "EVENT", label: "Event" },
     { value: "OUTAGE", label: "Outage" },
-    { value: "POLICY_CHANGE", label: "Policy Change" },
-    { value: "INTAKE_DEADLINE", label: "Intake Deadline" },
-    { value: "FEE_DEADLINE", label: "Fee Deadline" },
+    { value: "POLICY_CHANGE", label: "Policy change" },
+    { value: "INTAKE_DEADLINE", label: "Intake deadline" },
+    { value: "FEE_DEADLINE", label: "Fee deadline" },
     { value: "LAUNCH", label: "Launch" },
     { value: "OTHER", label: "Other" },
 ];
 
 
-// Gap checklist Module 17, item 21: mark campaigns/events/outages/policy changes/intake and fee
-// deadlines/launch dates for context. A flat management list here (not yet overlaid directly on
-// every chart) -- see the checklist writeup for what's built vs. deferred.
-export function ReportAnnotationsSection() {
+// Notes at a date (campaigns, deadlines, outages) that explain a change in a chart. With `title` it is
+// the whole page: the heading with "Add note" in it, then the notes as a table.
+export function ReportAnnotationsSection({ title, intro }: { title?: string; intro?: string } = {}) {
     const [annotations, setAnnotations] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [adding, setAdding] = useState(false);
+    const confirmDialog = useConfirm();
+    const can = useModuleAccess();
     const [label, setLabel] = useState("");
     const [description, setDescription] = useState("");
     const [category, setCategory] = useState("LAUNCH");
-    const [occurredAt, setOccurredAt] = useState(() => new Date().toISOString().slice(0, 10));
+    const [occurredAt, setOccurredAt] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: getDisplaySettings().timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
 
     const fetchAnnotations = async () => {
         setLoading(true);
+        setLoadError(false);
         try {
             const data = await apiFetch<any[]>("/reports/annotations");
             setAnnotations(Array.isArray(data) ? data : []);
         } catch {
-            toast.error("Failed to load annotations");
+            setLoadError(true);
         } finally {
             setLoading(false);
         }
@@ -56,116 +70,80 @@ export function ReportAnnotationsSection() {
     }, []);
 
     const createAnnotation = async () => {
-        if (!label.trim()) {
-            toast.error("Label is required");
-            return;
-        }
         setSaving(true);
         try {
             await apiFetch("/reports/annotations", {
                 method: "POST",
                 body: JSON.stringify({ label: label.trim(), description: description.trim() || null, category, occurredAt }),
             });
-            toast.success("Annotation added");
+            toast.success("Note added");
+            setAdding(false);
             setLabel("");
             setDescription("");
             await fetchAnnotations();
         } catch (error: any) {
-            toast.error(error.message || "Failed to add annotation");
+            toast.error(error.message || "The note couldn't be added");
         } finally {
             setSaving(false);
         }
     };
 
-    const deleteAnnotation = async (id: string) => {
+    const deleteAnnotation = async (annotation: { id: string; label: string }) => {
+        if (!(await confirmDialog({ title: `Delete "${annotation.label}"?`, description: "It disappears from the charts. This can't be undone.", confirmLabel: "Delete note", destructive: true }))) return;
         try {
-            await apiFetch(`/reports/annotations/${id}`, { method: "DELETE" });
-            setAnnotations((current) => current.filter((item) => item.id !== id));
-            toast.success("Annotation removed");
+            await apiFetch(`/reports/annotations/${annotation.id}`, { method: "DELETE" });
+            setAnnotations((current) => current.filter((item) => item.id !== annotation.id));
+            toast.success("Note deleted");
         } catch (error: any) {
-            toast.error(error.message || "Failed to remove annotation");
+            toast.error(error.message || "The note couldn't be deleted");
         }
     };
 
+    const addButton = can("reports", "write") ? <Button onClick={() => setAdding(true)}><Plus className="size-4" />Add note</Button> : null;
     return (
-        <Card className="rounded-2xl">
-            <CardContent className="min-w-0 space-y-5 p-4 sm:p-6">
-                <div>
-                    <h2 className="text-lg font-bold">Analytics Annotations</h2>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                        Mark campaigns, events, outages, policy changes, and deadlines for context when reviewing trends.
-                    </p>
+        <div className="min-w-0">
+            {title ? <PageHeader title={title} description={intro} primaryAction={addButton} /> : addButton ? <div className="mb-3 flex justify-end">{addButton}</div> : null}
+            {loading ? <Skeleton className="h-32 w-full rounded-xl" />
+                : loadError ? <ErrorState description="Notes could not be loaded." onRetry={fetchAnnotations} />
+                    : annotations.length === 0 ? <EmptyState icon={<StickyNote />} title="No notes yet" description="Mark a campaign, a deadline or an outage, so a change in a chart is easy to explain." action={addButton} />
+                        : (
+                            <Card className="gap-0 overflow-hidden py-0">
+                                <Table data-phone-cards>
+                                    <TableHeader>
+                                        <TableRow>
+                                            <TableHead>What happened</TableHead>
+                                            <TableHead>Date</TableHead>
+                                            <TableHead>Kind</TableHead>
+                                            <TableHead>Details</TableHead>
+                                            <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {annotations.map((annotation) => (
+                                            <TableRow key={annotation.id}>
+                                                <TableCell className="max-w-72 truncate font-medium">{annotation.label}</TableCell>
+                                                <TableCell>{formatWorkspaceDate(annotation.occurredAt)}</TableCell>
+                                                <TableCell><Badge tone="neutral">{ANNOTATION_CATEGORIES.find((option) => option.value === annotation.category)?.label ?? humanizeEnum(annotation.category)}</Badge></TableCell>
+                                                <TableCell className="w-full max-w-0 truncate text-muted-foreground" title={annotation.description || undefined}>{annotation.description || "—"}</TableCell>
+                                                <TableCell className="py-0.5 text-right">{can("reports", "full") ? <IconButton label={`Delete ${annotation.label}`} onClick={() => deleteAnnotation(annotation)} className="text-muted-foreground hover:text-destructive"><Trash2 className="size-4" /></IconButton> : null}</TableCell>
+                                            </TableRow>
+                                        ))}
+                                    </TableBody>
+                                </Table>
+                            </Card>
+                        )}
+            <StandardDialog open={adding} onClose={() => setAdding(false)} title="Add note" maxWidth="xs" actions={<>
+                <Button variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
+                <Button onClick={createAnnotation} disabled={saving || !label.trim() || !occurredAt}>{saving ? "Adding…" : "Add note"}</Button>
+            </>}>
+                <UnsavedGuard dirty={!!(label.trim() || description.trim())} pending={saving} />
+                <div className="grid gap-4 py-1 sm:grid-cols-2">
+                    <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="note-label">What happened<span aria-hidden className="text-destructive"> *</span></Label><Input id="note-label" value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Autumn intake opened" aria-required /></div>
+                    <SelectField id="note-category" label="Kind" value={category} onValueChange={setCategory}>{ANNOTATION_CATEGORIES.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectField>
+                    <div className="space-y-1.5"><Label htmlFor="note-date">Date</Label><Input id="note-date" type="date" value={occurredAt} onChange={(event) => setOccurredAt(event.target.value)} /></div>
+                    <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="note-description">Details (optional)</Label><Input id="note-description" value={description} onChange={(event) => setDescription(event.target.value)} /></div>
                 </div>
-
-                <div className="grid gap-3 rounded-xl border bg-muted/30 p-4 @min-[600px]/reports:grid-cols-2 @min-[1100px]/reports:grid-cols-3">
-                    <div className="space-y-1.5 lg:col-span-2">
-                        <Label htmlFor="report-label-14">Label</Label>
-                        <Input id="report-label-14" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Fall intake launch" />
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label htmlFor="report-category-15">Category</Label>
-                        <Select value={category} onValueChange={setCategory}>
-                            <SelectTrigger id="report-category-15" className="w-full"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                                {ANNOTATION_CATEGORIES.map((option) => (
-                                    <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label htmlFor="report-date-16">Date</Label>
-                        <Input id="report-date-16" type="date" value={occurredAt} onChange={(e) => setOccurredAt(e.target.value)} />
-                    </div>
-                    <div className="flex items-end">
-                        <Button onClick={createAnnotation} disabled={saving} className="w-full">
-                            <Plus className="size-4" />
-                            {saving ? "Adding..." : "Add"}
-                        </Button>
-                    </div>
-                    <div className="space-y-1.5 md:col-span-2 lg:col-span-5">
-                        <Label htmlFor="report-description-optional-17">Description (optional)</Label>
-                        <Input id="report-description-optional-17" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What happened, and why it matters for this metric" />
-                    </div>
-                </div>
-
-                {loading ? (
-                    <Skeleton className="h-32 w-full rounded-xl" />
-                ) : annotations.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No annotations yet.</p>
-                ) : (
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Date</TableHead>
-                                <TableHead>Label</TableHead>
-                                <TableHead>Category</TableHead>
-                                <TableHead>Description</TableHead>
-                                <TableHead className="text-right">Actions</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {annotations.map((annotation) => (
-                                <TableRow key={annotation.id}>
-                                    <TableCell>{formatWorkspaceDate(annotation.occurredAt)}</TableCell>
-                                    <TableCell className="font-medium">{annotation.label}</TableCell>
-                                    <TableCell>
-                                        <Badge variant="outline" className="rounded-md">
-                                            {ANNOTATION_CATEGORIES.find((option) => option.value === annotation.category)?.label ?? annotation.category}
-                                        </Badge>
-                                    </TableCell>
-                                    <TableCell className="max-w-[320px] truncate text-muted-foreground">{annotation.description || "-"}</TableCell>
-                                    <TableCell className="text-right">
-                                        <Button variant="ghost" size="icon-sm" onClick={() => deleteAnnotation(annotation.id)}>
-                                            <Trash2 className="size-4 text-destructive" />
-                                        </Button>
-                                    </TableCell>
-                                </TableRow>
-                            ))}
-                        </TableBody>
-                    </Table>
-                )}
-            </CardContent>
-        </Card>
+            </StandardDialog>
+        </div>
     );
 }

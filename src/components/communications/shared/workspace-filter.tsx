@@ -54,7 +54,7 @@ export function WorkspaceFilterBar({ id, search, onSearch, mode, onMode, enabled
           <OptionSelect id={`${id}-mode`} value={mode} onValueChange={(next) => onMode((next || "all") as WorkspaceFilterMode)} options={options} />
         </div>
       ) : null}
-      <p className="text-xs text-muted-foreground" role="status">{shown === total ? `${total} workspaces` : `${shown} of ${total} workspaces`}</p>
+      <p className="text-xs text-muted-foreground" role="status">{shown === total ? `${total} ${total === 1 ? "workspace" : "workspaces"}` : `${shown} of ${total} workspaces`}</p>
     </div>
   );
 }

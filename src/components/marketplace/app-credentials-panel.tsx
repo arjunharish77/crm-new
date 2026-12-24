@@ -139,7 +139,7 @@ export function AppCredentialsPanel({
             )}
 
             {loading ? (
-                <p role="status" className="py-6 text-sm text-muted-foreground">Loading credentials…</p>
+                <p role="status" className="py-4 text-sm text-muted-foreground">Loading credentials…</p>
             ) : loadError ? (
                 <ErrorState variant="inline" description={loadError} onRetry={load} />
             ) : !secret ? (

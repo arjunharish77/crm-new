@@ -61,7 +61,7 @@ import { checkSendingAllowance } from "@/lib/server/comm-reputation";
 import { writeSentSnapshot } from "@/lib/server/comm-sent-snapshots";
 import { assertNoAttachments, SnapshotError, type SentSnapshotInput } from "@/lib/communication-snapshots/format";
 import { effectiveModuleLevels } from "@/lib/module-access";
-import { fieldPermissionMap } from "@/lib/server/field-permissions";
+import { isFieldHidden } from "@/lib/server/record-privacy";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { getTenantFeatureFlags } from "@/lib/server/admin";
 import { tenantProfileForCategory } from "@/lib/server/comm-rows";
@@ -526,7 +526,9 @@ function printable(value: unknown): string | null {
  */
 function variableValues(variables: readonly TemplateVariable[], facts: RecordFacts, tenantName: string | null, actor: SendIntentActor): Record<string, VariableValue> {
   const user = actor.kind === "USER" ? actor.user : null;
-  const hidden = (module: "leads" | "opportunities", key: string) => (user ? fieldPermissionMap(user as never, module)[key] === "hidden" : false);
+  // Opportunity fields are hidden per type: the record's own type decides, not only the workspace-wide rule.
+  const typeId = facts.opportunity ? (facts.opportunity.opportunityTypeId as string | null) ?? null : undefined;
+  const hidden = (module: "leads" | "opportunities", key: string) => (user ? isFieldHidden(user as never, module, key, module === "leads" ? null : typeId) : false);
   const values: Record<string, VariableValue> = {};
   for (const variable of variables) {
     const field = findTemplateField(STANDARD_TEMPLATE_FIELDS, variable.source, variable.fieldId);

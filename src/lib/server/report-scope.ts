@@ -1,8 +1,13 @@
-import { buildLeadWhere, listLeadsForTenant } from "@/lib/repositories/leads-postgres";
-import { buildWhere as buildOpportunityWhere, listOpportunitiesForTenantByType } from "@/lib/repositories/opportunities-postgres";
-import { buildWhere as buildActivityWhere, listActivitiesForTenant } from "@/lib/repositories/activities-postgres";
+import { query } from "@/lib/db/query";
+import { buildLeadWhere } from "@/lib/repositories/leads-postgres";
+import { buildWhere as buildOpportunityWhere, listOpportunityTypesForTenant } from "@/lib/repositories/opportunities-postgres";
+import { buildWhere as buildActivityWhere } from "@/lib/repositories/activities-postgres";
 import { buildWhere as buildTaskWhere } from "@/lib/repositories/tasks-postgres";
+import { buildCaseWhere } from "@/lib/server/case-access";
 import { getTenantTimeZone } from "@/lib/server/date-format";
+import { fieldPermissionMap, maskFieldsForUser } from "@/lib/server/field-permissions";
+import { REPORT_ROW_LIMIT, ReportTooLargeError } from "@/lib/server/report-too-large";
+import { isSystemReportCaller } from "@/lib/server/reports/access";
 
 // Round-2 plan wave 3 (B1, B19, C9; decisions 2026-10-26). One place that says which records a
 // report may count: the same tenant, record-access (own / team / all, RecordShare) and merge rules
@@ -12,8 +17,7 @@ import { getTenantTimeZone } from "@/lib/server/date-format";
 // Dates are calendar days in the workspace's time zone. Won and lost deals count by the day they
 // closed ("closedAt", migration 0138), open deals by the day they were created. Activities have
 // no owner of their own, so the owner filter matches whoever logged them ("createdBy"). Cases
-// have no record-level access (the case list shows the whole workspace), so only the filters
-// narrow them.
+// follow case-access.ts, like the case list (owner decision, 23 Dec 2026).
 
 type ReportUser = { id: string; tenantId: string | null; teamId?: string | null; role?: any; permissionTemplates?: any[] | null };
 
@@ -71,6 +75,7 @@ function baseWhere(user: ReportUser, kind: ReportRecordKind): { sql: string; val
   if (kind === "opportunity") return buildOpportunityWhere(user as any, null, null);
   if (kind === "activity") return buildActivityWhere(user as any, null);
   if (kind === "task") return buildTaskWhere(user as any, {});
+  if (!isSystemReportCaller(user)) return buildCaseWhere(user);
   return user.tenantId ? { sql: 'where "tenantId" = $1', values: [user.tenantId] } : { sql: "where false", values: [] };
 }
 
@@ -159,32 +164,44 @@ export async function scopedRecordsSql(
   return { sql, values };
 }
 
-// Every matching lead, opportunity or activity, in the same shape (and with the same field
-// masking) as the record lists, read 1,000 at a time. For reports whose calculation needs the
-// individual records (stage ageing, cohorts, duplicate detection); before wave 3 these read a
-// single capped page (1,000 leads/opportunities, 500 activities), so bigger workspaces got totals
-// from a sample.
-async function readAllPages<T>(readPage: (page: number) => Promise<{ data: T[]; meta: { total: number; limit: number } }>) {
-  const first = await readPage(1);
-  const rows = [...first.data];
-  const pages = Math.ceil(first.meta.total / Math.max(1, first.meta.limit));
-  for (let page = 2; page <= pages; page++) rows.push(...(await readPage(page)).data);
+// Runs a report's query and refuses one that returns more records than a report may hold.
+export async function reportRows<T extends Record<string, any>>(sql: string, values: readonly unknown[]): Promise<T[]> {
+  const rows = await query<T>(`select * from (${sql}) report_rows limit ${REPORT_ROW_LIMIT + 1}`, values);
+  if (rows.length > REPORT_ROW_LIMIT) throw new ReportTooLargeError();
   return rows;
 }
 
-export async function listAllLeadsForReport(user: ReportUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<any[]> {
-  const extraWhere = await reportFilterWhere(user, "lead", filters);
-  return readAllPages((page) => listLeadsForTenant(user as any, page, 1000, null, { extraWhere }));
+// Every matching lead or opportunity, newest first, with the columns the reports use and the same
+// field masking as the record lists. For reports whose calculation needs the individual records
+// (stage ageing, duplicate detection).
+//
+// `stored`: the values as they are saved, for a report that only counts them (Data quality: how many
+// leads have no phone, how many share one). A field this person may not see is empty once masked, so
+// counting masked rows called every lead "missing" it. Whoever asks for stored values must return
+// counts and record ids only, never the values.
+export async function listAllLeadsForReport(user: ReportUser, filters: ReportFilters = NO_REPORT_FILTERS, options: { stored?: boolean } = {}): Promise<any[]> {
+  if (!user.tenantId) return [];
+  const leads = await scopedRecordsSql(user, "lead", filters, 'id, name, email, phone, "ownerId", "createdAt", "updatedAt"');
+  const rows = await reportRows<any>(`${leads.sql} order by "createdAt" desc`, leads.values);
+  const hides = !options.stored && Object.values(fieldPermissionMap(user as any, "leads")).includes("hidden");
+  return hides ? rows.map((row) => maskFieldsForUser(user as any, "leads", row)) : rows;
 }
 
-export async function listAllOpportunitiesForReport(user: ReportUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<any[]> {
-  const extraWhere = await reportFilterWhere(user, "opportunity", filters);
-  return readAllPages((page) => listOpportunitiesForTenantByType(user as any, 1000, null, null, page, { extraWhere }));
-}
-
-export async function listAllActivitiesForReport(user: ReportUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<any[]> {
-  const extraWhere = await reportFilterWhere(user, "activity", filters);
-  return readAllPages((page) => listActivitiesForTenant(user as any, 500, null, page, { extraWhere }));
+export async function listAllOpportunitiesForReport(user: ReportUser, filters: ReportFilters = NO_REPORT_FILTERS, options: { stored?: boolean } = {}): Promise<any[]> {
+  if (!user.tenantId) return [];
+  const opportunities = await scopedRecordsSql(user, "opportunity", filters, 'id, title, "leadId", "ownerId", "opportunityTypeId", "stageId", amount, "createdAt"');
+  const [rows, types] = await Promise.all([
+    reportRows<any>(`${opportunities.sql} order by "createdAt" desc`, opportunities.values),
+    listOpportunityTypesForTenant(user as any),
+  ]);
+  const stages = new Map(types.flatMap((type: any) => [...(type.stages ?? []), ...(type.archivedStages ?? [])].map((stage: any) => [stage.id, stage])));
+  const hides = new Map<string | null, boolean>();
+  return rows.map((row) => {
+    row.stage = stages.get(row.stageId);
+    const typeId = row.opportunityTypeId;
+    if (!hides.has(typeId)) hides.set(typeId, !options.stored && Object.values(fieldPermissionMap(user as any, "opportunities", typeId)).includes("hidden"));
+    return hides.get(typeId) ? maskFieldsForUser(user as any, "opportunities", row, typeId) : row;
+  });
 }
 
 // Day/week/month bucket of a timestamp column in the workspace's time zone, as 'YYYY-MM-DD'

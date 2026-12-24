@@ -28,6 +28,7 @@ Workflow automations (AutomationV2 builder at `/dashboard/automations-v2`) trigg
 | B18/B19 system automations | deployed | `c606f5e` |
 | WP-3N workflow integration (0202), engagement jobs | deployed | `sha-7eafaae` |
 | MF-02: Frequency limits page wording covers automations | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
+| **Step picker and assignment rule (23–24 Dec 2026):** "Add automation step" has a search box and nine groups in two columns (`step-groups.ts`); the assignment rule window has five tabs and no inner scroll; its bin is "Archive" | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status) |
 
 ## Pending
 
@@ -39,7 +40,7 @@ Workflow automations (AutomationV2 builder at `/dashboard/automations-v2`) trigg
 - BE-32 automations above 1,000 events/minute were silently dropped (now queued — verify for large imports); BE-19 overlapping ticks / timeouts don't stop work; BE-16 sweeps stuck on skipped rows (audit §4.1, phase F).
 - App-action step `{{phone}}` with a format throws on a review-flagged lead (messaging M-9; unverified).
 - Application triggers and actions in automations (MH-7, phase E).
-- Old checklist (verified 22 Dec 2026): automation performance report done (#286); sub-automations, re-enrolment rules, destructive-action approval, UX-46 selectors left — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md), gaps in [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
+- Old checklist (verified 22 Dec 2026): automation performance report done (#286); sub-automations, re-enrolment rules, destructive-action approval left; UX-46 selectors locally tested 23 Dec 2026 — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md), gaps in [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 
 ## Known issues / risks
 

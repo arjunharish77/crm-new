@@ -30,12 +30,22 @@ export async function listDedupeMatchesForTenant(user: TenantUser, entityType: E
   return pgDedupe.listDedupeMatchesForTenant(user, entityType, status);
 }
 
+export async function createManualDedupeMatchForTenant(user: TenantUser, entityType: "LEAD" | "OPPORTUNITY", recordIds: string[]) {
+  await assertTenantModule(user, "DATA_PLATFORM");
+  return pgDedupe.createManualDedupeMatchForTenant(user, entityType, recordIds);
+}
+
 export async function dismissDedupeMatchForTenant(user: TenantUser, matchId: string) {
   await assertTenantModule(user, "DATA_PLATFORM");
   return pgDedupe.dismissDedupeMatchForTenant(user, matchId);
 }
 
-export async function mergeRecordsForTenant(user: TenantUser, input: { matchId: string; survivorId: string; fieldChoices?: Record<string, unknown> }) {
+export async function compareDedupeMatchForTenant(user: TenantUser, input: { matchId: string; survivorId: string; loserId: string }) {
+  await assertTenantModule(user, "DATA_PLATFORM");
+  return pgDedupe.compareDedupeMatchForTenant(user, input);
+}
+
+export async function mergeRecordsForTenant(user: TenantUser, input: Parameters<typeof pgDedupe.mergeRecordsForTenant>[1]) {
   await assertTenantModule(user, "DATA_PLATFORM");
   return pgDedupe.mergeRecordsForTenant(user, input);
 }

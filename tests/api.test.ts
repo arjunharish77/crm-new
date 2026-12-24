@@ -131,3 +131,51 @@ describe("apiFetch request cancellation", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+// UI review M5: parts of one page that ask for the same thing at the same moment share one request.
+describe("apiFetch shares identical reads that start together", () => {
+  const answers = () => vi.fn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return new Response(JSON.stringify({ tags: ["a"] }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  beforeEach(() => { vi.stubGlobal("window", { location: { pathname: "/dashboard" } }); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("sends one request and gives each caller its own copy", async () => {
+    const fetchMock = answers();
+    vi.stubGlobal("fetch", fetchMock);
+    const [first, second] = await Promise.all([apiFetch("/leads/1"), apiFetch("/leads/1")]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    first.tags.push("b");
+    expect(second).toEqual({ tags: ["a"] });
+    await apiFetch("/leads/1");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again after a change was sent, even while the first read is still on its way", async () => {
+    const fetchMock = answers();
+    vi.stubGlobal("fetch", fetchMock);
+    const before = apiFetch("/leads/1");
+    const save = apiFetch("/leads/1", { method: "PATCH", body: "{}" });
+    const during = apiFetch("/leads/1");
+    await save;
+    await Promise.all([before, during, apiFetch("/leads/1")]);
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("gives a caller that can cancel its own request, and tells every sharer about a failure", async () => {
+    const fetchMock = answers();
+    vi.stubGlobal("fetch", fetchMock);
+    await Promise.all([apiFetch("/tasks"), apiFetch("/tasks", { signal: new AbortController().signal })]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500, headers: { "content-type": "application/json" } })));
+    const results = await Promise.allSettled([apiFetch("/tasks"), apiFetch("/tasks")]);
+    expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+  });
+
+  it("keeps the status when a missing record is answered with a bare null", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("null", { status: 404, headers: { "content-type": "application/json" } })));
+    await expect(apiFetch("/opportunities/1")).rejects.toMatchObject({ status: 404 });
+  });
+});

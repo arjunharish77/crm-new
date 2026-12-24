@@ -5,6 +5,11 @@ import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
+import { SettingsSections } from "@/components/layout/settings-sections";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { TriangleAlert } from "lucide-react";
+import { countOf, plainStatus } from "@/lib/display/labels";
+import { humanizeEnum } from "@/lib/display/status";
 import { Section } from "@/components/common/section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -75,7 +80,7 @@ function PriceVersionForm({ tenants, onCreated }: { tenants: TenantRow[]; onCrea
                 <OptionSelect id="price-currency" value={currency} onValueChange={setCurrency} options={PRICE_CURRENCIES.map((code) => ({ value: code, label: code }))} />
             </div>
             <div className="space-y-1">
-                <Label htmlFor="price-effective">Effective from (empty = now)</Label>
+                <Label htmlFor="price-effective">Starts on (empty = now)</Label>
                 <Input id="price-effective" type="datetime-local" value={effectiveFrom} onChange={(event) => setEffectiveFrom(event.target.value)} />
             </div>
             <div className="space-y-1">
@@ -96,7 +101,6 @@ function PriceVersionForm({ tenants, onCreated }: { tenants: TenantRow[]; onCrea
             </div>
             <div className="sm:col-span-3">
                 <Button type="submit" disabled={!valid || busy}>Create price version</Button>
-                <p className="mt-1 text-xs text-muted-foreground">Price versions can&apos;t be edited. A new version applies to sends from its start; earlier sends keep the price they were reserved at.</p>
             </div>
         </form>
     );
@@ -150,69 +154,89 @@ export default function PlatformEmailCreditsPage() {
 
     if (!user?.isPlatformAdmin) return <ErrorState kind="permission" title="Only Super Admins can see this page" />;
     return (
-        <div className="min-w-0 space-y-4">
+        <div className="min-w-0">
             <PageHeader title="Email credits" description="Credits for client email: prices, included quotas, prepaid packs, postpaid caps and payments recorded by hand. 1 credit = 1 recipient accepted for delivery." />
             {failed ? <ErrorState title="Email credits couldn't be loaded" onRetry={load} /> : !overview ? (
                 <FormSkeleton rows={3} />
             ) : (
-                <div className="min-w-0">
-                    <Section title="Price versions" description={overview.prices.length ? "The newest version in force applies: a workspace's own price first, otherwise the platform default." : "No price is set, so every billable client send is refused. Create a price version when prices are decided."}>
-                        {overview.prices.length ? (
-                            <div className="min-w-0 overflow-x-auto">
-                                <Table>
-                                    <TableHeader><TableRow><TableHead>Applies to</TableHead><TableHead>Price</TableHead><TableHead>From</TableHead><TableHead>Label</TableHead><TableHead>Used</TableHead></TableRow></TableHeader>
-                                    <TableBody>
-                                        {overview.prices.map((price) => (
-                                            <TableRow key={price.id}>
-                                                <TableCell>{price.tenantName ?? "Every workspace"}</TableCell>
-                                                <TableCell className="tabular-nums">{priceText(price.unitPriceMinor, price.unitCredits, price.currency)}</TableCell>
-                                                <TableCell className="whitespace-nowrap">{formatWorkspaceDateTime(price.effectiveFrom)}</TableCell>
-                                                <TableCell>{price.label ?? "-"}</TableCell>
-                                                <TableCell>{price.used ? "Yes" : "No"}</TableCell>
-                                            </TableRow>
-                                        ))}
-                                    </TableBody>
-                                </Table>
+                <div className="min-w-0 space-y-3">
+                    {!overview.prices.length ? (
+                        <Alert>
+                            <TriangleAlert className="text-status-warning-foreground" />
+                            <AlertDescription>No price is set, so every billable client send is refused. Open Prices and create a price version when prices are decided.</AlertDescription>
+                        </Alert>
+                    ) : null}
+                    <SettingsSections label="Email credits section" sections={[
+                        { id: "workspaces", label: `Workspaces (${overview.tenants.length})`, content: (
+                            <div className="min-w-0 space-y-3">
+                                <WorkspaceFilterBar id="credit-workspaces" search={creditSearch} onSearch={setCreditSearch} mode={creditMode} onMode={setCreditMode} enabledLabel="Set up" problemsLabel="Not set up, or emails on hold" shown={creditTenants.length} total={overview.tenants.length} />
+                                <div className="min-w-0 overflow-x-auto">
+                                    <Table exportName="Workspace credits" data-phone-cards>
+                                        <TableHeader><TableRow><TableHead>Workspace</TableHead><TableHead className="text-right">Included each month</TableHead><TableHead className="text-right">Prepaid available</TableHead><TableHead>Postpaid</TableHead><TableHead className="text-right">Used (30 days)</TableHead><TableHead className="text-right">On hold</TableHead><TableHead><span className="sr-only">Manage</span></TableHead></TableRow></TableHeader>
+                                        <TableBody>
+                                            {creditTenants.map((tenant) => (
+                                                <TableRow key={tenant.tenantId} data-state={selected === tenant.tenantId ? "selected" : undefined}>
+                                                    <TableCell className="min-w-0 break-words font-medium">{tenant.tenantName}</TableCell>
+                                                    <TableCell className="text-right tabular-nums">{tenant.configured ? formatCredits(tenant.includedQuotaPerPeriod) : "Not set up"}</TableCell>
+                                                    <TableCell className="text-right tabular-nums">{formatCredits(tenant.prepaidAvailable)}</TableCell>
+                                                    <TableCell>{tenant.postpaidEnabled ? `Up to ${formatCredits(tenant.postpaidCapCredits)}` : "Off"}</TableCell>
+                                                    <TableCell className="text-right tabular-nums">{formatCredits(tenant.captured30d)}</TableCell>
+                                                    <TableCell className="text-right tabular-nums">{tenant.held}</TableCell>
+                                                    <TableCell><Button type="button" size="sm" variant="outline" aria-label={`Manage credits for ${tenant.tenantName}`} aria-pressed={selected === tenant.tenantId} onClick={() => setSelected(tenant.tenantId)}>Manage</Button></TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </TableBody>
+                                    </Table>
+                                </div>
+                                {overview.tenants.length > 0 && !creditTenants.length ? <p className="text-sm text-muted-foreground">No workspaces match.</p> : null}
+                                {!selected ? <p className="text-sm text-muted-foreground">Choose Manage to see a workspace&apos;s balance and change its credits.</p> : null}
+                                {selected && !detail ? <FormSkeleton rows={3} /> : null}
+                                {detail ? <PlatformCreditWorkspace key={detail.tenantId} detail={detail} onAction={act} busy={busy} onClose={() => setSelected(null)} /> : null}
                             </div>
-                        ) : null}
-                        <PriceVersionForm tenants={overview.tenants} onCreated={load} />
-                    </Section>
-                    <Section title="Workspaces" description="Choose a workspace to change its credits.">
-                        <WorkspaceFilterBar id="credit-workspaces" search={creditSearch} onSearch={setCreditSearch} mode={creditMode} onMode={setCreditMode} enabledLabel="Set up" problemsLabel="Not set up, or emails on hold" shown={creditTenants.length} total={overview.tenants.length} />
-                        <div className="min-w-0 overflow-x-auto">
-                            <Table>
-                                <TableHeader><TableRow><TableHead>Workspace</TableHead><TableHead className="text-right">Included / month</TableHead><TableHead className="text-right">Prepaid available</TableHead><TableHead>Postpaid</TableHead><TableHead className="text-right">Used (30 days)</TableHead><TableHead className="text-right">On hold</TableHead><TableHead /></TableRow></TableHeader>
-                                <TableBody>
-                                    {creditTenants.map((tenant) => (
-                                        <TableRow key={tenant.tenantId} data-state={selected === tenant.tenantId ? "selected" : undefined}>
-                                            <TableCell className="min-w-0 break-words font-medium">{tenant.tenantName}</TableCell>
-                                            <TableCell className="text-right tabular-nums">{tenant.configured ? formatCredits(tenant.includedQuotaPerPeriod) : "Not set up"}</TableCell>
-                                            <TableCell className="text-right tabular-nums">{formatCredits(tenant.prepaidAvailable)}</TableCell>
-                                            <TableCell>{tenant.postpaidEnabled ? `Up to ${formatCredits(tenant.postpaidCapCredits)}` : "Off"}</TableCell>
-                                            <TableCell className="text-right tabular-nums">{formatCredits(tenant.captured30d)}</TableCell>
-                                            <TableCell className="text-right tabular-nums">{tenant.held}</TableCell>
-                                            <TableCell><Button type="button" size="sm" variant="outline" onClick={() => setSelected(tenant.tenantId)}>Manage</Button></TableCell>
-                                        </TableRow>
-                                    ))}
-                                </TableBody>
-                            </Table>
-                        </div>
-                    </Section>
-                    <Section title="Daily reconciliation" description="Journal versus bucket totals versus accepted sends, checked once a day. Mismatches are flagged, never auto-corrected.">
-                        {overview.reconciliation ? (
-                            <div className="space-y-2 text-sm">
-                                <p>Last run {overview.reconciliation.runDay} ({overview.reconciliation.status}{overview.reconciliation.finishedAt ? `, finished ${formatWorkspaceDateTime(overview.reconciliation.finishedAt)}` : ""}): {overview.reconciliation.checkedBuckets} buckets, {overview.reconciliation.checkedReservations} reservations, {overview.reconciliation.attemptChecks === "RAN" ? `${overview.reconciliation.checkedAttempts} send attempts` : "send attempts not readable"}; {overview.reconciliation.expiredBuckets} grants expired; <strong>{overview.reconciliation.mismatchCount} mismatches</strong>.</p>
-                                {overview.reconciliation.mismatches.length ? (
-                                    <ul className="space-y-1">
-                                        {overview.reconciliation.mismatches.map((mismatch) => <li key={mismatch.id}>{mismatch.tenantName ?? "Workspace"}: {mismatch.kind}{mismatch.intentRef ? ` (${mismatch.intentRef})` : ""}</li>)}
-                                    </ul>
-                                ) : null}
+                        ) },
+                        { id: "prices", label: `Prices (${overview.prices.length})`, content: (
+                            <div className="min-w-0">
+                                <Section title="Price versions" description={overview.prices.length ? "The newest version in force applies: a workspace's own price first, otherwise the platform default." : "No price is set, so every billable client send is refused."}>
+                                    {overview.prices.length ? (
+                                        <div className="min-w-0 overflow-x-auto">
+                                            <Table exportName="Prices" data-phone-cards>
+                                                <TableHeader><TableRow><TableHead>Applies to</TableHead><TableHead>Price</TableHead><TableHead>From</TableHead><TableHead>Label</TableHead><TableHead>Used</TableHead></TableRow></TableHeader>
+                                                <TableBody>
+                                                    {overview.prices.map((price) => (
+                                                        <TableRow key={price.id}>
+                                                            <TableCell>{price.tenantName ?? "Every workspace"}</TableCell>
+                                                            <TableCell className="tabular-nums">{priceText(price.unitPriceMinor, price.unitCredits, price.currency)}</TableCell>
+                                                            <TableCell className="whitespace-nowrap">{formatWorkspaceDateTime(price.effectiveFrom)}</TableCell>
+                                                            <TableCell>{price.label ?? "—"}</TableCell>
+                                                            <TableCell>{price.used ? "Yes" : "No"}</TableCell>
+                                                        </TableRow>
+                                                    ))}
+                                                </TableBody>
+                                            </Table>
+                                        </div>
+                                    ) : null}
+                                </Section>
+                                <Section title="New price version" layout="split" description="Price versions can't be edited. A new version applies to sends from its start; earlier sends keep the price they were reserved at.">
+                                    <PriceVersionForm tenants={overview.tenants} onCreated={load} />
+                                </Section>
                             </div>
-                        ) : <p className="text-sm text-muted-foreground">Not run yet.</p>}
-                        <p className="text-sm text-muted-foreground">Platform sign-in and system email (last 30 days, counted, never billed): {overview.platformUsage30d.length ? overview.platformUsage30d.map((row) => `${row.category.toLowerCase()} ${formatCredits(row.recipients)}`).join(", ") : "none recorded"}.</p>
-                    </Section>
-                    {selected && !detail ? <FormSkeleton rows={3} /> : null}
-                    {detail ? <PlatformCreditWorkspace detail={detail} onAction={act} busy={busy} /> : null}
+                        ) },
+                        { id: "reconciliation", label: overview.reconciliation?.mismatchCount ? `Daily check (${overview.reconciliation.mismatchCount})` : "Daily check", content: (
+                            <Section title="Daily check" description="Once a day the credit history is compared with each grant's totals and with the emails accepted. Differences are flagged here, never corrected automatically.">
+                                {overview.reconciliation ? (
+                                    <div className="space-y-2 text-sm">
+                                        <p>Last run {overview.reconciliation.runDay} ({plainStatus(overview.reconciliation.status).toLowerCase()}{overview.reconciliation.finishedAt ? `, finished ${formatWorkspaceDateTime(overview.reconciliation.finishedAt)}` : ""}): {countOf(overview.reconciliation.checkedBuckets, "grant")}, {countOf(overview.reconciliation.checkedReservations, "hold")}, {overview.reconciliation.attemptChecks === "RAN" ? countOf(overview.reconciliation.checkedAttempts, "send attempt") : "send attempts could not be read"}; {countOf(overview.reconciliation.expiredBuckets, "grant")} expired; <strong>{countOf(overview.reconciliation.mismatchCount, "difference")}</strong>.</p>
+                                        {overview.reconciliation.mismatches.length ? (
+                                            <ul className="space-y-1">
+                                                {overview.reconciliation.mismatches.map((mismatch) => <li key={mismatch.id} title={mismatch.kind}>{mismatch.tenantName ?? "Workspace"}: {humanizeEnum(mismatch.kind)}{mismatch.intentRef ? ` (${mismatch.intentRef})` : ""}</li>)}
+                                            </ul>
+                                        ) : null}
+                                    </div>
+                                ) : <p className="text-sm text-muted-foreground">Not run yet.</p>}
+                                <p className="text-sm text-muted-foreground">Platform sign-in and system email (last 30 days, counted, never billed): {overview.platformUsage30d.length ? overview.platformUsage30d.map((row) => `${humanizeEnum(row.category).toLowerCase()} ${formatCredits(row.recipients)}`).join(", ") : "none recorded"}.</p>
+                            </Section>
+                        ) },
+                    ]} />
                 </div>
             )}
         </div>

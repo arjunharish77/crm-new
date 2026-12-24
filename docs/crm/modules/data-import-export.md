@@ -11,6 +11,16 @@
 
 - Imports run in the worker in the workspace's context (P3M-F1 fix: with RLS enforced the worker used to run without context); invalid phones fail the row with a reason; contact-flag columns only add restrictions (`false` never clears a flag); **smarter phone import** (deployed in `05c5c97`, 22 Dec): numbers invalid for the workspace country but valid with "+" are read as international with a warning and row-report note, refused when one dropped digit gives a valid local number.
 - Template actions apply: import per lead or row type (preview, queue, worker rows; refusal text in the row report); export refused for leads without the Export action; denied types left out of opportunity/activity files (16 Dec).
+- **Where a table can be exported (owner, 23 Dec 2026, built locally).** Three ways, by what the table holds:
+  - Lists and reports with records go through the export queue, with approval, masking and history. Lists without their own export module use module `REPORTS` with `reportKind: "TABLE"` (`src/lib/server/table-exports.ts`, keys in `src/lib/table-export-keys.ts`). No migration.
+  - The records behind a report number use the same queue: `reportKind: "INBUILT"` with `records: "1"`. The file has the same rows as the drill-down window.
+  - Settings, summary and figure tables download in the browser as CSV (`exportName` on `Table`, `download` on `ReportTable`, `src/lib/table-download.ts`); formula-safe.
+  - **Left out on purpose:** tables with lead contact details that have no queued export (marketing audience, suppressions and recipients, messaging recipients, privacy requests, phone review). A direct download would go round export approval.
+  - Views export the whole view with its filters and search (before, "All matching this view" exported every record), and the same check of the template applies.
+  - Lead, opportunity, activity and task exports follow the search box. A custom report's "Most rows" limit also applies to its file; at 1,000, the highest setting, the file has every row.
+  - The Forms export failed on a missing column and works again. The privacy export file is refused to an admin who has lead fields hidden.
+- **Row limit (23 Dec 2026, local):** a file has at most 25,000 rows (`EXPORT_ROW_LIMIT`, `src/lib/export-labels.ts`). When there is more, the export dialog warns first, the file name ends in `-first-25000-rows-`, and the notification and the Exports page say so. Records behind a custom metric come from its newest 20,000 records, said the same way. Voice bot calls and custom reports follow the same limit.
+- Exports is in the menu under Insights for all staff (23 Dec 2026, local).
 - Large previews use `apiFetch`'s 30 s timeout (Try again on failure).
 
 ## Owner decisions
@@ -18,6 +28,8 @@
 - Phase A: **26** export approvals apply to every export including scheduled reports; **27** audit-log export admins only; **38** invalid phones on import or API: reject the row; **43** add a Users export.
 - Piece 4 (16 Dec 2026): Import button on list pages + full-page wizard reusing the existing engine; history stays in Settings.
 - Round 1 (3 Oct 2026): remove 3 direct-export routes.
+
+- 23 Dec 2026: "also need export for wherever there is tabular data and exportable data, like reports and drilldown."
 
 ## Done
 
@@ -30,17 +42,18 @@
 | Import wizard | deployed | `sha-1a09c6a` (16 Dec) |
 | Template-action checks on import/export | deployed | `sha-ae8d52b` |
 | Smarter phone import + review fix | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
+| **One way to export (23–24 Dec 2026):** the Export button opens the same box on every list (current page or everything matching, "Start export"); the import mapping step uses the shared pick lists; Exports no longer jumps while loading | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status) |
+| **Export box follows the ticks (24 Dec 2026, release review):** with rows ticked the box opens on "Selected rows"; call record files stop at 25,000 rows; the whole Call log and Disposition log wait for approval when export rules cover name or phone | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status), [DESIGN_SYSTEM](../DESIGN_SYSTEM.md) |
 
 ## Pending
 
 - Browser click-through of the import wizard (owner) (Piece 4 report).
 - Wizard limits: preview of very large files can hit the 30 s timeout; job status comes from the newest-50 job list; the preview doesn't evaluate workspace duplicate rules (the server dry run never did); ACTIVITY imports stay in the quick dialog (Piece 4 report).
 - Header on list pages now has 3–4 secondary actions — could move Import into More (P2 ledger 16 Dec).
-- BE-30 exports stop at 25,000 rows without saying so; BE-29 imports with no size cap / stuck "Queued" if the queue push fails (partly fixed by leases — verify) (audit §4.2).
+- BE-29 imports with no size cap / stuck "Queued" if the queue push fails (partly fixed by leases — verify) (audit §4.2).
 - Export downloads don't re-check access after rights are removed (messaging M-16; unverified).
 - A failed export leaves its written file unreferenced; privacy erase deletes files before rows (phase-b ledger, parked).
 - Import rollback/cancel and approval for destructive imports (old checklist #33/#273, verified 22 Dec 2026: still open); bulk field update with preview and undo (#275); unified request history (#270) — [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
-- UI-14: make imports and "Your exports" easy to find (UX-3 export history in the account menu) (UI review).
 
 ## Known issues / risks
 

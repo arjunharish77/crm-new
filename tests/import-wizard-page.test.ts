@@ -7,8 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 // Piece 4 (import wizard): the /dashboard/imports/new page picks the module from ?module= and is
 // behind the same admin guard as Settings; the Leads and Opportunities lists link to it.
 vi.mock("@/components/auth/role-guard", () => ({
-    RoleGuard: ({ children, requiredRole, fallbackRoute }: { children: ReactNode; requiredRole: string; fallbackRoute: string }) =>
-        createElement("div", { "data-guard": requiredRole, "data-fallback": fallbackRoute }, children),
+    RoleGuard: ({ children, requiredRole, denied }: { children: ReactNode; requiredRole: string; denied?: ReactNode }) =>
+        createElement("div", { "data-guard": requiredRole }, children, createElement("aside", null, denied)),
 }));
 vi.mock("@/components/imports/import-wizard", () => ({
     ImportWizard: ({ module }: { module: string }) => createElement("div", { "data-wizard": module }),
@@ -24,7 +24,8 @@ describe("import wizard page", () => {
     it("opens the opportunity wizard behind the admin guard", async () => {
         const html = await renderPage({ module: "opportunity" });
         expect(html).toContain('data-guard="Tenant Admin"');
-        expect(html).toContain('data-fallback="/dashboard/opportunities"');
+        // Anyone else is told so, instead of being sent to the list without a word (review B5).
+        expect(html).toContain("You don&#x27;t have access to imports");
         expect(html).toContain('data-wizard="OPPORTUNITY"');
         expect(html).toContain("Import opportunities");
         expect(html).toContain('href="/dashboard/opportunities"');

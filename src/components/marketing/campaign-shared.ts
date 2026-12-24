@@ -1,6 +1,6 @@
 import { Mail, MessageSquareText, Send } from "lucide-react";
 
-// Shared by the Marketing page and the campaign composer page.
+// Shared by the message campaign pages and the Journeys & costs page.
 export type Channel = "EMAIL" | "WHATSAPP" | "SMS";
 export type AudienceType = "LEAD_LIST" | "SAVED_VIEW" | "MANUAL";
 
@@ -43,11 +43,3 @@ export const emptyCampaign = {
     throttlePerMinute: 60,
     quietHours: { enabled: true, start: "21:00", end: "09:00" },
 };
-
-export function statusClassName(status: string) {
-    if (status === "COMPLETED" || status === "APPROVED" || status === "SENT") return "border-status-success bg-status-success text-status-success-foreground";
-    if (status === "RUNNING" || status === "SCHEDULED" || status === "QUEUED") return "border-status-info bg-status-info text-status-info-foreground";
-    if (status === "PAUSED" || status === "PENDING_APPROVAL") return "border-status-warning bg-status-warning text-status-warning-foreground";
-    if (status === "CANCELLED" || status === "FAILED") return "border-destructive/20 bg-destructive/10 text-destructive";
-    return "";
-}

@@ -9,6 +9,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { getRecentRecords } from "@/lib/recent-records";
 
 export type PickableEntity = "lead" | "opportunity" | "user";
 export type PickedRecord = { id: string; label: string; detail?: string };
@@ -23,31 +24,32 @@ const PAGE = 20;
 export function toRecord(entity: PickableEntity, item: any): PickedRecord {
     if (entity === "user") return { id: item.id, label: item.name || item.email || "User", detail: item.name ? item.email : undefined };
     if (entity === "opportunity") return { id: item.id, label: item.title || "Opportunity", detail: item.lead?.name || undefined };
-    return { id: item.id, label: item.name || item.email || item.company || "Lead", detail: [item.email, item.company].filter(Boolean).join(" · ") || undefined };
+    return { id: item.id, label: item.name || item.email || item.company || "Lead", detail: [item.email || item.phone, item.company].filter(Boolean).join(" · ") || undefined };
 }
 
 export function listOf(response: any): any[] {
     return Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : [];
 }
 
-// The server search behind the picker (same filters the lead/opportunity lists accept).
-export function searchParamsFor(entity: "lead" | "opportunity", term: string, pageSize = PAGE): URLSearchParams {
-    const fields = entity === "lead" ? ["name", "email", "company"] : ["title"];
+// The search box of the lead and opportunity lists: leads by name, email, company or phone number,
+// opportunities by title or lead. The server leaves out fields hidden from the person.
+export function searchParamsFor(term: string, pageSize = PAGE): URLSearchParams {
     const params = new URLSearchParams({ page: "1", limit: String(pageSize) });
-    if (term) params.set("filters", JSON.stringify([{ logic: "OR", conditions: fields.map((field) => ({ field, operator: "contains", value: term })) }]));
+    if (term) params.set("q", term);
     return params;
 }
 
-async function search(entity: PickableEntity, term: string, signal: AbortSignal): Promise<PickedRecord[]> {
+async function search(entity: PickableEntity, term: string, signal: AbortSignal, activeOnly = false): Promise<PickedRecord[]> {
     if (entity === "user") {
         const users = listOf(await apiFetch("/users", { signal }));
         const needle = term.toLowerCase();
         return users
+            .filter((user) => !activeOnly || (user.status ?? "ACTIVE") === "ACTIVE")
             .filter((user) => !needle || `${user.name ?? ""} ${user.email ?? ""}`.toLowerCase().includes(needle))
             .slice(0, 50)
             .map((user) => toRecord(entity, user));
     }
-    const params = searchParamsFor(entity, term);
+    const params = searchParamsFor(term);
     const path = entity === "lead" ? "/leads" : "/opportunities";
     return listOf(await apiFetch(`${path}?${params.toString()}`, { signal })).map((item) => toRecord(entity, item));
 }
@@ -74,6 +76,7 @@ export function RecordPicker({
     describedBy,
     className,
     keepSelection = true,
+    activeOnly,
 }: {
     entity: PickableEntity;
     value: string | null | undefined;
@@ -87,6 +90,8 @@ export function RecordPicker({
     className?: string;
     // false: act as an "add" control that reports each pick and goes back to its placeholder.
     keepSelection?: boolean;
+    // Users only: leave out people whose account is switched off.
+    activeOnly?: boolean;
 }) {
     const [open, setOpen] = React.useState(false);
     const [term, setTerm] = React.useState("");
@@ -111,15 +116,32 @@ export function RecordPicker({
         setLoading(true);
         setFailed(false);
         const timer = window.setTimeout(() => {
-            search(entity, term.trim(), controller.signal)
+            search(entity, term.trim(), controller.signal, activeOnly)
                 .then((records) => { if (!controller.signal.aborted) setResults(records); })
                 .catch(() => { if (!controller.signal.aborted) { setResults([]); setFailed(true); } })
                 .finally(() => { if (!controller.signal.aborted) setLoading(false); });
         }, term ? 250 : 0);
         return () => { controller.abort(); window.clearTimeout(timer); };
-    }, [entity, open, term]);
+    }, [activeOnly, entity, open, term]);
+
+    // The records this person opened last, offered before they type anything.
+    const recent = React.useMemo<PickedRecord[]>(
+        () => (open && entity !== "user" ? getRecentRecords().filter((entry) => entry.type === entity).slice(0, 5).map((entry) => ({ id: entry.id, label: entry.label })) : []),
+        [entity, open],
+    );
+    const showRecent = !term.trim() && recent.length > 0;
+    const listed = showRecent ? results.filter((record) => !recent.some((entry) => entry.id === record.id)) : results;
 
     const noun = entity === "user" ? "user" : entity;
+    const option = (record: PickedRecord) => (
+        <CommandItem key={record.id} value={record.id} onSelect={() => choose(record)}>
+            <Check className={cn("size-4 shrink-0", record.id === value ? "opacity-100" : "opacity-0")} />
+            <span className="min-w-0 flex-1">
+                <span className="block truncate">{record.label}</span>
+                {record.detail ? <span className="block truncate text-xs text-muted-foreground">{record.detail}</span> : null}
+            </span>
+        </CommandItem>
+    );
     const choose = (record: PickedRecord | null) => {
         if (keepSelection) setSelected(record);
         onChange(record?.id ?? null, record);
@@ -156,20 +178,13 @@ export function RecordPicker({
                         ) : (
                             <CommandEmpty>No {noun}s match.</CommandEmpty>
                         )}
+                        {!loading && !failed && showRecent ? <CommandGroup heading="Recently opened">{recent.map(option)}</CommandGroup> : null}
                         {!loading && !failed && (
-                            <CommandGroup>
+                            <CommandGroup heading={showRecent && listed.length ? `All ${entity === "opportunity" ? "opportunities" : `${noun}s`}` : undefined}>
                                 {allowClear && selected ? (
                                     <CommandItem value="__clear__" onSelect={() => choose(null)} className="text-muted-foreground">No {noun}</CommandItem>
                                 ) : null}
-                                {results.map((record) => (
-                                    <CommandItem key={record.id} value={record.id} onSelect={() => choose(record)}>
-                                        <Check className={cn("size-4 shrink-0", record.id === value ? "opacity-100" : "opacity-0")} />
-                                        <span className="min-w-0 flex-1">
-                                            <span className="block truncate">{record.label}</span>
-                                            {record.detail ? <span className="block truncate text-xs text-muted-foreground">{record.detail}</span> : null}
-                                        </span>
-                                    </CommandItem>
-                                ))}
+                                {listed.map(option)}
                             </CommandGroup>
                         )}
                     </CommandList>
@@ -220,7 +235,7 @@ export function usePickRecordDialog(): [React.ReactNode, (request: PickRequest) 
                 <div className="space-y-1.5 pb-1">
                     <Label htmlFor="pick-record-dialog">{pending.label}</Label>
                     <RecordPicker id="pick-record-dialog" entity={pending.entity} value={picked?.id} allowClear={false} onChange={(_, record) => setPicked(record)} />
-                    {sameAsExcluded ? <p className="text-xs text-destructive">Choose someone else; this is the current owner.</p> : null}
+                    {sameAsExcluded ? <p className="text-xs text-destructive">{pending.entity === "user" ? "Choose someone else; this is the current owner." : `Choose another ${pending.entity}; this is the one you have open.`}</p> : null}
                 </div>
             ) : null}
         </StandardDialog>

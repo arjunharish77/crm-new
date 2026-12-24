@@ -74,6 +74,7 @@ describe("phone parts in a custom report export", () => {
         { key: "c", label: "Called", object: "telephonyCall", field: "toNumber" },
       ],
       rows: [{ a: "Asha", b: "+919876543210", c: "+3906698200" }],
+      meta: { partial: false },
     });
     const csv = await exportCustomReportForTenant(admin, "r-1");
     const [head, line] = csv.split("\n");

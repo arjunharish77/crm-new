@@ -35,6 +35,11 @@ export function formatMoney(amount: number | string | null | undefined, options:
   }).format(value);
 }
 
+/** "₹", "$", "€": for a field's label. */
+export function currencySymbol(currency = workspaceCurrency()) {
+  return new Intl.NumberFormat(localeFor(currency), { style: "currency", currency }).formatToParts(0).find((part) => part.type === "currency")?.value ?? currency;
+}
+
 // ₹1.2L / ₹3.4Cr for INR, $1.2K / $3.4M otherwise -- for stat tiles and kanban column totals.
 export function formatMoneyCompact(amount: number | string | null | undefined, currency = workspaceCurrency()) {
   const value = Number(amount);

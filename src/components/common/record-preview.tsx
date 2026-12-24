@@ -63,7 +63,7 @@ export function RecordPreview({ isOpen, onClose, entityId, onEdit }: RecordPrevi
             <SheetContent className="w-full gap-0 overflow-y-auto p-0 sm:max-w-[500px] md:max-w-[600px]">
                 <SheetHeader className="flex-row items-center justify-between gap-3 border-b p-4">
                     <SheetTitle className="text-base">
-                        {loading ? 'Loading...' : data?.name || 'Record Preview'}
+                        {loading ? 'Loading…' : data?.name || 'Record Preview'}
                     </SheetTitle>
                     {data && (
                         <Button variant="ghost" size="icon-sm" asChild>
@@ -76,21 +76,21 @@ export function RecordPreview({ isOpen, onClose, entityId, onEdit }: RecordPrevi
 
                 <div className="flex-1 overflow-y-auto">
                     {loading ? (
-                        <div className="p-8 text-center">
-                            <p className="text-sm text-muted-foreground">Loading record details...</p>
+                        <div className="p-5 text-center">
+                            <p className="text-sm text-muted-foreground">Loading record details…</p>
                         </div>
                     ) : data ? (
                         <Tabs defaultValue="details">
                             <div className="px-4 pt-2">
-                                <TabsList className="grid w-full grid-cols-2">
+                                <TabsList>
                                     <TabsTrigger value="details">Details</TabsTrigger>
                                     <TabsTrigger value="timeline">Timeline</TabsTrigger>
                                 </TabsList>
                             </div>
 
-                            <TabsContent value="details" className="flex flex-col gap-6 p-4">
+                            <TabsContent value="details" className="flex flex-col gap-4 p-4">
                                 <div>
-                                    <p className="mb-2 text-xs font-bold uppercase tracking-[0.1em] text-muted-foreground">
+                                    <p className="mb-2 text-xs font-medium text-muted-foreground">
                                         Primary Contact
                                     </p>
                                     <LeadContactCard lead={data} />
@@ -98,7 +98,7 @@ export function RecordPreview({ isOpen, onClose, entityId, onEdit }: RecordPrevi
 
                                 {data.company && (
                                     <div className="rounded-2xl border p-4">
-                                        <p className="text-xs font-bold uppercase tracking-[0.1em] text-muted-foreground">Company</p>
+                                        <p className="text-xs font-medium text-muted-foreground">Company</p>
                                         <p className="mt-1 text-base font-semibold">{data.company}</p>
                                     </div>
                                 )}
@@ -123,7 +123,7 @@ export function RecordPreview({ isOpen, onClose, entityId, onEdit }: RecordPrevi
                             </TabsContent>
                         </Tabs>
                     ) : (
-                        <div className="p-8 text-center">
+                        <div className="p-5 text-center">
                             <p className="text-sm text-muted-foreground">No data found</p>
                         </div>
                     )}

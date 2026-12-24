@@ -179,9 +179,12 @@ export async function evaluateSeatUsageThresholds(tenantId: string, actor?: User
   }));
 }
 
-/** Refuses a new upload that would take stored files past the limit. */
-export async function assertStorageAvailable(tenantId: string, addBytes: number) {
-  const refusal = await inUsageTransaction(tenantId, undefined, async client => {
+/**
+ * Refuses a new upload that would take stored files past the limit. A job with no signed-in person
+ * (the WhatsApp file download) passes the workspace transaction it already has in `within`.
+ */
+export async function assertStorageAvailable(tenantId: string, addBytes: number, within?: Queryable) {
+  const refusal = await inUsageTransaction(tenantId, within, async client => {
     const { maxStorageMb } = await getTenantUsageLimits(tenantId, client);
     if (maxStorageMb === null) return null;
     const limitBytes = maxStorageMb * 1024 * 1024;

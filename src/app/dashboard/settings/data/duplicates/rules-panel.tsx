@@ -1,62 +1,164 @@
 "use client";
+
 import { useEffect, useState } from "react";
+import { Pencil, Plus } from "lucide-react";
+import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
-import { DUPLICATE_FIELDS, duplicateRuleInput, type DuplicateRule } from "@/lib/duplicate-rules";
+import { DUPLICATE_FIELD_LABELS, DUPLICATE_FIELDS, duplicateRuleInput, type DuplicateRule } from "@/lib/duplicate-rules";
 import { PanelHeader } from "@/components/layout/panel-header";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { EmptyState } from "@/components/common/empty-state";
+import { ErrorState } from "@/components/common/error-state";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { StatusBadge } from "@/components/common/status-badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useRetainedEditorDraft } from "@/providers/editor-draft-provider";
+
 const message = (error: unknown) => error && typeof error === "object" && "originalMessage" in error && typeof error.originalMessage === "string" ? error.originalMessage : error instanceof Error ? error.message : "Unable to manage rules";
 const empty = { entity: "Lead" as const, name: "", fields: [] as string[], action: "BLOCK" as const, enabled: true };
+
+// Settings › Duplicates › Rules: a table of the rules; a rule is added and edited in a window
+// (settings standard, 24 Dec 2026). The unsaved rule is kept while moving around the app, as before.
 export function DuplicateRulesPanel({ embedded }: { embedded?: boolean }) {
- const confirm = useConfirm();
- const [rules,setRules] = useState<DuplicateRule[] | null>(null);
- const [error,setError] = useState("");
- const [saved,setSaved] = useState("");
- const { draft,update,current } = useRetainedEditorDraft("settings:duplicate-rules");
- const form = (draft.values?.form ?? empty) as typeof empty & Partial<DuplicateRule>;
- const load = async () => { setError(""); try { setRules(await apiFetch("/settings/duplicate-rules")); } catch(e) { setError(message(e)); } };
- useEffect(() => { void load(); }, []);
- const change = (patch: Record<string,unknown>) => { update({ values:{ form:{...form,...patch} },dirty:true,error:"" });setSaved(""); };
- const select = async (rule: unknown) => {
-  if(current().pending)return;
-  if(current().dirty && !(await confirm({ title:"Discard your changes to this rule?", description:"You have unsaved changes to the rule you're editing.", confirmLabel:"Discard changes", cancelLabel:"Keep editing", destructive:true })))return;
-  update({values:{form:rule},dirty:false,error:""});setSaved("");
- };
- const save = async () => {
-  if(current().pending)return;
-  const parsed = duplicateRuleInput.safeParse(form);
-  if(!parsed.success){update({error:parsed.error.issues[0].message});return;}
-  update({pending:true,error:""});
-  try { const row = await apiFetch("/settings/duplicate-rules",{method:"POST",body:JSON.stringify(parsed.data)}); const value=duplicateRuleInput.parse({id:row.id,version:row.version,entity:row.entity,name:row.name,fields:row.fields,action:row.action,enabled:row.enabled});update({values:{form:value},dirty:false,pending:false});setSaved("Rule saved. Changes apply to new records and changes to matching field values.");await load(); }
-  catch(e){update({pending:false,error:message(e)});}
- };
- return <div className="min-w-0 space-y-4">
-  <PanelHeader embedded={embedded} title="Duplicate rules" description="Choose which fields identify a duplicate and whether saving should be blocked or allowed with a warning." />
-  <p className="text-sm text-muted-foreground">All fields in a rule must match. Empty values are skipped. Text ignores case and surrounding spaces; phone matching ignores punctuation and retains country codes. Existing duplicates are preserved. Merged and deleted records are excluded.</p>
-  {error && <div role="alert" className="space-y-2 text-destructive"><p>{error}</p><Button variant="outline" onClick={load}>Retry</Button></div>}
-  {!rules && !error && <p role="status">Loading rules…</p>}
-  {rules && <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-   <section className="min-w-0 space-y-3 rounded-lg border p-4" aria-label="Configured rules">
-    <Button variant="outline" disabled={draft.pending} onClick={()=>select(empty)}>New rule</Button>
-    {!rules.length && <p className="text-sm text-muted-foreground">No rules configured. Start with an email or phone rule for Leads, or Lead + Opportunity type for Opportunities.</p>}
-    {rules.map(rule=><button key={rule.id} disabled={draft.pending} onClick={()=>select(rule)} className="block w-full min-w-0 rounded-md border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><span className="block break-words font-medium">{rule.name}</span><span className="block break-words text-sm text-muted-foreground">{rule.entity} · {rule.fields.join(" + ")} · {rule.action === "BLOCK" ? "Block" : "Warn"} · {rule.enabled ? "Enabled" : "Disabled"}</span></button>)}
-   </section>
-   <form onSubmit={e=>{e.preventDefault();void save();}} className="min-w-0 rounded-lg border p-4">
-    <fieldset disabled={draft.pending} className="min-w-0 space-y-4">
-     <legend className="mb-3 font-semibold">{form.id ? "Edit rule" : "New rule"}</legend>
-     <label className="block space-y-1 text-sm">Name<Input value={form.name} maxLength={100} onChange={e=>change({name:e.target.value})} required /></label>
-     <label className="block space-y-1 text-sm">Module<select aria-label="Module" className="h-10 w-full rounded-md border bg-background px-2" value={form.entity} onChange={e=>change({entity:e.target.value,fields:[]})}><option value="Lead">Lead</option><option value="Opportunity">Opportunity</option></select></label>
-     <fieldset className="space-y-2"><legend className="mb-1 text-sm font-medium">Matching fields (choose up to five)</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{DUPLICATE_FIELDS[form.entity].map(field=><label key={field} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.fields.includes(field)} onChange={e=>change({fields:e.target.checked?[...form.fields,field]:form.fields.filter(f=>f!==field)})}/>{field}</label>)}</div></fieldset>
-     <label className="block space-y-1 text-sm">When a duplicate matches<select aria-label="When a duplicate matches" className="h-10 w-full rounded-md border bg-background px-2" value={form.action} onChange={e=>change({action:e.target.value})}><option value="BLOCK">Block saving</option><option value="WARN">Warn and allow saving</option></select></label>
-     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={e=>change({enabled:e.target.checked})}/>Enabled</label>
-     <p className="text-xs text-muted-foreground">Rules support the standard fields listed above. Custom fields and fuzzy matching are not included. Edits to unrelated fields remain possible on existing duplicates.</p>
-     {draft.dirty && <p className="text-xs text-muted-foreground">Unsaved changes are retained during navigation until refresh or sign out.</p>}
-     {draft.error && <p role="alert" className="break-words text-sm text-destructive">{draft.error}</p>}{saved && <p role="status" className="text-sm">{saved}</p>}
-     <Button type="submit">{draft.pending ? "Saving…" : "Save rule"}</Button>
-    </fieldset>
-   </form>
-  </div>}
- </div>;
+    const confirm = useConfirm();
+    const [rules, setRules] = useState<DuplicateRule[] | null>(null);
+    const [error, setError] = useState("");
+    const { draft, update, current } = useRetainedEditorDraft("settings:duplicate-rules");
+    // A rule left half-written (the draft outlives this page) opens again.
+    const [open, setOpen] = useState(() => current().dirty);
+    const form = (draft.values?.form ?? empty) as typeof empty & Partial<DuplicateRule>;
+
+    const load = async () => {
+        setError("");
+        try { setRules(await apiFetch("/settings/duplicate-rules")); } catch (e) { setError(message(e)); }
+    };
+    useEffect(() => { void load(); }, []);
+
+    const change = (patch: Record<string, unknown>) => update({ values: { form: { ...form, ...patch } }, dirty: true, error: "" });
+    const edit = (rule: unknown) => {
+        if (current().pending) return;
+        update({ values: { form: rule }, dirty: false, error: "" });
+        setOpen(true);
+    };
+    const close = async () => {
+        if (current().pending) return;
+        if (current().dirty && !(await confirm({ title: "Discard your changes to this rule?", description: "You have unsaved changes to the rule you're editing.", confirmLabel: "Discard changes", cancelLabel: "Keep editing", destructive: true }))) return;
+        update({ values: { form: empty }, dirty: false, error: "" });
+        setOpen(false);
+    };
+    const save = async () => {
+        if (current().pending) return;
+        const parsed = duplicateRuleInput.safeParse(form);
+        if (!parsed.success) { update({ error: parsed.error.issues[0].message }); return; }
+        update({ pending: true, error: "" });
+        try {
+            await apiFetch("/settings/duplicate-rules", { method: "POST", body: JSON.stringify(parsed.data) });
+            update({ values: { form: empty }, dirty: false, pending: false });
+            setOpen(false);
+            toast.success("Rule saved", { description: "It applies to new records and to changes of the matching fields." });
+            await load();
+        } catch (e) {
+            update({ pending: false, error: message(e) });
+        }
+    };
+
+    const addButton = <Button disabled={draft.pending} onClick={() => edit(empty)}><Plus className="size-4" />Add rule</Button>;
+    return (
+        <div className="min-w-0">
+            <PanelHeader embedded={embedded} title="Duplicate rules" description="A record is a duplicate when every field of a rule matches. Empty values are skipped." actions={rules ? addButton : undefined} />
+            {error ? <ErrorState description={error} onRetry={load} />
+                : !rules ? <Skeleton className="h-32 w-full" aria-label="Loading rules" />
+                    : !rules.length ? <EmptyState title="No rules yet" description="Start with an email or a phone rule for leads." action={addButton} />
+                        : (
+                            <Card className="gap-0 overflow-hidden py-0">
+                                <Table data-phone-cards>
+                                    <TableHeader>
+                                        <TableRow>
+                                            <TableHead>Rule</TableHead>
+                                            <TableHead>For</TableHead>
+                                            <TableHead>Fields that must match</TableHead>
+                                            <TableHead>When it matches</TableHead>
+                                            <TableHead>State</TableHead>
+                                            <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {rules.map((rule) => (
+                                            <TableRow key={rule.id}>
+                                                <TableCell className="max-w-72 truncate font-medium">{rule.name}</TableCell>
+                                                <TableCell>{rule.entity === "Lead" ? "Leads" : "Opportunities"}</TableCell>
+                                                <TableCell className="whitespace-normal">{rule.fields.map((field) => DUPLICATE_FIELD_LABELS[field] ?? field).join(" + ")}</TableCell>
+                                                <TableCell>{rule.action === "BLOCK" ? "Block saving" : "Warn, allow saving"}</TableCell>
+                                                <TableCell><StatusBadge tone={rule.enabled ? "success" : "neutral"} label={rule.enabled ? "On" : "Off"} /></TableCell>
+                                                <TableCell className="text-right"><IconButton label={`Edit ${rule.name}`} disabled={draft.pending} onClick={() => edit(rule)}><Pencil className="size-4" /></IconButton></TableCell>
+                                            </TableRow>
+                                        ))}
+                                    </TableBody>
+                                </Table>
+                            </Card>
+                        )}
+
+            <StandardDialog
+                open={open}
+                onClose={() => void close()}
+                title={form.id ? "Edit rule" : "Add rule"}
+                maxWidth="xs"
+                actions={<>
+                    <Button variant="outline" disabled={draft.pending} onClick={() => void close()}>Cancel</Button>
+                    <Button type="submit" form="duplicate-rule-form" isLoading={draft.pending}>Save rule</Button>
+                </>}
+            >
+                <form id="duplicate-rule-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+                    <fieldset disabled={draft.pending} className="min-w-0 space-y-3">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="duplicate-rule-name">Rule name</Label>
+                            <Input id="duplicate-rule-name" value={form.name} maxLength={100} onChange={(event) => change({ name: event.target.value })} required autoFocus />
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="space-y-1.5">
+                                <Label htmlFor="duplicate-rule-module">Module</Label>
+                                <Select value={form.entity} onValueChange={(value) => change({ entity: value, fields: [] })}>
+                                    <SelectTrigger id="duplicate-rule-module" className="w-full"><SelectValue /></SelectTrigger>
+                                    <SelectContent><SelectItem value="Lead">Lead</SelectItem><SelectItem value="Opportunity">Opportunity</SelectItem></SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label htmlFor="duplicate-rule-action">When a duplicate matches</Label>
+                                <Select value={form.action} onValueChange={(value) => change({ action: value })}>
+                                    <SelectTrigger id="duplicate-rule-action" className="w-full"><SelectValue /></SelectTrigger>
+                                    <SelectContent><SelectItem value="BLOCK">Block saving</SelectItem><SelectItem value="WARN">Warn and allow saving</SelectItem></SelectContent>
+                                </Select>
+                            </div>
+                        </div>
+                        <fieldset className="space-y-1.5">
+                            <legend className="mb-1.5 text-sm font-medium">Matching fields (choose up to five)</legend>
+                            <div className="flex flex-wrap gap-x-4 gap-y-2">
+                                {DUPLICATE_FIELDS[form.entity].map((field) => (
+                                    <label key={field} className="flex items-center gap-2 text-sm">
+                                        <Checkbox checked={form.fields.includes(field)} onCheckedChange={(checked) => change({ fields: checked === true ? [...form.fields, field] : form.fields.filter((item) => item !== field) })} />
+                                        {DUPLICATE_FIELD_LABELS[field] ?? field}
+                                    </label>
+                                ))}
+                            </div>
+                        </fieldset>
+                        <label className="flex items-center gap-2 text-sm">
+                            <Switch checked={form.enabled} onCheckedChange={(checked) => change({ enabled: checked })} />
+                            Rule is on
+                        </label>
+                        <p className="text-xs text-muted-foreground">Text ignores capitals and spaces around it; phone numbers ignore punctuation and keep the country code. Custom fields and near matches aren&apos;t supported. Duplicates that already exist stay as they are.</p>
+                        {draft.error ? <p role="alert" className="break-words text-sm text-destructive">{draft.error}</p> : null}
+                    </fieldset>
+                </form>
+            </StandardDialog>
+        </div>
+    );
 }

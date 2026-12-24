@@ -41,6 +41,11 @@ vi.mock("@/lib/db/query", () => ({
   queryOneAsSystem: pgQueryOneMock,
   executeAsSystem: pgExecuteMock,
 }));
+// The first-response query runs in a transaction of its own; it goes through the mocked query above.
+vi.mock("@/lib/db/transaction", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/db/transaction")>()),
+  withTransaction: async (_user: unknown, run: (tx: unknown) => Promise<unknown>) => run({ query: async () => ({ rows: [], rowCount: 0 }) }),
+}));
 
 vi.mock("@/lib/server/crm", () => ({
   listLeadsForTenant: listLeadsMock,
@@ -56,6 +61,19 @@ vi.mock("@/lib/server/report-scope", async (importOriginal) => ({
   listAllLeadsForReport: vi.fn(async (user: unknown) => (await listLeadsMock(user))?.data ?? []),
   listAllOpportunitiesForReport: vi.fn(async (user: unknown) => (await listOpportunitiesMock(user))?.data ?? []),
   listAllActivitiesForReport: vi.fn(async (user: unknown) => (await listActivitiesMock(user))?.data ?? []),
+}));
+
+// The leads and deals of the sales reports come from one SQL loader (reports/deals.ts), checked
+// against a real database by scripts/report-scope-smoke.ts; here the same list mocks feed it. A
+// deal counts as created and, once its stage is closed, as closed in the period.
+vi.mock("@/lib/server/reports/deals", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/server/reports/deals")>()),
+  loadReportLeads: vi.fn(async (user: unknown) => (await listLeadsMock(user))?.data ?? []),
+  loadReportDeals: vi.fn(async (user: unknown) => ((await listOpportunitiesMock(user))?.data ?? []).map((deal: any) => ({
+    ownerId: null, amount: null, createdInPeriod: true, source: null, ...deal,
+    isWon: !!deal.stage?.isWon, isClosed: !!deal.stage?.isClosed || !!deal.stage?.isWon, closedInPeriod: !!deal.stage?.isClosed || !!deal.stage?.isWon,
+  }))),
+  loadDealsOfLeads: vi.fn(async (user: unknown) => (await listOpportunitiesMock(user))?.data ?? []),
 }));
 
 // A fixed workspace time zone, so the zone lookup doesn't use up a queryOne mock meant for a report query.
@@ -80,38 +98,54 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       data: [{ id: "lead-1", source: "Website" }],
     });
     listOpportunitiesMock.mockResolvedValueOnce({
-      data: [{ id: "opp-1", leadId: "lead-1", amount: 1000, stage: { isWon: true } }],
+      data: [{ id: "opp-1", leadId: "lead-1", source: "Website", amount: 1000, stage: { isWon: true } }],
     });
     pgQueryOneMock.mockResolvedValueOnce({ id: "field-campaign", key: "utm_campaign" });
-    pgQueryMock.mockResolvedValueOnce([{ recordId: "lead-1", fieldDefinitionId: "field-campaign", valueString: "July Intake" }]);
+    pgQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('from "CustomFieldValue"')) return [{ recordId: "lead-1", fieldDefinitionId: "field-campaign", valueString: "July Intake" }];
+      if (sql.includes('from "MarketingAttributionTouch"')) return [{ leadId: "lead-1", campaign: "tracked-campaign" }];
+      return [];
+    });
 
     const { getFunnelBySourceCampaignReportForTenant } = await import("@/lib/server/inbuilt-reports");
-    const report = await getFunnelBySourceCampaignReportForTenant({ id: "user-1", tenantId: "tenant-1" });
+    const report = await getFunnelBySourceCampaignReportForTenant({ id: "user-1", tenantId: "tenant-1", isTenantAdmin: true });
 
     expect(report.campaignFieldFound).toBe(true);
     expect(report.rows[0]).toMatchObject({ source: "Website", campaign: "July Intake", leads: 1, opportunities: 1, wonOpportunities: 1 });
     expect(pgQueryOneMock.mock.calls[0][0]).toContain('from "FieldDefinition"');
-    expect(pgQueryMock.mock.calls[0][0]).toContain('from "CustomFieldValue"');
+  });
+
+  it("takes the campaign from the lead's first tracked touch when there is no campaign field (R11)", async () => {
+    listLeadsMock.mockResolvedValueOnce({ data: [{ id: "lead-1", source: "Website" }, { id: "lead-2", source: "Website" }] });
+    listOpportunitiesMock.mockResolvedValueOnce({ data: [] });
+    pgQueryOneMock.mockResolvedValueOnce(null);
+    pgQueryMock.mockImplementation(async (sql: string) => (sql.includes('from "MarketingAttributionTouch"') ? [{ leadId: "lead-1", campaign: "July Intake" }] : []));
+
+    const { getFunnelBySourceCampaignReportForTenant } = await import("@/lib/server/inbuilt-reports");
+    const report = await getFunnelBySourceCampaignReportForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true });
+
+    expect(report).toMatchObject({ campaignFieldFound: false, campaignAvailable: true });
+    expect(report.rows.map((row) => row.campaign).sort()).toEqual(["July Intake", "Unknown"]);
   });
 
   it("uses direct Postgres payout inputs for commission summary", async () => {
-    pgQueryMock
-      .mockResolvedValueOnce([{ id: "ledger-1", partnerId: "partner-user-1", entryType: "EARNED", commissionAmount: 500 }])
-      .mockResolvedValueOnce([{ id: "payout-1", partnerId: "partner-user-1", totalCommissionAmount: 400, status: "PAID" }])
-      .mockResolvedValueOnce([{ id: "invoice-1", partnerId: "partner-user-1", totalAmount: 400 }])
-      .mockResolvedValueOnce([{ id: "cycle-1", cycleLabel: "Jul 2026", startDate: "2026-07-01", endDate: "2026-07-31", status: "CLOSED" }])
-      .mockResolvedValueOnce([{ id: "profile-1", userId: "partner-user-1", legalBusinessName: "North Admissions" }])
-      .mockResolvedValueOnce([{ id: "partner-user-1", name: "Partner One", email: "partner@example.com" }]);
+    const rows: Record<string, unknown[]> = {
+      CommissionLedger: [{ id: "ledger-1", partnerId: "partner-user-1", entryType: "EARNED", commissionAmount: 500 }],
+      Payout: [{ id: "payout-1", partnerId: "partner-user-1", totalCommissionAmount: 400, status: "PAID" }],
+      PartnerInvoice: [{ id: "invoice-1", partnerId: "partner-user-1", totalAmount: 400 }],
+      PayoutCycle: [{ id: "cycle-1", cycleLabel: "Jul 2026", startDate: "2026-07-01", endDate: "2026-07-31", status: "CLOSED" }],
+      PartnerProfile: [{ id: "profile-1", userId: "partner-user-1", legalBusinessName: "North Admissions" }],
+      User: [{ id: "partner-user-1", name: "Partner One", email: "partner@example.com" }],
+    };
+    pgQueryMock.mockImplementation(async (sql: string) => rows[/from "(\w+)"/.exec(sql)?.[1] ?? ""] ?? []);
 
     const { getCommissionPayoutSummaryReportForTenant } = await import("@/lib/server/inbuilt-reports");
-    const report = await getCommissionPayoutSummaryReportForTenant({ id: "admin-1", tenantId: "tenant-1" });
+    const report = await getCommissionPayoutSummaryReportForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true });
 
     expect(report.totals.earnedCommission).toBe(500);
     expect(report.totals.paidPayout).toBe(400);
     expect(report.totals.invoiceTotal).toBe(400);
     expect(report.rows[0].partnerName).toBe("North Admissions");
-    expect(pgQueryMock.mock.calls[0][0]).toContain('from "CommissionLedger"');
-    expect(pgQueryMock.mock.calls[4][0]).toContain('from "PartnerProfile"');
   });
 
   it("breaks down Next-Best-Action performance by lead source, opportunity stage, and owner team", async () => {
@@ -136,7 +170,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       .mockResolvedValueOnce([{ id: "opp-1", isWon: false }]); // opportunityWonFlags
 
     const { getNextBestActionPerformanceReportForTenant } = await import("@/lib/server/inbuilt-reports");
-    const report = await getNextBestActionPerformanceReportForTenant({ id: "admin-1", tenantId: "tenant-1" });
+    const report = await getNextBestActionPerformanceReportForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true });
 
     expect(report.bySource).toEqual([{ source: "Website", total: 1, accepted: 1, acceptedRate: 100 }]);
     expect(report.byStage).toEqual([{ stageName: "Negotiation", total: 1, accepted: 0, acceptedRate: 0 }]);
@@ -160,7 +194,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     // opportunityIds is empty -> opportunityStages/opportunityWonFlags queries skipped
 
     const { getNextBestActionPerformanceReportForTenant } = await import("@/lib/server/inbuilt-reports");
-    const report = await getNextBestActionPerformanceReportForTenant({ id: "admin-1", tenantId: "tenant-1" });
+    const report = await getNextBestActionPerformanceReportForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true });
 
     expect(report.bySource).toEqual([]);
     expect(report.byStage).toEqual([]);
@@ -204,7 +238,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       .mockResolvedValueOnce([{ id: "opp-1", isWon: true }]); // opportunityWonFlags
 
     const { getNextBestActionPerformanceReportForTenant } = await import("@/lib/server/inbuilt-reports");
-    const report = await getNextBestActionPerformanceReportForTenant({ id: "admin-1", tenantId: "tenant-1" });
+    const report = await getNextBestActionPerformanceReportForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true });
 
     // Completion rate: 1 of 2 accepted (COMPLETED + ACCEPTED) recommendations reached COMPLETED.
     expect(report.totals.acceptedCount).toBe(2);
@@ -253,8 +287,10 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     });
 
     const { getDataQualityReportForTenant } = await import("@/lib/server/inbuilt-reports");
-    const report = await getDataQualityReportForTenant({ id: "admin-1", tenantId: "tenant-1" });
+    const report = await getDataQualityReportForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true });
 
+    expect(report.staleDefinition).toContain("30 days");
+    expect(report.issues.find((item) => item.type === "missing_email")?.sampleRecords).toEqual([{ id: "lead-1", name: "Lead 1", recordType: "LEAD" }]);
     expect(report.totals.invalidUtmTouches).toBe(1);
     expect(report.totals.slaBreaches).toBe(2);
     expect(report.totals.opportunitiesMissingStageRequiredFields).toBe(1);
@@ -307,6 +343,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     expect(typeof issuesParam).toBe("string");
     expect(() => JSON.parse(issuesParam)).not.toThrow();
     expect(JSON.parse(issuesParam)).toEqual(expect.arrayContaining([expect.objectContaining({ type: "duplicate_email" })]));
+    expect(issuesParam).not.toContain("sampleRecords"); // no names in the saved copy
   });
 
   // Fairness fix: one tenant's failure used to end the whole scheduled run for every tenant after
@@ -365,7 +402,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     ]);
 
     const { listDataQualityScorecardHistoryForTenant } = await import("@/lib/server/inbuilt-reports");
-    const history = await listDataQualityScorecardHistoryForTenant({ id: "admin-1", tenantId: "tenant-1" }, 5);
+    const history = await listDataQualityScorecardHistoryForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true }, 5);
 
     expect(history.map((row) => row.id)).toEqual(["scorecard-2", "scorecard-1"]);
     expect(pgQueryMock.mock.calls[0][0]).toContain('from "DataQualityScorecard"');
@@ -386,7 +423,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     });
 
     const { getTelephonyCallPerformanceReportForTenant } = await import("@/lib/server/inbuilt-reports");
-    const report = await getTelephonyCallPerformanceReportForTenant({ id: "admin-1", tenantId: "tenant-1" });
+    const report = await getTelephonyCallPerformanceReportForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true });
 
     expect(report.totals.totalCalls).toBe(2);
     expect(report.totals.answered).toBe(1);
@@ -395,7 +432,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
 
   it("returns an empty telephony report without querying when there is no tenant", async () => {
     const { getTelephonyCallPerformanceReportForTenant } = await import("@/lib/server/inbuilt-reports");
-    const report = await getTelephonyCallPerformanceReportForTenant({ id: "admin-1", tenantId: null });
+    const report = await getTelephonyCallPerformanceReportForTenant({ id: "admin-1", tenantId: null, isTenantAdmin: true });
 
     expect(report.totals.totalCalls).toBe(0);
     expect(pgQueryMock).not.toHaveBeenCalled();
@@ -430,7 +467,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       });
 
       const { getCohortReportForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getCohortReportForTenant({ id: "admin-1", tenantId: "tenant-1" }, "month", "SALES_GROUP");
+      const report = await getCohortReportForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true }, "month", "SALES_GROUP");
 
       expect(report.dimension).toBe("SALES_GROUP");
       expect(report.rows.map((row) => ({ label: row.cohortLabel, leads: row.leads }))).toEqual(
@@ -455,7 +492,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       listOpportunityTypesMock.mockResolvedValueOnce([]);
       pgQueryMock.mockImplementation(async (sql: string) => {
         const text = String(sql);
-        if (text.includes('from "User" where "tenantId"')) return []; // listTenantUsers
+        if (text.includes('from "User" u left join "Team"')) return []; // listTenantUsers
         if (text.includes('from "CommissionLedger"')) {
           return [{ opportunityId: "opp-1", partnerName: "Acme Partners LLC" }];
         }
@@ -463,7 +500,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       });
 
       const { getFunnelExplorerForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getFunnelExplorerForTenant({ id: "admin-1", tenantId: "tenant-1" }, "PARTNER");
+      const report = await getFunnelExplorerForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true }, "PARTNER");
 
       expect(report.segmentDimension).toBe("PARTNER");
       expect(report.segments).toEqual(
@@ -480,17 +517,12 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       const { getLeadSourceRoiReportForTenant } = await import("@/lib/server/inbuilt-reports");
       await expect(
         getLeadSourceRoiReportForTenant({ id: "rep-1", tenantId: "tenant-1", role: { permissions: { modules: {}, recordAccess: "OWN" } } })
-      ).rejects.toThrow("SENSITIVE_REPORT_ACCESS_DENIED");
+      ).rejects.toThrow("REPORT_ACCESS_DENIED");
       expect(listLeadsMock).not.toHaveBeenCalled();
       expect(pgQueryMock).not.toHaveBeenCalled();
     });
 
     it("allows a tenant admin (recordAccess ALL) through", async () => {
-      // WP09 (F11): getLeadSourceRoiReportForTenant now runs its own real SQL aggregate queries
-      // (getLeadSourceRoiAggregateForTenant) directly against "@/lib/db/query", not
-      // listLeadsForTenant/listOpportunitiesForTenant -- two `query` calls (lead-source counts,
-      // then the opportunity/lead join), both empty for this "no data" case.
-      pgQueryMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
       const { getLeadSourceRoiReportForTenant } = await import("@/lib/server/inbuilt-reports");
       await expect(
         getLeadSourceRoiReportForTenant({ id: "admin-1", tenantId: "tenant-1", role: { permissions: { modules: {}, recordAccess: "ALL" } } })
@@ -498,7 +530,6 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     });
 
     it("allows a platform admin through regardless of role permissions", async () => {
-      pgQueryMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
       const { getLeadSourceRoiReportForTenant } = await import("@/lib/server/inbuilt-reports");
       await expect(getLeadSourceRoiReportForTenant({ id: "pa-1", tenantId: "tenant-1", isPlatformAdmin: true })).resolves.toBeTruthy();
     });
@@ -507,7 +538,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
   // Gap checklist Module 17, item 8 ("segmentation and comparison tools" -- the bullet's own
   // core remaining gap: a genuine two-arbitrary-segment diff tool).
   describe("segment comparison (gap checklist Module 17, item 8)", () => {
-    const user = { id: "user-1", tenantId: "tenant-1" };
+    const user = { id: "user-1", tenantId: "tenant-1", isTenantAdmin: true };
 
     it("compares a LEAD segment against an OPPORTUNITY segment on a different dimension", async () => {
       listLeadsMock.mockResolvedValueOnce({
@@ -516,7 +547,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
           { id: "lead-2", source: "Referral" },
         ],
       });
-      listOpportunitiesMock.mockResolvedValueOnce({
+      listOpportunitiesMock.mockResolvedValue({
         data: [
           { id: "opp-1", leadId: "lead-1", amount: 1000, stage: { name: "Enrolled", isWon: true } },
           { id: "opp-2", leadId: "lead-2", amount: 500, stage: { name: "Application", isWon: false } },
@@ -576,94 +607,12 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     });
   });
 
-  // WP09 (F11): these three reports were rewritten from "fetch up to 1000 leads/opportunities
-  // tenant-wide, reduce in JS" to real SQL aggregation over the FULL matching set (see
-  // 25_AUDIT_REMEDIATION_PLAN.md WP09 tracking record). These tests confirm the wrapper functions
-  // now call the new aggregate repository functions (real SQL group-by/count/sum queries)
-  // instead of listLeadsForTenant/listOpportunitiesForTenant -- the real Postgres-scale
-  // verification (>1000 rows, old-vs-new comparison) was run separately against a live local
-  // Postgres database, not as part of this mocked suite.
-  describe("WP09 (F11) SQL-aggregation rewrites", () => {
-    it("getFunnelByStageReportForTenant aggregates via SQL (group by stageId), not listOpportunitiesForTenant", async () => {
-      pgQueryMock.mockResolvedValueOnce([
-        { stageId: "stage-new", stage: "New", count: 3, value: 300, isWon: false, isClosed: false, order: 0 },
-        { stageId: "stage-won", stage: "Won", count: 2, value: 400, isWon: true, isClosed: true, order: 1 },
-      ]);
-
-      const { getFunnelByStageReportForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getFunnelByStageReportForTenant({ id: "user-1", tenantId: "tenant-1" });
-
-      expect(report.totalOpportunities).toBe(5);
-      expect(report.totalValue).toBe(700);
-      expect(report.rows[0]).toMatchObject({ stageId: "stage-new", count: 3, conversionFromFirst: 1 });
-      expect(report.rows[1]).toMatchObject({ stageId: "stage-won", count: 2, conversionFromFirst: 2 / 3, conversionFromPrevious: 2 / 3 });
-      // Never touches the old capped list-then-reduce path.
-      expect(listOpportunitiesMock).not.toHaveBeenCalled();
-      expect(pgQueryMock.mock.calls[0][0]).toContain("with scoped_opportunities as");
-      expect(pgQueryMock.mock.calls[0][0]).toContain('group by o."stageId"');
-    });
-
-    it("getLeadSourceRoiReportForTenant aggregates via SQL joins, not listLeadsForTenant/listOpportunitiesForTenant", async () => {
-      pgQueryMock
-        .mockResolvedValueOnce([{ source: "Website", leads: 10 }])
-        .mockResolvedValueOnce([{ source: "Website", opportunities: 4, pipelineValue: 4000, wonOpportunities: 1, wonValue: 1000 }]);
-
-      const { getLeadSourceRoiReportForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getLeadSourceRoiReportForTenant({ id: "admin-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } });
-
-      expect(report.rows).toEqual([
-        {
-          source: "Website",
-          leads: 10,
-          opportunities: 4,
-          wonOpportunities: 1,
-          pipelineValue: 4000,
-          wonValue: 1000,
-          spend: null,
-          roi: null,
-          opportunityConversionRate: 0.4,
-          wonConversionRate: 0.1,
-        },
-      ]);
-      expect(listLeadsMock).not.toHaveBeenCalled();
-      expect(listOpportunitiesMock).not.toHaveBeenCalled();
-      expect(pgQueryMock.mock.calls[0][0]).toContain("group by source");
-      expect(pgQueryMock.mock.calls[1][0]).toContain("with scoped_opportunities as");
-    });
-
-    it("getPeriodComparisonReportForTenant aggregates via SQL count/sum filter queries, not a capped fetch-then-JS-filter", async () => {
-      pgQueryOneMock
-        .mockResolvedValueOnce({ current: 5, previous: 20 }) // leads
-        .mockResolvedValueOnce({
-          currentCount: 3,
-          previousCount: 10,
-          currentWonCount: 1,
-          previousWonCount: 4,
-          currentWonValue: 500,
-          previousWonValue: 2000,
-        }); // opportunities
-
-      const { getPeriodComparisonReportForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getPeriodComparisonReportForTenant({ id: "user-1", tenantId: "tenant-1" }, "THIS_MONTH_VS_LAST");
-
-      expect(report.current).toMatchObject({ leadsCreated: 5, opportunitiesCreated: 3, opportunitiesWon: 1, wonValue: 500, winRate: 0.3333 });
-      expect(report.previous).toMatchObject({ leadsCreated: 20, opportunitiesCreated: 10, opportunitiesWon: 4, wonValue: 2000, winRate: 0.4 });
-      expect(report.percentChange.leadsCreated).toBe(-75);
-      // Never touches the old capped list-then-reduce path.
-      expect(listLeadsMock).not.toHaveBeenCalled();
-      expect(listOpportunitiesMock).not.toHaveBeenCalled();
-      expect(pgQueryOneMock.mock.calls[0][0]).toContain("count(*) filter");
-      expect(pgQueryOneMock.mock.calls[1][0]).toContain("with scoped_opportunities as");
-    });
-  });
-
   describe("anomaly detection (gap checklist Module 17, item 9)", () => {
     it("computes a real report end to end, wiring all 7 domains through the shared rolling-baseline method", async () => {
       const today = new Date().toISOString().slice(0, 10);
       pgQueryMock.mockImplementation(async (sql: string) => {
         const text = String(sql);
         if (text.includes('from "Lead"')) return [{ day: today, value: "100" }]; // spike vs. an otherwise-empty (0) baseline
-        if (text.includes('from "OpportunityStageHistory"')) return [];
         if (text.includes('from "Activity"')) return [];
         if (text.includes('from "CommissionLedger"')) return [];
         if (text.includes('from "MarketingAttributionTouch"')) return [];
@@ -673,7 +622,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       });
 
       const { getAnomalyDetectionReportForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getAnomalyDetectionReportForTenant({ id: "user-1", tenantId: "tenant-1" });
+      const report = await getAnomalyDetectionReportForTenant({ id: "user-1", tenantId: "tenant-1", isTenantAdmin: true });
 
       expect(report.windowDays).toBe(15);
       expect(report.domains.map((d: any) => d.domain)).toEqual([
@@ -688,7 +637,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
 
     it("returns an empty report for a user with no tenant, without querying the database", async () => {
       const { getAnomalyDetectionReportForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getAnomalyDetectionReportForTenant({ id: "user-1", tenantId: null });
+      const report = await getAnomalyDetectionReportForTenant({ id: "user-1", tenantId: null, isTenantAdmin: true });
       expect(report.domains).toEqual([]);
       expect(pgQueryMock).not.toHaveBeenCalled();
     });
@@ -707,7 +656,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       });
 
       const { getForecastReportForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getForecastReportForTenant({ id: "user-1", tenantId: "tenant-1" });
+      const report = await getForecastReportForTenant({ id: "user-1", tenantId: "tenant-1", isTenantAdmin: true });
 
       expect(report.historyDays).toBe(30);
       expect(report.horizonDays).toBe(7);
@@ -722,7 +671,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
 
     it("returns an empty report for a user with no tenant, without querying the database", async () => {
       const { getForecastReportForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getForecastReportForTenant({ id: "user-1", tenantId: null });
+      const report = await getForecastReportForTenant({ id: "user-1", tenantId: null, isTenantAdmin: true });
       expect(report.domains).toEqual([]);
       expect(pgQueryMock).not.toHaveBeenCalled();
     });
@@ -737,7 +686,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       pgQueryMock.mockResolvedValue([]); // blanket default: every raw fetch across all 6 sub-reports comes back empty
 
       const { getExecutiveScorecardReportForTenant } = await import("@/lib/server/inbuilt-reports");
-      const report = await getExecutiveScorecardReportForTenant({ id: "admin-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } });
+      const report = await getExecutiveScorecardReportForTenant({ id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true });
 
       expect(report.sections.map((s: any) => s.key)).toEqual([
         "marketing_roi", "counselor_productivity", "partner_performance", "payout_exposure",
@@ -751,7 +700,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
       const { getExecutiveScorecardReportForTenant } = await import("@/lib/server/inbuilt-reports");
       await expect(
         getExecutiveScorecardReportForTenant({ id: "rep-1", tenantId: "tenant-1", role: { permissions: { modules: {}, recordAccess: "OWN" } } }),
-      ).rejects.toThrow("SENSITIVE_REPORT_ACCESS_DENIED");
+      ).rejects.toThrow("REPORT_ACCESS_DENIED");
     });
 
     it("returns an empty report for a user with no tenant", async () => {

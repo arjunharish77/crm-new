@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Activity, Building, CircleCheck, Users } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
+import { StatCard } from "@/components/dashboard/stat-card";
 import { apiFetch } from "@/lib/api";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Users, Building, Activity } from "lucide-react";
+import { formatCount } from "@/lib/display/format";
 
 export default function PlatformAdminDashboard() {
     const [stats, setStats] = useState({
@@ -33,56 +34,20 @@ export default function PlatformAdminDashboard() {
     }, []);
 
     useEffect(() => { loadStats(); }, [loadStats]);
-    if (loading) return <p role="status">Loading dashboard...</p>;
-    if (loadError) return <ErrorState description="Platform overview could not be loaded." onRetry={loadStats} />;
 
     return (
-        <div className="@container/platform min-w-0 space-y-6">
+        <div className="@container/platform min-w-0">
             <PageHeader title="Overview" description="Workspaces, users and records across the platform." />
-
-            <div className="grid gap-4 @min-[550px]/platform:grid-cols-2 @min-[1050px]/platform:grid-cols-4">
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                        <CardTitle className="text-sm font-medium">Total Tenants</CardTitle>
-                        <Building className="h-4 w-4 text-muted-foreground" />
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-2xl font-bold">{stats.totalTenants}</div>
-                        <p className="text-xs text-muted-foreground">
-                            {stats.activeTenants} active
-                        </p>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                        <CardTitle className="text-sm font-medium">Total Users</CardTitle>
-                        <Users className="h-4 w-4 text-muted-foreground" />
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-2xl font-bold">{stats.totalUsers}</div>
-                        <p className="text-xs text-muted-foreground">
-                            Across all organizations
-                        </p>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                        <CardTitle className="text-sm font-medium">Total Leads</CardTitle>
-                        <Activity className="h-4 w-4 text-muted-foreground" />
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-2xl font-bold">{stats.totalLeads}</div>
-                        <p className="text-xs text-muted-foreground">
-                            System-wide volume
-                        </p>
-                    </CardContent>
-                </Card>
-
-            </div>
-
-            {/* Recent Activity or Tenant List Snippet could go here */}
+            {loading ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : loadError ? (
+                <ErrorState description="Platform overview could not be loaded." onRetry={loadStats} />
+            ) : (
+                <div className="grid gap-3 @min-[550px]/platform:grid-cols-2 @min-[1050px]/platform:grid-cols-4">
+                    <StatCard title="Workspaces" value={formatCount(stats.totalTenants)} icon={<Building />} />
+                    <StatCard title="Active workspaces" value={formatCount(stats.activeTenants)} icon={<CircleCheck />} />
+                    <StatCard title="Users in all workspaces" value={formatCount(stats.totalUsers)} icon={<Users />} />
+                    <StatCard title="Leads in all workspaces" value={formatCount(stats.totalLeads)} icon={<Activity />} />
+                </div>
+            )}
         </div>
     );
 }

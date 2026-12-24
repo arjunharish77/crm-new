@@ -60,7 +60,7 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Test Workflow"
+            title="Test workflow"
             subtitle={automationName}
             icon={<FlaskConical className="size-5" />}
             maxWidth="md"
@@ -71,7 +71,7 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
 
             <div className="mb-3 space-y-3 rounded-lg border bg-muted/30 p-4">
                 <div className="space-y-2">
-                    <Label>Entity Type</Label>
+                    <Label>Entity type</Label>
                     <Select
                         value={entityType}
                         onValueChange={(value) => {
@@ -80,7 +80,7 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
                             setTestResults(null);
                         }}
                     >
-                        <SelectTrigger className="w-full">
+                        <SelectTrigger aria-label="Entity type" className="w-full">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -95,7 +95,7 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
                 </div>
                 <Button onClick={runTest} disabled={testing || !entityId} className="w-full">
                     {testing ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                    {testing ? 'Running Test...' : 'Run Test'}
+                    {testing ? 'Running Test…' : 'Run test'}
                 </Button>
             </div>
 
@@ -103,7 +103,7 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
                 <div>
                     <div className="mb-3 flex items-center gap-3">
                         <div className="h-px flex-1 bg-border" />
-                        <span className="text-xs font-semibold text-muted-foreground">Test Results</span>
+                        <span className="text-xs font-semibold text-muted-foreground">Test results</span>
                         <div className="h-px flex-1 bg-border" />
                     </div>
 
@@ -118,7 +118,7 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
                     {testResults.log && testResults.log.length > 0 && (
                         <div className="mb-3 overflow-hidden rounded-lg border">
                             <div className="border-b bg-muted/50 px-3 py-2">
-                                <span className="text-sm font-semibold">Execution Log</span>
+                                <span className="text-sm font-semibold">Execution log</span>
                             </div>
                             <div className="max-h-[300px] overflow-y-auto">
                                 {testResults.log.map((entry: any, idx: number) => (

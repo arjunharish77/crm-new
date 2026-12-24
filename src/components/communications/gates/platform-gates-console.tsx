@@ -79,12 +79,12 @@ export function EmergencyStopPanel({ stop, onChanged }: { stop: EmergencyStop; o
     const change = async () => {
         const starting = !stop.active;
         const reason = await askReason({
-            title: starting ? "Stop all tenant communications?" : "Resume tenant communications?",
+            title: starting ? "Stop all workspace communications?" : "Resume workspace communications?",
             description: starting
                 ? "Every workspace's email, SMS and WhatsApp stops at once. Messages already queued are held and go out when you resume; anything asked for while stopped is recorded as not sent and is never sent later. Sign-in and security emails keep working."
-                : "Queued tenant messages start sending again. Messages recorded as not sent during the stop stay unsent.",
+                : "Queued workspace messages start sending again. Messages recorded as not sent during the stop stay unsent.",
             label: "Reason (recorded in the platform audit log)",
-            confirmLabel: starting ? "Stop all tenant communications" : "Resume",
+            confirmLabel: starting ? "Stop all workspace communications" : "Resume",
             required: true,
             destructive: starting,
             validate: reasonRule,
@@ -94,7 +94,7 @@ export function EmergencyStopPanel({ stop, onChanged }: { stop: EmergencyStop; o
         setBusy(true);
         try {
             await apiFetch(`${API}/emergency-stop`, { method: "PUT", body: JSON.stringify({ active: starting, reason, confirmation: starting ? "STOP" : "RESUME", expectedVersion: stop.version }) });
-            toast.success(starting ? "Tenant communications stopped" : "Tenant communications resumed");
+            toast.success(starting ? "Workspace communications stopped" : "Workspace communications resumed");
         } catch (caught) {
             toast.error(gateErrorText(caught));
         } finally {
@@ -108,7 +108,7 @@ export function EmergencyStopPanel({ stop, onChanged }: { stop: EmergencyStop; o
             description="Holds every workspace's communications at once. Platform sign-in and security email is never affected."
             actions={(
                 <Button type="button" variant={stop.active ? "outline" : "destructive"} disabled={busy} onClick={change}>
-                    {stop.active ? "Resume tenant communications" : "Stop all tenant communications"}
+                    {stop.active ? "Resume workspace communications" : "Stop all workspace communications"}
                 </Button>
             )}
         >
@@ -227,7 +227,7 @@ export function TenantGatesTable({ tenants: allTenants, onEdit }: { tenants: Ten
         <div className="min-w-0 space-y-3">
         <WorkspaceFilterBar id="gates-workspaces" search={search} onSearch={setSearch} mode={mode} onMode={setMode} enabledLabel="With a feature on" problemsLabel="With problems" shown={tenants.length} total={allTenants.length} />
         <div className="overflow-x-auto">
-            <Table>
+            <Table exportName="Email features by workspace" data-phone-cards>
                 <TableHeader>
                     <TableRow>
                         <TableHead>Workspace</TableHead>

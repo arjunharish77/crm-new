@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { WEBHOOK_STEP_PROBLEM_TEXT } from "@/lib/automation-webhook-step";
+import { WHATSAPP_STEP_PROBLEMS } from "@/lib/whatsapp/automation-step";
 import { badRequest, forbidden, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
 
 const FIELD_NOT_WRITABLE = "AUTOMATION_FIELD_NOT_WRITABLE:";
 const WEBHOOK_STEP_INVALID = "AUTOMATION_WEBHOOK_STEP_INVALID:";
+const WHATSAPP_STEP_INVALID = "AUTOMATION_WHATSAPP_STEP_INVALID:";
 const LEAD_STATUS_UNKNOWN = "AUTOMATION_LEAD_STATUS_UNKNOWN:";
 
 // Shared error mapping for the automation draft, publish and version routes (decision 29).
@@ -31,6 +33,10 @@ export function automationRouteError(error: unknown, fallback: string) {
     const problem = message.slice(WEBHOOK_STEP_INVALID.length) as keyof typeof WEBHOOK_STEP_PROBLEM_TEXT;
     return userMessage(`A webhook step needs fixing: ${WEBHOOK_STEP_PROBLEM_TEXT[problem] ?? "check its address and settings."}`);
   }
+  if (message.startsWith(WHATSAPP_STEP_INVALID)) {
+    const problem = message.slice(WHATSAPP_STEP_INVALID.length) as keyof typeof WHATSAPP_STEP_PROBLEMS;
+    return userMessage(`A WhatsApp step needs fixing: ${WHATSAPP_STEP_PROBLEMS[problem] ?? "check its settings."}`);
+  }
   if (message.startsWith(LEAD_STATUS_UNKNOWN)) {
     return userMessage(`An update step sets the lead status to "${message.slice(LEAD_STATUS_UNKNOWN.length)}", which isn't an active status in this workspace. Choose one of your statuses, then save again.`);
   }
@@ -41,5 +47,5 @@ export function automationRouteError(error: unknown, fallback: string) {
 // has a specific answer for this error that those routes don't.
 export function isAutomationValidationError(error: unknown) {
   const message = error instanceof Error ? error.message : "";
-  return message.startsWith(FIELD_NOT_WRITABLE) || message.startsWith(LEAD_STATUS_UNKNOWN) || message.startsWith(WEBHOOK_STEP_INVALID) || message === "AUTOMATION_PUBLISH_FORBIDDEN";
+  return message.startsWith(FIELD_NOT_WRITABLE) || message.startsWith(LEAD_STATUS_UNKNOWN) || message.startsWith(WEBHOOK_STEP_INVALID) || message.startsWith(WHATSAPP_STEP_INVALID) || message === "AUTOMATION_PUBLISH_FORBIDDEN";
 }

@@ -77,6 +77,33 @@ describe("updateTenantScopedUser — F28 fix: omitted fields must not be cleared
     );
   });
 
+  // Release review, 24 Dec 2026: two manager changes checked side by side could close a loop between them.
+  it("checks for a manager loop only while holding the workspace's manager lock", async () => {
+    dbMocks.queryOne.mockImplementation(async (sql: string) => {
+      if (sql.includes("pg_advisory_xact_lock") || sql.includes("with recursive above")) return null;
+      return { id: "user-1", managerId: "boss-1" };
+    });
+
+    await updateTenantScopedUser(TENANT, "user-1", { managerId: "boss-1" });
+
+    const calls = dbMocks.queryOne.mock.calls.map(([sql, values, client]) => ({ sql: String(sql), values, client }));
+    const lock = calls.findIndex((call) => call.sql.includes("pg_advisory_xact_lock"));
+    const loop = calls.findIndex((call) => call.sql.includes("with recursive above"));
+    const save = calls.findIndex((call) => call.sql.startsWith('update "User"'));
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(loop).toBeGreaterThan(lock);
+    expect(save).toBeGreaterThan(loop);
+    expect(calls[lock].values).toEqual([`user-managers:${TENANT}`]);
+    // In the save's own transaction, so it is held until the save commits.
+    expect(calls[lock].client).toBeTruthy();
+    expect(calls[lock].client).toBe(calls[loop].client);
+  });
+
+  it("refuses a manager who already reports to the person", async () => {
+    dbMocks.queryOne.mockImplementation(async (sql: string) => (sql.includes("pg_advisory_xact_lock") ? null : { id: "user-1" }));
+    await expect(updateTenantScopedUser(TENANT, "user-1", { managerId: "report-1" })).rejects.toThrow("MANAGER_LOOP");
+  });
+
   it("proceeds normally once a same-tenant roleId is verified", async () => {
     dbMocks.queryOne
       .mockResolvedValueOnce({ id: "role-1" }) // role check

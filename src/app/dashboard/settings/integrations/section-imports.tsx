@@ -2,22 +2,24 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Upload, Info, Download, FileUp } from "lucide-react";
+import { Upload, Download, FileUp } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/common/empty-state";
+import { TableSkeleton } from "@/components/common/skeletons";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { IMPORT_STATUS_CLASSNAMES } from "./integrations-shared";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 import { downloadImportReport } from "@/components/imports/download-report";
+import { plainStatus } from "@/lib/display/labels";
+import { humanizeEnum } from "@/lib/display/status";
 
 const FINISHED_IMPORT_STATUSES = new Set(['COMPLETED', 'COMPLETED_WITH_ERRORS', 'CANCELLED', 'FAILED']);
 
 // The "imports" section of Settings › Integrations.
 export function ImportsSection({ s }: { s: IntegrationsSettings }) {
-    const { imports, setIsImportOpen, handleCancelImportJob, handleApproveImportJob, handleRejectImportJob } = s;
+    const { imports, sectionState, setIsImportOpen, handleCancelImportJob, handleApproveImportJob, handleRejectImportJob } = s;
     const [downloadingId, setDownloadingId] = useState<string | null>(null);
     const handleDownloadReport = async (jobId: string) => {
         setDownloadingId(jobId);
@@ -30,39 +32,39 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
         }
     };
     return (
-        <div className="min-w-0 space-y-4">
-                    <div className="flex min-w-0 flex-wrap items-center justify-between">
-                        <h2 className="text-lg font-semibold">Recent Imports</h2>
+        <div className="min-w-0">
+                    <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                        <p className="min-w-0 flex-1 basis-72 text-sm text-muted-foreground">Recent imports from CSV files, newest first.</p>
                         {/* Piece 4: leads and opportunities are imported with the step-by-step wizard (also on
                             the Leads and Opportunities lists); the dialog stays for activities and saved-mapping upkeep. */}
                         <div className="flex min-w-0 flex-wrap gap-2">
-                            <Button asChild>
+                            <Button size="sm" asChild>
                                 <Link href="/dashboard/imports/new?module=LEAD">
                                     <FileUp className="size-4" />
                                     Import leads
                                 </Link>
                             </Button>
-                            <Button variant="outline" asChild>
+                            <Button size="sm" variant="outline" asChild>
                                 <Link href="/dashboard/imports/new?module=OPPORTUNITY">Import opportunities</Link>
                             </Button>
-                            <Button variant="ghost" onClick={() => setIsImportOpen(true)}>
+                            <Button size="sm" variant="ghost" onClick={() => setIsImportOpen(true)}>
                                 <Upload className="size-4" />
                                 Quick import (all modules)
                             </Button>
                         </div>
                     </div>
 
-                    {imports.length === 0 ? (
-                        <Alert variant="info">
-                            <Info />
-                            <AlertDescription>No recent imports found.</AlertDescription>
-                        </Alert>
+                    {/* The list is read when this tab is first opened: until it answers, rows stand in (not "No imports yet"). */}
+                    {imports.length === 0 && sectionState.imports === 'loading' ? (
+                        <TableSkeleton rows={4} columns={7} hasToolbar={false} />
+                    ) : imports.length === 0 ? (
+                        <div className="rounded-lg border bg-card"><EmptyState variant="inline" title="No imports yet" description="Imports you run show here with their results." /></div>
                     ) : (
-                        <Card className="overflow-hidden py-0">
-                            <Table>
+                        <div className="overflow-hidden rounded-lg border bg-card">
+                            <Table exportName="Imports">
                                 <TableHeader>
                                     <TableRow>
-                                        <TableHead>Module</TableHead>
+                                        <TableHead>Records</TableHead>
                                         <TableHead>Status</TableHead>
                                         <TableHead>Created</TableHead>
                                         <TableHead>Updated</TableHead>
@@ -75,16 +77,16 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
                                 <TableBody>
                                     {imports.map((job) => (
                                         <TableRow key={job.id}>
-                                            <TableCell>{job.module}</TableCell>
+                                            <TableCell>{humanizeEnum(job.module)}</TableCell>
                                             <TableCell>
-                                                <Badge variant="outline" className={IMPORT_STATUS_CLASSNAMES[job.status]}>{job.status.replace(/_/g, ' ')}</Badge>
+                                                <Badge variant="outline" className={IMPORT_STATUS_CLASSNAMES[job.status]}>{plainStatus(job.status)}</Badge>
                                             </TableCell>
                                             <TableCell>{job.stats?.created ?? 0}</TableCell>
                                             <TableCell>{job.stats?.updated ?? 0}</TableCell>
                                             <TableCell>{job.stats?.skipped ?? 0}</TableCell>
                                             <TableCell>{job.stats?.failed ?? 0}</TableCell>
-                                            <TableCell className="whitespace-normal">
-                                                {job.errors?.slice(0, 2).map((error) => `Row ${error.row}: ${error.message}`).join(' | ') || '-'}
+                                            <TableCell className="w-full whitespace-normal text-xs">
+                                                {job.errors?.slice(0, 2).map((error) => `Row ${error.row}: ${error.message}`).join(' | ') || '—'}
                                             </TableCell>
                                             <TableCell className="whitespace-nowrap">
                                                 {job.status === 'PENDING_APPROVAL' && (
@@ -107,7 +109,7 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
                                     ))}
                                 </TableBody>
                             </Table>
-                        </Card>
+                        </div>
                     )}
                 </div>
     );

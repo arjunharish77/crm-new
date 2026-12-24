@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
@@ -28,15 +29,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatWorkspaceDate, formatWorkspaceDateTime, saveDisplaySettings } from "@/lib/date-format";
+import { formatWorkspaceDate, formatWorkspaceDateTime } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { formatCount } from "@/lib/display/format";
+import { exportCutNote, exportLabel } from "@/lib/export-labels";
 
 type ExportRequestStatus = "PENDING_APPROVAL" | "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED" | "REJECTED" | "EXPIRED";
 
 type ExportRequest = {
   id: string;
   moduleName: string;
+  filters?: Record<string, unknown> | null;
   exportType: string;
   status: ExportRequestStatus;
   recordCount: number;
@@ -44,6 +47,7 @@ type ExportRequest = {
     exportScope?: string;
     requestedRecordCount?: number | null;
     sensitiveColumns?: string[];
+    cut?: unknown;
   } | null;
   error?: string | null;
   queuedAt: string;
@@ -54,12 +58,15 @@ type ExportRequest = {
   expiresAt?: string | null;
   originalFilename?: string | null;
   byteSize?: number | null;
+  /** The file of a scheduled report that waits for approval. */
+  forSchedule?: boolean;
 };
 
 type ExportRequestMetadata = {
   exportScope?: string;
   requestedRecordCount?: number | null;
   sensitiveColumns?: string[];
+  cut?: unknown;
 };
 
 type SensitiveFieldRule = {
@@ -71,12 +78,12 @@ type SensitiveFieldRule = {
 
 // GET /exports returns at most this many of your most recent requests.
 const EXPORT_HISTORY_LIMIT = 100;
+// Placeholder rows while the list first loads.
+const LOADING_ROWS = 8;
 
 type ShareLink = { url: string; expiresAt: number };
 
 const EXPORT_MODULE_OPTIONS = ["LEADS", "OPPORTUNITIES", "ACTIVITIES", "TASKS", "PARTNERS", "PAYOUTS", "REPORTS", "FORMS", "USERS"];
-
-const MODULE_LABELS: Record<string, string> = { LEADS: "Leads", OPPORTUNITIES: "Opportunities", ACTIVITIES: "Activities", TASKS: "Tasks", PARTNERS: "Partners", PAYOUTS: "Payouts", REPORTS: "Reports", FORMS: "Form submissions", AUDIT_LOGS: "Audit log", USERS: "Users" };
 
 function requestMetadata(request: ExportRequest): ExportRequestMetadata {
   if (!request.metadata) return {};
@@ -113,6 +120,15 @@ function formatRecordCount(request: ExportRequest) {
   if (request.status === "COMPLETED") {
     const exported = Number(request.recordCount ?? 0);
     const requested = Number(requestMetadata(request)?.requestedRecordCount ?? NaN);
+    const cut = exportCutNote(requestMetadata(request).cut);
+    if (cut) {
+      return (
+        <span className="grid max-w-60 gap-0.5 whitespace-normal">
+          <span>{exported.toLocaleString()} exported</span>
+          <span className="text-xs font-normal text-status-warning-foreground">{cut}</span>
+        </span>
+      );
+    }
     if (Number.isFinite(requested) && requested > 0 && requested !== exported) {
       return (
         <span className="grid gap-0.5">
@@ -130,6 +146,9 @@ function formatRecordCount(request: ExportRequest) {
 export default function ExportRequestsPage() {
   const [requests, setRequests] = React.useState<ExportRequest[]>([]);
   const [loading, setLoading] = React.useState(true);
+  // False until the list has loaded once. Only that first load shows placeholder rows; a later
+  // Refresh keeps the rows on screen, so nothing under them moves.
+  const [loaded, setLoaded] = React.useState(false);
   const [fetchError, setFetchError] = React.useState<string | null>(null);
   const { user } = useAuth();
   const isAdmin = !!(user?.isTenantAdmin || user?.isPlatformAdmin);
@@ -142,24 +161,26 @@ export default function ExportRequestsPage() {
     try {
       const data = await apiFetch<ExportRequest[]>("/exports");
       setRequests(Array.isArray(data) ? data : []);
+      setLoaded(true);
     } catch (error) {
       setFetchError("Could not load export history.");
+      setLoaded(false);
     } finally {
       setLoading(false);
     }
   }, []);
 
+  // Dates use the display settings GeneralSettingsProvider loads once for the whole app; this page
+  // used to ask for the workspace settings again (and dropped the person's own time zone doing it).
   React.useEffect(() => {
-    apiFetch("/settings/general")
-      .then((settings) => {
-        if (settings) saveDisplaySettings(settings);
-      })
-      .catch(() => undefined);
     fetchRequests();
   }, [fetchRequests]);
 
-  const handleApprove = async (id: string) => {
-    if (!(await confirm({ title: "Approve this export?", description: "It includes fields marked as sensitive. It runs as soon as you approve it.", confirmLabel: "Approve export" }))) return;
+  const handleApprove = async (id: string, forSchedule = false) => {
+    const description = forSchedule
+      ? "It is the file of a scheduled report and includes fields marked as sensitive. Later runs go out too, until the report or its schedule changes."
+      : "It includes fields marked as sensitive. It runs as soon as you approve it.";
+    if (!(await confirm({ title: "Approve this export?", description, confirmLabel: "Approve export" }))) return;
     try {
       await apiFetch(`/exports/${id}/approve`, { method: "POST" });
       toast.success("Export approved and queued");
@@ -218,6 +239,32 @@ export default function ExportRequestsPage() {
     apiFetch<ExportRequest[]>("/exports").then((data) => setRequests(Array.isArray(data) ? data : [])).catch(() => undefined);
   }, 5000, hasRunning);
 
+  const exportActions = (request: ExportRequest) => (
+    request.status === "PENDING_APPROVAL" && isAdmin ? (
+        <div className="flex flex-wrap gap-1 md:justify-end">
+          <Button size="sm" variant="outline" onClick={() => handleApprove(request.id, request.forSchedule)}>Approve</Button>
+          <Button size="sm" variant="ghost" onClick={() => handleReject(request.id)}>Reject</Button>
+        </div>
+      ) : request.status === "COMPLETED" ? (
+        <div className="flex flex-wrap gap-1 md:flex-nowrap md:justify-end">
+          <Button size="sm" asChild>
+            <a href={`/api/exports/${request.id}/download`}>
+              <Download className="size-4" />
+              Download
+            </a>
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => createShareLink(request)} isLoading={linkingId === request.id}>
+            {linkingId === request.id ? null : <Link2 className="size-4" />}
+            Share link
+          </Button>
+        </div>
+      ) : (
+        <Button size="sm" variant="outline" disabled>
+          {request.status === "EXPIRED" ? "Expired" : request.status === "PENDING_APPROVAL" ? "Waiting" : request.status === "FAILED" || request.status === "REJECTED" || request.status === "CANCELLED" ? "Not available" : "Preparing"}
+        </Button>
+      )
+  );
+
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-5">
       <PageHeader title="Your exports" description="Exports you've asked for. Files can be downloaded until they expire." secondaryActions={
@@ -228,14 +275,38 @@ export default function ExportRequestsPage() {
       } />
 
       <Card className="overflow-hidden">
-        <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
+        {/* One row of a fixed height, so the badge appearing doesn't push the table down. */}
+        <CardHeader className="flex min-h-6 flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base">History</CardTitle>
           {hasRunning ? <Badge tone="info">Checking for updates…</Badge> : null}
         </CardHeader>
         <CardContent className="p-0">
-          <p className="px-4 pb-2 text-xs text-muted-foreground lg:hidden">Scroll the table horizontally to see dates and download actions.</p>
-          {fetchError ? <ErrorState description={fetchError} onRetry={fetchRequests} /> : <Table>
-            <TableHeader>
+          {/* On a phone each export is a card; the table shows from tablet size up. */}
+          {!fetchError && loaded && requests.length ? (
+            <ul className="divide-y border-t md:hidden">
+              {requests.map((request) => (
+                <li key={request.id} className="space-y-2 px-4 py-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 break-words font-medium">{exportLabel(request.moduleName, request.filters)}</span>
+                    <Badge tone={STATUS_DISPLAY[request.status]?.tone ?? "neutral"}>{STATUS_DISPLAY[request.status]?.label ?? request.status}</Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {[
+                      request.status === "COMPLETED" ? `${Number(request.recordCount ?? 0).toLocaleString()} ${Number(request.recordCount) === 1 ? "record" : "records"}` : null,
+                      request.queuedAtDisplay,
+                      request.status === "COMPLETED" && request.byteSize ? formatBytes(request.byteSize) : null,
+                      request.status === "COMPLETED" && request.expiresAt ? `Expires ${formatWorkspaceDate(request.expiresAt)}` : null,
+                    ].filter(Boolean).join(" · ")}
+                  </p>
+                  {request.status === "COMPLETED" && exportCutNote(requestMetadata(request).cut) ? <p className="text-xs text-status-warning-foreground">{exportCutNote(requestMetadata(request).cut)}</p> : null}
+                  {request.error ? <p className="break-words text-xs text-destructive">{request.error}</p> : null}
+                  {exportActions(request)}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {fetchError ? <ErrorState description={fetchError} onRetry={fetchRequests} /> : <div className={cn(loaded && requests.length > 0 && "hidden md:block")}>{loaded ? null : <span role="status" className="sr-only">Loading exports</span>}<Table>
+            <TableHeader className={requests.length ? undefined : "max-md:hidden"}>
               <TableRow>
                 <TableHead>Module</TableHead>
                 <TableHead>Status</TableHead>
@@ -248,12 +319,19 @@ export default function ExportRequestsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
-                    Loading exports...
-                  </TableCell>
-                </TableRow>
+              {!loaded ? (
+                // Rows the size of real ones while the list first loads (UI review 23 Dec 2026, S2).
+                Array.from({ length: LOADING_ROWS }).map((_, rowIndex) => (
+                  <TableRow key={`loading-${rowIndex}`} aria-hidden className="hover:bg-transparent">
+                    {Array.from({ length: 7 }).map((__, cellIndex) => (
+                      <TableCell key={cellIndex}>
+                        <Skeleton className="h-4" style={{ width: `${45 + ((rowIndex * 7 + cellIndex * 13) % 40)}%` }} />
+                      </TableCell>
+                    ))}
+                    {/* As tall as a row's buttons, so a placeholder row is as tall as a real one. */}
+                    <TableCell><Skeleton className="ml-auto h-7 w-24" /></TableCell>
+                  </TableRow>
+                ))
               ) : requests.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
@@ -265,7 +343,7 @@ export default function ExportRequestsPage() {
                   const metadata = requestMetadata(request);
                   return (
                   <TableRow key={request.id}>
-                    <TableCell className="font-medium">{MODULE_LABELS[request.moduleName] ?? request.moduleName}</TableCell>
+                    <TableCell className="font-medium">{exportLabel(request.moduleName, request.filters)}</TableCell>
                     <TableCell>
                       <Badge tone={STATUS_DISPLAY[request.status]?.tone ?? "neutral"}>
                         {STATUS_DISPLAY[request.status]?.label ?? request.status}
@@ -278,44 +356,22 @@ export default function ExportRequestsPage() {
                     <TableCell className={cn(request.status !== "COMPLETED" && "text-xs text-muted-foreground")}>
                       {formatRecordCount(request)}
                     </TableCell>
-                    <TableCell>{request.queuedAtDisplay || "-"}</TableCell>
-                    <TableCell>{request.completedAtDisplay || "-"}</TableCell>
+                    <TableCell>{request.queuedAtDisplay || "—"}</TableCell>
+                    <TableCell>{request.completedAtDisplay || "—"}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {request.status === "COMPLETED" && request.expiresAt ? formatWorkspaceDate(request.expiresAt) : "-"}
+                      {request.status === "COMPLETED" && request.expiresAt ? formatWorkspaceDate(request.expiresAt) : "—"}
                     </TableCell>
                     <TableCell>{formatBytes(request.byteSize)}</TableCell>
                     <TableCell className="text-right">
-                      {request.status === "PENDING_APPROVAL" && isAdmin ? (
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="outline" onClick={() => handleApprove(request.id)}>Approve</Button>
-                          <Button size="sm" variant="ghost" onClick={() => handleReject(request.id)}>Reject</Button>
-                        </div>
-                      ) : request.status === "COMPLETED" ? (
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" asChild>
-                            <a href={`/api/exports/${request.id}/download`}>
-                              <Download className="size-4" />
-                              Download
-                            </a>
-                          </Button>
-                          <Button size="sm" variant="outline" onClick={() => createShareLink(request)} isLoading={linkingId === request.id}>
-                            {linkingId === request.id ? null : <Link2 className="size-4" />}
-                            Share link
-                          </Button>
-                        </div>
-                      ) : (
-                        <Button size="sm" variant="outline" disabled>
-                          {request.status === "EXPIRED" ? "Expired" : request.status === "PENDING_APPROVAL" ? "Waiting" : request.status === "FAILED" || request.status === "REJECTED" || request.status === "CANCELLED" ? "Not available" : "Preparing"}
-                        </Button>
-                      )}
+                      {exportActions(request)}
                     </TableCell>
                   </TableRow>
                   );
                 })
               )}
             </TableBody>
-          </Table>}
-          {!fetchError && !loading && requests.length >= EXPORT_HISTORY_LIMIT ? (
+          </Table></div>}
+          {!fetchError && loaded && requests.length >= EXPORT_HISTORY_LIMIT ? (
             <p className="border-t px-4 py-3 text-xs text-muted-foreground">
               Showing your {formatCount(EXPORT_HISTORY_LIMIT)} most recent exports. Older ones aren&apos;t listed here.
             </p>
@@ -347,7 +403,8 @@ export default function ExportRequestsPage() {
         ) : null}
       </StandardDialog>
 
-      {isAdmin ? <p className="text-sm text-muted-foreground">Fields that make an export wait for approval are set in <Link href="/dashboard/settings/security/export-rules" className="text-primary hover:underline">Settings › Export rules</Link>.</p> : null}
+      {/* Shown once the list is in, so it is never pushed down the page by the rows arriving. */}
+      {isAdmin && (loaded || fetchError) ? <p className="text-sm text-muted-foreground">Fields that make an export wait for approval are set in <Link href="/dashboard/settings/security/export-rules" className="text-primary hover:underline">Settings › Export rules</Link>.</p> : null}
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
+import { RefreshCw } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MODULE_HEALTH_LABEL, ModuleHealthBadge, ModuleHealthIssues, type ModuleHealth, type ModuleHealthState } from "@/components/admin/module-health";
 import { apiFetch } from "@/lib/api";
@@ -46,49 +46,50 @@ export default function ModuleHealthPage() {
     }, [overview]);
 
     if (loadError) return <ErrorState title="Module health unavailable" description={loadError} onRetry={load} />;
-    if (!overview) return <p role="status" className="p-4 text-sm">Loading module health…</p>;
 
-    const shown = overview.items.filter((item) => filter === "ALL" || item.state === filter);
-    const snapshotsStale = overview.snapshotsStale && overview.oldestCheckedAt !== null;
+    const shown = (overview?.items ?? []).filter((item) => filter === "ALL" || item.state === filter);
+    const snapshotsStale = !!overview && overview.snapshotsStale && overview.oldestCheckedAt !== null;
 
     return (
-        <div className="min-w-0 space-y-4">
-            <PageHeader title="Module health" description={`Problems across ${overview.activeTenants} active tenant${overview.activeTenants === 1 ? "" : "s"}. Checked every ${overview.refreshMinutes} minutes; open a tenant to recheck it now.`} />
-            {(snapshotsStale || overview.neverChecked > 0) && (
-                <div role="alert" className="space-y-1 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-sm">
-                    {snapshotsStale && <p className="break-words">Some tenants were last checked {formatWorkspaceDateTime(overview.oldestCheckedAt!)}. Health checks run in the worker; if this does not clear within {overview.refreshMinutes} minutes, the worker may be stopped.</p>}
-                    {overview.neverChecked > 0 && <p className="break-words">{overview.neverChecked} tenant{overview.neverChecked === 1 ? " has" : "s have"} not been checked yet.</p>}
-                </div>
-            )}
-            <div className="flex min-w-0 flex-wrap items-end gap-3">
-                <div className="min-w-0 space-y-1">
-                    <Label htmlFor="module-health-filter">Show</Label>
+        <div className="min-w-0">
+            <PageHeader
+                title="Module health"
+                description={overview ? `Problems across ${overview.activeTenants} active workspace${overview.activeTenants === 1 ? "" : "s"}. Checked every ${overview.refreshMinutes} minutes; open a workspace to recheck it now.` : "Problems with modules in every active workspace."}
+                secondaryActions={<Button variant="outline" onClick={load}><RefreshCw className="size-4" />Refresh</Button>}
+            />
+            {!overview ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : (
+                <div className="space-y-3">
+                    {(snapshotsStale || overview.neverChecked > 0) && (
+                        <div role="alert" className="space-y-1 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
+                            {snapshotsStale && <p className="break-words">Some workspaces were last checked {formatWorkspaceDateTime(overview.oldestCheckedAt!)}. Health checks run in the background worker; if this does not clear within {overview.refreshMinutes} minutes, the worker may be stopped.</p>}
+                            {overview.neverChecked > 0 && <p className="break-words">{overview.neverChecked} workspace{overview.neverChecked === 1 ? " has" : "s have"} not been checked yet.</p>}
+                        </div>
+                    )}
                     <Select value={filter} onValueChange={(value) => setFilter(value as typeof filter)}>
-                        <SelectTrigger id="module-health-filter" className="w-full min-w-0 whitespace-normal text-left data-[size=default]:h-auto min-h-9 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:[overflow-wrap:anywhere] sm:w-64"><SelectValue /></SelectTrigger>
+                        <SelectTrigger id="module-health-filter" aria-label="Show problems of this kind" className="w-full min-w-0 whitespace-normal text-left data-[size=default]:h-auto min-h-8 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:[overflow-wrap:anywhere] sm:w-72"><SelectValue /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value="ALL">All problems ({overview.items.length})</SelectItem>
                             {FILTER_STATES.map((state) => <SelectItem key={state} value={state}>{MODULE_HEALTH_LABEL[state]} ({counts[state] ?? 0})</SelectItem>)}
                         </SelectContent>
                     </Select>
+                    {shown.length === 0 ? (
+                        <p className="rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground">{overview.items.length === 0 ? "No module problems in any workspace." : "No modules have this kind of problem."}</p>
+                    ) : (
+                        <ul aria-label="Module problems" className="grid min-w-0 gap-2 lg:grid-cols-2">
+                            {shown.map((item) => (
+                                <li key={`${item.tenantId}-${item.moduleKey}`} className="min-w-0 rounded-lg border bg-card px-3 py-2">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                        <Link href={`/platform-admin/tenants/${item.tenantId}`} className="min-w-0 break-words text-sm font-medium text-primary underline-offset-2 hover:underline">{item.tenantName}</Link>
+                                        <span className="min-w-0 break-words text-sm">{item.moduleName}</span>
+                                        <ModuleHealthBadge health={{ ...item, checked: true, checksFailed: 0 }} />
+                                    </div>
+                                    <ModuleHealthIssues health={{ ...item, checked: true, checksFailed: 0 }} links={false} showDetail />
+                                    <p className="mt-1 text-xs text-muted-foreground">Checked {formatWorkspaceDateTime(item.checkedAt)}</p>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
                 </div>
-                <Button variant="outline" onClick={load}>Refresh</Button>
-            </div>
-            {shown.length === 0 ? (
-                <p className="rounded-xl border p-4 text-sm text-muted-foreground">{overview.items.length === 0 ? "No module problems in any tenant." : "No modules in this state."}</p>
-            ) : (
-                <ul aria-label="Module problems" className="min-w-0 space-y-2">
-                    {shown.map((item) => (
-                        <li key={`${item.tenantId}-${item.moduleKey}`} className="min-w-0 rounded-xl border p-3">
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                <Link href={`/platform-admin/tenants/${item.tenantId}`} className="min-w-0 break-words text-sm font-medium text-primary underline-offset-2 hover:underline">{item.tenantName}</Link>
-                                <span className="min-w-0 break-words text-sm">{item.moduleName}</span>
-                                <ModuleHealthBadge health={{ ...item, checked: true, checksFailed: 0 }} />
-                            </div>
-                            <ModuleHealthIssues health={{ ...item, checked: true, checksFailed: 0 }} links={false} showDetail />
-                            <p className="mt-1 text-xs text-muted-foreground">Checked {formatWorkspaceDateTime(item.checkedAt)}</p>
-                        </li>
-                    ))}
-                </ul>
             )}
         </div>
     );

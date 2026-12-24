@@ -6,6 +6,8 @@ const { queryMock, queryOneMock, executeMock } = vi.hoisted(() => ({
   executeMock: vi.fn(),
 }));
 
+// The report engine reads its tables in one transaction; the tables themselves go through `query`.
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: (_context: unknown, run: (tx: unknown) => unknown) => run({ query: vi.fn(async () => ({ rows: [] })) }) }));
 vi.mock("@/lib/db/query", () => ({
   // The real helper: lists for jsonb columns are sent as JSON text.
   jsonbParam: (value: unknown) => JSON.stringify(value ?? null),
@@ -18,6 +20,7 @@ import {
   assertMetricPermission,
   createMetricForTenant,
   deleteMetricForTenant,
+  getMetricRecordsForTenant,
   getMetricValueForTenant,
   listMetricsForTenant,
   setMetricGovernanceForTenant,
@@ -194,5 +197,43 @@ describe("Metric CRUD and value computation", () => {
   it("deletes a metric only via the owner-scoped WHERE clause", async () => {
     await deleteMetricForTenant(managerUser, "m1");
     expect(executeMock).toHaveBeenCalledWith(expect.stringContaining('delete from "Metric"'), ["m1", "user-1", "tenant-1"]);
+  });
+
+  // #288 and #292: the change history and the records behind a figure.
+  describe("a change of the calculation", () => {
+    const stored = { id: "m1", name: "Leads", root: "lead", aggregation: "COUNT", aggregateObject: null, aggregateField: null, filters: [{ value: "NEW", field: "status", object: "lead", operator: "equals" }], groupByObject: "lead", groupByField: "source", ownerId: "user-1", certificationStatus: "CERTIFIED", deprecationStatus: "ACTIVE", visibility: "PRIVATE", createdAt: "t", updatedAt: "t" };
+    const update = () => queryOneMock.mock.calls.find((call) => String(call[0]).includes('update "Metric"'))!;
+    const audits = () => [...queryMock.mock.calls, ...queryOneMock.mock.calls, ...executeMock.mock.calls].filter((call) => String(call[0]).includes('"AuditLog"'));
+    beforeEach(() => queryOneMock.mockImplementation(async (sql: string) => (String(sql).includes('"Metric"') ? stored : null)));
+
+    it("is remembered, and the metric is no longer checked", async () => {
+      await updateMetricDefinitionForTenant(managerUser, "m1", { filters: [] });
+      expect(update()[0]).toContain('"certificationStatus" =');
+      expect(update()[1]).toContain("UNCERTIFIED");
+      expect(audits()).toHaveLength(1);
+      const versions = executeMock.mock.calls.filter((call) => String(call[0]).includes('insert into "MetricVersion"'));
+      expect(versions).toHaveLength(1);
+      expect(JSON.parse(versions[0][1][3])).toMatchObject({ root: "lead", aggregation: "COUNT", filters: [{ value: "NEW" }] });
+      // In the same transaction as the change itself.
+      expect(versions[0][2]).toBeTruthy();
+      expect(versions[0][2]).toBe(update()[2]);
+      expect(audits()[0][1]).toContain("METRIC_CALCULATION_CHANGED");
+      expect(JSON.stringify(audits()[0][1])).toContain("NEW");
+    });
+
+    it("isn't a new name, nor the same calculation saved again", async () => {
+      await updateMetricDefinitionForTenant(managerUser, "m1", { name: "New leads" });
+      await updateMetricDefinitionForTenant(managerUser, "m1", { root: "lead", aggregation: "COUNT", filters: [{ object: "lead", field: "status", operator: "equals", value: "NEW" }], groupBy: { object: "lead", field: "source" } });
+      for (const call of queryOneMock.mock.calls.filter((item) => String(item[0]).includes('update "Metric"'))) expect(call[1]).not.toContain("UNCERTIFIED");
+      expect(audits()).toHaveLength(0);
+      expect(executeMock.mock.calls.some((call) => String(call[0]).includes('"MetricVersion"'))).toBe(false);
+    });
+
+    it("opens the records behind one group, also the one without a value", async () => {
+      queryMock.mockImplementation(async (sql: string) => (String(sql).includes('from "Lead"') ? [{ id: "a", name: "Asha", status: "NEW", source: "Web" }, { id: "b", name: "Ben", status: "NEW", source: null }, { id: "c", name: "Chi", status: "LOST", source: null }] : []));
+      const names = async (group: string) => (await getMetricRecordsForTenant(managerUser, "m1", group)).rows.map((row) => row["lead.name"]);
+      expect(await names("Web")).toEqual(["Asha"]);
+      expect(await names("(none)")).toEqual(["Ben"]);
+    });
   });
 });

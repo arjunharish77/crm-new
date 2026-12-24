@@ -1,5 +1,6 @@
 "use client";
 
+import { plainInterestLevel } from "@/lib/call-disposition-fields";
 import Link from "next/link";
 import { ColumnDef } from "@tanstack/react-table";
 import { Activity } from "@/types/activities";
@@ -10,6 +11,19 @@ import { cn } from "@/lib/utils";
 // When the activity happened (or is due): completed, else due, else logged.
 export function activityWhen(activity: Activity) {
     return activity.completedAt || activity.dueAt || activity.createdAt;
+}
+
+/** "Follow up › Call back later" for a logged disposition (sent by the server), else null. */
+export function dispositionOutcome(activity: Activity): string | null {
+    const label = (activity as Activity & { outcomeLabel?: string | null }).outcomeLabel;
+    return label || null;
+}
+
+/** The notes on one line. A disposition's "Outcome:" line is left out, because the list shows the outcome beside it. */
+export function activityNotes(activity: Activity): string | null {
+    const lines = plainInterestLevel(String(activity.notes ?? "")).split("\n").map((line) => line.trim()).filter(Boolean);
+    const shown = dispositionOutcome(activity) ? lines.filter((line) => !line.startsWith("Outcome: ")) : lines;
+    return shown.join(" · ") || null;
 }
 
 export function ActivityRelated({ activity }: { activity: Activity }) {
@@ -57,16 +71,22 @@ export function buildActivityColumns(): ColumnDef<Activity, any>[] {
             id: "notes",
             header: "Notes",
             size: 240,
-            cell: ({ row }) => row.original.notes
-                ? <span className="block max-w-[17rem] truncate" title={row.original.notes}>{row.original.notes}</span>
-                : <span className="text-muted-foreground">No notes</span>,
+            cell: ({ row }) => {
+                const notes = activityNotes(row.original);
+                return notes
+                    ? <span className="block max-w-60 truncate" title={row.original.notes ?? undefined}>{notes}</span>
+                    : <span className="text-muted-foreground">No notes</span>;
+            },
         },
         {
             accessorKey: "outcome",
             id: "outcome",
             header: "Outcome",
-            size: 140,
+            size: 170,
             cell: ({ row }) => {
+                // A disposition's own outcome and sub-outcome; everything else shows its result.
+                const disposition = dispositionOutcome(row.original);
+                if (disposition) return <span className="block max-w-44 truncate" title={disposition}>{disposition}</span>;
                 if (!row.original.outcome) return <span className="text-muted-foreground">—</span>;
                 const shown = statusDisplay("outcome", row.original.outcome);
                 return <span className={cn(shown.tone === "danger" ? "text-destructive" : shown.tone === "success" ? "text-status-success-foreground" : "text-foreground")}>{shown.label}</span>;

@@ -7,6 +7,7 @@ import { listAgentAvailabilityForTenant } from "@/lib/server/agent-availability"
 import { getCallQueueHealthForTenant } from "@/lib/server/call-queues";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
+import { hideContactsInText, maskLinkedColumns, maskLinkedLead, maskLinkedOpportunity } from "@/lib/server/record-privacy";
 
 type TenantUser = {
   id: string;
@@ -51,7 +52,7 @@ async function listCalls(tenantId: string, agentId: string | null, kind: "LIVE" 
   // reference rather than the indexed core id, which also supports non-UUID core ids.
   return query<any>(
     `select tcl.id, tcl.direction, tcl.status, tcl."fromNumber", tcl."toNumber", tcl."agentId", tcl."leadId", tcl."opportunityId",
-            tcl."startedAt", l.name as "leadName", o.title as "opportunityTitle"
+            tcl."startedAt", l.name as "leadName", o.title as "opportunityTitle", o."opportunityTypeId"
      from "TelephonyCallLog" tcl
      left join "Lead" l on l.id = tcl."leadId"::text
      left join "Opportunity" o on o.id = tcl."opportunityId"::text
@@ -74,7 +75,7 @@ async function listCallbacksDue(tenantId: string, createdBy: string | null, limi
 
   return query<any>(
     `select cd.id, cd."callbackAt", cd."nextAction", cd."leadId", cd."opportunityId", cd."createdBy", cd."taskId",
-            l.name as "leadName", l.phone as "leadPhone", o.title as "opportunityTitle"
+            l.name as "leadName", l.phone as "leadPhone", o.title as "opportunityTitle", o."opportunityTypeId"
      from "CallDisposition" cd
      left join "Task" t on t.id = cd."taskId"
      left join "Lead" l on l.id = cd."leadId"
@@ -101,7 +102,7 @@ async function listMyOpenLeads(tenantId: string, ownerId: string, limit: number)
 
 async function listMyOpenOpportunities(tenantId: string, ownerId: string, limit: number) {
   return query<any>(
-    `select op.id, op.title, op.amount, op."updatedAt", sd.name as "stageName"
+    `select op.id, op.title, op.amount, op."updatedAt", sd.name as "stageName", op."opportunityTypeId"
      from "Opportunity" op
      left join "StageDefinition" sd on sd.id = op."stageId"
      where op."tenantId" = $1 and op."ownerId" = $2 and op."deletedAt" is null
@@ -133,8 +134,10 @@ export async function getCallCenterWorkspaceForTenant(user: TenantUser) {
 
   // These lists are read straight from the tables: phone numbers are left out here for a user who
   // may not see them (hidden phone numbers); call-backs then go by record or call id.
-  const calls = <T extends Record<string, any>>(rows: T[]) => hidePhoneColumnsFor(user as any, rows);
-  const callbacks = <T extends Record<string, any>>(rows: T[]) => hidePhoneColumnsFor(user as any, rows, ["leadPhone"]);
+  // Names and titles follow the same field rules (23 Dec 2026).
+  const names = <T extends Record<string, any>>(rows: T[]) => maskLinkedColumns(user as any, rows, { lead: { leadName: "name" }, opportunity: { opportunityTitle: "title" }, opportunityType: "opportunityTypeId" });
+  const calls = <T extends Record<string, any>>(rows: T[]) => names(hidePhoneColumnsFor(user as any, rows));
+  const callbacks = <T extends Record<string, any>>(rows: T[]) => names(hidePhoneColumnsFor(user as any, rows, ["leadPhone"])).map((row) => ({ ...row, nextAction: hideContactsInText(user as any, row.nextAction) }));
 
   let team = null;
   if (isSupervisor) {
@@ -154,8 +157,8 @@ export async function getCallCenterWorkspaceForTenant(user: TenantUser) {
     myLiveCalls: calls(myLiveCalls),
     myMissedCallsToday: calls(myMissedCallsToday),
     myCallbacksDue: callbacks(myCallbacksDue),
-    myOpenLeads: hidePhoneColumnsFor(user as any, myOpenLeads, ["phone"]),
-    myOpenOpportunities,
+    myOpenLeads: hidePhoneColumnsFor(user as any, myOpenLeads, ["phone"]).map((lead) => maskLinkedLead(user as any, lead)),
+    myOpenOpportunities: myOpenOpportunities.map((opportunity) => maskLinkedOpportunity(user as any, opportunity)),
     myRecentDispositions: myRecentDispositions.slice(0, 20),
     team,
   };

@@ -25,7 +25,7 @@ export function SaveBar({ dirty, saving, onSave, onDiscard, message = "You have 
 
     if (!dirty && !saving) return null;
     return (
-        <div role="region" aria-label="Unsaved changes" className={cn("sticky bottom-4 z-30 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-menu", className)}>
+        <div role="region" aria-label="Unsaved changes" className={cn("sticky bottom-4 z-30 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-menu", className)}>
             <p className="text-sm font-medium" aria-live="polite">{message}</p>
             <div className="flex gap-2">
                 <Button variant="outline" onClick={onDiscard} disabled={saving}>Discard</Button>

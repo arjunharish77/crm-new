@@ -48,7 +48,7 @@ export function ErrorState({ title, description, onRetry, action, kind = "error"
     }
 
     return (
-        <div role={kind === "error" ? "alert" : "status"} className={cn("flex flex-col items-center justify-center gap-3 px-8 py-16 text-center", className)}>
+        <div role={kind === "error" ? "alert" : "status"} className={cn("flex flex-col items-center justify-center gap-3 px-5 py-10 text-center", className)}>
             <div
                 aria-hidden
                 className={cn("flex size-12 items-center justify-center rounded-full", kind === "error" ? "bg-status-danger text-status-danger-foreground" : "bg-muted text-muted-foreground")}

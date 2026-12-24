@@ -59,7 +59,7 @@ export function NbaPendingApprovalsPanel() {
     if (!moduleEnabled || loading || approvals.length === 0) return null;
 
     return (
-        <Card className="mb-6 rounded-2xl p-4">
+        <Card className="mb-4 rounded-2xl p-4">
             <div className="mb-3 flex items-center gap-2">
                 <ShieldCheck className="size-4 text-primary" />
                 <span className="text-sm font-bold">Pending Your Approval</span>

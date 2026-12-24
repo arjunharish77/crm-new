@@ -1,6 +1,8 @@
 import type { FilterGroup } from "@/components/filters/advanced-filter-drawer";
 import type { FilterConfig } from "@/types/filters";
 import type { FilterChip } from "@/components/common/list-toolbar";
+import { RELATIVE_DATE_LABELS } from "@/lib/query-filters";
+import { formatReportDay } from "@/lib/report-format";
 
 // Shared by the list pages (UI/UX plan Phase 2): the advanced filter drawer's groups, as the
 // ?filters= query, back from a link, and as removable chips in the list toolbar.
@@ -51,6 +53,12 @@ const OPERATOR_TEXT: Record<string, string> = {
     before: "before", after: "after", on: "on", between: "between", includes_any: "has any of", includes_all: "has all of",
 };
 
+// "@this_month" and "2026-12-01" as a person reads them; anything else unchanged.
+function readableValue(value: unknown): unknown {
+    if (typeof value !== "string") return value;
+    return RELATIVE_DATE_LABELS[value] ?? (/^\d{4}-\d{2}-\d{2}$/.test(value) ? formatReportDay(value) : value);
+}
+
 // One chip per condition; removing a chip removes that condition (and an emptied group).
 export function chipsFromGroups(
     groups: FilterGroup[],
@@ -66,7 +74,7 @@ export function chipsFromGroups(
                 const values = Array.isArray(condition.value) ? condition.value : [condition.value];
                 return {
                     id: `${groupIndex}-${conditionIndex}-${condition.field}`,
-                    label: `${labels.field(condition.field)} ${OPERATOR_TEXT[condition.operator] ?? condition.operator}${hasValue ? ` ${values.map((value) => labels.value(condition.field, value)).join(", ")}` : ""}`,
+                    label: `${labels.field(condition.field)} ${OPERATOR_TEXT[condition.operator] ?? condition.operator}${hasValue ? ` ${values.map((value) => labels.value(condition.field, readableValue(value))).join(condition.operator === "between" ? " and " : ", ")}` : ""}`,
                     onRemove: () => onChange(
                         groups
                             .map((item, index) => (index === groupIndex ? { ...item, conditions: item.conditions.filter((_, i) => i !== conditionIndex) } : item))

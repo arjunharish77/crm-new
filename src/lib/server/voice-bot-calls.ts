@@ -15,6 +15,9 @@ import { voiceBotPublicUrl, voiceBotServiceConfig, voiceBotServiceHealthy } from
 import { canBulkCallWithVoiceBots, voiceBotAccess } from "@/lib/voice-bot-access-level";
 import { readPrivateFile } from "@/lib/storage/file-storage";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { voiceBotCallScope } from "@/lib/server/linked-record-scope";
+import { andWhere } from "@/lib/server/report-scope";
+import { hiddenFieldsOf, hideContactsInText, hideContactsInValue, maskLinkedColumns } from "@/lib/server/record-privacy";
 
 // Voice bot phone calls (voice bot plan wave E; decisions 2, 3, 10–15, 17, 21, 28–30).
 //
@@ -905,16 +908,21 @@ async function processClaimedCall(claimed: CallRow) {
 }
 
 // ---- Lists for the builder -------------------------------------------------------------------------------
-export async function listVoiceBotCalls(user: TenantUser, botId: string, options: { limit?: number; toListen?: boolean } = {}) {
+export async function listVoiceBotCalls(user: TenantUser, botId: string, options: { limit?: number; toListen?: boolean; /** A file holds more than a screen. */ file?: boolean } = {}) {
     const tenantId = requireTenantId(user);
+    // Only calls of leads this person can open (owner, 24 Dec 2026); the exported file reads this too.
+    const values: unknown[] = [tenantId, botId, Math.min(options.file ? 25_001 : 200, Math.max(1, options.limit ?? 50))];
+    const scope = andWhere(values, voiceBotCallScope(user as any, "c"));
     return query<any>(
         `select c.id, c.trigger, c.attempt, c.status, c."blockedReason", c."notBefore", c.phone, c."leadId", c."opportunityId", c."dialedAt", c."answeredAt", c."endedAt",
                 c."durationSeconds", c.outcome, c.summary, c."createdAt", c.review, l.name as "leadName"
          from "VoiceBotCall" c left join "Lead" l on l.id = c."leadId"
-         where c."tenantId" = $1 and c."botId" = $2 ${options.toListen ? `and c.review ->> 'listen' = 'true'` : ""} order by c."createdAt" desc limit $3`,
-        [tenantId, botId, Math.min(200, Math.max(1, options.limit ?? 50))],
-    ).then((rows) => rows.map((row) => ({
+         where c."tenantId" = $1 and c."botId" = $2 ${options.toListen ? `and c.review ->> 'listen' = 'true'` : ""}${scope} order by c."createdAt" desc limit $3`,
+        values,
+    ).then((rows) => maskLinkedColumns(user as any, rows, { lead: { leadName: "name", phone: "phone" } }).map((row) => ({
         ...row,
+        summary: hideContactsInText(user as any, row.summary),
+        review: hideContactsInValue(user as any, row.review),
         blockedReason: row.blockedReason ? BLOCK_MESSAGES[row.blockedReason] ?? row.blockedReason : null,
         outcomeLabel: row.outcome ? OUTCOME_LABELS[row.outcome] ?? row.outcome : null,
     })));
@@ -922,13 +930,20 @@ export async function listVoiceBotCalls(user: TenantUser, botId: string, options
 
 export async function getVoiceBotCallDetail(user: TenantUser, botId: string, callId: string) {
     const tenantId = requireTenantId(user);
-    const row = await queryOne<any>(
+    const values: unknown[] = [tenantId, botId, callId];
+    const scope = andWhere(values, voiceBotCallScope(user as any, "c"));
+    const found = await queryOne<any>(
         `select c.*, l.name as "leadName", s.transcript, s.events, s.turns from "VoiceBotCall" c
          left join "Lead" l on l.id = c."leadId" left join "VoiceBotSession" s on s.id = c."sessionId"
-         where c."tenantId" = $1 and c."botId" = $2 and c.id = $3`,
-        [tenantId, botId, callId],
+         where c."tenantId" = $1 and c."botId" = $2 and c.id = $3${scope}`,
+        values,
     );
-    if (!row) throw new Error("VOICE_BOT_CALL_NOT_FOUND");
+    if (!found) throw new Error("VOICE_BOT_CALL_NOT_FOUND");
+    // The caller's name and number, and any number said or written on the call, follow the lead field rules.
+    const [masked] = maskLinkedColumns(user as any, [found], { lead: { leadName: "name", phone: "phone", fromNumber: "phone" } });
+    const hiddenLeadFields = new Set(hiddenFieldsOf(user as any, "leads"));
+    const row: any = { ...masked, fields: Object.fromEntries(Object.entries(found.fields ?? {}).filter(([key]) => !hiddenLeadFields.has(key))) };
+    for (const key of ["summary", "transcript", "events", "turns", "fields", "results", "review", "answers"]) if (row[key]) row[key] = hideContactsInValue(user as any, row[key]);
     const labels = new Map((await query<{ key: string; label: string }>(
         `select fd.key, fd.label from "FieldDefinition" fd join "VoiceBot" b on b."activityTypeId" = fd."entityTypeId" where b.id = $1 and fd."tenantId" = $2`, [botId, tenantId],
     )).map((field) => [field.key, field.label]));
@@ -945,7 +960,9 @@ export async function getVoiceBotCallDetail(user: TenantUser, botId: string, cal
 
 export async function cancelVoiceBotCall(user: TenantUser, botId: string, callId: string) {
     const tenantId = requireTenantId(user);
-    const row = await queryOne<{ id: string }>(`update "VoiceBotCall" set status = 'CANCELLED', "updatedAt" = now() where "tenantId" = $1 and "botId" = $2 and id = $3 and status = 'QUEUED' returning id`, [tenantId, botId, callId]);
+    const values: unknown[] = [tenantId, botId, callId];
+    const scope = andWhere(values, voiceBotCallScope(user as any, "c"));
+    const row = await queryOne<{ id: string }>(`update "VoiceBotCall" c set status = 'CANCELLED', "updatedAt" = now() where c."tenantId" = $1 and c."botId" = $2 and c.id = $3 and c.status = 'QUEUED'${scope} returning c.id`, values);
     if (!row) throw new Error("VOICE_BOT_CALL_NOT_CANCELLABLE");
     await callChainEnded(tenantId, callId, { status: "CANCELLED", outcome: "CANCELLED", blockedReason: null });
 }
@@ -1117,10 +1134,15 @@ async function feedBotCampaigns(tenantId?: string) {
         const waiting = Number((await queryOneAsSystem<{ count: number }>(`select count(*)::int as count from "CallCampaignMember" where "campaignId" = $1 and status = 'QUEUED'`, [campaign.id]))?.count ?? 0);
         if (waiting >= CAMPAIGN_BATCH) continue;
         const members = await queryAsSystem<{ id: string; leadId: string | null; opportunityId: string | null }>(
-            `update "CallCampaignMember" set status = 'QUEUED', attempts = attempts + 1, "lastAttemptAt" = now(), "updatedAt" = now()
-             where id in (select id from "CallCampaignMember" where "campaignId" = $1 and status = 'PENDING' and coalesce("nextEligibleAt", now()) <= now()
+            // The batch is chosen once, in a materialised step. As `where id in (select … limit $2 for update
+            // skip locked)` PostgreSQL may run the inner select again for every outer row and then queues every
+            // waiting member, not the batch (found by the release check of 24 Dec 2026).
+            `with batch as materialized (select id from "CallCampaignMember" where "campaignId" = $1 and status = 'PENDING' and coalesce("nextEligibleAt", now()) <= now()
                           order by "createdAt" limit $2 for update skip locked)
-             returning id, "leadId", "opportunityId"`,
+             update "CallCampaignMember" member set status = 'QUEUED', attempts = member.attempts + 1, "lastAttemptAt" = now(), "updatedAt" = now()
+               from batch
+              where member.id = batch.id
+             returning member.id, member."leadId", member."opportunityId"`,
             [campaign.id, CAMPAIGN_BATCH - waiting],
         );
         for (const member of members) {

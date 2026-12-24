@@ -133,14 +133,16 @@ describe("checklist states", () => {
 });
 
 describe("rendering", () => {
-  it("shows the status, who fixes it and a link only for the workspace admin's items", () => {
+  it("shows the status, who does it and a link only for the workspace admin's items", () => {
     const facts = { ...ready(), domains: [], credits: { account: false, price: false, availableNow: null, postpaidHeadroom: false } };
     const result = evaluateEmailSetupChecklist(facts);
     const html = renderToStaticMarkup(createElement(EmailSetupChecklist, { view: { generatedAt: "x", ...result, routingReadiness: { ready: false, blockers: ["DOMAIN_UNVERIFIED"], warnings: [] } } }));
     expect(html).toContain("Not ready yet");
-    expect(html).toContain("You (workspace admin)");
+    expect(html).toContain("For you to do"); // S2: your part and Unnatify's part are separate lists
+    expect(html).toContain("Unnatify is doing");
+    expect(html.indexOf("For you to do")).toBeLessThan(html.indexOf("Unnatify is doing"));
     expect(html).toContain("Unnatify");
-    expect(html).toContain('href="/dashboard/communications/domains"');
+    expect(html).toContain('href="/dashboard/settings/messaging/email?section=domains"'); // the Domains tab of Settings › Messaging & AI › Email
     expect(html).not.toContain('href="/dashboard/settings/messaging/email-credits"'); // credits are Unnatify's
     // UI audit SU-01/SU-02/SU-04: no raw codes for tenants, route blockers named by item, fix buttons say what they do.
     expect(html).not.toMatch(/DOMAIN_UNVERIFIED|NO_DOMAIN|CREDIT_ACCOUNT_MISSING|Missing:/);

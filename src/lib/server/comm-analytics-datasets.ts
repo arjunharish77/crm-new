@@ -150,7 +150,7 @@ export const DATASETS = {
     columns: [C("campaignName", "Campaign", "text"), C("runId", "Run ID", "text"), C("variantKey", "Variant", "text"), C("linkKey", "Link", "text"),
       C("conversions", `Attributed conversions ${ATTRIBUTION_LABEL}`, "count"), C("leadsConverted", "Leads converted", "count"),
       C("opportunitiesCreated", "Opportunities created", "count"), C("opportunitiesWon", "Opportunities won", "count"),
-      C("attributedValue", `Won opportunity value ${ATTRIBUTION_LABEL}, workspace currency`, "money"), C("model", "Attribution model", "text")],
+      C("attributedValue", `Won opportunity value ${ATTRIBUTION_LABEL}, workspace currency`, "money"), C("model", "Credit goes to", "text")],
   },
 } as const satisfies Record<string, { label: string; financial: boolean; columns: DatasetColumn[] }>;
 
@@ -414,7 +414,7 @@ async function buildRows(tx: Queryable, key: DatasetKey, range: Range): Promise<
   // comm_campaign_attribution
   const rows = await attributedConversions(tx, range);
   const names = await campaignNames(tx, tenantId, [...new Set(rows.map((row) => row.campaignId))]);
-  return rows.map((row) => ({ campaignName: names.get(row.campaignId) ?? null, ...row, model: `${ATTRIBUTION_MODEL.id} v${ATTRIBUTION_MODEL.version} (${range.filters.windowDays} days): ${ATTRIBUTION_MODEL.label}` }))
+  return rows.map((row) => ({ campaignName: names.get(row.campaignId) ?? null, ...row, model: `Last campaign email clicked in the ${range.filters.windowDays} days before` }))
     .sort((a, b) => b.conversions - a.conversions);
 }
 
@@ -438,7 +438,7 @@ export async function getAnalyticsDataset(user: AnalyticsUser, key: string, para
       [tenantId, timeZone, filters.from, filters.to])).rows[0]?.n ?? 0;
     const caveats: string[] = [CAVEATS.cohort, CAVEATS.clicks, CAVEATS.opens, CAVEATS.attribution];
     if (definition.financial) caveats.push(CAVEATS.financial);
-    if (otherZone > 0) caveats.push("Some days were counted in a previous time zone; a backfill recounts them in the current one.");
+    if (otherZone > 0) caveats.push("Some days were counted in the workspace's earlier time zone, so they can differ slightly.");
     return {
       key,
       label: definition.label,
@@ -450,7 +450,7 @@ export async function getAnalyticsDataset(user: AnalyticsUser, key: string, para
         metricVersion: METRIC_VERSION,
         freshness: { ...freshness, otherTimeZoneRows: otherZone > 0 },
         caveats,
-        notApplicable: "N/A (null) means the scope never measured that metric (for example no email in it had tracking), not zero.",
+        notApplicable: "“Not measured” (N/A in a file) means there was nothing to count, for example because tracking was off. It doesn't mean zero.",
         attribution: { model: ATTRIBUTION_MODEL.id, version: ATTRIBUTION_MODEL.version, windowDays: filters.windowDays, label: ATTRIBUTION_MODEL.label, description: ATTRIBUTION_MODEL.description },
         denominators: {
           deliveryRate: "accepted", bounceRate: "accepted", complaintRate: "delivered",

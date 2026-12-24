@@ -17,8 +17,8 @@ export const ACCOUNT_PAGES = [
 export function AccountNav() {
     const pathname = usePathname();
     return (
-        <nav aria-label="My account" className="min-w-0 self-start md:sticky md:top-[calc(var(--app-header-offset,56px)+16px)]">
-            <ul className="flex gap-1 overflow-x-auto [scrollbar-width:none] md:flex-col md:overflow-visible">
+        <nav aria-label="My account" className="min-w-0 self-start lg:sticky lg:top-[calc(var(--app-header-offset,56px)+16px)]">
+            <ul className="flex gap-1 overflow-x-auto [scrollbar-width:none] lg:flex-col lg:overflow-visible">
                 {ACCOUNT_PAGES.map((page) => {
                     const active = pathname === page.href;
                     const Icon = page.icon;
@@ -29,7 +29,7 @@ export function AccountNav() {
                                 aria-current={active ? "page" : undefined}
                                 className={cn(
                                     "relative flex min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                    active ? "bg-muted text-foreground md:before:absolute md:before:inset-y-1.5 md:before:left-0 md:before:w-0.5 md:before:rounded-full md:before:bg-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                                    active ? "bg-muted text-foreground lg:before:absolute lg:before:inset-y-1.5 lg:before:left-0 lg:before:w-0.5 lg:before:rounded-full lg:before:bg-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                                 )}
                             >
                                 <Icon className="size-4 shrink-0" aria-hidden />

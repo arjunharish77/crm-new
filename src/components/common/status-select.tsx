@@ -41,11 +41,11 @@ export function StatusSelect({
         onPointerDown={(event) => event.stopPropagation()}
         className={cn(
           badgeVariants({ tone: current.tone }),
-          "h-6 w-fit gap-1 py-0 shadow-none [&_svg]:size-3 [&_svg]:opacity-70",
+          "h-6 data-[size=sm]:h-6 w-fit max-w-full gap-1 py-0 shadow-none [&_svg]:size-3 [&_svg]:opacity-70",
           className,
         )}
       >
-        {current.label}
+        <span className="min-w-0 truncate" title={current.label}>{current.label}</span>
       </SelectTrigger>
       {/* Anchored below the pill: the default item-aligned position put the menu off-screen for
           a small trigger. Pointer and click events stop here so a table row never opens behind it. */}

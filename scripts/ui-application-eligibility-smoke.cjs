@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const {chromium}=require(process.env.CRM_PLAYWRIGHT_MODULE||'playwright');const fs=require('fs');const assert=require('node:assert/strict');
 async function main(){const browser=await chromium.launch({executablePath:process.env.CRM_CHROMIUM_PATH,headless:true});try{
-const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(15000);const errors=[],results=[],writes=[];page.on('pageerror',e=>errors.push(e.message));let fail=true,hold=false,held;let facts={educationLevel:null,percentage:null,entranceExams:[],examInformationProvided:false,notes:''};
+const page=await browser.newPage({viewport:{width:1280,height:900}});/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);page.setDefaultTimeout(15000);const errors=[],results=[],writes=[];page.on('pageerror',e=>errors.push(e.message));let fail=true,hold=false,held;let facts={educationLevel:null,percentage:null,entranceExams:[],examInformationProvided:false,notes:''};
 await page.route('**/api/**',async route=>{const request=route.request(),p=new URL(request.url()).pathname;let data=[];
 if(request.method()==='PUT'){writes.push(JSON.parse(request.postData()));if(hold){held=route;return;}return route.fulfill({status:fail?409:200,contentType:'application/json',body:JSON.stringify(fail?{message:'Eligibility test conflict'}:{version:1})});}
 if(p==='/api/auth/me')data={id:'fixture',tenantId:'fixture',name:'Fixture owner',isTenantAdmin:true,role:{name:'Tenant Admin',permissions:{modules:{admin:'full'}}}};

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  COMMUNICATIONS_SECTIONS, NO_COMMUNICATIONS_ACCESS, actionUsable, communicationsAccess, communicationsSectionFor, visibleCommunicationsSections,
+  NO_COMMUNICATIONS_ACCESS, actionUsable, communicationsAccess, communicationsSectionFor, visibleCommunicationsSections,
   type CommunicationsEntitlements,
 } from "@/lib/communications-navigation";
 import { LEGACY_REDIRECTS } from "@/lib/legacy-routes";
@@ -30,7 +30,6 @@ vi.mock("@/hooks/use-communications-access", async () => {
 });
 
 import { NavigationDrawer } from "@/components/layout/NavigationDrawer";
-import { CommunicationsNav } from "@/components/communications/section/communications-nav";
 
 const allowed = { allowed: true };
 const refused = (code: string) => ({ allowed: false, code });
@@ -41,12 +40,15 @@ const entitlements = (actions: Record<string, { allowed: boolean; code?: string 
 });
 
 describe("communicationsAccess (pure)", () => {
-  it("a workspace admin with every feature on sees every section", () => {
+  // 24 Dec 2026: an admin's senders and domains are tabs of Settings › Messaging & AI › Email, which "Email setup" opens.
+  it("a workspace admin with every feature on sees Campaigns, Email templates, Email reports and Email setup", () => {
     const access = communicationsAccess(entitlements({
       "communication.campaign.manage": allowed, "communication.campaign.approve": allowed, "communication.template.manage": allowed,
       "communication.sender.manage": allowed, "communication.send": allowed, "communication.domain.manage": allowed, "communication.report.export": allowed,
     }), { isTenantAdmin: true, marketingEnabled: true });
-    expect(visibleCommunicationsSections(access).map((section) => section.key)).toEqual(["campaigns", "templates", "senders", "domains", "reports", "setup"]);
+    expect(visibleCommunicationsSections(access).map((section) => section.key)).toEqual(["campaigns", "templates", "reports", "setup"]);
+    expect(visibleCommunicationsSections(access).find((section) => section.key === "setup")?.href).toBe("/dashboard/settings/messaging/email");
+    expect(access.domains).toBe(true); // still known, for the pages that ask
   });
 
   it("an approver who isn't an admin sees campaigns and reports only; a missing right or switched-off feature hides", () => {
@@ -70,17 +72,18 @@ describe("communicationsAccess (pure)", () => {
     expect(communicationsAccess(null, { isTenantAdmin: true, marketingEnabled: true })).toEqual(NO_COMMUNICATIONS_ACCESS);
   });
 
-  it("senders need the domains feature; setup is an admin page once an email feature is on", () => {
+  it("senders need the domains feature and are in the menu for people who aren't admins; setup is an admin page once an email feature is on", () => {
     const off = entitlements({ "communication.sender.manage": allowed }, { COMMUNICATIONS_EMAIL: "OFF", COMMUNICATIONS_EMAIL_DOMAINS: "OFF" });
     expect(communicationsAccess(off, { isTenantAdmin: true, marketingEnabled: true })).toMatchObject({ senders: false, setup: false });
     const on = entitlements({ "communication.send": allowed }, { COMMUNICATIONS_EMAIL: "TRIAL", COMMUNICATIONS_EMAIL_DOMAINS: "ON" });
     expect(communicationsAccess(on, { isTenantAdmin: false, marketingEnabled: true })).toMatchObject({ senders: true, setup: false });
-    expect(communicationsAccess(on, { isTenantAdmin: true, marketingEnabled: true }).setup).toBe(true);
+    expect(communicationsAccess(on, { isTenantAdmin: true, marketingEnabled: true })).toMatchObject({ senders: false, setup: true });
   });
 
   it("finds the section of a path", () => {
     expect(communicationsSectionFor("/dashboard/communications/campaigns/abc/edit")?.key).toBe("campaigns");
-    expect(communicationsSectionFor("/dashboard/communications/setup")?.key).toBe("setup");
+    expect(communicationsSectionFor("/dashboard/settings/messaging/email")?.key).toBe("setup");
+    expect(communicationsSectionFor("/dashboard/communications/senders")?.key).toBe("senders");
     expect(communicationsSectionFor("/dashboard/marketing")).toBeNull();
   });
 });
@@ -98,8 +101,8 @@ describe("main navigation (permission gating)", () => {
     const html = render();
     expect(html).not.toContain(">Communications<");
     expect(html).not.toContain("/dashboard/communications/");
-    // Journeys stay under Marketing.
-    expect(html).toContain('href="/dashboard/marketing"');
+    // A role with no journeys or marketing rights isn't offered a page it can't use (UI review B5).
+    expect(html).not.toContain('href="/dashboard/marketing"');
   });
 
   it("shows only the sections the person may open, under Communications", () => {
@@ -121,35 +124,23 @@ describe("main navigation (permission gating)", () => {
   });
 });
 
-describe("the section's own navigation", () => {
-  it("is a labelled landmark of links with the current page marked, and links Journeys on Marketing", () => {
-    const html = renderToStaticMarkup(createElement(CommunicationsNav, { sections: COMMUNICATIONS_SECTIONS.slice(0, 3), pathname: "/dashboard/communications/templates/abc", showJourneysLink: true }));
-    expect(html).toContain('aria-label="Communications"');
-    expect(html).toMatch(/aria-current="page"[^>]*href="\/dashboard\/communications\/templates"/);
-    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
-    expect(html).toContain('href="/dashboard/marketing?tab=journeys"');
-    expect(renderToStaticMarkup(createElement(CommunicationsNav, { sections: [], pathname: "/x" }))).toBe("");
-  });
-});
-
 describe("moved pages", () => {
-  it("old Settings addresses redirect to Communications, and the group URL opens Campaigns", () => {
-    const map = Object.fromEntries(LEGACY_REDIRECTS.map((entry) => [entry.source, entry.destination]));
+  it("old template addresses redirect to Communications, the other email pages to their tab of Settings › Email, and the group URL opens Campaigns", () => {
+    const map = Object.fromEntries(LEGACY_REDIRECTS.filter((entry) => !entry.has).map((entry) => [entry.source, entry.destination]));
     expect(map["/dashboard/settings/messaging/email-templates"]).toBe("/dashboard/communications/templates");
     expect(map["/dashboard/settings/messaging/email-templates/:id"]).toBe("/dashboard/communications/templates/:id");
-    expect(map["/dashboard/settings/messaging/email-senders"]).toBe("/dashboard/communications/senders");
-    expect(map["/dashboard/settings/messaging/email-domains"]).toBe("/dashboard/communications/domains");
-    expect(map["/dashboard/settings/messaging/email-setup"]).toBe("/dashboard/communications/setup");
+    expect(map["/dashboard/settings/messaging/email-senders"]).toBe("/dashboard/settings/messaging/email?section=senders");
+    expect(map["/dashboard/settings/messaging/email-domains"]).toBe("/dashboard/settings/messaging/email?section=domains");
+    expect(map["/dashboard/settings/messaging/email-setup"]).toBe("/dashboard/settings/messaging/email");
     expect(map["/dashboard/communications"]).toBe("/dashboard/communications/campaigns");
   });
 
-  it("Settings keeps listing them (search finds them) and adds Email campaign approvals; email settings stay under Messaging & AI", () => {
+  it("Settings lists one Email page, found by the old names; Email templates stays findable", () => {
     const byTitle = Object.fromEntries(SETTINGS_PAGES.map((page) => [page.title, page]));
     expect(byTitle["Email templates"].href).toBe("/dashboard/communications/templates");
-    expect(byTitle["Email setup"].href).toBe("/dashboard/communications/setup");
-    expect(byTitle["Email senders"].href).toBe("/dashboard/communications/senders");
-    expect(byTitle["Email domains"].href).toBe("/dashboard/communications/domains");
-    for (const title of ["Email campaign approvals", "Email preferences", "Email alerts", "Email credits", "Email setup"]) expect(byTitle[title]?.group, title).toBe("messaging");
-    expect(byTitle["Email campaign approvals"].href).toBe("/dashboard/settings/messaging/email-approvals");
+    expect(byTitle["Email"].href).toBe("/dashboard/settings/messaging/email");
+    expect(byTitle["Email"].group).toBe("messaging");
+    for (const old of ["email setup", "email domains", "email senders", "email routing", "email campaign approvals", "email preferences", "email alerts", "email credits"]) expect(byTitle["Email"].keywords, old).toContain(old);
+    for (const title of ["Email setup", "Email senders", "Email domains", "Email campaign approvals", "Email preferences", "Email alerts", "Email credits", "Email routing"]) expect(byTitle[title], title).toBeUndefined();
   });
 });

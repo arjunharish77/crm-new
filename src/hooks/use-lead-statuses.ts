@@ -3,12 +3,11 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { humanizeEnum, type StatusDisplay } from "@/lib/display/status";
 import { getLeadStatusesSnapshot, LEAD_STATUS_FALLBACK, loadLeadStatuses, subscribeLeadStatuses, type LeadStatus } from "@/lib/lead-statuses-store";
+import { leadStatusKey } from "@/lib/lead-status-options";
 
 export type { LeadStatus };
 
-export function leadStatusKey(value: unknown) {
-    return String(value ?? "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
-}
+export { leadStatusKey };
 
 // The workspace's lead statuses (see lib/lead-statuses-store.ts). `refresh()` after editing them
 // in Settings. `error` is true when the last load failed; the built-in statuses are shown meanwhile

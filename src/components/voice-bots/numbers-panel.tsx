@@ -82,7 +82,7 @@ export function NumbersPanel() {
                 <Alert variant="info"><AlertDescription>{data.error ?? "Showing the numbers saved in the CRM. Turn on the Plivo connector to list every number on your Plivo account."}</AlertDescription></Alert>
             ) : null}
             <div className="overflow-x-auto rounded-lg border">
-                <Table>
+                <Table exportName="Voice bot numbers">
                     <TableHeader>
                         <TableRow>
                             <TableHead>Number</TableHead>

@@ -1,8 +1,10 @@
+import { educationLevels } from "@/lib/application-eligibility";
 import { query } from "@/lib/db/query";
 import { describeChangeSource, normalizeStoredSource, type ChangeSource } from "@/lib/change-source";
 import { statusDisplay } from "@/lib/display/status";
 import { formatPhone, type CountryCode, type PhoneDisplayFormat } from "@/lib/phone";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
+import { hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { getTenantPhoneSettings } from "@/lib/server/phone";
 import { listLeadStatusesForTenant } from "@/lib/repositories/lead-statuses-postgres";
@@ -17,7 +19,7 @@ import type { ChangeEntry, ChangeValueType, FieldChange } from "@/types/record-f
 export const CANT_OPEN_LEAD = "a lead you can't open";
 export const CANT_OPEN_OPPORTUNITY = "an opportunity you can't open";
 
-export type HistoryEntity = "LEAD" | "OPPORTUNITY" | "ACTIVITY" | "NOTE";
+export type HistoryEntity = "LEAD" | "OPPORTUNITY" | "ACTIVITY" | "NOTE" | "CASE" | "APPLICATION" | "TASK";
 export type AuditRowLike = {
   id: string; action: string; entityType: string; entityId: string;
   before: any; after: any; diff: any; metadata: any; userId: string | null; createdAt: string | Date;
@@ -26,7 +28,7 @@ type HistoryUser = { id: string; tenantId: string | null; role?: any; permission
 type CustomFieldInfo = { label: string; type: string; options: Array<{ value: string; label: string }> };
 type Kind =
   | "TEXT" | "LONG_TEXT" | "NUMBER" | "MONEY" | "DATE" | "DATETIME" | "BOOLEAN" | "PHONE" | "USER" | "LEAD_STATUS"
-  | "STAGE" | "OPPORTUNITY_TYPE" | "ACTIVITY_TYPE" | "PRIORITY" | "OUTCOME" | "SLA" | "LEAD_REF" | "OPPORTUNITY_REF" | "CUSTOM";
+  | "STAGE" | "OPPORTUNITY_TYPE" | "ACTIVITY_TYPE" | "PRIORITY" | "OUTCOME" | "SLA" | "LEAD_REF" | "OPPORTUNITY_REF" | "NAME" | "TASK_STATUS" | "DOCUMENT" | "FACTS" | "CUSTOM";
 type FieldInfo = { label: string; kind: Kind; custom?: CustomFieldInfo };
 
 export type HistoryContext = {
@@ -43,7 +45,10 @@ export type HistoryContext = {
   hiddenRecords: Set<string>;
   customFields: Map<string, CustomFieldInfo>; // "<LEAD|OPPORTUNITY|ACTIVITY>:<key>"
   sourceLabels: Map<string, string>; // "<kind>:<id>" for legacy rows without a stored name
+  names: Map<string, string>; // case statuses, queues, programmes, stages, document names … by id
   hidden: (entity: HistoryEntity, typeId: string | null) => Set<string>;
+  /** Written text without the numbers and addresses this person may not see. */
+  clean: <T>(text: T) => T;
 };
 
 const STANDARD_FIELDS: Record<HistoryEntity, Record<string, { label: string; kind: Kind }>> = {
@@ -64,10 +69,38 @@ const STANDARD_FIELDS: Record<HistoryEntity, Record<string, { label: string; kin
     isRecurring: { label: "Repeats", kind: "BOOLEAN" }, recurrenceRule: { label: "Repeat rule", kind: "TEXT" },
   },
   NOTE: { content: { label: "Note", kind: "LONG_TEXT" }, isPinned: { label: "Pinned", kind: "BOOLEAN" } },
+  CASE: {
+    subject: { label: "Subject", kind: "TEXT" }, description: { label: "Description", kind: "LONG_TEXT" }, statusId: { label: "Status", kind: "NAME" },
+    priorityId: { label: "Priority", kind: "NAME" }, typeId: { label: "Type", kind: "NAME" }, queueId: { label: "Queue", kind: "NAME" }, ownerId: { label: "Owner", kind: "USER" },
+    requesterName: { label: "Requester", kind: "TEXT" }, requesterEmail: { label: "Requester's email", kind: "TEXT" }, requesterPhone: { label: "Requester's phone", kind: "PHONE" },
+    relatedLeadId: { label: "Lead", kind: "LEAD_REF" }, relatedOpportunityId: { label: "Opportunity", kind: "OPPORTUNITY_REF" },
+    slaPausedAt: { label: "SLA paused", kind: "DATETIME" }, escalatedAt: { label: "Escalated", kind: "DATETIME" },
+  },
+  APPLICATION: {
+    applicationNumber: { label: "Application number", kind: "TEXT" }, programId: { label: "Program", kind: "NAME" }, stageId: { label: "Stage", kind: "NAME" },
+    ownerId: { label: "Owner", kind: "USER" }, eligibilityFacts: { label: "Eligibility information", kind: "FACTS" },
+  },
+  TASK: {
+    title: { label: "Title", kind: "TEXT" }, description: { label: "Description", kind: "LONG_TEXT" }, status: { label: "Status", kind: "TASK_STATUS" },
+    priority: { label: "Priority", kind: "PRIORITY" }, ownerId: { label: "Owner", kind: "USER" }, dueAt: { label: "Due", kind: "DATETIME" },
+    reminderAt: { label: "Reminder", kind: "DATETIME" }, leadId: { label: "Lead", kind: "LEAD_REF" }, opportunityId: { label: "Opportunity", kind: "OPPORTUNITY_REF" },
+    queueId: { label: "Team queue", kind: "NAME" }, claimedBy: { label: "Claimed by", kind: "USER" }, completionNote: { label: "Completion note", kind: "LONG_TEXT" },
+  },
 };
+
+// These record their changes as whole "before" and "after" copies, without a list of what changed.
+const SNAPSHOT_ENTITIES = new Set(["CASE", "APPLICATION", "APPLICATION_DOCUMENT"]);
+// A case's requester is a lead's name, email and phone, so the lead's hidden fields hide them too.
+const CASE_LEAD_FIELDS: Record<string, string> = { name: "requesterName", email: "requesterEmail", phone: "requesterPhone" };
+const DOCUMENT_STATUS: Record<string, string> = { UPLOADED: "Uploaded", PENDING: "Waiting for review", VERIFIED: "Verified", REJECTED: "Rejected" };
+const FACT_LABELS: Record<string, string> = { educationLevel: "Education", percentage: "Percentage", entranceExams: "Entrance exams", notes: "Notes" };
+const EDUCATION_NAMES = new Map<string, string>(educationLevels.map((level) => [level.id, level.name]));
+const factText = (key: string, fact: unknown) => (key === "educationLevel" ? EDUCATION_NAMES.get(String(fact)) ?? String(fact) : key === "percentage" ? `${fact}%` : Array.isArray(fact) ? fact.join(", ") : String(fact));
 
 const PERMISSION_MODULE = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities" } as const;
 const SHOWN_ACTIONS = new Set(["CREATE", "UPDATE", "DELETE", "ASSIGN", "AUTOMATION_UPDATE", "MERGE", "UNMERGE"]);
+// A paused or resumed case clock is a change of its "SLA paused" field.
+const ACTION_ALIASES: Record<string, string> = { SLA_PAUSE: "UPDATE", SLA_RESUME: "UPDATE" };
 
 function asObject(value: unknown): Record<string, any> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, any>) : null;
@@ -86,6 +119,15 @@ function humanize(key: string) {
   return key.replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (char) => char.toUpperCase());
 }
 
+// One row for a document: "<document>: Waiting for review → Verified".
+function documentChange(row: AuditRowLike): RawChange[] {
+  const before = asObject(row.before);
+  const after = asObject(row.after);
+  const status = String(row.action).toUpperCase() === "CREATE" ? "UPLOADED" : after?.status;
+  if (!status) return [];
+  return [{ field: `document:${row.entityId}`, before: before?.verificationStatus ?? null, after: status, beforeUnknown: !before?.verificationStatus }];
+}
+
 type RawChange = { field: string; before?: unknown; after: unknown; beforeUnknown?: boolean };
 
 // A flat list of field values; a nested `customFields` object becomes "customFields.<key>".
@@ -99,10 +141,20 @@ function flatten(snapshot: Record<string, any> | null) {
   return out;
 }
 
+function snapshotChanges(before: Record<string, any> | null, after: Record<string, any> | null): RawChange[] {
+  const was = flatten(before);
+  const now = flatten(after);
+  return [...new Set([...Object.keys(was), ...Object.keys(now)])]
+    .filter((field) => JSON.stringify(was[field] ?? null) !== JSON.stringify(now[field] ?? null))
+    .map((field) => ({ field, before: was[field] ?? null, after: now[field] ?? null }));
+}
+
 function rawChanges(row: AuditRowLike, action: string): RawChange[] | null {
   const diff = asObject(row.diff);
   const before = asObject(row.before);
   const after = asObject(row.after);
+  if (row.entityType === "APPLICATION_DOCUMENT") return documentChange(row);
+  if (action === "UPDATE" && !diff && SNAPSHOT_ENTITIES.has(row.entityType)) return snapshotChanges(before, after);
   switch (action) {
     case "CREATE":
       return Object.entries(flatten(after)).filter(([, value]) => !isEmpty(value)).map(([field, value]) => ({ field, after: value, beforeUnknown: true }));
@@ -112,13 +164,8 @@ function rawChanges(row: AuditRowLike, action: string): RawChange[] | null {
       return [{ field: "ownerId", before: before?.ownerId ?? null, after: after?.ownerId ?? null, beforeUnknown: !before || !("ownerId" in before) }];
     case "AUTOMATION_UPDATE":
       return Object.entries(flatten(asObject(diff?.fields))).map(([field, value]) => ({ field, after: value, beforeUnknown: true }));
-    case "MERGE": {
-      const was = flatten(before);
-      const now = flatten(after);
-      return [...new Set([...Object.keys(was), ...Object.keys(now)])]
-        .filter((field) => JSON.stringify(was[field] ?? null) !== JSON.stringify(now[field] ?? null))
-        .map((field) => ({ field, before: was[field] ?? null, after: now[field] ?? null }));
-    }
+    case "MERGE":
+      return snapshotChanges(before, after);
     case "UNMERGE":
       return [];
     case "UPDATE": {
@@ -147,6 +194,7 @@ function fieldInfo(entity: HistoryEntity, field: string, ctx: HistoryContext): F
     const custom = ctx.customFields.get(`${entity}:${key}`);
     return custom ? { label: custom.label, kind: "CUSTOM", custom } : { label: humanize(key), kind: "TEXT" };
   }
+  if (entity === "APPLICATION" && field.startsWith("document:")) return { label: ctx.names.get(field.slice("document:".length)) ?? "Document", kind: "DOCUMENT" };
   return STANDARD_FIELDS[entity][field] ?? null;
 }
 
@@ -168,6 +216,10 @@ function resolve(info: FieldInfo, value: unknown, ctx: HistoryContext): { type: 
     case "ACTIVITY_TYPE": return text(ctx.activityTypes.get(String(value)) ?? "Deleted type");
     case "PRIORITY": return text(statusDisplay("priority", value).label);
     case "OUTCOME": return text(statusDisplay("outcome", value).label);
+    case "TASK_STATUS": return text(statusDisplay("taskStatus", value).label);
+    case "NAME": return text(ctx.names.get(String(value)) ?? "Deleted");
+    case "DOCUMENT": return text(DOCUMENT_STATUS[String(value)] ?? humanize(String(value).toLowerCase()));
+    case "FACTS": return { type: "LIST", value: Object.entries(asObject(value) ?? {}).filter(([key, fact]) => key in FACT_LABELS && !isEmpty(fact) && !(Array.isArray(fact) && !fact.length)).map(([key, fact]) => `${FACT_LABELS[key]}: ${ctx.clean(factText(key, fact))}`) };
     case "SLA": return text(statusDisplay("sla", value).label);
     case "LEAD_REF":
     case "OPPORTUNITY_REF": {
@@ -189,11 +241,11 @@ function resolve(info: FieldInfo, value: unknown, ctx: HistoryContext): { type: 
       if (type === "DATE") return { type: "DATE", value };
       if (type === "DATETIME") return { type: "DATETIME", value };
       if (type === "PHONE") return text(phone(value, ctx));
-      if (type === "TEXTAREA" || type === "LONG_TEXT") return { type: "LONG_TEXT", value };
-      return text(String(value));
+      if (type === "TEXTAREA" || type === "LONG_TEXT") return { type: "LONG_TEXT", value: ctx.clean(value) };
+      return text(ctx.clean(String(value)));
     }
     default:
-      return { type: info.kind as ChangeValueType, value: isEmpty(value) ? null : value };
+      return { type: info.kind as ChangeValueType, value: isEmpty(value) ? null : info.kind === "TEXT" || info.kind === "LONG_TEXT" ? ctx.clean(value) : value };
   }
 }
 
@@ -232,7 +284,9 @@ export function snapshotFields(snapshot: unknown, ctx: HistoryContext, entity: {
 }
 
 export function toChangeEntry(row: AuditRowLike, ctx: HistoryContext, entity: { type: HistoryEntity; typeId?: string | null }): ChangeEntry | null {
-  const action = String(row.action ?? "").toUpperCase();
+  const recorded = String(row.action ?? "").toUpperCase();
+  // An added document is a change to its application, not a new application.
+  const action = row.entityType === "APPLICATION_DOCUMENT" ? "UPDATE" : ACTION_ALIASES[recorded] ?? recorded;
   if (!SHOWN_ACTIONS.has(action)) return null;
   const raw = rawChanges(row, action);
   if (!raw) return null;
@@ -255,7 +309,7 @@ export function toChangeEntry(row: AuditRowLike, ctx: HistoryContext, entity: { 
   if (!changes.length && (action === "UPDATE" || action === "ASSIGN" || action === "AUTOMATION_UPDATE")) return null;
   const metadata = asObject(row.metadata) ?? {};
   const source = withSourceLabel(normalizeStoredSource(metadata, row.diff), ctx);
-  const by = describeChangeSource(source, row.userId ? ctx.users.get(row.userId) : null, {
+  const by = describeChangeSource(source, row.userId && metadata.actor !== "SYSTEM" ? ctx.users.get(row.userId) : null, {
     isAdmin: ctx.isAdmin,
     impersonator: metadata.impersonatedBy ? ctx.users.get(String(metadata.impersonatedBy)) : null,
   });
@@ -291,7 +345,7 @@ export function groupChangeEntries(entries: ChangeEntry[], windowMs = 2000): Cha
   return groups;
 }
 
-export function historyContextFrom(parts: Partial<Omit<HistoryContext, "hidden" | "isAdmin">> & { user: HistoryUser }): HistoryContext {
+export function historyContextFrom(parts: Partial<Omit<HistoryContext, "hidden" | "clean" | "isAdmin">> & { user: HistoryUser; leadName?: string | null }): HistoryContext {
   const cache = new Map<string, Set<string>>();
   return {
     isAdmin: !!(parts.user.isTenantAdmin || parts.user.isPlatformAdmin),
@@ -306,8 +360,11 @@ export function historyContextFrom(parts: Partial<Omit<HistoryContext, "hidden" 
     hiddenRecords: parts.hiddenRecords ?? new Set(),
     customFields: parts.customFields ?? new Map(),
     sourceLabels: parts.sourceLabels ?? new Map(),
+    names: parts.names ?? new Map(),
+    clean: (value) => hideContactsInValue(parts.user as any, value, parts.leadName),
     hidden(entity, typeId) {
-      if (entity === "NOTE") return new Set();
+      if (entity === "CASE") return new Set([...this.hidden("LEAD", null)].map((field) => CASE_LEAD_FIELDS[field]).filter(Boolean));
+      if (entity === "NOTE" || entity === "APPLICATION" || entity === "TASK") return new Set();
       const key = `${entity}:${typeId ?? ""}`;
       if (!cache.has(key)) {
         const permissions = fieldPermissionMap(parts.user as any, PERMISSION_MODULE[entity], typeId);
@@ -330,10 +387,28 @@ function idsOf(row: AuditRowLike, field: string) {
   return out;
 }
 
+// Where the names behind a history's ids are kept.
+const NAME_SOURCES: Partial<Record<string, Array<{ field: string; table: string }>>> = {
+  CASE: [{ field: "statusId", table: "CaseStatus" }, { field: "priorityId", table: "CasePriority" }, { field: "typeId", table: "CaseType" }, { field: "queueId", table: "CaseQueue" }],
+  APPLICATION: [{ field: "programId", table: "Program" }, { field: "stageId", table: "ApplicationStage" }],
+  TASK: [{ field: "queueId", table: "Team" }],
+};
+
+async function loadHistoryNames(tenantId: string, rows: AuditRowLike[]): Promise<Map<string, string>> {
+  const wanted = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (row.entityType === "APPLICATION_DOCUMENT") wanted.set("ApplicationDocument", (wanted.get("ApplicationDocument") ?? new Set()).add(row.entityId));
+    for (const { field, table } of NAME_SOURCES[row.entityType] ?? []) for (const id of idsOf(row, field)) wanted.set(table, (wanted.get(table) ?? new Set()).add(id));
+  }
+  const found = await Promise.all([...wanted].map(([table, ids]) =>
+    query<{ id: string; name: string }>(`select id::text as id, name from "${table}" where "tenantId"::text = $1 and id::text = any($2::text[])`, [tenantId, [...ids]])));
+  return new Map(found.flat().map((item) => [item.id, item.name]));
+}
+
 const LEGACY_SOURCE_TABLES: Record<string, string> = { AUTOMATION: "AutomationV2", API_KEY: "ApiKey", ASSIGNMENT_RULE: "AssignmentRule" };
 
 // Everything toChangeEntry needs for these rows, in a fixed number of queries (no N+1).
-export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[], extra: { userIds?: string[]; recordIds?: string[] } = {}): Promise<HistoryContext> {
+export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[], extra: { userIds?: string[]; recordIds?: string[]; leadName?: string | null } = {}): Promise<HistoryContext> {
   const tenantId = user.tenantId;
   const userIds = new Set(extra.userIds ?? []);
   const recordIds = new Set(extra.recordIds ?? []);
@@ -342,8 +417,8 @@ export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[]
     if (row.userId) userIds.add(row.userId);
     const impersonator = asObject(row.metadata)?.impersonatedBy;
     if (typeof impersonator === "string") userIds.add(impersonator);
-    idsOf(row, "ownerId").forEach((id) => userIds.add(id));
-    [...idsOf(row, "leadId"), ...idsOf(row, "opportunityId")].forEach((id) => recordIds.add(id));
+    [...idsOf(row, "ownerId"), ...idsOf(row, "claimedBy")].forEach((id) => userIds.add(id));
+    [...idsOf(row, "leadId"), ...idsOf(row, "opportunityId"), ...idsOf(row, "relatedLeadId"), ...idsOf(row, "relatedOpportunityId")].forEach((id) => recordIds.add(id));
     const loser = asObject(row.diff)?.loserId;
     if (typeof loser === "string") recordIds.add(loser);
     const source = normalizeStoredSource(row.metadata, row.diff);
@@ -359,7 +434,7 @@ export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[]
     const values: unknown[] = [tenantId, [...ids]];
     applyRecordScopeClause(scope, values, user as any, type, 1);
     return query<T>(
-      `select id, ${nameColumn} as name, (${scope.length ? scope.join(" and ") : "true"}) as "canOpen" from "${table}" where "tenantId" = $1 and id = any($2::text[])`,
+      `select id, ${nameColumn} as name, ${type === "OPPORTUNITY" ? '"opportunityTypeId"' : "null"} as "typeId", (${scope.length ? scope.join(" and ") : "true"}) as "canOpen" from "${table}" where "tenantId" = $1 and id = any($2::text[])`,
       values,
     );
   };
@@ -375,11 +450,12 @@ export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[]
         order by fd."deletedAt" desc nulls first`,
       [tenantId],
     ),
-    scopedRecords<{ id: string; name: string; canOpen: boolean }>("LEAD", "Lead", "name", recordIds),
-    scopedRecords<{ id: string; name: string; canOpen: boolean }>("OPPORTUNITY", "Opportunity", "title", recordIds),
+    scopedRecords<{ id: string; name: string; typeId: string | null; canOpen: boolean }>("LEAD", "Lead", "name", recordIds),
+    scopedRecords<{ id: string; name: string; typeId: string | null; canOpen: boolean }>("OPPORTUNITY", "Opportunity", "title", recordIds),
     getTenantPhoneSettings(tenantId),
     ...Object.entries(legacy).map(([kind, ids]) => byIds<{ id: string; name: string }>(`select id, name from "${LEGACY_SOURCE_TABLES[kind]}" where "tenantId" = $1 and id = any($2::text[])`, ids).then((list) => list.map((item) => [`${kind}:${item.id}`, item.name] as const))),
   ]);
+  const names = await loadHistoryNames(tenantId, rows);
   const customFields = new Map<string, CustomFieldInfo>();
   for (const field of fields) {
     const key = `${field.object.toUpperCase()}:${field.key}`;
@@ -390,6 +466,8 @@ export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[]
   }
   return historyContextFrom({
     user,
+    leadName: extra.leadName,
+    names,
     phoneCountry: phoneSettings.defaultPhoneCountry,
     phoneDisplayFormat: phoneSettings.phoneDisplayFormat,
     users: new Map(users.map((item) => [item.id, { name: item.name, email: item.email }])),
@@ -397,7 +475,10 @@ export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[]
     stages: new Map((opportunityTypes as any[]).flatMap((type) => [...(type.stages ?? []), ...(type.archivedStages ?? [])].map((stage: any) => [stage.id, stage.label || stage.name || stage.id]))),
     opportunityTypes: new Map((opportunityTypes as any[]).map((type) => [type.id, type.name])),
     activityTypes: new Map((activityTypes as any[]).map((type) => [type.id, type.name])),
-    records: new Map([...leads, ...opportunities].filter((item) => item.canOpen).map((item) => [item.id, item.name] as const)),
+    records: new Map([
+      ...leads.map((item) => ({ ...item, name: isFieldHidden(user as any, "leads", "name") ? "name hidden" : item.name })),
+      ...opportunities.map((item) => ({ ...item, name: isFieldHidden(user as any, "opportunities", "title", item.typeId) ? "name hidden" : item.name })),
+    ].filter((item) => item.canOpen).map((item) => [item.id, item.name] as const)),
     hiddenRecords: new Set([...leads, ...opportunities].filter((item) => !item.canOpen).map((item) => item.id)),
     customFields,
     sourceLabels: new Map(legacyRows.flat()),

@@ -15,6 +15,7 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
+import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import {
   cloneCustomReportForTenant,
   createCustomReportForTenant,
@@ -40,7 +41,8 @@ async function main() {
     checks++;
   };
   const tenantId = randomUUID();
-  try {
+  // As a request does: with database isolation on, nothing runs without a workspace.
+  try { await runWithTenantContext({ tenantId, userId: null, roleId: null }, async () => {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Report drafts smoke', now())`, [tenantId]);
     const roleId = randomUUID();
     await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Rep', '{"recordAccess":"OWN"}', now())`, [roleId, tenantId]);
@@ -74,6 +76,14 @@ async function main() {
     const csv = await exportCustomReportForTenant(owner, report.id);
     check(csv.split("\n")[0] === '"Name"', "exports keep using the published report (one column, not the draft's two)");
 
+    await q(`insert into "LeadStatusDefinition" (id, "tenantId", key, label, tone, category, "order") values ($1, $2, 'CONTACTED', 'Spoke to parent', 'info', 'OPEN', 1) on conflict do nothing`, [randomUUID(), tenantId]);
+    await q(`update "LeadStatusDefinition" set label = 'Spoke to parent' where "tenantId" = $1 and key = 'CONTACTED'`, [tenantId]);
+    const objectId = randomUUID();
+    await q(`insert into "ObjectDefinition" (id, "tenantId", name, label, "updatedAt") values ($1, $2, 'lead', 'Lead', now())`, [objectId, tenantId]);
+    await q(`insert into "Lead" (id, "tenantId", "objectId", name, "ownerId", status, "updatedAt") values ($1, $2, $3, 'Asha', $4, 'CONTACTED', now())`, [randomUUID(), tenantId, objectId, owner.id]);
+    const statuses: any = await createCustomReportForTenant(owner, { name: "Statuses", module: "LEADS", config: { queryDefinition: { root: "lead", fields: [{ object: "lead", field: "name", label: "Name" }, { object: "lead", field: "status", label: "Status" }], filters: [], limit: 10 } } });
+    check((await exportCustomReportForTenant(owner, statuses.id)).split("\n")[1] === '"Asha","Spoke to parent"', "a file shows the workspace's name for a lead status");
+
     await updateCustomReportForTenant(owner, report.id, { name: "Builder report", module: "LEADS", config: definition(["Name"]), draft: true });
     check(!(await row(report.id)).draft, "a draft that matches what's published again is cleared");
     await rejects(() => publishCustomReportVersion(owner, report.id), "CUSTOM_REPORT_NOTHING_TO_PUBLISH", "nothing to publish is refused");
@@ -99,7 +109,7 @@ async function main() {
     check(clone.currentVersion === 1 && (await versions(clone.id)) === "1", "a clone is published as its version 1");
 
     console.log(`report-drafts-smoke: ${checks} checks passed`);
-  } finally {
+  }); } finally {
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
     for (let pass = 0; pass < 6; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId"::text = $1`, [tenantId]).catch(() => undefined);
     await q(`delete from "Tenant" where id = $1`, [tenantId]);

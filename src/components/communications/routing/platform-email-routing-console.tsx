@@ -33,7 +33,7 @@ type Detail = {
 
 const STATE: Record<EmailRoutingState, { label: string; tone: StatusTone }> = {
     LEGACY: { label: "Legacy connector", tone: "neutral" },
-    SES_CANARY: { label: "Canary", tone: "info" },
+    SES_CANARY: { label: "Trial", tone: "info" },
     SES: { label: "Unnatify email (rollback open)", tone: "success" },
     BLOCKED: { label: "Unnatify email (legacy retired)", tone: "success" },
 };
@@ -49,23 +49,23 @@ const TEXT: Record<string, string> = {
     CREDIT_ACCOUNT_MISSING: "No credit account.",
     PRICE_NOT_CONFIGURED: "No email price is in force.",
     NO_CREDITS_AVAILABLE: "No credits available.",
-    CANARY_NO_ACCEPTED_MESSAGES: "The canary hasn't had an accepted message yet.",
-    CANARY_MANUAL_DECISIONS_OPEN: "Canary messages are waiting for a manual decision.",
-    CANARY_PROBLEM_RATE_HIGH: "Too many canary messages failed, bounced or were reported.",
+    CANARY_NO_ACCEPTED_MESSAGES: "The trial hasn't had an accepted message yet.",
+    CANARY_MANUAL_DECISIONS_OPEN: "Trial messages are waiting for a manual decision.",
+    CANARY_PROBLEM_RATE_HIGH: "Too many trial messages failed, bounced or were reported.",
     ROUTE_CHANGED: "Someone else changed this route. Reload and try again.",
     ROLLBACK_WINDOW_CLOSED: "The rollback window has ended.",
     TRANSITION_NOT_ALLOWED: "That change isn't possible from the current state.",
     NOT_READY: "The workspace isn't ready.",
-    CANARY_UNHEALTHY: "The canary isn't healthy.",
-    CANARY_EMPTY: "Choose a percentage, users or sources for the canary.",
-    CANARY_USER_NOT_FOUND: "A canary user isn't in this workspace.",
+    CANARY_UNHEALTHY: "The trial isn't healthy.",
+    CANARY_EMPTY: "Choose a percentage, users or sources for the trial.",
+    CANARY_USER_NOT_FOUND: "A trial user isn't in this workspace.",
     CONFIRMATION_MISMATCH: "The confirmation text didn't match.",
     INVALID_INPUT: "Check the values and try again (a reason needs at least 5 characters).",
 };
 
 function errorText(caught: unknown) {
     const body = (caught as { body?: { code?: string; blockers?: string[]; health?: string } })?.body;
-    const extra = body?.blockers?.length ? ` ${body.blockers.map((code) => TEXT[code] ?? code).join(" ")}` : body?.health ? ` ${TEXT[body.health] ?? ""}` : "";
+    const extra = body?.blockers?.length ? ` ${body.blockers.map((code) => TEXT[code] ?? `${humanizeEnum(code)}.`).join(" ")}` : body?.health ? ` ${TEXT[body.health] ?? ""}` : "";
     return `${(body?.code && TEXT[body.code]) || "Something went wrong. Try again."}${extra}`;
 }
 
@@ -132,43 +132,54 @@ export function PlatformEmailRoutingConsole() {
     if (failed) return <ErrorState title="Couldn't load email routes" onRetry={load} />;
     if (!rows) return <FormSkeleton rows={3} />;
     const state = detail?.routing.state;
+    const selectedName = rows.find((row) => row.tenantId === selected)?.tenantName;
+    const problems = detail ? [...detail.readiness.blockers, ...detail.readiness.warnings] : [];
     return (
-        <div className="min-w-0 space-y-4">
+        <div className="min-w-0">
             {reasonDialog}
-            <Section title="Workspaces" description="Choose a workspace to see its readiness and change its email route.">
+            {/* The list and the chosen workspace's route side by side on a wide screen, stacked below it. */}
+            <div className="grid min-w-0 gap-x-8 lg:grid-cols-2 lg:items-start">
+            <Section title="Workspaces" description="Choose a workspace to see whether it is ready and to change its email route." className="lg:border-b-0">
                 <div className="overflow-x-auto">
-                    <Table>
+                    <Table exportName="Email routes" data-phone-cards>
                         <TableHeader><TableRow><TableHead>Workspace</TableHead><TableHead>Route</TableHead><TableHead>Rollback until</TableHead></TableRow></TableHeader>
                         <TableBody>
                             {rows.map((row) => (
-                                <TableRow key={row.tenantId} className="cursor-pointer" data-selected={row.tenantId === selected} onClick={() => setSelected(row.tenantId)}>
-                                    <TableCell className="break-words">{row.tenantName}</TableCell>
-                                    <TableCell><StatusBadge tone={STATE[row.state].tone} label={row.state === "SES_CANARY" ? `Canary ${row.canaryPercent}%` : STATE[row.state].label} /></TableCell>
+                                <TableRow key={row.tenantId} className="cursor-pointer" data-selected={row.tenantId === selected} data-state={row.tenantId === selected ? "selected" : undefined} onClick={() => setSelected(row.tenantId)}>
+                                    <TableCell className="break-words">
+                                        <button type="button" aria-pressed={row.tenantId === selected} className="rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={(event) => { event.stopPropagation(); setSelected(row.tenantId); }}>{row.tenantName}</button>
+                                    </TableCell>
+                                    <TableCell><StatusBadge tone={STATE[row.state].tone} label={row.state === "SES_CANARY" ? `Trial ${row.canaryPercent}%` : STATE[row.state].label} /></TableCell>
                                     <TableCell>{row.legacyRollbackUntil ? formatWorkspaceDateTime(row.legacyRollbackUntil) : "—"}</TableCell>
                                 </TableRow>
                             ))}
                         </TableBody>
                     </Table>
                 </div>
+                {!rows.length ? <p className="text-sm text-muted-foreground">No workspaces yet.</p> : null}
             </Section>
-            {selected && !detail ? <FormSkeleton rows={3} /> : null}
-            {detail ? (
-                <Section title="Route" description="Forward moves need the workspace to be ready; moving everything needs a healthy canary.">
+            <Section title={selectedName ? `Route for ${selectedName}` : "Route"} description="Moving forward needs the workspace to be ready; moving all email needs a healthy trial." className="lg:pt-0">
+                {!selected ? <p className="text-sm text-muted-foreground">Choose a workspace from the list.</p> : !detail ? <FormSkeleton rows={3} /> : (
                     <div className="min-w-0 space-y-3 text-sm">
-                        <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Now</span><StatusBadge tone={STATE[detail.routing.state].tone} label={STATE[detail.routing.state].label} /></div>
-                        {detail.routing.legacyRollbackUntil ? <p>Legacy connector kept as a rollback until {formatWorkspaceDateTime(detail.routing.legacyRollbackUntil)}.</p> : null}
-                        <div>
-                            <p className="font-medium">Readiness: {detail.readiness.ready ? "ready" : "not ready"}</p>
-                            <ul className="list-disc pl-5">{[...detail.readiness.blockers, ...detail.readiness.warnings].map((code) => <li key={code}>{TEXT[code] ?? code}</li>)}</ul>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium">Now</span><StatusBadge tone={STATE[detail.routing.state].tone} label={STATE[detail.routing.state].label} />
+                            <StatusBadge tone={detail.readiness.ready ? "success" : "warning"} label={detail.readiness.ready ? "Ready to move" : "Not ready to move"} />
                         </div>
+                        {detail.routing.legacyRollbackUntil ? <p>Legacy connector kept as a rollback until {formatWorkspaceDateTime(detail.routing.legacyRollbackUntil)}.</p> : null}
+                        {problems.length ? (
+                            <div>
+                                <p className="font-medium">{detail.readiness.ready ? "To check" : "What is missing"}</p>
+                                <ul className="list-disc pl-5">{problems.map((code) => <li key={code} title={code}>{TEXT[code] ?? `${humanizeEnum(code)}.`}</li>)}</ul>
+                            </div>
+                        ) : null}
                         {state === "SES_CANARY" ? (
-                            <p>Canary: {detail.canary.stats.accepted} accepted of {detail.canary.stats.total}; {detail.canary.health.healthy ? "healthy" : TEXT[detail.canary.health.code] ?? detail.canary.health.code}</p>
+                            <p>Trial: {detail.canary.stats.accepted} accepted of {detail.canary.stats.total}; {detail.canary.health.healthy ? "healthy" : TEXT[detail.canary.health.code] ?? `${humanizeEnum(detail.canary.health.code)}.`}</p>
                         ) : null}
                         {state === "LEGACY" || state === "SES_CANARY" ? (
-                            <div className="grid gap-2 sm:grid-cols-2">
-                                <div className="space-y-1"><Label htmlFor="canary-percent">Canary share of recipients (%)</Label><Input id="canary-percent" inputMode="numeric" value={percent} onChange={(event) => setPercent(event.target.value)} /></div>
-                                <fieldset className="space-y-1"><legend className="text-sm font-medium">Canary sources (all their email)</legend>
-                                    <div className="flex flex-wrap gap-2">{CANARY_SOURCES.map((source) => (
+                            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                                <div className="space-y-1"><Label htmlFor="canary-percent">Trial share of recipients (%)</Label><Input id="canary-percent" inputMode="numeric" value={percent} onChange={(event) => setPercent(event.target.value)} /></div>
+                                <fieldset className="space-y-1"><legend className="text-sm font-medium">Sources that send all their email through the trial</legend>
+                                    <div className="flex flex-wrap gap-x-3 gap-y-1.5">{CANARY_SOURCES.map((source) => (
                                         <div key={source} className="flex items-center gap-1.5 text-xs">
                                             <Checkbox id={`canary-source-${source}`} checked={sources.includes(source)} onCheckedChange={(checked) => setSources((current) => checked === true ? [...current.filter((item) => item !== source), source] : current.filter((item) => item !== source))} />
                                             <Label htmlFor={`canary-source-${source}`} className="text-xs font-normal" title={source}>{humanizeEnum(source)}</Label>
@@ -178,14 +189,15 @@ export function PlatformEmailRoutingConsole() {
                             </div>
                         ) : null}
                         <div className="flex flex-wrap gap-2">
-                            {state === "LEGACY" ? <Button type="button" disabled={busy} onClick={() => act("START_CANARY")}>Start canary</Button> : null}
-                            {state === "SES_CANARY" ? <Button type="button" variant="outline" disabled={busy} onClick={() => act("UPDATE_CANARY")}>Update canary</Button> : null}
+                            {state === "SES_CANARY" || state === "SES" ? <Button type="button" variant="outline" className="border-destructive/40 text-destructive hover:bg-destructive/5 hover:text-destructive" disabled={busy} onClick={() => act("ROLLBACK")}>Roll back to legacy</Button> : null}
+                            {state === "SES_CANARY" ? <Button type="button" variant="outline" disabled={busy} onClick={() => act("UPDATE_CANARY")}>Update trial</Button> : null}
+                            {state === "LEGACY" ? <Button type="button" disabled={busy} onClick={() => act("START_CANARY")}>Start trial</Button> : null}
                             {state === "SES_CANARY" ? <Button type="button" disabled={busy} onClick={() => act("MOVE_TO_SES")}>Move all email</Button> : null}
-                            {state === "SES_CANARY" || state === "SES" ? <Button type="button" variant="destructive" disabled={busy} onClick={() => act("ROLLBACK")}>Roll back to legacy</Button> : null}
                         </div>
                     </div>
-                </Section>
-            ) : null}
+                )}
+            </Section>
+            </div>
         </div>
     );
 }

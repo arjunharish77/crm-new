@@ -15,6 +15,7 @@ import { countLeadAudienceForTenant, listLeadAudiencePageForTenant, type LeadAud
 import { toServerQuery } from "@/components/views/smart-view-server-query";
 import { countOpportunityAudienceForTenant, listOpportunityAudienceIdsForTenant } from "@/lib/repositories/opportunities-postgres";
 import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
 import { isSuppressed, isOptedOut } from "@/lib/server/communications";
 import { createUserNotification } from "@/lib/server/notifications";
 
@@ -531,12 +532,19 @@ export async function recordAttributionTouch(
   );
 }
 
+export type MarketingTouch = { id: string; source: string | null; medium: string | null; campaign: string | null; channel: string; touchType: "TOUCH" | "CONVERSION"; journeyName: string | null; campaignName: string | null; occurredAt: string };
+
+// The newest 50 forms, website visits, journeys and message clicks of a record. The caller checks that
+// the person can open it. Nothing for someone who can't see where leads come from.
 export async function listAttributionTouchesForRecord(user: TenantUser, recordType: JourneyModule, recordId: string) {
-  if (!user.tenantId) return [];
-  return query<any>(
-    `select id, source, medium, campaign, channel, "touchType", "journeyId", "occurredAt"
-     from "MarketingAttributionTouch" where "tenantId" = $1 and "recordType" = $2 and "recordId" = $3
-     order by "occurredAt" asc`,
+  if (!user.tenantId || isFieldHidden(user as any, "leads", "source")) return [];
+  return query<MarketingTouch>(
+    `select t.id, t.source, t.medium, t.campaign, t.channel, t."touchType", j.name as "journeyName", c.name as "campaignName", t."occurredAt"
+     from "MarketingAttributionTouch" t
+     left join "MarketingJourney" j on j.id = t."journeyId" and j."tenantId" = t."tenantId"
+     left join "MarketingCampaign" c on c.id = t."campaignId" and c."tenantId" = t."tenantId"
+     where t."tenantId" = $1 and t."recordType" = $2 and t."recordId" = $3
+     order by t."occurredAt" desc, t.id desc limit 50`,
     [user.tenantId, recordType, recordId],
   );
 }
@@ -981,7 +989,7 @@ export async function simulateJourneyAudience(user: TenantUser, journeyId: strin
     );
     if (overlapping.length) overlapCount += 1;
 
-    results.push({ recordId, log, blocked, missingTokens, overlappingJourneyIds: overlapping.map((row: any) => row.journeyId) });
+    results.push({ recordId, log: hideContactsInValue(user as any, log), blocked, missingTokens, overlappingJourneyIds: overlapping.map((row: any) => row.journeyId) });
   }
 
   return {

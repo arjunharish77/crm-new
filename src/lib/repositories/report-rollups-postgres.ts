@@ -1,13 +1,20 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, queryAsSystem } from "@/lib/db/query";
 import { createUserNotification } from "@/lib/server/notifications";
+import { assertReportAccess } from "@/lib/server/reports/access";
 
 type TenantUser = {
   id: string;
   tenantId: string | null;
   role?: { permissions?: any } | string | null;
-  permissionTemplates?: any[];
+  permissionTemplates?: any[] | null;
+  isTenantAdmin?: boolean;
+  isPlatformAdmin?: boolean;
 };
+
+// Refresh jobs save figures for the whole workspace, so they run as the system and not as whoever
+// asked. The person asking is checked when they ask (assertReportAccess below).
+const REFRESH_WORKER_ID = "report-refresh-worker";
 
 type RefreshInput = {
   reportKey: string;
@@ -28,6 +35,7 @@ const JOB_COLUMNS =
 export async function requestReportRollupRefresh(user: TenantUser, input: RefreshInput) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   if (!input.reportKey) throw new Error("REPORT_KEY_REQUIRED");
+  assertReportAccess(user, input.reportKey);
   const now = new Date().toISOString();
   const scopeType = input.scopeType ?? "ORG";
   const scopeId = input.scopeId ?? null;
@@ -64,6 +72,7 @@ export async function requestReportRollupRefresh(user: TenantUser, input: Refres
 export async function refreshReportRollupForTenant(user: TenantUser, input: RefreshInput) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   if (!input.reportKey) throw new Error("REPORT_KEY_REQUIRED");
+  assertReportAccess(user, input.reportKey);
   const now = new Date().toISOString();
   const scopeType = input.scopeType ?? "ORG";
   const scopeId = input.scopeId ?? null;
@@ -76,7 +85,7 @@ export async function refreshReportRollupForTenant(user: TenantUser, input: Refr
   });
 
   try {
-    const report = await renderRollupReport(user, input.reportKey);
+    const report = await renderRollupReport(input.reportKey, { id: REFRESH_WORKER_ID, tenantId: user.tenantId });
     const sourceWatermark = inferSourceWatermark(report) ?? now;
     const rollup = await queryOne(
       `insert into "ReportRollup"
@@ -139,6 +148,7 @@ export async function updateReportRefreshPolicyForTenant(
   if (!Number.isFinite(input.refreshIntervalMinutes) || input.refreshIntervalMinutes < 1) {
     throw new Error("INVALID_REFRESH_INTERVAL");
   }
+  assertReportAccess(user, input.reportKey);
   return upsertRefreshState(user, input.reportKey, input.scopeType ?? "ORG", input.scopeId ?? null, {
     refreshIntervalMinutes: Math.round(input.refreshIntervalMinutes),
     updatedAt: new Date().toISOString(),
@@ -229,7 +239,7 @@ export async function processPendingReportRefreshJobs(limit = 25) {
     await execute('update "ReportRefreshJob" set status = $1, "startedAt" = $2 where id = $3', ["RUNNING", startedAt, job.id]);
     try {
       const rollup = await refreshReportRollupForTenant(
-        { id: job.requestedBy ?? "report-refresh-worker", tenantId: job.tenantId },
+        { id: REFRESH_WORKER_ID, tenantId: job.tenantId },
         {
           reportKey: job.reportKey,
           scopeType: job.scopeType,
@@ -312,7 +322,7 @@ async function upsertRefreshState(
   return inserted;
 }
 
-async function renderRollupReport(user: TenantUser, reportKey: string) {
+async function renderRollupReport(reportKey: string, user: TenantUser) {
   const reports = await import("@/lib/server/inbuilt-reports");
   if (reportKey === "funnel_conversion_by_stage") return reports.getFunnelByStageReportForTenant(user);
   if (reportKey === "funnel_conversion_by_source_campaign") return reports.getFunnelBySourceCampaignReportForTenant(user);
@@ -323,7 +333,7 @@ async function renderRollupReport(user: TenantUser, reportKey: string) {
   if (reportKey === "activity_call_volume_trends") return reports.getActivityCallVolumeTrendReportForTenant(user);
   if (reportKey === "commission_payout_summary") return reports.getCommissionPayoutSummaryReportForTenant(user);
   if (reportKey === "cohort_funnel_progression") return reports.getCohortReportForTenant(user);
-  if (reportKey === "data_quality") return reports.getDataQualityReportForTenant(user);
+  if (reportKey === "data_quality") return reports.withoutSampleNames(await reports.getDataQualityReportForTenant(user));
   throw new Error("UNKNOWN_REPORT_KEY");
 }
 

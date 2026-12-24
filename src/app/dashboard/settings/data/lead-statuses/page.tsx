@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatusBadge } from "@/components/common/status-badge";
-import { StandardSheet } from "@/components/common/standard-sheet";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { SettingsSections } from "@/components/layout/settings-sections";
 import { FormField } from "@/components/common/form-field";
 import { ErrorState } from "@/components/common/error-state";
 import { useConfirm } from "@/components/common/dialogs-provider";
@@ -16,8 +17,10 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useLeadStatuses } from "@/hooks/use-lead-statuses";
+import { CallReportLimits } from "@/components/settings/call-report-limits";
 import type { StatusTone } from "@/lib/display/status";
 
 type Category = "OPEN" | "CONVERTED" | "LOST";
@@ -50,6 +53,7 @@ export default function LeadStatusesPage() {
     const [busy, setBusy] = useState(false);
     const [editing, setEditing] = useState<Partial<Status> | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [section, setSection] = useState("statuses");
 
     const load = useCallback(async () => {
         setFailed(false);
@@ -128,66 +132,89 @@ export default function LeadStatusesPage() {
         <div className="min-w-0">
             <PageHeader
                 title="Lead statuses"
-                description="The stages a lead moves through. The category decides whether a lead counts as open, converted or lost in queues, recommendations, reports and data retention."
-                primaryAction={<Button onClick={() => { setError(null); setEditing({ tone: "neutral", category: "OPEN" }); }}><Plus className="size-4" />Add status</Button>}
+                description="The stages a lead moves through, and whether each counts as open, converted or lost."
+                primaryAction={section === "statuses" ? <Button onClick={() => { setError(null); setEditing({ tone: "neutral", category: "OPEN" }); }}><Plus className="size-4" />Add status</Button> : null}
             />
+            <SettingsSections
+                label="Lead status settings"
+                onValueChange={setSection}
+                sections={[
+                    { id: "statuses", label: "Statuses", content: <>
             <Card className="gap-0 overflow-hidden py-0">
                 {loading ? (
-                    <div className="space-y-2 p-4">{Array.from({ length: 5 }).map((_, index) => <Skeleton key={index} className="h-10" />)}</div>
+                    <div className="space-y-2 p-4">{Array.from({ length: 5 }).map((_, index) => <Skeleton key={index} className="h-8" />)}</div>
                 ) : failed ? (
                     <ErrorState description="Lead statuses couldn't be loaded." onRetry={load} />
                 ) : (
-                    <ol aria-label="Lead statuses in order" className="divide-y">
-                        {statuses.map((status, index) => (
-                            <li key={status.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
-                                <div className="flex shrink-0 flex-col">
-                                    <IconButton label={`Move ${status.label} up`} size="icon-xs" disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp className="size-3.5" /></IconButton>
-                                    <IconButton label={`Move ${status.label} down`} size="icon-xs" disabled={index === statuses.length - 1} onClick={() => move(index, 1)}><ArrowDown className="size-3.5" /></IconButton>
-                                </div>
-                                <div className="min-w-40 flex-1">
-                                    <StatusBadge tone={status.tone} label={status.label} className={status.isActive ? undefined : "opacity-60"} />
-                                </div>
-                                <span className="w-24 text-sm text-muted-foreground">{categoryLabel(status.category)}</span>
-                                <span className="w-24 text-sm tabular-nums text-muted-foreground">{(status.leadCount ?? 0).toLocaleString()} lead{status.leadCount === 1 ? "" : "s"}</span>
-                                <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                                    <Switch checked={status.isActive} onCheckedChange={(checked) => toggleActive(status, checked)} aria-label={`${status.label} can be chosen`} />
-                                    {status.isActive ? "In use" : "Off"}
-                                </label>
-                                <div className="flex items-center gap-0.5">
-                                    <IconButton label={`Edit ${status.label}`} onClick={() => { setError(null); setEditing(status); }}><Pencil className="size-4" /></IconButton>
-                                    {!status.leadCount ? (
-                                        <IconButton label={`Delete ${status.label}`} onClick={() => remove(status)} className="text-destructive"><Trash2 className="size-4" /></IconButton>
-                                    ) : null}
-                                </div>
-                            </li>
-                        ))}
-                    </ol>
+                    <Table aria-label="Lead statuses in order">
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead className="w-16">Order</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead>Counts as</TableHead>
+                                <TableHead className="text-right">Leads</TableHead>
+                                <TableHead>Can be chosen</TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {statuses.map((status, index) => (
+                                <TableRow key={status.id}>
+                                    <TableCell className="py-0.5">
+                                        <div className="flex">
+                                            <IconButton label={`Move ${status.label} up`} size="icon-xs" disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp className="size-3.5" /></IconButton>
+                                            <IconButton label={`Move ${status.label} down`} size="icon-xs" disabled={index === statuses.length - 1} onClick={() => move(index, 1)}><ArrowDown className="size-3.5" /></IconButton>
+                                        </div>
+                                    </TableCell>
+                                    <TableCell className="w-full"><StatusBadge tone={status.tone} label={status.label} className={status.isActive ? undefined : "opacity-60"} /></TableCell>
+                                    <TableCell className="text-muted-foreground">{categoryLabel(status.category)}</TableCell>
+                                    <TableCell className="text-right text-muted-foreground">{(status.leadCount ?? 0).toLocaleString()}</TableCell>
+                                    <TableCell className="py-0.5">
+                                        <label className="flex items-center gap-2 text-muted-foreground">
+                                            <Switch checked={status.isActive} onCheckedChange={(checked) => toggleActive(status, checked)} aria-label={`${status.label} can be chosen`} />
+                                            {status.isActive ? "Yes" : "No"}
+                                        </label>
+                                    </TableCell>
+                                    <TableCell className="py-0.5">
+                                        <div className="flex items-center justify-end gap-0.5">
+                                            <IconButton label={`Edit ${status.label}`} onClick={() => { setError(null); setEditing(status); }}><Pencil className="size-4" /></IconButton>
+                                            {!status.leadCount ? (
+                                                <IconButton label={`Delete ${status.label}`} onClick={() => remove(status)} className="text-muted-foreground hover:text-destructive"><Trash2 className="size-4" /></IconButton>
+                                            ) : <span className="size-7" aria-hidden />}
+                                        </div>
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
                 )}
             </Card>
-            <p className="mt-3 text-sm text-muted-foreground">
-                A status with leads can&apos;t be deleted: turn it off instead. It stays on those leads but can&apos;t be chosen for new changes.
-            </p>
+            <p className="mt-2 text-xs text-muted-foreground">A status that leads have can&apos;t be deleted. Turn it off instead: those leads keep it, and it can&apos;t be chosen any more.</p>
+                    </> },
+                    { id: "limits", label: "Report limits and working hours", content: loading || failed ? null : <CallReportLimits stagesKey={statuses.map((status) => `${status.key}:${status.label}:${status.category}:${status.isActive}`).join()} /> },
+                ]}
+            />
 
-            <StandardSheet
+            <StandardDialog maxWidth="xs"
                 open={!!editing}
                 onClose={() => setEditing(null)}
                 title={editing?.id ? "Edit status" : "Add status"}
                 actions={<><Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button><Button isLoading={busy} onClick={save}>{editing?.id ? "Save changes" : "Add status"}</Button></>}
             >
                 {editing ? (
-                    <div className="space-y-5">
+                    <div className="space-y-4">
                         <FormField id="lead-status-label" label="Name" required error={error}>
-                            <Input value={editing.label ?? ""} maxLength={60} onChange={(event) => setEditing({ ...editing, label: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter") save(); }} autoFocus />
+                            <Input aria-label="Name" value={editing.label ?? ""} maxLength={60} onChange={(event) => setEditing({ ...editing, label: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter") save(); }} autoFocus />
                         </FormField>
-                        <FormField id="lead-status-category" label="Category" required help={CATEGORIES.find((item) => item.value === (editing.category ?? "OPEN"))?.help}>
+                        <FormField id="lead-status-category" label="Counts as" required help={CATEGORIES.find((item) => item.value === (editing.category ?? "OPEN"))?.help}>
                             <Select value={editing.category ?? "OPEN"} onValueChange={(value) => setEditing({ ...editing, category: value as Category })}>
-                                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                                <SelectTrigger aria-label="Counts as" className="w-full"><SelectValue /></SelectTrigger>
                                 <SelectContent>{CATEGORIES.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
                             </Select>
                         </FormField>
                         <FormField id="lead-status-tone" label="Colour">
                             <Select value={editing.tone ?? "neutral"} onValueChange={(value) => setEditing({ ...editing, tone: value as StatusTone })}>
-                                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                                <SelectTrigger aria-label="Colour" className="w-full"><SelectValue /></SelectTrigger>
                                 <SelectContent>
                                     {TONES.map((item) => (
                                         <SelectItem key={item.value} value={item.value}><StatusBadge tone={item.value} label={item.label} /></SelectItem>
@@ -202,7 +229,7 @@ export default function LeadStatusesPage() {
                         {editing.id ? <p className="text-xs text-muted-foreground">Key: <span className="font-mono">{editing.key}</span> (used by integrations; it doesn&apos;t change when you rename).</p> : null}
                     </div>
                 ) : null}
-            </StandardSheet>
+            </StandardDialog>
         </div>
     );
 }

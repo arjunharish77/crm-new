@@ -42,7 +42,7 @@ export default function EditEmailTemplatePage() {
           variant="inline"
           title="This is a plain-text template"
           description="Plain-text templates are edited in Settings › Integrations › Email, SMS & WhatsApp."
-          action={<Button asChild variant="outline" size="sm"><Link href={PLAIN_TEMPLATES_PATH}>Open Email, SMS &amp; WhatsApp</Link></Button>}
+          action={<Button asChild variant="outline" size="sm"><Link href={PLAIN_TEMPLATES_PATH}>Open Email settings</Link></Button>}
         />
       </div>
     );

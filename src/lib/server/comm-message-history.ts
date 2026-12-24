@@ -2,6 +2,7 @@ import { withTransaction } from "@/lib/db/transaction";
 import { canUseModule } from "@/lib/module-access";
 import { assertRecordVisibleForUser } from "@/lib/server/crm";
 import { readSentSnapshot, type SnapshotViewer } from "@/lib/server/comm-sent-snapshots";
+import { hideContactsInText, HIDDEN_EMAIL, visibleAddress } from "@/lib/server/record-privacy";
 import { SnapshotError } from "@/lib/communication-snapshots/format";
 import { listMessageEvents } from "@/lib/server/comm-timeline";
 import { buildInertPreviewDocument, scrubRecipientLinks } from "@/lib/communication-timeline/preview";
@@ -127,18 +128,20 @@ export async function getMessageHistoryForUser(viewer: MessageHistoryViewer, mes
     } else {
       const document = snapshot.content;
       const html = document.html ? [document.html, document.compliance.footerHtml].filter(Boolean).join("") : null;
+      // The customer's address is their lead's email: hidden with it, as are numbers and addresses in the message.
+      const addresses = (list: string[]) => list.map((address) => visibleAddress(viewer as never, address) ?? HIDDEN_EMAIL);
       const text = document.text ? [document.text, document.compliance.footerText].filter(Boolean).join("\n\n") : null;
       content = {
         available: true,
-        subject: document.subject,
+        subject: hideContactsInText(viewer as never, document.subject),
         from: document.headers.from,
-        to: document.headers.to,
-        cc: document.headers.cc,
+        to: addresses(document.headers.to),
+        cc: addresses(document.headers.cc),
         // readSentSnapshot already empties BCC for non-admins; kept explicit here.
-        bcc: admin ? document.headers.bcc : [],
+        bcc: admin ? addresses(document.headers.bcc) : [],
         replyTo: document.headers.replyTo,
-        previewDocument: html ? buildInertPreviewDocument(html) : null,
-        text: scrubRecipientLinks(text),
+        previewDocument: html ? buildInertPreviewDocument(hideContactsInText(viewer as never, html)) : null,
+        text: hideContactsInText(viewer as never, scrubRecipientLinks(text)),
         attachments: [],
       };
     }

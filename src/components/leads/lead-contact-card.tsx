@@ -1,8 +1,6 @@
 'use client';
 
-import { motion } from 'framer-motion';
 import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -15,11 +13,10 @@ import {
     Building2,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { fadeInUp } from '@/lib/motion';
 import { useClickToCall } from '@/hooks/use-click-to-call';
 import { useEmailComposer } from '@/components/communications/composer/use-email-composer';
 import { EmailComposerDialog } from '@/components/communications/composer/email-composer-dialog';
-import { cn } from '@/lib/utils';
+import { LeadStatusBadge } from '@/components/leads/lead-status';
 import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { PhoneText, usePhoneDisplayFormat } from "@/components/common/phone-text";
 import { displayPhone } from "@/lib/phone-client";
@@ -37,16 +34,6 @@ interface LeadContactCardProps {
     };
     onCreateActivity?: () => void;
     onCreateOpportunity?: () => void;
-}
-
-// Same status -> tone mapping convention used in leads/columns.tsx (M3 tokens,
-// no dedicated "success" role in this theme, so the qualified/contacted state
-// reuses "tertiary" the way the columns table does for CONVERTED).
-function getStatusClassName(status: string): string {
-    const s = status.toLowerCase();
-    if (s === 'new') return 'bg-primary/8 text-primary border-primary/20';
-    if (s === 'qualified' || s === 'contacted') return 'bg-tertiary/12 text-tertiary border-tertiary/25';
-    return 'bg-muted text-muted-foreground border-border';
 }
 
 export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }: LeadContactCardProps) {
@@ -70,10 +57,10 @@ export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }:
         }
     };
 
-    const statusClassName = getStatusClassName(lead.status);
 
     return (
-        <motion.div initial="initial" animate="animate" variants={fadeInUp}>
+        // The same fade-up the card always had, as a CSS animation (no animation library for one fade).
+        <div className="animate-in fade-in-0 slide-in-from-bottom-4 duration-300">
             <Card className="gap-0 rounded-2xl border bg-surface-container-lowest py-0 transition-all duration-300 hover:border-primary/30 hover:shadow-[0_8px_32px_rgba(0,0,0,0.06)]">
                 {/* Header */}
                 <div className="border-b border-border/50 p-3">
@@ -89,12 +76,7 @@ export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }:
                                 </div>
                             )}
                         </div>
-                        <Badge
-                            variant="outline"
-                            className={cn("h-5 text-xs font-semibold uppercase tracking-wide", statusClassName)}
-                        >
-                            {lead.status}
-                        </Badge>
+                        <LeadStatusBadge value={lead.status} />
                     </div>
                 </div>
 
@@ -185,6 +167,6 @@ export function LeadContactCard({ lead, onCreateActivity, onCreateOpportunity }:
                 </div>
             </Card>
             <EmailComposerDialog composer={emailComposer} recordLabel={lead.name} />
-        </motion.div>
+        </div>
     );
 }

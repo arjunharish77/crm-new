@@ -13,14 +13,14 @@ interface OpportunityStageHistoryProps {
 // move it was given for.
 export function OpportunityStageHistoryList({ history }: OpportunityStageHistoryProps) {
     if (history.length === 0) {
-        return <p className="py-6 text-center text-sm text-muted-foreground">No stage changes yet.</p>;
+        return <p className="py-4 text-center text-sm text-muted-foreground">No stage changes yet.</p>;
     }
 
     return (
         <ol className="divide-y rounded-lg border">
             {history.map((item) => (
                 <li key={item.id} data-stage-history-item className="px-3 py-2.5">
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm [&>span]:min-w-0 [&>span]:break-words">
                         <span className="text-muted-foreground">{item.fromStage ? item.fromStage.name : "Created in"}</span>
                         <ArrowRight className="size-3.5 text-muted-foreground" aria-label="to" />
                         <span className="font-medium">{item.toStage.name}</span>

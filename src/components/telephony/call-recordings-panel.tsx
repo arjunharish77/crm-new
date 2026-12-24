@@ -98,7 +98,7 @@ function CallRecordingsPanelContent({ entityType, entityId }: Props) {
             </div>}
             {busyId && <p role="status" className="text-sm text-muted-foreground">Requesting recording access…</p>}
             {loading ? (
-                <p className="text-sm text-muted-foreground">Loading...</p>
+                <p className="text-sm text-muted-foreground">Loading…</p>
             ) : loadError ? <ErrorState description="Call recordings could not be loaded." onRetry={() => setAttempt(value => value + 1)} /> : calls.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No calls logged for this record yet.</p>
             ) : (

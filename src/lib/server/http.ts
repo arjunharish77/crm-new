@@ -10,6 +10,7 @@ import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access
 import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { PASSWORD_CHANGE_REQUIRED, PASSWORD_CHANGE_REQUIRED_MESSAGE, PasswordChangeRequiredError } from "@/lib/server/password-change-required";
 import { UnsupportedFilterError } from "@/lib/query-filters";
+import { ReportTooLargeError } from "@/lib/server/report-too-large";
 
 export function unauthorized(message = "Unauthorized") {
   return NextResponse.json({ message }, { status: 401 });
@@ -193,7 +194,7 @@ const MODULE_DISPLAY_NAMES: Record<string, string> = {
   OPPORTUNITIES: "Opportunities", FORMS: "Forms", AUTOMATIONS: "Automations", REPORTS: "Reports",
   MARKETING: "Marketing Communications", JOURNEY_ORCHESTRATION: "Journey Orchestration",
   PREDICTIVE_SCORING: "Predictive Scoring", NEXT_BEST_ACTION: "Next-Best Action", AI_COPILOT: "AI Copilot",
-  DISTRIBUTION: "Distribution Engine", PARTNERS: "Partners", PAYOUTS: "Payouts", GAMIFICATION: "Gamification",
+  DISTRIBUTION: "Lead distribution", PARTNERS: "Partners", PAYOUTS: "Payouts", GAMIFICATION: "Gamification",
   PRODUCT_CATALOG: "Product Catalog", COUNSELING: "Learning and Counseling Operations", TELEPHONY: "Telephony",
   SERVICE_DESK: "Service Desk", QUALITY_MANAGEMENT: "Quality Management", DATA_PLATFORM: "Data Platform",
   MARKETPLACE: "Marketplace", DEVOPS_OPS: "DevOps & Ops",
@@ -221,10 +222,14 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof RateLimitExceededError) return tooManyRequests("Too many requests -- please slow down.", error.retryAfterSeconds);
   // Role module permissions (thrown from requireCurrentUser): a 403 naming the module.
   if (error instanceof ModuleAccessError) return forbidden(error.userMessage);
+  // A role check refused the caller (auth.ts) in a route that doesn't answer it itself: a refusal, not a fault.
+  if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
   // Call outcome settings (dispositions.ts, 16 Dec 2026).
   if (error instanceof Error && error.message in DISPOSITION_SETTING_MESSAGES) return NextResponse.json({ code: "USER_MESSAGE", message: DISPOSITION_SETTING_MESSAGES[error.message] }, { status: error.message === "DISPOSITION_FIELD_NOT_FOUND" ? 404 : 400 });
   // Permission template actions, owner changes, notes on a view-only record (template-access.ts).
   if (error instanceof AccessDeniedError) return forbidden(error.userMessage);
+  // A report over more records than the server may hold at once (report-too-large.ts).
+  if (error instanceof ReportTooLargeError) return userMessage(error.message, 422);
   // WP-10: an administrator-set temporary password must be replaced first (thrown from
   // requireCurrentUser; password-change-required.ts). lib/api.ts sends the browser to /change-password.
   if (error instanceof PasswordChangeRequiredError) return NextResponse.json({ code: PASSWORD_CHANGE_REQUIRED, message: PASSWORD_CHANGE_REQUIRED_MESSAGE }, { status: 403 });
@@ -279,10 +284,10 @@ export function serverError(message = "Internal server error", error?: unknown) 
   }
   // A send or enrolment whose Smart View audience can't be worked out exactly.
   if (error instanceof Error && error.message === "AUDIENCE_VIEW_NOT_FOUND") {
-    return NextResponse.json({ message: "This audience's Smart View was deleted or archived. Choose another audience.", code: error.message }, { status: 400 });
+    return NextResponse.json({ message: "This audience's view was deleted or archived. Choose another audience.", code: error.message }, { status: 400 });
   }
   if (error instanceof Error && error.message === "AUDIENCE_FILTER_UNSUPPORTED") {
-    return NextResponse.json({ message: `This audience's Smart View uses a filter (${(error as any).field ?? "unknown"}) that can't be applied to a send. Edit the view or choose another audience.`, code: error.message }, { status: 400 });
+    return NextResponse.json({ message: `This audience's view uses a filter (${(error as any).field ?? "unknown"}) that can't be applied to a send. Edit the view or choose another audience.`, code: error.message }, { status: 400 });
   }
   // A strict filter (Smart Views) the server can't apply: say which, never widen the result.
   if (error instanceof UnsupportedFilterError) {

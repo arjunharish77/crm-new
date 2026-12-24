@@ -1,5 +1,5 @@
 // Application defaults. Client-safe: the create dialog and the server share them.
-export type OwnerCandidate = { id: string; teamId: string | null; eligible: boolean };
+export type OwnerCandidate = { id: string; teamId: string | null; eligible: boolean; reportsToActor?: boolean };
 export type ApplicationImplied = { leadId: string | null; opportunityId: string | null; programId: string | null };
 
 // Owner = the record's owner (lead first, then opportunity), as long as the creator would still
@@ -8,7 +8,7 @@ export function pickApplicationOwner(candidates: Array<OwnerCandidate | null>, a
     for (const candidate of candidates) {
         if (!candidate?.eligible) continue;
         if (candidate.id === actor.id) return candidate.id;
-        if (actor.access === "ALL") return candidate.id;
+        if (actor.access === "ALL" || candidate.reportsToActor) return candidate.id;
         if (actor.access === "TEAM" && actor.teamId && candidate.teamId === actor.teamId) return candidate.id;
     }
     return actor.id;

@@ -94,7 +94,9 @@ export async function listKnowledgeBaseArticlesForTenant(user: TenantUser, categ
     values.push(categoryId);
     clauses.push(`"categoryId" = $${values.length}`);
   }
-  return query<any>(`select ${ARTICLE_COLUMNS} from "KnowledgeBaseArticle" where ${clauses.join(" and ")} order by title asc, version desc`, values);
+  // The "Was this helpful?" votes of each version.
+  const votes = (helpful: boolean) => `(select count(*)::int from "KnowledgeBaseArticleFeedback" f where f."tenantId" = "KnowledgeBaseArticle"."tenantId" and f."articleId" = "KnowledgeBaseArticle".id and f."isHelpful" = ${helpful})`;
+  return query<any>(`select ${ARTICLE_COLUMNS}, ${votes(true)} as "helpfulCount", ${votes(false)} as "unhelpfulCount" from "KnowledgeBaseArticle" where ${clauses.join(" and ")} order by title asc, version desc`, values);
 }
 
 async function getActiveArticleBySlug(tenantId: string, slug: string) {

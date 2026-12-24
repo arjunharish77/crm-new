@@ -6,9 +6,11 @@ import { Laptop, LogOut } from "lucide-react";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { ErrorState } from "@/components/common/error-state";
 import { apiFetch } from "@/lib/api";
+import { describeDevice } from "@/lib/display/device";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
 
 type SessionRow = {
@@ -20,16 +22,6 @@ type SessionRow = {
     expiresAt: string;
     isCurrent: boolean;
 };
-
-function describeDevice(userAgent: string | null) {
-    if (!userAgent) return "Unknown device";
-    if (/mobile/i.test(userAgent)) return "Mobile browser";
-    if (/chrome/i.test(userAgent)) return "Chrome";
-    if (/firefox/i.test(userAgent)) return "Firefox";
-    if (/safari/i.test(userAgent)) return "Safari";
-    if (/edg/i.test(userAgent)) return "Edge";
-    return "Browser";
-}
 
 // Sign-in & security › Sessions (My account, UI/UX plan decision 8).
 export function SessionsSection() {
@@ -98,14 +90,27 @@ export function SessionsSection() {
             </div>
 
             <Card className="overflow-hidden py-0">
-                {loading ? (
-                    <p role="status" className="p-4 text-sm text-muted-foreground">Loading…</p>
+                {loading && sessions.length === 0 ? (
+                    // One row the size of a session (there is always this device), so the card doesn't
+                    // grow when the list arrives. A reload after signing a device out keeps the rows.
+                    <div role="status" className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
+                        <span className="sr-only">Loading sessions</span>
+                        <div className="flex min-w-0 max-w-full items-start gap-3">
+                            <Skeleton className="mt-0.5 size-5 shrink-0" />
+                            <div className="space-y-1">
+                                <Skeleton className="h-[22px] w-56 max-w-full" />
+                                <Skeleton className="h-3 w-64 max-w-full" />
+                                <Skeleton className="h-3 w-32 max-w-full" />
+                            </div>
+                        </div>
+                        <Skeleton className="h-8 w-20" />
+                    </div>
                 ) : loadError ? <ErrorState variant="inline" description="Sessions couldn't be loaded." onRetry={load} /> : sessions.length === 0 ? (
-                    <p className="p-4 text-sm text-muted-foreground">No active sessions.</p>
+                    <p className="px-3 py-2 text-sm text-muted-foreground">No active sessions.</p>
                 ) : (
                     <div className="divide-y">
                         {sessions.map((session) => (
-                            <div key={session.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                            <div key={session.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
                                 <div className="flex min-w-0 max-w-full items-start gap-3">
                                     <Laptop className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
                                     <div className="min-w-0 break-words">

@@ -3,8 +3,14 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useUrlState } from "@/hooks/use-url-state";
+import { Segmented } from "@/components/ui/segmented";
+import { TabCount, tabListClass, tabTriggerClass, useTabRowOverflow, type TabLevel } from "@/components/ui/tabs";
 
-export type PageTab<T extends string = string> = { value: T; label: React.ReactNode; count?: number };
+// Kept here for the places that already import them from this file.
+export { arrowTarget } from "@/components/ui/tabs";
+export { moveRadio } from "@/components/ui/segmented";
+
+export type PageTab<T extends string = string> = { value: T; label: React.ReactNode; count?: number; icon?: React.ReactNode; disabled?: boolean };
 
 // Page-level tabs (UI/UX plan Phase 1): one row of underline tabs whose current value lives in the
 // URL (?tab=...), so a reload, a shared link or Back keeps the same tab. Proper tab semantics
@@ -14,21 +20,36 @@ export function usePageTab<T extends string>(tabs: readonly PageTab<T>[], fallba
     return useUrlState<T>(key, fallback, { allowed: tabs.map((tab) => tab.value) });
 }
 
-export function PageTabs<T extends string>({ tabs, value, onChange, label, className }: {
+/**
+ * The app's tab row (the one look is in `ui/tabs.tsx`). `level="section"` is for a row inside
+ * another tab's panel: the same look, one step quieter; a row inside an element with
+ * `role="tabpanel"` gets that by itself. Too many tabs scroll sideways with a fade.
+ */
+export function PageTabs<T extends string>({ tabs, value, onChange, label, className, level, idPrefix = "tab" }: {
     tabs: readonly PageTab<T>[];
     value: T;
     onChange: (value: T) => void;
     label: string;
     className?: string;
+    level?: TabLevel;
+    /** Each tab's id is `${idPrefix}-${value}`; change it for a second row whose values could repeat the first's. */
+    idPrefix?: string;
 }) {
+    const row = useTabRowOverflow<HTMLDivElement>();
     const refs = React.useRef<Array<HTMLButtonElement | null>>([]);
-    const move = (index: number) => {
-        const next = (index + tabs.length) % tabs.length;
-        refs.current[next]?.focus();
-        onChange(tabs[next].value);
+    const move = (from: number, step: 1 | -1) => {
+        // Skips tabs that are switched off; stops after one full round.
+        for (let tries = 0, next = from; tries < tabs.length; tries += 1) {
+            next = (next + step + tabs.length) % tabs.length;
+            if (tabs[next].disabled) continue;
+            refs.current[next]?.focus();
+            onChange(tabs[next].value);
+            return;
+        }
     };
+    const noneSelected = !tabs.some((tab) => tab.value === value);
     return (
-        <div role="tablist" aria-label={label} className={cn("-mb-px flex min-w-0 gap-1 overflow-x-auto border-b [scrollbar-width:none]", className)}>
+        <div ref={row} role="tablist" aria-label={label} className={cn(tabListClass, className)}>
             {tabs.map((tab, index) => {
                 const selected = tab.value === value;
                 return (
@@ -37,23 +58,22 @@ export function PageTabs<T extends string>({ tabs, value, onChange, label, class
                         ref={(node) => { refs.current[index] = node; }}
                         type="button"
                         role="tab"
-                        id={`tab-${tab.value}`}
+                        id={`${idPrefix}-${tab.value}`}
                         aria-selected={selected}
-                        tabIndex={selected ? 0 : -1}
+                        disabled={tab.disabled}
+                        tabIndex={selected || (noneSelected && index === 0) ? 0 : -1}
                         onClick={() => onChange(tab.value)}
                         onKeyDown={(event) => {
-                            if (event.key === "ArrowRight") { event.preventDefault(); move(index + 1); }
-                            if (event.key === "ArrowLeft") { event.preventDefault(); move(index - 1); }
-                            if (event.key === "Home") { event.preventDefault(); move(0); }
-                            if (event.key === "End") { event.preventDefault(); move(tabs.length - 1); }
+                            if (event.key === "ArrowRight") { event.preventDefault(); move(index, 1); }
+                            if (event.key === "ArrowLeft") { event.preventDefault(); move(index, -1); }
+                            if (event.key === "Home") { event.preventDefault(); move(-1, 1); }
+                            if (event.key === "End") { event.preventDefault(); move(tabs.length, -1); }
                         }}
-                        className={cn(
-                            "inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                            selected ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
-                        )}
+                        className={tabTriggerClass(level)}
                     >
+                        {tab.icon}
                         {tab.label}
-                        {typeof tab.count === "number" ? <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">{tab.count.toLocaleString()}</span> : null}
+                        {typeof tab.count === "number" ? <TabCount>{tab.count.toLocaleString()}</TabCount> : null}
                     </button>
                 );
             })}
@@ -61,35 +81,6 @@ export function PageTabs<T extends string>({ tabs, value, onChange, label, class
     );
 }
 
-// A small choice between two to five views of the same thing (List / Board, Day / Week).
-export function SegmentedControl<T extends string>({ options, value, onChange, label, className }: {
-    options: readonly { value: T; label: React.ReactNode; icon?: React.ReactNode }[];
-    value: T;
-    onChange: (value: T) => void;
-    label: string;
-    className?: string;
-}) {
-    return (
-        <div role="radiogroup" aria-label={label} className={cn("inline-flex items-center rounded-md border border-border-strong bg-card p-0.5", className)}>
-            {options.map((option) => {
-                const selected = option.value === value;
-                return (
-                    <button
-                        key={option.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => onChange(option.value)}
-                        className={cn(
-                            "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4",
-                            selected ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
-                        )}
-                    >
-                        {option.icon}
-                        {option.label}
-                    </button>
-                );
-            })}
-        </div>
-    );
-}
+// A small choice between two to five views of the same thing (List / Board, Day / Week): the
+// app's one segmented switch, which lives in `ui/segmented.tsx`.
+export const SegmentedControl = Segmented;

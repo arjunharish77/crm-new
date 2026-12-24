@@ -2,11 +2,13 @@
 
 import * as React from "react";
 import { usePathname } from "next/navigation";
+import { noteAppPage } from "@/lib/app-navigation";
 import { ErrorState } from "@/components/common/error-state";
 import { useModuleAccess } from "@/hooks/use-module-access";
 import { permissionModuleForPage } from "@/lib/module-access";
 import { NavigationDrawer } from "./NavigationDrawer";
 import { Header } from "./header";
+import { PAGE_CONTENT_ID, SkipLink } from "./skip-link";
 import { ImpersonationBanner } from "./impersonation-banner";
 import { MaintenanceBanner } from "./maintenance-banner";
 import { KeyboardShortcutsProvider } from "@/lib/keyboard-shortcuts";
@@ -14,6 +16,8 @@ import { PageTitleProvider } from "@/components/app-states/page-title";
 import { storageGet, storageSet } from "@/lib/storage";
 import { useAuth } from "@/providers/auth-provider";
 import { AgentPanelDock } from "@/components/telephony/agent-panel-dock";
+import { WhatsAppChatProvider } from "@/components/whatsapp/chat-provider";
+import { DrilldownProvider } from "@/components/reports/drilldown";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
     const [mounted, setMounted] = React.useState(false);
@@ -32,6 +36,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const blockedModule = pageModule && !can(pageModule.key) ? pageModule : null;
     const [settingsExpanded, setSettingsExpanded] = React.useState(false);
     React.useEffect(() => { if (!inSettings) setSettingsExpanded(false); }, [inSettings]);
+    React.useEffect(() => { noteAppPage(pathname); }, [pathname]);
     const chromeRef = React.useRef<HTMLDivElement>(null);
 
     React.useEffect(() => {
@@ -74,7 +79,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="flex min-h-dvh bg-background">
             <div className="hidden w-16 shrink-0 border-r bg-sidebar md:block" />
             <main className="min-w-0 flex-1">
-                <div className="h-14 border-b" />
+                <div className="h-12 border-b" />
                 <div className="m-4 h-28 rounded-xl border bg-card/60" />
             </main>
         </div>
@@ -83,7 +88,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return (
         <KeyboardShortcutsProvider>
             <PageTitleProvider>
+            <WhatsAppChatProvider>
+            <DrilldownProvider>
             <div ref={shellRef} className="flex min-h-dvh bg-background" data-slot="app-shell">
+                <SkipLink />
                 <NavigationDrawer open={isMobile ? mobileOpen : inSettings ? settingsExpanded : desktopOpen} isMobile={isMobile} toggleDrawer={toggleDrawer} />
                 <main id="main-content" className="flex min-w-0 flex-1 flex-col">
                     <div ref={chromeRef} className="sticky top-0 z-30 bg-card" data-slot="app-chrome">
@@ -91,16 +99,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                         <MaintenanceBanner />
                         <Header onToggleNavigation={toggleDrawer} navigationOpen={mobileOpen} />
                     </div>
-                    <div className="min-w-0 flex-1 px-4 py-4 lg:px-6">
+                    <div id={PAGE_CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 scroll-mt-(--app-header-offset) px-4 py-3 outline-none in-data-[chat-button=on]:pb-36 md:in-data-[chat-button=on]:pb-16 lg:px-5">
                         {/* A page whose module the role can't use says so instead of looking empty
                             (role module permissions, lib/module-access.ts). */}
                         {blockedModule ? (
-                            <ErrorState kind="permission" title={`Your role can't see ${blockedModule.label.toLowerCase()}`} description="Ask an admin if you need access." />
+                            <ErrorState kind="permission" title={`You don't have access to ${blockedModule.key === "views" ? "views" : blockedModule.label.toLowerCase()}`} description="A workspace admin can change this in Settings › Roles & permissions." />
                         ) : children}
                     </div>
                 </main>
                 <AgentPanelDock />
             </div>
+            </DrilldownProvider>
+            </WhatsAppChatProvider>
             </PageTitleProvider>
         </KeyboardShortcutsProvider>
     );

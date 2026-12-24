@@ -259,7 +259,7 @@ describe("POST /api/communications/providers/[id]/webhook-token/reveal", () => {
 describe("messaging connectors screen", () => {
   const provider = { id: PROVIDER, name: "BSP", channel: "WHATSAPP", providerType: "GENERIC_HTTP", isActive: true, webhookConfigured: true, webhookUrlMasked: `${BASE}/${PROVIDER}/********` } as any;
   const render = (shown: Record<string, unknown> | null) => renderToStaticMarkup(createElement(DialogsProvider, null, createElement(ProviderDeliveryWebhook, {
-    provider, s: { shownProviderWebhook: shown, setShownProviderWebhook: () => undefined, setCommunicationProviders: () => undefined } as any,
+    provider, shown: shown as any, onShown: () => undefined, onProviders: () => undefined,
   })));
 
   it("shows the masked URL with Reveal and New URL, never the token", () => {

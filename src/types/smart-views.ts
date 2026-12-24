@@ -5,6 +5,8 @@ export type SmartViewModule =
     | "OPPORTUNITIES"
     | "ACTIVITIES"
     | "TASKS"
+    | "CASES"
+    | "APPLICATIONS"
     | "PARTNERS"
     | "PAYOUTS"
     | "REPORTS";

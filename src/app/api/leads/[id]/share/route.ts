@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getLeadForTenant, getRecordShareForTenant, upsertRecordShareForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { reportsTo } from "@/lib/server/reporting-line";
 import { assertLeadAction } from "@/lib/server/template-access";
 
 type Params = { params: Promise<{ id: string }> };
@@ -10,10 +11,11 @@ type Params = { params: Promise<{ id: string }> };
 // app: the record's own owner, or anyone whose role isn't OWN-scoped (TEAM/ALL) -- not every
 // user who merely has read access via an existing share, which would let a shared user
 // re-share further.
-function canManageSharing(user: any, lead: any) {
+async function canManageSharing(user: any, lead: any) {
   if (lead.ownerId === user.id) return true;
   const permissions = user.role && typeof user.role === "object" ? user.role.permissions : null;
-  return permissions?.recordAccess === "TEAM" || permissions?.recordAccess === "ALL";
+  if (permissions?.recordAccess === "TEAM" || permissions?.recordAccess === "ALL") return true;
+  return reportsTo(user, lead.ownerId);
 }
 
 export async function GET(request: Request, { params }: Params) {
@@ -37,7 +39,7 @@ export async function PUT(request: Request, { params }: Params) {
     const { id } = await params;
     const lead = await getLeadForTenant(user, id);
     if (!lead) return NextResponse.json({ message: "Lead not found" }, { status: 404 });
-    if (!canManageSharing(user, lead)) return forbidden("Only this lead's owner or a team/org-scoped user can manage sharing");
+    if (!(await canManageSharing(user, lead))) return forbidden("Only this lead's owner or a team/org-scoped user can manage sharing");
     const body = await request.json().catch(() => ({}));
     const share = await upsertRecordShareForTenant(user, "LEAD", id, {
       sharedUserIds: Array.isArray(body?.sharedUserIds) ? body.sharedUserIds : [],

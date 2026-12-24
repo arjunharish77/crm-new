@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/layout/page-header";
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Sparkles, CheckCircle2, XCircle, Loader2, Plus } from "lucide-react";
+import { CheckCircle2, XCircle, Loader2, Plus } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -18,7 +18,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { SettingsSections } from "@/components/layout/settings-sections";
+import { Section } from "@/components/common/section";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { ListPager, usePagedList } from "@/components/common/list-pager";
+import { differs, UnsavedGuard } from "../../components/unsaved-guard";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 
 type AiSettings = {
@@ -41,6 +45,8 @@ type AiSettings = {
 // UI audit 2026-12-16: AI-01 (bug) a failed load shows an error with retry instead of "Loading…" forever;
 // AI-02/AI-03 the allowed modules are a labelled fieldset of checkboxes (keyboard operable, plain names,
 // no duplicate id); AI-04 sentence case and punctuation; AI-05 labels on the prompt-template inputs.
+// Settings standard (24 Dec 2026): the three parts are the shared settings tabs (?section=), values sit in
+// rows with short boxes, and a prompt template is written in a window instead of a form above the list.
 export default function AiAssistantSettingsPage() {
     const [settings, setSettings] = useState<AiSettings | null>(null);
     const [saving, setSaving] = useState(false);
@@ -52,8 +58,16 @@ export default function AiAssistantSettingsPage() {
 
     const [templates, setTemplates] = useState<any[]>([]);
     const [editingTemplate, setEditingTemplate] = useState<{ key: string; name: string; template: string } | null>(null);
+    // What the template window opened with (closing it by accident asks before typed text is lost), and its save.
+    const [openedTemplate, setOpenedTemplate] = useState<{ key: string; name: string; template: string } | null>(null);
+    const [savingTemplate, setSavingTemplate] = useState(false);
+    const openTemplate = (template: { key: string; name: string; template: string }) => { setOpenedTemplate(template); setEditingTemplate(template); };
 
     const [usage, setUsage] = useState<any>(null);
+
+    // The list of recent requests shows twelve at a time, so the tab stays on one screen.
+
+    const recentPages = usePagedList<any>(usage?.recent ?? [], 12);
 
     const loadSettings = () => {
         setLoadError(false);
@@ -104,7 +118,8 @@ export default function AiAssistantSettingsPage() {
     };
 
     const saveTemplate = async () => {
-        if (!editingTemplate?.key || !editingTemplate.template) return;
+        if (!editingTemplate?.key || !editingTemplate.template || savingTemplate) return;
+        setSavingTemplate(true);
         try {
             await apiFetch("/ai/prompt-templates", { method: "POST", body: JSON.stringify(editingTemplate) });
             toast.success("New template version saved");
@@ -112,6 +127,8 @@ export default function AiAssistantSettingsPage() {
             loadTemplates();
         } catch (error: any) {
             toast.error(error?.message || "Failed to save template");
+        } finally {
+            setSavingTemplate(false);
         }
     };
 
@@ -127,238 +144,243 @@ export default function AiAssistantSettingsPage() {
     const gate = aiSettingsGate(settings, loadError);
     if (gate !== "ready" || !settings) return <AiAssistantLoadState gate={gate === "ready" ? "loading" : gate} onRetry={() => void loadSettings()} />;
 
+    const providerTab = (
+        <div className="min-w-0">
+            <Section title="AI assistant" layout="split" description="Off by default. No AI call is ever made while this is off, whatever the provider below.">
+                <div className="flex items-center gap-3">
+                    <Switch id="ai-enabled" checked={settings.enabled} onCheckedChange={(checked) => setSettings({ ...settings, enabled: checked })} />
+                    <Label htmlFor="ai-enabled">Turn on the AI assistant</Label>
+                </div>
+            </Section>
+            <Section title="Provider" layout="split" description="Any service that speaks the Chat Completions format: OpenAI, Azure OpenAI, or your own server (vLLM, Ollama, LM Studio, LocalAI).">
+                <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-3">
+                    <div className="w-64 min-w-0 max-w-full space-y-1.5">
+                        <Label htmlFor="ai-field-1">Provider mode</Label>
+                        <Select value={settings.providerMode} onValueChange={(value) => setSettings({ ...settings, providerMode: value as AiSettings["providerMode"] })}>
+                            <SelectTrigger id="ai-field-1" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="DISABLED">Disabled</SelectItem>
+                                <SelectItem value="EXTERNAL_API">External API (e.g. OpenAI-compatible)</SelectItem>
+                                <SelectItem value="SELF_HOSTED">Self-hosted (your own inference server)</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    <div className="w-64 min-w-0 max-w-full space-y-1.5">
+                        <Label htmlFor="ai-field-2">Model name</Label>
+                        <Input id="ai-field-2" value={settings.model ?? ""} onChange={(e) => setSettings({ ...settings, model: e.target.value || null })} placeholder="e.g. gpt-4o-mini" />
+                    </div>
+                    <div className="w-64 min-w-0 max-w-full space-y-1.5">
+                        <Label htmlFor="ai-field-4">API key {settings.secretConfig?.apiKey ? "(configured)" : ""}</Label>
+                        <Input id="ai-field-4" type="password" value={apiKeyInput} onChange={(e) => setApiKeyInput(e.target.value)} placeholder={settings.secretConfig?.apiKey || "Leave blank to keep existing"} />
+                    </div>
+                </div>
+                <div className="max-w-[49rem] min-w-0 space-y-1.5">
+                    <Label htmlFor="ai-field-3">Endpoint URL</Label>
+                    <Input id="ai-field-3"
+                        value={settings.endpointUrl ?? ""}
+                        onChange={(e) => setSettings({ ...settings, endpointUrl: e.target.value || null })}
+                        placeholder="https://api.openai.com/v1 or your self-hosted server's URL"
+                    />
+                    <p className="text-xs text-muted-foreground">The assistant calls <code className="break-all">POST {"{endpoint}"}/chat/completions</code>. Both provider modes work the same way; only the address differs.</p>
+                </div>
+            </Section>
+            <Section title="Limits" layout="split" description="Leave a spend limit empty for no limit.">
+                <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-3">
+                    <div className="w-32 space-y-1.5">
+                        <Label htmlFor="ai-field-5">Max tokens</Label>
+                        <Input id="ai-field-5" type="number" value={settings.maxTokensPerRequest} onChange={(e) => setSettings({ ...settings, maxTokensPerRequest: Number(e.target.value) || 1024 })} aria-describedby="ai-field-5-help" />
+                        <p id="ai-field-5-help" className="text-xs text-muted-foreground">Per request</p>
+                    </div>
+                    <div className="w-32 space-y-1.5">
+                        <Label htmlFor="ai-field-6">Timeout (ms)</Label>
+                        <Input id="ai-field-6" type="number" value={settings.timeoutMs} onChange={(e) => setSettings({ ...settings, timeoutMs: Number(e.target.value) || 30000 })} />
+                    </div>
+                    <div className="w-32 space-y-1.5">
+                        <Label htmlFor="ai-field-7">Daily spend (USD)</Label>
+                        <Input id="ai-field-7"
+                            type="number"
+                            placeholder="No limit"
+                            value={settings.dailySpendLimitUsd ?? ""}
+                            onChange={(e) => setSettings({ ...settings, dailySpendLimitUsd: e.target.value ? Number(e.target.value) : null })}
+                        />
+                    </div>
+                    <div className="w-36 space-y-1.5">
+                        <Label htmlFor="ai-field-8">Monthly spend (USD)</Label>
+                        <Input id="ai-field-8"
+                            type="number"
+                            placeholder="No limit"
+                            value={settings.monthlySpendLimitUsd ?? ""}
+                            onChange={(e) => setSettings({ ...settings, monthlySpendLimitUsd: e.target.value ? Number(e.target.value) : null })}
+                        />
+                    </div>
+                </div>
+            </Section>
+            <Section title="Where it can be used" layout="split">
+                <fieldset className="min-w-0 space-y-2" data-ai-modules>
+                    <legend className="sr-only">Allowed modules</legend>
+                    <div className="flex flex-wrap gap-x-5 gap-y-2">
+                        {AI_MODULES.map(({ key: moduleKey, label }) => {
+                            const active = settings.allowedModules.includes(moduleKey);
+                            return (
+                                <div key={moduleKey} className="flex items-center gap-2">
+                                    <Checkbox
+                                        id={`ai-module-${moduleKey.toLowerCase()}`}
+                                        checked={active}
+                                        onCheckedChange={(checked) =>
+                                            setSettings({
+                                                ...settings,
+                                                allowedModules: checked === true ? [...settings.allowedModules.filter((m) => m !== moduleKey), moduleKey] : settings.allowedModules.filter((m) => m !== moduleKey),
+                                            })
+                                        }
+                                    />
+                                    <Label htmlFor={`ai-module-${moduleKey.toLowerCase()}`} className="font-normal">{label}</Label>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </fieldset>
+            </Section>
+            <Section title="Approval for one-off messages" layout="split" description="Applies to AI-drafted sends and to messages typed with &quot;Send message&quot; on a lead or opportunity. Workspace admins' own messages aren't held. Campaigns and automations are unaffected.">
+                <div className="flex items-center gap-3">
+                    <Switch
+                        id="ai-approval"
+                        checked={settings.approvalRequiredForExternalSends}
+                        onCheckedChange={(checked) => setSettings({ ...settings, approvalRequiredForExternalSends: checked })}
+                    />
+                    <Label htmlFor="ai-approval">Require a second admin&apos;s approval</Label>
+                </div>
+            </Section>
+            <div className="space-y-2 pt-3">
+                <div className="flex flex-wrap gap-2">
+                    <Button onClick={saveSettings} disabled={saving || testing}>{saving ? "Saving…" : "Save settings"}</Button>
+                    <Button variant="outline" onClick={testConnection} disabled={testing || saving || hasUnsavedSettings || !settings.enabled || settings.providerMode === "DISABLED"}>
+                        {testing ? <Loader2 className="size-4 animate-spin" /> : null}
+                        Test connection
+                    </Button>
+                </div>
+                {hasUnsavedSettings && <p className="text-sm text-muted-foreground">Save settings before testing the connection. The test uses the saved endpoint, model and API key.</p>}
+                {!settings.enabled && <p className="text-sm text-muted-foreground">Turn on the AI assistant and save a provider configuration to test it.</p>}
+                {testResult && (
+                    <Alert variant={testResult.ok ? "default" : "destructive"}>
+                        {testResult.ok ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}
+                        <AlertDescription>{testResult.message}</AlertDescription>
+                    </Alert>
+                )}
+            </div>
+        </div>
+    );
+
+    const templatesTab = (
+        <div className="min-w-0 space-y-2">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <p className="min-w-0 flex-1 basis-72 text-sm text-muted-foreground">The instructions the assistant is given for each task. The built-in ones are used until you save your own version.</p>
+                <Button size="sm" onClick={() => openTemplate({ key: "", name: "", template: "" })}>
+                    <Plus className="size-4" />
+                    New template version
+                </Button>
+            </div>
+            {templates.length === 0 ? <p className="text-sm text-muted-foreground">No custom template versions yet.</p> : (
+                <ul className="divide-y border-y">
+                    {templates.map((template) => (
+                        <li key={template.id} className="flex min-h-9 min-w-0 flex-wrap items-center justify-between gap-x-3 py-1 text-sm">
+                            <div className="min-w-0 break-all">
+                                <span className="font-medium">{template.name}</span>{" "}
+                                <span className="text-xs text-muted-foreground">{template.key} v{template.version}</span>
+                            </div>
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                <StatusBadge tone={template.isActive ? "success" : "neutral"} label={template.isActive ? "Active" : "Inactive"} />
+                                <Button size="xs" variant="outline" aria-label={`Edit ${template.name}`} onClick={() => openTemplate({ key: template.key ?? "", name: template.name ?? "", template: template.template ?? "" })}>Edit</Button>
+                                <Switch aria-label={`${template.name} active`} checked={template.isActive} onCheckedChange={(checked) => toggleTemplateActive(template.id, checked)} />
+                            </div>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+
+    const usageTab = usage ? (
+        <div className="min-w-0 space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Card className="p-3"><p className="text-xs text-muted-foreground">Requests</p><p className="text-xl font-semibold">{usage.totals?.requests ?? 0}</p></Card>
+                <Card className="p-3"><p className="text-xs text-muted-foreground">Failures</p><p className="text-xl font-semibold">{usage.totals?.failures ?? 0}</p></Card>
+                <Card className="p-3"><p className="text-xs text-muted-foreground">Est. cost (all time)</p><p className="text-xl font-semibold">${Number(usage.totals?.cost ?? 0).toFixed(2)}</p></Card>
+                <Card className="p-3"><p className="text-xs text-muted-foreground">Avg latency</p><p className="text-xl font-semibold">{Math.round(Number(usage.totals?.avgLatencyMs ?? 0))}ms</p></Card>
+            </div>
+            {usage.budget?.costIsEstimate && (
+                <p className="text-xs text-muted-foreground">Estimated: this model isn&apos;t in the price list, so a high rate is assumed.</p>
+            )}
+            {(usage.budget?.dailyAlert || usage.budget?.monthlyAlert) && (
+                <Alert variant="destructive">
+                    <AlertDescription>
+                        {usage.budget.dailyAlert && `Today's spend ($${Number(usage.budget.spendToday).toFixed(2)}) has reached the daily limit. `}
+                        {usage.budget.monthlyAlert && `This month's spend ($${Number(usage.budget.spendThisMonth).toFixed(2)}) has reached the monthly limit.`}
+                    </AlertDescription>
+                </Alert>
+            )}
+            <div className="grid min-w-0 gap-x-8 gap-y-3 lg:grid-cols-2">
+                <div className="min-w-0">
+                    <h2 className="mb-1 text-sm font-semibold">By module</h2>
+                    <div className="text-sm">
+                        {(usage.byModule ?? []).length === 0 ? <p className="text-muted-foreground">Nothing yet.</p> : null}
+                        {(usage.byModule ?? []).map((row: any) => (
+                            <div key={row.module} className="flex justify-between border-b py-1 last:border-0">
+                                <span>{aiModuleLabel(row.module)}</span>
+                                <span className="text-muted-foreground">{row.requests} requests · ${Number(row.cost).toFixed(2)}</span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+                <div className="min-w-0">
+                    <h2 className="mb-1 text-sm font-semibold">Recent requests</h2>
+                    <div className="text-sm">
+                        {(usage.recent ?? []).length === 0 ? <p className="text-muted-foreground">Nothing yet.</p> : null}
+                        {recentPages.items.map((row: any) => (
+                            <div key={row.id} className="flex min-w-0 flex-wrap items-center justify-between border-b py-1 last:border-0">
+                                <span>{aiModuleLabel(row.module)} · {formatWorkspaceDateTime(row.createdAt)}</span>
+                                <StatusBadge tone={row.status === "SUCCESS" ? "success" : "danger"} label={row.status === "SUCCESS" ? "Succeeded" : row.status === "FAILED" ? "Failed" : String(row.status ?? "")} />
+                            </div>
+                        ))}
+                    </div>
+                    <ListPager paging={recentPages} label="Recent requests" className="mt-2" />
+                </div>
+            </div>
+        </div>
+    ) : (
+        <FormSkeleton rows={2} label="Loading usage" />
+    );
+
     return (
-        <div className="min-w-0 space-y-4 break-words">
+        <div className="min-w-0 break-words">
             <PageHeader title={AI_ASSISTANT_TITLE} description={AI_ASSISTANT_DESCRIPTION} />
+            <SettingsSections label="AI assistant settings" sections={[
+                { id: "provider", label: "Provider and guardrails", content: providerTab },
+                { id: "templates", label: "Prompt templates", content: templatesTab },
+                { id: "usage", label: "Usage and cost", content: usageTab },
+            ]} />
 
-            <Tabs defaultValue="provider">
-                <TabsList className="mb-4">
-                    <TabsTrigger value="provider">Provider and guardrails</TabsTrigger>
-                    <TabsTrigger value="templates">Prompt templates</TabsTrigger>
-                    <TabsTrigger value="usage">Usage and cost</TabsTrigger>
-                </TabsList>
-
-                <TabsContent value="provider" className="space-y-4">
-                    <Card className="min-w-0 space-y-4 p-4 sm:p-5">
-                        <div className="flex min-w-0 flex-wrap items-center justify-between">
-                            <div>
-                                <Label htmlFor="ai-enabled" className="text-sm font-semibold">Turn on the AI assistant</Label>
-                                <p id="ai-enabled-help" className="text-xs text-muted-foreground">Off by default. No AI call is ever made while this is off, whatever the provider mode below.</p>
+            <StandardDialog open={!!editingTemplate} onClose={() => { if (!savingTemplate) setEditingTemplate(null); }} maxWidth="sm" title="Prompt template" subtitle="Saving adds a new version for this key. Earlier versions are kept."
+                actions={<><Button variant="outline" disabled={savingTemplate} onClick={() => setEditingTemplate(null)}>Cancel</Button><Button onClick={saveTemplate} disabled={savingTemplate || !editingTemplate?.key || !editingTemplate?.template}>{savingTemplate ? "Saving…" : "Save as new version"}</Button></>}>
+                {editingTemplate ? (
+                    <div className="space-y-3">
+                        <UnsavedGuard dirty={differs(editingTemplate, openedTemplate)} pending={savingTemplate} />
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="min-w-0 space-y-1.5">
+                                <Label htmlFor="ai-template-key">Key</Label>
+                                <Input id="ai-template-key" placeholder="For example summarize_record" value={editingTemplate.key} onChange={(e) => setEditingTemplate({ ...editingTemplate, key: e.target.value })} />
                             </div>
-                            <Switch id="ai-enabled" aria-describedby="ai-enabled-help" checked={settings.enabled} onCheckedChange={(checked) => setSettings({ ...settings, enabled: checked })} />
-                        </div>
-
-                        <div className="grid gap-4 md:grid-cols-2">
-                            <div className="min-w-0 space-y-2">
-                                <Label htmlFor="ai-field-1">Provider mode</Label>
-                                <Select value={settings.providerMode} onValueChange={(value) => setSettings({ ...settings, providerMode: value as AiSettings["providerMode"] })}>
-                                    <SelectTrigger id="ai-field-1" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="DISABLED">Disabled</SelectItem>
-                                        <SelectItem value="EXTERNAL_API">External API (e.g. OpenAI-compatible)</SelectItem>
-                                        <SelectItem value="SELF_HOSTED">Self-hosted (your own inference server)</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                            <div className="min-w-0 space-y-2">
-                                <Label htmlFor="ai-field-2">Model name</Label>
-                                <Input id="ai-field-2" value={settings.model ?? ""} onChange={(e) => setSettings({ ...settings, model: e.target.value || null })} placeholder="e.g. gpt-4o-mini" />
-                            </div>
-                            <div className="min-w-0 space-y-2 md:col-span-2">
-                                <Label htmlFor="ai-field-3">Endpoint URL</Label>
-                                <Input id="ai-field-3"
-                                    value={settings.endpointUrl ?? ""}
-                                    onChange={(e) => setSettings({ ...settings, endpointUrl: e.target.value || null })}
-                                    placeholder="https://api.openai.com/v1 or your self-hosted server's URL"
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                    A Chat Completions-compatible endpoint (<code className="break-all">POST {"{endpoint}"}/chat/completions</code>) — supported by OpenAI, Azure OpenAI,
-                                    and most self-hosted inference servers (vLLM, Ollama, LM Studio, LocalAI). Same code path for both provider modes; only the endpoint differs.
-                                </p>
-                            </div>
-                            <div className="min-w-0 space-y-2">
-                                <Label htmlFor="ai-field-4">API key {settings.secretConfig?.apiKey ? "(configured)" : ""}</Label>
-                                <Input id="ai-field-4" type="password" value={apiKeyInput} onChange={(e) => setApiKeyInput(e.target.value)} placeholder={settings.secretConfig?.apiKey || "Leave blank to keep existing"} />
-                            </div>
-                            <div className="min-w-0 space-y-2">
-                                <Label htmlFor="ai-field-5">Max tokens per request</Label>
-                                <Input id="ai-field-5" type="number" value={settings.maxTokensPerRequest} onChange={(e) => setSettings({ ...settings, maxTokensPerRequest: Number(e.target.value) || 1024 })} />
-                            </div>
-                            <div className="min-w-0 space-y-2">
-                                <Label htmlFor="ai-field-6">Timeout (ms)</Label>
-                                <Input id="ai-field-6" type="number" value={settings.timeoutMs} onChange={(e) => setSettings({ ...settings, timeoutMs: Number(e.target.value) || 30000 })} />
-                            </div>
-                            <div className="min-w-0 space-y-2">
-                                <Label htmlFor="ai-field-7">Daily spend limit (USD, blank = no limit)</Label>
-                                <Input id="ai-field-7"
-                                    type="number"
-                                    value={settings.dailySpendLimitUsd ?? ""}
-                                    onChange={(e) => setSettings({ ...settings, dailySpendLimitUsd: e.target.value ? Number(e.target.value) : null })}
-                                />
-                            </div>
-                            <div className="min-w-0 space-y-2">
-                                <Label htmlFor="ai-field-8">Monthly spend limit (USD, blank = no limit)</Label>
-                                <Input id="ai-field-8"
-                                    type="number"
-                                    value={settings.monthlySpendLimitUsd ?? ""}
-                                    onChange={(e) => setSettings({ ...settings, monthlySpendLimitUsd: e.target.value ? Number(e.target.value) : null })}
-                                />
+                            <div className="min-w-0 space-y-1.5">
+                                <Label htmlFor="ai-template-name">Display name</Label>
+                                <Input id="ai-template-name" value={editingTemplate.name} onChange={(e) => setEditingTemplate({ ...editingTemplate, name: e.target.value })} />
                             </div>
                         </div>
-
-                        <fieldset className="min-w-0 space-y-2" data-ai-modules>
-                            <legend className="text-sm font-medium">Allowed modules</legend>
-                            <div className="flex flex-wrap gap-x-5 gap-y-2">
-                                {AI_MODULES.map(({ key: moduleKey, label }) => {
-                                    const active = settings.allowedModules.includes(moduleKey);
-                                    return (
-                                        <div key={moduleKey} className="flex items-center gap-2">
-                                            <Checkbox
-                                                id={`ai-module-${moduleKey.toLowerCase()}`}
-                                                checked={active}
-                                                onCheckedChange={(checked) =>
-                                                    setSettings({
-                                                        ...settings,
-                                                        allowedModules: checked === true ? [...settings.allowedModules.filter((m) => m !== moduleKey), moduleKey] : settings.allowedModules.filter((m) => m !== moduleKey),
-                                                    })
-                                                }
-                                            />
-                                            <Label htmlFor={`ai-module-${moduleKey.toLowerCase()}`} className="font-normal">{label}</Label>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </fieldset>
-
-                        <div className="flex min-w-0 flex-wrap items-center justify-between border-t pt-4">
-                            <div>
-                                <Label htmlFor="ai-approval" className="text-sm font-semibold">Require a second admin&apos;s approval for one-off messages</Label>
-                                <p className="text-xs text-muted-foreground">Applies to AI-drafted sends and to messages typed with &quot;Send message&quot; on a lead or opportunity. Workspace admins&apos; own messages aren&apos;t held. Campaigns and automations are unaffected.</p>
-                            </div>
-                            <Switch
-                                id="ai-approval"
-                                checked={settings.approvalRequiredForExternalSends}
-                                onCheckedChange={(checked) => setSettings({ ...settings, approvalRequiredForExternalSends: checked })}
-                            />
+                        <div className="min-w-0 space-y-1.5">
+                            <Label htmlFor="ai-template-text">Template text</Label>
+                            <Textarea id="ai-template-text" rows={8} placeholder="{{tokens}} are allowed" value={editingTemplate.template} onChange={(e) => setEditingTemplate({ ...editingTemplate, template: e.target.value })} />
                         </div>
-
-                        <div className="flex min-w-0 flex-wrap items-center justify-between border-t pt-4">
-                            <div className="flex flex-wrap gap-2">
-                                <Button variant="outline" onClick={testConnection} disabled={testing || saving || hasUnsavedSettings || !settings.enabled || settings.providerMode === "DISABLED"}>
-                                    {testing ? <Loader2 className="size-4 animate-spin" /> : null}
-                                    Test connection
-                                </Button>
-                                <Button onClick={saveSettings} disabled={saving || testing}>{saving ? "Saving…" : "Save settings"}</Button>
-                            </div>
-                        </div>
-                        {hasUnsavedSettings && <p className="text-sm text-muted-foreground">Save settings before testing the connection. The test uses the saved endpoint, model and API key.</p>}
-                        {!settings.enabled && <p className="text-sm text-muted-foreground">Turn on the AI assistant and save a provider configuration to test it.</p>}
-                        {testResult && (
-                            <Alert variant={testResult.ok ? "default" : "destructive"}>
-                                {testResult.ok ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}
-                                <AlertDescription>{testResult.message}</AlertDescription>
-                            </Alert>
-                        )}
-                    </Card>
-                </TabsContent>
-
-                <TabsContent value="templates" className="space-y-4">
-                    <Card className="p-5">
-                        <div className="mb-3 flex items-center justify-between">
-                            <p className="text-sm font-semibold">Prompt templates</p>
-                            <Button size="sm" variant="outline" onClick={() => setEditingTemplate({ key: "", name: "", template: "" })}>
-                                <Plus className="size-4" />
-                                New / edit template
-                            </Button>
-                        </div>
-                        {editingTemplate && (
-                            <div className="mb-4 space-y-2 rounded-lg border p-3">
-                                <div className="grid gap-2 md:grid-cols-2">
-                                    <div className="min-w-0 space-y-1.5">
-                                        <Label htmlFor="ai-template-key">Key</Label>
-                                        <Input id="ai-template-key" placeholder="For example summarize_record" value={editingTemplate.key} onChange={(e) => setEditingTemplate({ ...editingTemplate, key: e.target.value })} />
-                                    </div>
-                                    <div className="min-w-0 space-y-1.5">
-                                        <Label htmlFor="ai-template-name">Display name</Label>
-                                        <Input id="ai-template-name" value={editingTemplate.name} onChange={(e) => setEditingTemplate({ ...editingTemplate, name: e.target.value })} />
-                                    </div>
-                                </div>
-                                <div className="min-w-0 space-y-1.5">
-                                    <Label htmlFor="ai-template-text">Template text</Label>
-                                    <Textarea id="ai-template-text" rows={5} placeholder="{{tokens}} are allowed" value={editingTemplate.template} onChange={(e) => setEditingTemplate({ ...editingTemplate, template: e.target.value })} />
-                                </div>
-                                <div className="flex justify-end gap-2">
-                                    <Button variant="outline" size="sm" onClick={() => setEditingTemplate(null)}>Cancel</Button>
-                                    <Button size="sm" onClick={saveTemplate}>Save as new version</Button>
-                                </div>
-                            </div>
-                        )}
-                        <div className="space-y-1.5">
-                            {templates.length === 0 && <p className="text-xs text-muted-foreground">No custom template versions yet — built-in defaults are used until you edit one.</p>}
-                            {templates.map((template) => (
-                                <div key={template.id} className="flex min-w-0 flex-wrap items-center justify-between rounded-md border px-3 py-2 text-sm">
-                                    <div className="min-w-0 break-all">
-                                        <span className="font-semibold">{template.name}</span>{" "}
-                                        <span className="text-xs text-muted-foreground">{template.key} v{template.version}</span>
-                                    </div>
-                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                        <StatusBadge tone={template.isActive ? "success" : "neutral"} label={template.isActive ? "Active" : "Inactive"} />
-                                        <Switch aria-label={`${template.name} active`} checked={template.isActive} onCheckedChange={(checked) => toggleTemplateActive(template.id, checked)} />
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </Card>
-                </TabsContent>
-
-                <TabsContent value="usage" className="space-y-4">
-                    {usage ? (
-                        <>
-                            <div className="grid gap-3 md:grid-cols-4">
-                                <Card className="p-4"><p className="text-xs text-muted-foreground">Requests</p><p className="text-xl font-semibold">{usage.totals?.requests ?? 0}</p></Card>
-                                <Card className="p-4"><p className="text-xs text-muted-foreground">Failures</p><p className="text-xl font-semibold">{usage.totals?.failures ?? 0}</p></Card>
-                                <Card className="p-4"><p className="text-xs text-muted-foreground">Est. cost (all time)</p><p className="text-xl font-semibold">${Number(usage.totals?.cost ?? 0).toFixed(2)}</p></Card>
-                                <Card className="p-4"><p className="text-xs text-muted-foreground">Avg latency</p><p className="text-xl font-semibold">{Math.round(Number(usage.totals?.avgLatencyMs ?? 0))}ms</p></Card>
-                            </div>
-                            {usage.budget?.costIsEstimate && (
-                                <p className="text-xs text-muted-foreground">Estimated: this model isn&apos;t in the price list, so a high rate is assumed.</p>
-                            )}
-                            {(usage.budget?.dailyAlert || usage.budget?.monthlyAlert) && (
-                                <Alert variant="destructive">
-                                    <AlertDescription>
-                                        {usage.budget.dailyAlert && `Today's spend ($${Number(usage.budget.spendToday).toFixed(2)}) has reached the daily limit. `}
-                                        {usage.budget.monthlyAlert && `This month's spend ($${Number(usage.budget.spendThisMonth).toFixed(2)}) has reached the monthly limit.`}
-                                    </AlertDescription>
-                                </Alert>
-                            )}
-                            <Card className="p-4">
-                                <p className="mb-2 text-sm font-semibold">By module</p>
-                                <div className="space-y-1 text-sm">
-                                    {(usage.byModule ?? []).map((row: any) => (
-                                        <div key={row.module} className="flex justify-between border-b py-1 last:border-0">
-                                            <span>{aiModuleLabel(row.module)}</span>
-                                            <span className="text-muted-foreground">{row.requests} requests · ${Number(row.cost).toFixed(2)}</span>
-                                        </div>
-                                    ))}
-                                </div>
-                            </Card>
-                            <Card className="p-4">
-                                <p className="mb-2 text-sm font-semibold">Recent requests</p>
-                                <div className="space-y-1 text-xs">
-                                    {(usage.recent ?? []).map((row: any) => (
-                                        <div key={row.id} className="flex min-w-0 flex-wrap items-center justify-between border-b py-1 last:border-0">
-                                            <span>{aiModuleLabel(row.module)} — {formatWorkspaceDateTime(row.createdAt)}</span>
-                                            <StatusBadge tone={row.status === "SUCCESS" ? "success" : "danger"} label={row.status === "SUCCESS" ? "Succeeded" : row.status === "FAILED" ? "Failed" : String(row.status ?? "")} />
-                                        </div>
-                                    ))}
-                                </div>
-                            </Card>
-                        </>
-                    ) : (
-                        <FormSkeleton rows={2} label="Loading usage" />
-                    )}
-                </TabsContent>
-            </Tabs>
+                    </div>
+                ) : null}
+            </StandardDialog>
         </div>
     );
 }

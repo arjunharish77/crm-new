@@ -66,7 +66,7 @@ export function CommunicationEventsPanel({ entityType, entityId }: Props) {
             </div>
             {loading ? <FormSkeleton rows={2} label="Loading communication events" /> : null}
             {!loading && loadError ? <ErrorState description="Communication events could not be loaded." onRetry={() => setAttempt(value => value + 1)} /> : null}
-            {!loading && !loadError && events.length === 0 ? <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No communication events yet.</div> : null}
+            {!loading && !loadError && events.length === 0 ? <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">No communication events yet.</div> : null}
             {events.map((event) => {
                 const Icon = iconForChannel(event.channel);
                 return (

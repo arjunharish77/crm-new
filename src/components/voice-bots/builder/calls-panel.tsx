@@ -16,7 +16,10 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { segmentedItemClass, segmentedListClass } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
+import { QueueExportButton } from "@/components/exports/queue-export-button";
+import { tableExportRequest } from "@/lib/table-export-keys";
 import { PhoneText, usePhoneDisplayFormat } from "@/components/common/phone-text";
 import { displayPhone } from "@/lib/phone-client";
 
@@ -59,10 +62,14 @@ export function CallsPanel({ botId, canManage, initialCallId = null }: { botId: 
     const [selected, setSelected] = useState<string | null>(initialCallId);
     const [testOpen, setTestOpen] = useState(false);
     const [toListen, setToListen] = useState(false);
+    // This person sees only the calls of leads they can open; the page says so.
+    const [limited, setLimited] = useState(false);
 
     const load = useCallback(async () => {
         try {
-            setCalls((await apiFetch<{ calls: CallRow[] }>(`/voice-bots/${botId}/calls${toListen ? "?toListen=1" : ""}`)).calls);
+            const answer = await apiFetch<{ calls: CallRow[]; limited?: boolean }>(`/voice-bots/${botId}/calls${toListen ? "?toListen=1" : ""}`);
+            setCalls(answer.calls);
+            setLimited(answer.limited === true);
             setFailed(false);
         } catch {
             setFailed(true);
@@ -87,26 +94,27 @@ export function CallsPanel({ botId, canManage, initialCallId = null }: { botId: 
         }
     };
 
-    if (failed && !calls) return <div className="py-6"><ErrorState description="The bot's calls couldn't be loaded." onRetry={load} /></div>;
-    if (!calls) return <div className="space-y-3 py-6"><Skeleton className="h-6 w-40" /><Skeleton className="h-32 w-full" /></div>;
+    if (failed && !calls) return <div className="py-4"><ErrorState description="The bot's calls couldn't be loaded." onRetry={load} /></div>;
+    if (!calls) return <div className="space-y-3 py-4"><Skeleton className="h-6 w-40" /><Skeleton className="h-32 w-full" /></div>;
 
     const callMyPhone = canManage ? <Button variant="outline" onClick={() => setTestOpen(true)}><PhoneOutgoing className="size-4" />Call my phone</Button> : null;
     return (
-        <div className="space-y-4 py-6">
+        <div className="space-y-4 py-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                     <h2 className="text-base font-semibold">Calls</h2>
-                    <p className="max-w-2xl text-sm text-muted-foreground">This bot&apos;s phone calls, newest first. Each answered call adds the bot&apos;s activity, with its summary and fields, to the lead or opportunity. Unanswered calls are tried again per the Calling tab.</p>
+                    <p className="max-w-2xl text-sm text-muted-foreground">{limited ? "This bot's phone calls with leads you can open, newest first. " : "This bot's phone calls, newest first. "}Each answered call adds the bot&apos;s activity, with its summary and fields, to the lead or opportunity. Unanswered calls are tried again per the Calling tab.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    <div className="inline-flex rounded-md border p-0.5" role="group" aria-label="Which calls">
+                    <div className={segmentedListClass} role="group" aria-label="Which calls">
                         {[{ value: false, label: "All calls" }, { value: true, label: "To listen" }].map((option) => (
                             <button key={option.label} type="button" aria-pressed={toListen === option.value} onClick={() => setToListen(option.value)}
-                                className={cn("h-8 rounded px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", toListen === option.value ? "bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:bg-muted")}>
+                                className={segmentedItemClass(toListen === option.value)}>
                                 {option.label}
                             </button>
                         ))}
                     </div>
+                    {calls.length ? <QueueExportButton moduleName="REPORTS" filters={tableExportRequest("VOICE_BOT_CALLS", { botId, toListen: toListen ? "1" : "" })} /> : null}
                     {callMyPhone}
                 </div>
             </div>
@@ -209,7 +217,7 @@ function CallSheet({ botId, callId, onClose }: { botId: string; callId: string |
         <StandardSheet open={!!callId} onClose={onClose} title={call ? call.leadName ?? displayPhone(call.phone, phoneFormat) : "Call"} description={call ? `${TRIGGER[call.trigger] ?? call.trigger}${call.attempt > 1 ? ` · attempt ${call.attempt}` : ""} · ${formatWorkspaceRelativeTime(call.dialedAt ?? call.createdAt)}` : undefined}
             actions={<Button variant="outline" onClick={onClose}>Close</Button>}>
             {!call ? <p className="text-sm text-muted-foreground" role="status">Loading…</p> : (
-                <div className="space-y-5">
+                <div className="space-y-4">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
                         {status ? <StatusBadge tone={status.tone} label={status.label} /> : null}
                         {call.outcomeLabel ? <span>{call.outcomeLabel}</span> : null}

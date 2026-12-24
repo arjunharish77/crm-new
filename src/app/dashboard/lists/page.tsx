@@ -7,14 +7,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
-import { Eye, ListFilter, ListPlus, Plus, Search } from "lucide-react";
-import { Card } from "@/components/ui/card";
+import { ListFilter, ListPlus, Plus } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { DataTable } from "@/components/ui/data-table";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/common/status-badge";
+import { ListToolbar } from "@/components/common/list-toolbar";
+import { PAGE_WIDE } from "@/components/layout/page-width";
+import { plural } from "@/lib/bulk-selection";
 import { Button } from "@/components/ui/button";
-import { Button as UiButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -49,6 +50,10 @@ type LeadListSummary = {
     createdAt?: string;
 };
 
+function ListTypeBadge({ type }: { type: LeadListSummary["type"] }) {
+    return <StatusBadge tone={type === "SMART" ? "info" : "neutral"} label={type === "SMART" ? "Smart" : "Static"} />;
+}
+
 export default function LeadListsPage() {
     const router = useRouter();
     const mountedRef = useRef(false);
@@ -56,6 +61,7 @@ export default function LeadListsPage() {
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [open, setOpen] = useState(false);
+    const [saving, setSaving] = useState(false);
     const [filterOpen, setFilterOpen] = useState(false);
     const [form, setForm] = useState({ name: "", description: "", type: "SMART" });
     const [filters, setFilters] = useState<FilterGroup[]>([]);
@@ -78,7 +84,7 @@ export default function LeadListsPage() {
             }
         } catch {
             if (mountedRef.current) {
-                setFetchError("Failed to load lists.");
+                setFetchError("The lists couldn't be loaded.");
             }
         } finally {
             if (mountedRef.current) {
@@ -95,7 +101,7 @@ export default function LeadListsPage() {
         };
     }, [fetchLists]);
 
-    // Lets the global create menu (header.tsx) open this page's own real "New List" dialog on
+    // Lets the global create menu (header.tsx) open this page's own real "New list" dialog on
     // load -- read via window.location, not next/navigation's useSearchParams, matching this
     // app's existing convention (views/page.tsx, tasks/page.tsx) since this page isn't wrapped
     // in a Suspense boundary.
@@ -108,9 +114,10 @@ export default function LeadListsPage() {
 
     const createList = async () => {
         if (!form.name.trim()) {
-            toast.error("List name is required");
+            toast.error("Give the list a name");
             return;
         }
+        setSaving(true);
         try {
             await apiFetch("/lead-lists", {
                 method: "POST",
@@ -125,10 +132,17 @@ export default function LeadListsPage() {
             setFilters([]);
             fetchLists();
         } catch {
-            toast.error("Failed to create list");
+            toast.error("The list couldn't be created");
+        } finally {
+            setSaving(false);
         }
     };
 
+    const typeCounts = useMemo(() => ({
+        ALL: lists.length,
+        SMART: lists.filter((list) => list.type === "SMART").length,
+        STATIC: lists.filter((list) => list.type === "STATIC").length,
+    }), [lists]);
     const filteredLists = useMemo(() => {
         const term = search.trim().toLowerCase();
         return lists.filter((list) => {
@@ -150,147 +164,114 @@ export default function LeadListsPage() {
     const columns = useMemo<ColumnDef<LeadListSummary, any>[]>(() => [
         {
             accessorKey: "name",
-            header: "List Name",
-            size: 280,
+            header: "List",
+            size: 320,
             cell: ({ row }) => (
-                <Link
-                    href={`/dashboard/lists/${row.original.id}`}
-                    className="block text-inherit"
-                    onClick={(event) => event.stopPropagation()}
-                >
-                    <div className="font-semibold leading-tight text-primary">{row.original.name}</div>
-                    {row.original.description ? (
-                        <div className="truncate text-xs text-muted-foreground">{row.original.description}</div>
-                    ) : null}
-                </Link>
+                <div className="min-w-0">
+                    <Link
+                        href={`/dashboard/lists/${row.original.id}`}
+                        className="font-medium hover:underline"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        {row.original.name}
+                    </Link>
+                    {row.original.description ? <span className="ml-2 text-muted-foreground">{row.original.description}</span> : null}
+                </div>
             ),
         },
         {
             accessorKey: "type",
             header: "Type",
-            size: 150,
-            cell: ({ row }) => (
-                <Badge
-                    variant="outline"
-                    className={
-                        row.original.type === "SMART"
-                            ? "border-primary/20 bg-primary/10 font-semibold text-primary"
-                            : "border-border bg-muted font-semibold text-muted-foreground"
-                    }
-                >
-                    {row.original.type === "SMART" ? "Smart list" : "Static list"}
-                </Badge>
-            ),
+            size: 130,
+            cell: ({ row }) => <ListTypeBadge type={row.original.type} />,
         },
         {
             accessorKey: "count",
             header: "Leads",
-            size: 120,
-            cell: ({ row }) => (
-                <span className="font-semibold">{row.original.count ?? 0}</span>
-            ),
+            size: 100,
+            cell: ({ row }) => <span className="tabular-nums">{(row.original.count ?? 0).toLocaleString()}</span>,
         },
         {
             accessorKey: "updatedAt",
-            header: "Modified On",
+            header: "Last changed",
             size: 180,
-            cell: ({ row }) => (
-                <span className="text-sm text-muted-foreground">
-                    {row.original.updatedAt ? formatWorkspaceDateTime(row.original.updatedAt) : "-"}
-                </span>
-            ),
-        },
-        {
-            id: "actions",
-            header: "",
-            size: 120,
-            cell: ({ row }) => (
-                <UiButton
-                    asChild
-                    variant="ghost"
-                    size="sm"
-                    onClick={(event) => event.stopPropagation()}
-                >
-                    <Link
-                        href={`/dashboard/lists/${row.original.id}`}
-                    >
-                        <Eye className="size-4" />
-                        View
-                    </Link>
-                </UiButton>
-            ),
+            cell: ({ row }) => row.original.updatedAt
+                ? <span className="text-muted-foreground">{formatWorkspaceDateTime(row.original.updatedAt)}</span>
+                : <span className="text-muted-foreground">—</span>,
         },
     ], []);
 
+    const conditionCount = filters.reduce((sum, group) => sum + group.conditions.length, 0);
+    const narrowed = !!search.trim() || typeFilter !== "ALL";
+
     return (
-        <div className="min-w-0">
-            <div className="space-y-3">
-                <PageHeader title="Lead Lists" description="Segment leads into smart lists or manage membership in static lists." actions={
-                    <Button onClick={() => setOpen(true)}><Plus className="size-4" />New List</Button>
-                } />
+        <div className={PAGE_WIDE}>
+            <PageHeader
+                title="Lists"
+                description="Smart lists fill themselves from filters. Static lists hold the leads you pick."
+                primaryAction={<Button onClick={() => setOpen(true)}><Plus className="size-4" />New list</Button>}
+            />
 
-                <Card className="rounded-xl p-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <div className="relative min-w-0 flex-1 basis-60">
-                            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                            <Input
-                                aria-label="Search lists" placeholder="Search lists"
-                                value={search}
-                                onChange={(event) => setSearch(event.target.value)}
-                                className="pl-9"
-                            />
+            <DataTable exportName="Lead lists"
+                className="border"
+                storageKey="lead-lists-table"
+                data={paginatedLists}
+                columns={columns}
+                loading={loading}
+                error={fetchError}
+                onRetry={fetchLists}
+                getRowId={(row) => row.id}
+                totalItems={filteredLists.length}
+                pageIndex={pagination.pageIndex}
+                pageSize={pagination.pageSize}
+                pageSizeOptions={[25, 50, 100]}
+                onPaginationChange={setPagination}
+                onRowClick={(row) => router.push(`/dashboard/lists/${row.id}`)}
+                toolbarActions={
+                    <ListToolbar
+                        search={{ value: search, onChange: setSearch, placeholder: "Search lists", label: "Search lists" }}
+                        quickFilters={[
+                            { value: "ALL", label: "All", count: loading || fetchError ? undefined : typeCounts.ALL },
+                            { value: "SMART", label: "Smart", count: loading || fetchError ? undefined : typeCounts.SMART },
+                            { value: "STATIC", label: "Static", count: loading || fetchError ? undefined : typeCounts.STATIC },
+                        ]}
+                        quickFilter={typeFilter}
+                        onQuickFilterChange={setTypeFilter}
+                    />
+                }
+                mobileCard={(list) => (
+                    <div className="space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                            <span className="min-w-0 break-words font-medium">{list.name}</span>
+                            <ListTypeBadge type={list.type} />
                         </div>
-                        <Select value={typeFilter} onValueChange={(value) => setTypeFilter(value as any)}>
-                            <SelectTrigger aria-label="List type" className="w-full sm:w-40">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="ALL">All lists</SelectItem>
-                                <SelectItem value="SMART">Smart lists</SelectItem>
-                                <SelectItem value="STATIC">Static lists</SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <div className="flex-grow" />
-                        <span className="text-xs font-bold text-muted-foreground">
-                            {loading || fetchError ? "—" : filteredLists.length} lists
-                        </span>
+                        {list.description ? <div className="truncate text-sm text-muted-foreground">{list.description}</div> : null}
+                        <div className="text-xs text-muted-foreground">{plural(list.count ?? 0, "lead", "leads")}</div>
                     </div>
-                </Card>
-
-                <Card className="overflow-hidden rounded-xl">
-                        <DataTable
-                            storageKey="lead-lists-table"
-                            data={paginatedLists}
-                            columns={columns}
-                            loading={loading}
-                            error={fetchError}
-                            onRetry={fetchLists}
-                            getRowId={(row) => row.id}
-                            totalItems={filteredLists.length}
-                            pageIndex={pagination.pageIndex}
-                            pageSize={pagination.pageSize}
-                            pageSizeOptions={[25, 50, 100]}
-                            onPaginationChange={setPagination}
-                            onRowClick={(row) => router.push(`/dashboard/lists/${row.id}`)}
-                            emptyState={{
-                                icon: <ListFilter className="size-10 text-muted-foreground opacity-50" />,
-                                title: "No lists found",
-                                description: "Create a smart list from filters or a static list for manual membership.",
-                            }}
-                        />
-                </Card>
-            </div>
+                )}
+                emptyState={narrowed ? {
+                    title: "No lists match",
+                    description: "Try another search or type.",
+                    kind: "no-match",
+                    action: <Button variant="outline" onClick={() => { setSearch(""); setTypeFilter("ALL"); }}>Clear search and type</Button>,
+                } : {
+                    icon: <ListFilter className="size-10 text-muted-foreground opacity-50" />,
+                    title: "No lists yet",
+                    description: "Group leads to call, message or export them together.",
+                    action: <Button onClick={() => setOpen(true)}>New list</Button>,
+                }}
+            />
 
             <StandardDialog
                 open={open}
                 onClose={() => setOpen(false)}
-                title="New lead list"
+                title="New list"
                 icon={<ListPlus className="size-5" />}
                 maxWidth="sm"
                 actions={
                     <>
                         <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-                        <Button onClick={createList}>Create</Button>
+                        <Button onClick={createList} disabled={saving}>{saving ? "Creating…" : "Create list"}</Button>
                     </>
                 }
             >
@@ -300,7 +281,7 @@ export default function LeadListsPage() {
                         <Input id="list-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
                     </div>
                     <div className="space-y-2">
-                        <Label htmlFor="list-description">Description</Label>
+                        <Label htmlFor="list-description">Description (optional)</Label>
                         <Input id="list-description" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} />
                     </div>
                     <div className="space-y-2">
@@ -310,15 +291,15 @@ export default function LeadListsPage() {
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="SMART">Smart list</SelectItem>
-                                <SelectItem value="STATIC">Static list</SelectItem>
+                                <SelectItem value="SMART">Smart: fills itself from filters</SelectItem>
+                                <SelectItem value="STATIC">Static: you pick the leads</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
                     {form.type === "SMART" && (
                         <div className="flex flex-wrap items-center gap-2">
-                            <Button variant="outline" size="sm" onClick={() => setFilterOpen(true)}>Configure filters</Button>
-                            <span className="text-xs text-muted-foreground">{filters.reduce((sum, group) => sum + group.conditions.length, 0)} conditions</span>
+                            <Button variant="outline" size="sm" onClick={() => setFilterOpen(true)}>{conditionCount ? "Change filters" : "Choose filters"}</Button>
+                            <span className="text-sm text-muted-foreground">{conditionCount ? plural(conditionCount, "filter", "filters") : "Without filters, every lead is in the list."}</span>
                         </div>
                     )}
                 </div>

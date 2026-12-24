@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne } from "@/lib/db/query";
-import { createAuditLog } from "@/lib/server/crm";
+import { createAuditLog, leadStatusNames } from "@/lib/server/crm";
+import { hiddenFieldsOf, maskCaseForUser, maskLinkedLead, maskLinkedOpportunity } from "@/lib/server/record-privacy";
 import { phonePartsOfStored } from "@/lib/phone";
 import { stripPhoneParts } from "@/lib/repositories/leads-postgres";
 
@@ -281,6 +282,11 @@ export async function runDedupeScanForTenant(user: TenantUser, entityType: Entit
   return { candidatesFound: found };
 }
 
+/** A record as this person may see it: the hidden fields of its lead, opportunity or case emptied. */
+function shownRecord(user: TenantUser, entityType: EntityType, row: any) {
+  return entityType === "LEAD" ? maskLinkedLead(user as any, row) : entityType === "OPPORTUNITY" ? maskLinkedOpportunity(user as any, row) : maskCaseForUser(user as any, row);
+}
+
 export async function listDedupeMatchesForTenant(user: TenantUser, entityType: EntityType, status: "PENDING" | "MERGED" | "DISMISSED" = "PENDING") {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   const matches = await query<any>(
@@ -295,11 +301,33 @@ export async function listDedupeMatchesForTenant(user: TenantUser, entityType: E
     entityType === "LEAD"
       ? await query<any>(`select id, name, email, phone, company, "createdAt" from "Lead" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, allIds])
       : entityType === "OPPORTUNITY"
-        ? await query<any>(`select id, title, amount, "leadId", "createdAt" from "Opportunity" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, allIds])
+        ? await query<any>(`select id, title, amount, "leadId", "opportunityTypeId", "createdAt" from "Opportunity" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, allIds])
         : await query<any>(`select id, "caseNumber", subject, "requesterEmail", "statusId", "createdAt" from "Case" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, allIds]);
-  const byId = new Map(recordRows.map((r: any) => [r.id, r]));
+  const byId = new Map(recordRows.map((r: any) => [r.id, shownRecord(user, entityType, r)]));
 
   return matches.map((m: any) => ({ ...m, records: (m.recordIds as string[]).map((id) => byId.get(id)).filter(Boolean) }));
+}
+
+/** Two records someone picked themselves, put up for merging. `created`: it wasn't waiting for review already. */
+export async function createManualDedupeMatchForTenant(user: TenantUser, entityType: "LEAD" | "OPPORTUNITY", recordIds: string[]): Promise<{ id: string; created: boolean }> {
+  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  const ids = sortedIds(recordIds);
+  if (ids.length !== 2) throw new Error("SURVIVOR_NOT_IN_MATCH");
+  const found = await query<{ id: string }>(`select id from "${mergeTableForEntityType(entityType)}" where "tenantId" = $1 and id = any($2::text[]) and "mergedIntoId" is null`, [user.tenantId, ids]);
+  if (found.length !== 2) throw new Error("RECORD_NOT_FOUND");
+  const now = new Date().toISOString();
+  const row = await queryOne<{ id: string }>(
+    `insert into "DedupeMatch" (id, "tenantId", "entityType", "recordIds", "matchedRuleType", "matchScore", status, "createdAt", "updatedAt")
+     values ($1, $2, $3, $4, 'MANUAL', null, 'PENDING', $5, $5)
+     on conflict ("tenantId", "entityType", "recordIds") do update set status = 'PENDING', "dismissedBy" = null, "dismissedAt" = null, "updatedAt" = excluded."updatedAt"
+       where "DedupeMatch".status <> 'PENDING'
+     returning id`,
+    [randomUUID(), user.tenantId, entityType, ids, now],
+  );
+  if (row) return { id: row.id, created: true };
+  const waiting = await queryOne<{ id: string }>(`select id from "DedupeMatch" where "tenantId" = $1 and "entityType" = $2 and "recordIds" = $3::text[]`, [user.tenantId, entityType, ids]);
+  if (!waiting) throw new Error("RECORD_NOT_FOUND");
+  return { id: waiting.id, created: false };
 }
 
 export async function dismissDedupeMatchForTenant(user: TenantUser, matchId: string) {
@@ -338,6 +366,10 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     { table: "EmailLog", column: "entityId", entityTypeColumn: "entityType", entityTypeValue: "LEAD" },
     { table: "CommunicationOutbox", column: "entityId", entityTypeColumn: "entityType", entityTypeValue: "LEAD" },
     { table: "TelephonyCallLog", column: "leadId", cast: "uuid" },
+    // A disposition follows its lead like the call it belongs to: left behind, its promised callback
+    // could never be kept and the reports would call it missed for ever.
+    { table: "CallDisposition", column: "leadId" },
+    { table: "WhatsAppConversation", column: "leadId" },
   ],
   OPPORTUNITY: [
     { table: "Activity", column: "opportunityId" },
@@ -347,6 +379,7 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     { table: "EmailLog", column: "entityId", entityTypeColumn: "entityType", entityTypeValue: "OPPORTUNITY" },
     { table: "CommunicationOutbox", column: "entityId", entityTypeColumn: "entityType", entityTypeValue: "OPPORTUNITY" },
     { table: "TelephonyCallLog", column: "opportunityId", cast: "uuid" },
+    { table: "CallDisposition", column: "opportunityId" },
   ],
 };
 
@@ -433,18 +466,25 @@ async function repointChildRows(tenantId: string, entityType: EntityType, surviv
   return { repointed, deleted };
 }
 
-// Survivorship default: each non-null field on the more-recently-updated record wins,
-// falling back to the other record's value where the winner's is null. The caller (a human,
-// via the review UI) can override any individual field via fieldChoices before confirming.
-function computeDefaultFieldChoices(survivor: Record<string, any>, loser: Record<string, any>, fields: string[]) {
+const isEmpty = (value: unknown) => value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+
+/** Which record's value each field takes unless the person chooses: the newer record's, or the other's where the newer has none. */
+function suggestedSources(survivor: Record<string, any>, loser: Record<string, any>, fields: string[]): Record<string, string> {
   const survivorIsNewer = new Date(survivor.updatedAt).getTime() >= new Date(loser.updatedAt).getTime();
-  const primary = survivorIsNewer ? survivor : loser;
-  const secondary = survivorIsNewer ? loser : survivor;
-  const choices: Record<string, unknown> = {};
-  for (const field of fields) {
-    choices[field] = primary[field] !== null && primary[field] !== undefined ? primary[field] : secondary[field];
-  }
-  return choices;
+  const [primary, secondary] = survivorIsNewer ? [survivor, loser] : [loser, survivor];
+  return Object.fromEntries(fields.map((field) => [field, isEmpty(primary[field]) && !isEmpty(secondary[field]) ? secondary.id : primary.id]));
+}
+
+/** Fields nobody can choose: a stage belongs to one opportunity type, so with two types the kept record keeps its own. */
+function fixedFields(entityType: EntityType, survivor: Record<string, any>, loser: Record<string, any>): string[] {
+  return entityType === "OPPORTUNITY" && survivor.opportunityTypeId !== loser.opportunityTypeId ? ["stageId"] : [];
+}
+
+/** Fields hidden from this person on either record; the merge's own choice stands for them. */
+function hiddenMergeFields(user: TenantUser, entityType: EntityType, records: Record<string, any>[], fields: string[]): Set<string> {
+  const named = entityType === "CASE" ? [] : records.flatMap((record) => hiddenFieldsOf(user as any, entityType === "LEAD" ? "leads" : "opportunities", entityType === "LEAD" ? null : record.opportunityTypeId ?? null));
+  const emptied = records.flatMap((record) => { const shown = shownRecord(user, entityType, record); return fields.filter((field) => !isEmpty(record[field]) && isEmpty(shown[field])); });
+  return new Set([...named, ...emptied]);
 }
 
 const LEAD_MERGE_FIELDS = ["name", "email", "phone", "company", "source", "status", "ownerId", "tags"];
@@ -472,9 +512,105 @@ function mergeFieldsForEntityType(entityType: EntityType) {
   return entityType === "LEAD" ? LEAD_MERGE_FIELDS : entityType === "OPPORTUNITY" ? OPPORTUNITY_MERGE_FIELDS : CASE_MERGE_FIELDS;
 }
 
+const MERGE_FIELD_LABELS: Record<string, string> = {
+  name: "Name", email: "Email", phone: "Phone", company: "Company", source: "Source", status: "Status", ownerId: "Owner", tags: "Tags",
+  title: "Name", amount: "Amount", expectedCloseDate: "Expected close", priority: "Priority", stageId: "Stage",
+  subject: "Subject", description: "Description", typeId: "Type", statusId: "Status", priorityId: "Priority", queueId: "Queue",
+  requesterName: "Requester", requesterEmail: "Requester email", requesterPhone: "Requester phone",
+  relatedLeadId: "Linked lead", relatedOpportunityId: "Linked opportunity", relatedPartnerId: "Linked partner",
+};
+// The tables behind the ids a merge can choose between.
+const MERGE_NAME_TABLES: Record<string, { table: string; name: string }> = {
+  ownerId: { table: "User", name: `coalesce(nullif(btrim(name), ''), email)` }, relatedPartnerId: { table: "User", name: `coalesce(nullif(btrim(name), ''), email)` },
+  stageId: { table: "StageDefinition", name: "name" }, typeId: { table: "CaseType", name: "name" }, statusId: { table: "CaseStatus", name: "name" }, priorityId: { table: "CasePriority", name: "name" }, queueId: { table: "CaseQueue", name: "name" },
+  relatedLeadId: { table: "Lead", name: "name" }, relatedOpportunityId: { table: "Opportunity", name: "title" },
+};
+const LINKED_LABELS: Record<string, [one: string, many: string]> = {
+  Opportunity: ["opportunity", "opportunities"], Activity: ["activity", "activities"], Task: ["task", "tasks"], FormSubmission: ["form submission", "form submissions"], Note: ["note", "notes"], FileObject: ["file", "files"],
+  EmailLog: ["email", "emails"], TelephonyCallLog: ["call", "calls"], WhatsAppConversation: ["WhatsApp chat", "WhatsApp chats"], CaseComment: ["comment", "comments"], CaseAttachment: ["attachment", "attachments"],
+};
+
+export type MergeComparison = {
+  entityType: EntityType;
+  records: Array<{ id: string; label: string; createdAt: string; updatedAt: string }>;
+  /** Only fields with a different value. `keep` is the suggested record; a fixed or hidden field can't be chosen. */
+  fields: Array<{ key: string; label: string; values: Record<string, string | number | null>; keep: string; fixed: boolean; hidden: boolean }>;
+  sameFields: string[];
+  /** What moves from the other record to the kept one. */
+  moves: string[];
+};
+
+/** Two records of a match side by side, before they are merged: what this person may see of them. */
+export async function compareDedupeMatchForTenant(user: TenantUser, input: { matchId: string; survivorId: string; loserId: string }): Promise<MergeComparison> {
+  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  const match = await queryOne<any>(`select ${MATCH_COLUMNS} from "DedupeMatch" where "tenantId" = $1 and id = $2 and status = 'PENDING' limit 1`, [user.tenantId, input.matchId]);
+  if (!match) throw new Error("DEDUPE_MATCH_NOT_PENDING");
+  if (input.survivorId === input.loserId || ![input.survivorId, input.loserId].every((id) => match.recordIds.includes(id))) throw new Error("SURVIVOR_NOT_IN_MATCH");
+  const entityType: EntityType = match.entityType;
+  const rows = await query<any>(`select * from "${mergeTableForEntityType(entityType)}" where "tenantId" = $1 and id = any($2::text[]) and "mergedIntoId" is null`, [user.tenantId, [input.survivorId, input.loserId]]);
+  const survivor = rows.find((row) => row.id === input.survivorId);
+  const loser = rows.find((row) => row.id === input.loserId);
+  if (!survivor || !loser) throw new Error("RECORD_NOT_FOUND");
+
+  const records = [survivor, loser];
+  const keys = mergeFieldsForEntityType(entityType);
+  const hidden = hiddenMergeFields(user, entityType, records, keys);
+  const fixed = fixedFields(entityType, survivor, loser);
+  const suggested = suggestedSources(survivor, loser, keys);
+  const shown = new Map(records.map((record) => [record.id, shownRecord(user, entityType, record)]));
+  const text = (value: unknown) => JSON.stringify(isEmpty(value) ? null : value);
+  const differing = keys.filter((key) => text(survivor[key]) !== text(loser[key]));
+
+  const names = new Map<string, string>();
+  for (const key of differing) {
+    const from = MERGE_NAME_TABLES[key];
+    const ids = records.map((record) => record[key]).filter(Boolean).map(String);
+    if (!from || !ids.length || hidden.has(key)) continue;
+    const found = await query<any>(`select id::text as id, ${from.name} as name${from.table === "Opportunity" ? ', "opportunityTypeId", title' : ""} from "${from.table}" where "tenantId" = $1 and id::text = any($2::text[])`, [user.tenantId, ids]);
+    for (const row of found) {
+      const visible = from.table === "Lead" ? maskLinkedLead(user as any, row).name : from.table === "Opportunity" ? maskLinkedOpportunity(user as any, row).title : row.name;
+      names.set(`${key}:${row.id}`, visible || "Hidden");
+    }
+  }
+  const statusName = entityType === "LEAD" && differing.includes("status") ? await leadStatusNames(user as any) : null;
+  const display = (key: string, record: any): string | number | null => {
+    const value = shown.get(record.id)?.[key];
+    if (hidden.has(key) || isEmpty(value)) return null;
+    if (MERGE_NAME_TABLES[key]) return names.get(`${key}:${value}`) ?? "No longer there";
+    if (key === "status" && statusName) return statusName(String(value));
+    if (Array.isArray(value)) return value.join(", ");
+    return value instanceof Date ? value.toISOString() : typeof value === "number" ? value : String(value);
+  };
+
+  const counts = await Promise.all(REPOINT_TARGETS[entityType].filter((target) => LINKED_LABELS[target.table]).map(async (target) => {
+    const row = await queryOne<{ count: number }>(
+      `select count(*)::int as count from "${target.table}" where "tenantId" = $1 and "${target.column}" = $2${target.cast ? `::${target.cast}` : ""}${target.entityTypeColumn ? ` and "${target.entityTypeColumn}" = $3` : ""}`,
+      [user.tenantId, input.loserId, ...(target.entityTypeColumn ? [target.entityTypeValue] : [])],
+    );
+    const count = Number(row?.count ?? 0);
+    return count ? `${count} ${LINKED_LABELS[target.table][count === 1 ? 0 : 1]}` : "";
+  }));
+
+  const label = (record: any) => {
+    const visible = shown.get(record.id);
+    return entityType === "CASE" ? `Case #${record.caseNumber}` : (entityType === "LEAD" ? visible?.name : visible?.title) || "Hidden name";
+  };
+  return {
+    entityType,
+    records: records.map((record) => ({ id: record.id, label: label(record), createdAt: record.createdAt, updatedAt: record.updatedAt })),
+    fields: differing.map((key) => ({
+      key, label: MERGE_FIELD_LABELS[key] ?? key, values: Object.fromEntries(records.map((record) => [record.id, display(key, record)])),
+      keep: fixed.includes(key) ? survivor.id : suggested[key], fixed: fixed.includes(key), hidden: hidden.has(key),
+    })),
+    sameFields: keys.filter((key) => !differing.includes(key) && !isEmpty(survivor[key])).map((key) => MERGE_FIELD_LABELS[key] ?? key),
+    moves: counts.filter(Boolean),
+  };
+}
+
 export async function mergeRecordsForTenant(
   user: TenantUser,
-  input: { matchId: string; survivorId: string; fieldChoices?: Record<string, unknown> },
+  // `keepFrom`: for each field, the id of the record whose value is kept.
+  input: { matchId: string; survivorId: string; loserId?: string | null; keepFrom?: Record<string, string> },
 ) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   const match = await queryOne<any>(
@@ -493,7 +629,7 @@ export async function mergeRecordsForTenant(
   // v1 merges exactly one loser per confirmation -- a group of 3+ candidates is resolved by
   // merging pairs one at a time (each merge collapses the group by one), keeping the merge
   // logic itself (and its audit/unmerge story) simple and uniform regardless of group size.
-  const loserId = recordIds.find((id) => id !== input.survivorId);
+  const loserId = recordIds.find((id) => id !== input.survivorId && (!input.loserId || id === input.loserId));
   if (!loserId) {
     await execute(`update "DedupeMatch" set status = 'PENDING', "updatedAt" = $1 where id = $2`, [new Date().toISOString(), match.id]);
     throw new Error("NO_LOSER_IN_MATCH");
@@ -510,7 +646,14 @@ export async function mergeRecordsForTenant(
     throw new Error("RECORD_NOT_FOUND");
   }
 
-  const finalChoices = { ...computeDefaultFieldChoices(survivor, loser, columns), ...(input.fieldChoices ?? {}) };
+  const hidden = hiddenMergeFields(user, entityType, [survivor, loser], columns);
+  const fixed = fixedFields(entityType, survivor, loser);
+  const suggested = suggestedSources(survivor, loser, columns);
+  const finalChoices: Record<string, any> = Object.fromEntries(columns.map((field) => {
+    const chosen = hidden.has(field) ? undefined : input.keepFrom?.[field];
+    const source = fixed.includes(field) ? survivor.id : chosen === survivor.id || chosen === loser.id ? chosen : suggested[field];
+    return [field, (source === loser.id ? loser : survivor)[field]];
+  }));
   if (entityType === "LEAD") Object.assign(finalChoices, leadPhoneWriteFor(finalChoices.phone));
   const now = new Date().toISOString();
 
@@ -558,7 +701,7 @@ export async function mergeRecordsForTenant(
   }
 
   // The raw row went to the audit log above; the response never carries the phone parts.
-  return { mergeAuditId, survivor: entityType === "LEAD" ? stripPhoneParts(updatedSurvivor) : updatedSurvivor, repointed, deleted };
+  return { mergeAuditId, survivor: shownRecord(user, entityType, entityType === "LEAD" ? stripPhoneParts(updatedSurvivor) : updatedSurvivor), repointed, deleted };
 }
 
 // "Unmerge where feasible": the loser row was never deleted (soft merge), so restoring it to
@@ -608,7 +751,8 @@ export async function unmergeForTenant(user: TenantUser, mergeAuditId: string) {
   const notRecoverable: Array<{ table: string; column: string; ids: string[] }> = audit.repointedRows?.deleted ?? [];
   for (const entry of repointed) {
     if (entry.ids.length === 0) continue;
-    await execute(`update "${entry.table}" set "${entry.column}" = $1 where "tenantId" = $2 and id = any($3::text[])`, [audit.loserId, user.tenantId, entry.ids]);
+    // id::text: a call's id is a uuid, which can't be compared with the saved text ids as it is.
+    await execute(`update "${entry.table}" set "${entry.column}" = $1 where "tenantId" = $2 and id::text = any($3::text[])`, [audit.loserId, user.tenantId, entry.ids]);
   }
 
   await execute(`update "MergeAudit" set "unmergedAt" = $1, "unmergedBy" = $2 where id = $3`, [now, user.id, audit.id]);

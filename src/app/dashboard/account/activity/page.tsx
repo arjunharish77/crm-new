@@ -6,7 +6,7 @@ import { MyActivityTab } from "@/components/settings/my-activity-tab";
 export default function AccountActivityPage() {
     return (
         <div className="min-w-0">
-            <PageHeader title="My activity" description="What you've changed today, grouped by kind of record." />
+            <PageHeader title="My activity" description="Records you created, changed, exported or deleted." />
             <MyActivityTab />
         </div>
     );

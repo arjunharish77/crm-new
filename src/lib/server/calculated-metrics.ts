@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam } from "@/lib/db/query";
+import { createAuditLog } from "@/lib/repositories/leads-postgres";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { assertMetricPermission, getMetricForTenant, getMetricValueForTenant } from "@/lib/server/metrics";
 
@@ -146,7 +147,9 @@ export async function updateCalculatedMetricForTenant(user: TenantUser, id: stri
     patch.name = input.name.trim();
   }
   if (input.description !== undefined) patch.description = input.description;
-  if (input.steps !== undefined) patch.steps = jsonbParam(await validateSteps(user, input.steps)); // see the insert above
+  const before = input.steps !== undefined ? (await getCalculatedMetricForTenant(user, id))?.steps ?? null : null;
+  const steps = input.steps !== undefined ? await validateSteps(user, input.steps) : null;
+  if (steps) patch.steps = jsonbParam(steps); // see the insert above
   if (input.visibility !== undefined) {
     patch.visibility = input.visibility;
     patch.sharedWithTeamId = input.visibility === "TEAM" ? input.sharedWithTeamId ?? null : null;
@@ -168,6 +171,8 @@ export async function updateCalculatedMetricForTenant(user: TenantUser, id: stri
     values,
   );
   if (!row) throw new Error("CALCULATED_METRIC_NOT_FOUND");
+  const formula = (items: CalculatedMetricStepInput[] | null) => JSON.stringify((items ?? []).map((step) => [step.metricId, step.operator ?? null]));
+  if (steps && formula(steps) !== formula(before)) await createAuditLog(user as any, "METRIC_CALCULATION_CHANGED", "CALCULATED_METRIC", id, { steps: before }, { steps }, null);
   return formatCalculatedMetricRecord({ ...row, __viewerId: user.id });
 }
 
@@ -188,13 +193,15 @@ function applyOperator(runningTotal: number, operator: CalculatedMetricOperator,
   return value === 0 ? null : runningTotal / value;
 }
 
-export async function getCalculatedMetricValueForTenant(user: TenantUser, id: string): Promise<{ value: number | null }> {
+export async function getCalculatedMetricValueForTenant(user: TenantUser, id: string): Promise<{ value: number | null; partial?: boolean }> {
   const calculatedMetric = await getCalculatedMetricForTenant(user, id);
   if (!calculatedMetric) throw new Error("CALCULATED_METRIC_NOT_FOUND");
 
   let runningTotal: number | null = null;
+  let partial = false;
   for (const step of calculatedMetric.steps) {
     const result = await getMetricValueForTenant(user, step.metricId);
+    partial ||= result.partial === true;
     const stepValue = typeof result.value === "number" ? result.value : 0;
     if (runningTotal === null) {
       runningTotal = stepValue;
@@ -204,5 +211,5 @@ export async function getCalculatedMetricValueForTenant(user: TenantUser, id: st
     runningTotal = applyOperator(runningTotal, step.operator, stepValue);
     if (runningTotal === null) break; // division by zero -- no point continuing the chain
   }
-  return { value: runningTotal };
+  return { value: runningTotal, ...(partial ? { partial } : {}) };
 }

@@ -12,44 +12,44 @@ import {
 } from '@dnd-kit/core';
 import {
     arrayMove,
-    rectSortingStrategy,
     SortableContext,
     sortableKeyboardCoordinates,
     useSortable,
+    verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { motion } from 'framer-motion';
 import {
-    Edit,
     GripVertical,
     Layout,
     List,
     ListOrdered,
-    Loader2,
     Plus,
     Settings,
-    Trash2,
 } from 'lucide-react';
-import * as Icons from 'lucide-react';
+import { OpportunityTypeIcon } from './opportunity-type-icons';
 import { toast } from 'sonner';
 import { CustomFieldManager } from '@/components/admin/custom-field-manager';
 import { StageEditor } from '@/components/opportunities/stage-editor';
 import { PageHeader } from '@/components/layout/page-header';
 import { useConfirm } from '@/components/common/dialogs-provider';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { EmptyState } from '@/components/common/empty-state';
+import { StatusBadge } from '@/components/common/status-badge';
+import { RowActionsMenu } from '@/components/communications/shared/row-actions-menu';
 import { apiFetch } from '@/lib/api';
 import { fadeInUp } from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import { OpportunityType } from '@/types/opportunity-types';
+import type { OpportunityType as OpportunityTypeRecord } from '@/types/opportunity-types';
 import { OpportunityTypeDialog } from './opportunity-type-dialog';
 
-function getLucideIcon(iconName?: string | null) {
-    if (!iconName) return null;
-    const Icon = (Icons as unknown as Record<string, React.ElementType>)[iconName];
-    return Icon ? <Icon size={20} /> : null;
-}
+type OpportunityType = OpportunityTypeRecord & {
+    // What the server says keeps it from being deleted; null when nothing does.
+    deleteBlocked?: string | null;
+};
 
 function iconColorStyles(color?: string | null) {
     const value = color || '#3b82f6';
@@ -60,108 +60,73 @@ function iconColorStyles(color?: string | null) {
     };
 }
 
-interface SortableTypeCardProps {
+interface SortableTypeRowProps {
     type: OpportunityType;
     onManageFields: (type: OpportunityType) => void;
     onManageStages: (type: OpportunityType) => void;
     onEdit: (type: OpportunityType) => void;
+    onSetActive: (type: OpportunityType, isActive: boolean) => void;
     onDelete: (type: OpportunityType) => void;
 }
 
-function SortableTypeCard({ type, onManageFields, onManageStages, onEdit, onDelete }: SortableTypeCardProps) {
+// One type per table row (settings standard, 24 Dec 2026); it was a large card with five buttons.
+function SortableTypeRow({ type, onManageFields, onManageStages, onEdit, onSetActive, onDelete }: SortableTypeRowProps) {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: type.id });
-
-    const style = {
-        transform: CSS.Transform.toString(transform),
-        transition,
-        opacity: isDragging ? 0.6 : 1,
-        zIndex: isDragging ? 2 : 1,
-    };
+    const stages = (type as any).stages as unknown[] | undefined;
 
     return (
-        <div ref={setNodeRef} style={style} className="h-full">
-            <Card
-                className={cn(
-                    'h-full gap-4 rounded-xl py-5 transition-all hover:-translate-y-1 hover:border-primary/20 hover:shadow-md',
-                    isDragging && 'border-primary shadow-md'
-                )}
-            >
-                <CardHeader className="gap-3 px-5">
-                    <div className="flex items-start gap-3">
-                        <button
-                            type="button"
-                            className="mt-3 cursor-grab rounded-md p-1 text-muted-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/30"
-                            aria-label={`Drag ${type.name}`}
-                            {...attributes}
-                            {...listeners}
-                        >
-                            <GripVertical size={18} />
-                        </button>
-                        <div
-                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border"
-                            style={iconColorStyles(type.color)}
-                        >
-                            {getLucideIcon(type.icon) || <Layout size={20} />}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                            <CardTitle className="truncate text-base font-semibold">{type.name}</CardTitle>
-                            <Badge
-                                variant={type.isActive ? 'default' : 'secondary'}
-                                className={cn(
-                                    'mt-2 h-5 rounded px-2 text-xs font-semibold uppercase',
-                                    type.isActive ? 'bg-primary/10 text-primary hover:bg-primary/10' : 'text-muted-foreground'
-                                )}
-                            >
-                                {type.isActive ? 'Active' : 'Inactive'}
-                            </Badge>
-                            {type.programId ? (
-                                <Badge variant="outline" className="mt-2 ml-1.5 h-5 rounded px-2 text-xs font-semibold uppercase">
-                                    Catalog Linked
-                                </Badge>
-                            ) : null}
-                        </div>
-                    </div>
-                </CardHeader>
-                <CardContent className="flex-1 space-y-4 px-5">
-                    <p className="min-h-10 text-sm text-muted-foreground">
-                        {type.description || 'No description provided.'}
-                    </p>
-
-                    <div className="flex gap-8">
-                        <div>
-                            <p className="text-xs font-semibold uppercase text-muted-foreground">Opportunities</p>
-                            <p className="text-sm font-semibold">{type._count?.opportunities || 0}</p>
-                        </div>
-                        <div>
-                            <p className="text-xs font-semibold uppercase text-muted-foreground">Custom Fields</p>
-                            <p className="text-sm font-semibold">{type._count?.customFields || 0}</p>
-                        </div>
-                    </div>
-                </CardContent>
-                <CardFooter className="gap-2 border-t border-border px-5 pt-4">
-                    <Button variant="outline" size="sm" className="flex-1" onClick={() => onManageStages(type)}>
-                        <ListOrdered className="size-4" />
-                        Stages{(type as any).stages ? ` (${(type as any).stages.length})` : ''}
+        <TableRow
+            ref={setNodeRef}
+            style={{ transform: CSS.Transform.toString(transform), transition }}
+            className={cn('bg-card', isDragging && 'relative z-10 shadow-menu')}
+        >
+            <TableCell className="w-8 pr-0">
+                <button
+                    type="button"
+                    className="flex cursor-grab items-center rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={`Drag ${type.name}`}
+                    {...attributes}
+                    {...listeners}
+                >
+                    <GripVertical className="size-4" />
+                </button>
+            </TableCell>
+            <TableCell className="w-full min-w-44 max-w-0">
+                {/* The name never runs under the next column: on a narrow screen it is cut short and the table scrolls inside its box. */}
+                <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md border [&_svg]:size-3.5" style={iconColorStyles(type.color)} aria-hidden>
+                        <OpportunityTypeIcon name={type.icon} />
+                    </span>
+                    <span className="min-w-0 truncate font-medium sm:shrink-0" title={type.name}>{type.name}</span>
+                    {type.description ? <span className="min-w-0 truncate text-muted-foreground" title={type.description}>{type.description}</span> : null}
+                </div>
+            </TableCell>
+            <TableCell><StatusBadge tone={type.isActive ? 'success' : 'neutral'} label={type.isActive ? 'Active' : 'Inactive'} /></TableCell>
+            <TableCell>{type.programId ? 'Yes' : <span className="text-muted-foreground">—</span>}</TableCell>
+            <TableCell className="text-right">{stages ? stages.length.toLocaleString() : '—'}</TableCell>
+            <TableCell className="text-right">{type._count ? type._count.customFields.toLocaleString() : '—'}</TableCell>
+            <TableCell className="text-right">{type._count ? type._count.opportunities.toLocaleString() : '—'}</TableCell>
+            <TableCell>
+                <div className="flex items-center justify-end gap-1">
+                    <Button variant="outline" size="xs" onClick={() => onManageStages(type)} aria-label={`Stages of ${type.name}`}>
+                        <ListOrdered className="size-3.5" />
+                        Stages
                     </Button>
-                    <Button variant="outline" size="sm" className="flex-1" onClick={() => onManageFields(type)}>
-                        <List className="size-4" />
+                    <Button variant="outline" size="xs" onClick={() => onManageFields(type)} aria-label={`Fields of ${type.name}`}>
+                        <List className="size-3.5" />
                         Fields
                     </Button>
-                    <Button variant="ghost" size="icon" onClick={() => onEdit(type)} aria-label={`Edit ${type.name}`}>
-                        <Edit size={18} />
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => onDelete(type)}
-                        disabled={!!type._count && type._count.opportunities > 0}
-                        aria-label={`Delete ${type.name}`}
-                    >
-                        <Trash2 size={18} />
-                    </Button>
-                </CardFooter>
-            </Card>
-        </div>
+                    <RowActionsMenu
+                        label={`More actions for ${type.name}`}
+                        actions={[
+                            { key: 'edit', label: 'Edit', onSelect: () => onEdit(type) },
+                            { key: 'active', label: type.isActive ? 'Deactivate' : 'Activate', onSelect: () => onSetActive(type, !type.isActive) },
+                            { key: 'delete', label: 'Delete', destructive: true, onSelect: () => onDelete(type) },
+                        ]}
+                    />
+                </div>
+            </TableCell>
+        </TableRow>
     );
 }
 
@@ -187,7 +152,7 @@ export default function OpportunityTypesPage() {
             const data = await apiFetch('/opportunity-types');
             setTypes(data.sort((a: OpportunityType, b: OpportunityType) => a.order - b.order));
         } catch (error) {
-            toast.error('Failed to fetch opportunity types');
+            toast.error("The opportunity types couldn't be loaded");
         } finally {
             setLoading(false);
         }
@@ -228,30 +193,50 @@ export default function OpportunityTypesPage() {
                 });
                 toast.success('Order updated');
             } catch (error) {
-                toast.error('Failed to save order');
+                toast.error("The new order couldn't be saved");
                 fetchTypes();
             }
         }
     };
 
+    const saveActive = async (type: OpportunityType, isActive: boolean) => {
+        try {
+            await apiFetch(`/opportunity-types/${type.id}`, { method: 'PATCH', body: JSON.stringify({ isActive }) });
+            toast.success(isActive ? `${type.name} is active` : `${type.name} is inactive`);
+            fetchTypes();
+        } catch {
+            toast.error(isActive ? "The type couldn't be activated" : "The type couldn't be deactivated");
+        }
+    };
+
+    const handleSetActive = async (type: OpportunityType, isActive: boolean) => {
+        if (!isActive && !(await confirm({ title: `Deactivate “${type.name}”?`, description: 'Its opportunities stay as they are. Nothing new can be created in it until you activate it again.', confirmLabel: 'Deactivate' }))) return;
+        await saveActive(type, isActive);
+    };
+
+    const explainInUse = async (type: OpportunityType, reason: string) => {
+        const title = `“${type.name}” can't be deleted`;
+        if (!type.isActive) toast.error(title, { description: `${reason.split(' Deactivate it instead')[0]} It's already inactive, so nothing new can be created in it.` });
+        else if (await confirm({ title, description: reason, confirmLabel: 'Deactivate' })) await saveActive(type, false);
+    };
+
     const handleDelete = async (type: OpportunityType) => {
-        if (type._count && type._count.opportunities > 0) {
-            toast.error(`Cannot delete type with ${type._count.opportunities} opportunities`);
+        if (type.deleteBlocked) {
+            await explainInUse(type, type.deleteBlocked);
             return;
         }
-
-        if (!(await confirm({ title: `Delete “${type.name}”?`, description: "Its stages and its own fields go with it. This can't be undone.", confirmLabel: "Delete type", destructive: true }))) {
+        if (!(await confirm({ title: `Delete “${type.name}”?`, description: "Its stages and its own fields go with it. This can't be undone.", confirmLabel: 'Delete type', destructive: true }))) {
             return;
         }
 
         try {
-            await apiFetch(`/opportunity-types/${type.id}`, {
-                method: 'DELETE',
-            });
+            await apiFetch(`/opportunity-types/${type.id}`, { method: 'DELETE' });
             toast.success('Opportunity type deleted');
             fetchTypes();
-        } catch (error) {
-            toast.error('Failed to delete opportunity type');
+        } catch (error: any) {
+            // Something started using it after this page loaded.
+            if (error?.status === 409) await explainInUse(type, error.message);
+            else toast.error("The type couldn't be deleted");
         }
     };
 
@@ -262,37 +247,46 @@ export default function OpportunityTypesPage() {
             animate="animate"
             className="min-w-0"
         >
-            <PageHeader title="Opportunity types & stages" description="Each type has its own stages, which make up its board and stage path, and its own fields." primaryAction={<Button onClick={handleCreate}><Plus className="size-4" />Create type</Button>} />
+            <PageHeader title="Opportunity types & stages" description="Each type has its own stages and its own fields. Drag a row to change the order." primaryAction={<Button onClick={handleCreate}><Plus className="size-4" />Add type</Button>} />
 
             {loading ? (
-                <div className="flex justify-center py-16">
-                    <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                </div>
+                <Skeleton className="h-40 w-full" />
             ) : types.length === 0 ? (
-                <div className="mt-4 rounded-xl border border-dashed border-border p-10 text-center">
-                    <Settings className="mx-auto mb-4 h-16 w-16 text-muted-foreground/30" />
-                    <h2 className="text-base font-semibold text-muted-foreground">No opportunity types found</h2>
-                    <Button variant="ghost" onClick={handleCreate} className="mt-2">
-                        Add your first type
-                    </Button>
-                </div>
+                <EmptyState icon={<Settings />} title="No opportunity types yet" description="A type has its own stages and its own fields." action={<Button onClick={handleCreate}><Plus className="size-4" />Add type</Button>} />
             ) : (
-                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                    <SortableContext items={types.map((type) => type.id)} strategy={rectSortingStrategy}>
-                        <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                            {types.map((type) => (
-                                <SortableTypeCard
-                                    key={type.id}
-                                    type={type}
-                                    onManageFields={handleManageFields}
-                                    onManageStages={setStagesType}
-                                    onEdit={handleEdit}
-                                    onDelete={handleDelete}
-                                />
-                            ))}
-                        </div>
-                    </SortableContext>
-                </DndContext>
+                <Card className="gap-0 overflow-hidden py-0">
+                    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead className="w-8 pr-0"><span className="sr-only">Order</span></TableHead>
+                                    <TableHead>Type</TableHead>
+                                    <TableHead>State</TableHead>
+                                    <TableHead>Linked to catalog</TableHead>
+                                    <TableHead className="text-right">Stages</TableHead>
+                                    <TableHead className="text-right">Own fields</TableHead>
+                                    <TableHead className="text-right">Opportunities</TableHead>
+                                    <TableHead><span className="sr-only">Actions</span></TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <SortableContext items={types.map((type) => type.id)} strategy={verticalListSortingStrategy}>
+                                <TableBody autoPage={false}>
+                                    {types.map((type) => (
+                                        <SortableTypeRow
+                                            key={type.id}
+                                            type={type}
+                                            onManageFields={handleManageFields}
+                                            onManageStages={setStagesType}
+                                            onEdit={handleEdit}
+                                            onSetActive={handleSetActive}
+                                            onDelete={handleDelete}
+                                        />
+                                    ))}
+                                </TableBody>
+                            </SortableContext>
+                        </Table>
+                    </DndContext>
+                </Card>
             )}
 
             <OpportunityTypeDialog

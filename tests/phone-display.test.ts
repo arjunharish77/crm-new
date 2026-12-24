@@ -27,7 +27,9 @@ describe("phone display (A9-15)", () => {
 
   it("PhoneText renders the number left-to-right with tabular digits", () => {
     const html = renderToStaticMarkup(createElement(PhoneText, { value: "+919876543210", className: "x" }));
-    expect(html).toContain("+91-9876543210");
+    // Spaced for reading; the gaps are margins, so copying gives +919876543210.
+    expect(html).toContain('<span>+91</span><span class="ml-1">98765</span><span class="ml-1">43210</span>');
+    expect(html.replace(/<[^>]+>/g, "")).toBe("+919876543210");
     expect(html).toContain('dir="ltr"');
     expect(html).toContain("tabular-nums");
   });

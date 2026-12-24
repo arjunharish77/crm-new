@@ -28,6 +28,7 @@ export const COMMUNICATION_FEATURE_KEYS = [
   "COMMUNICATIONS_EMAIL_API",
   "COMMUNICATIONS_EMAIL_CAMPAIGNS",
   "COMMUNICATIONS_EMAIL_DOMAINS",
+  "COMMUNICATIONS_WHATSAPP",
 ] as const;
 export type CommunicationFeatureKey = (typeof COMMUNICATION_FEATURE_KEYS)[number];
 
@@ -41,7 +42,7 @@ export type CommunicationFeature = {
   requires: readonly string[];
   /** false: a hook for a later phase. It can't be switched on for any workspace (NOT_BUILT). */
   built: boolean;
-  phase: "P2" | "P3";
+  phase: "P2" | "P3" | "P4";
 };
 
 export const COMMUNICATION_FEATURES: readonly CommunicationFeature[] = [
@@ -76,6 +77,12 @@ export const COMMUNICATION_FEATURES: readonly CommunicationFeature[] = [
     key: "COMMUNICATIONS_EMAIL_DOMAINS", storage: "DOMAIN_SETTINGS", requires: [], built: true, phase: "P2",
     name: "Email domains",
     description: "Workspace admins add and verify sending domains. Switched on, with its domain limit, on the Email domains page.",
+  },
+  {
+    // WhatsApp (docs/crm/WHATSAPP_DESIGN.md): independent of email, on the workspace's own WhatsApp account.
+    key: "COMMUNICATIONS_WHATSAPP", storage: "MODULE", requires: [], built: true, phase: "P4",
+    name: "WhatsApp",
+    description: "Two-way WhatsApp chat with leads through the workspace's own WhatsApp Business account.",
   },
 ];
 
@@ -199,8 +206,8 @@ export const COMMUNICATION_ACTIONS = {
     description: "Export Communications reports.",
   },
   "communication.connector.manage": {
-    features: [], permission: { kind: "TENANT_ADMIN" }, built: false,
-    description: "Manage WhatsApp connectors (P4).",
+    features: ["COMMUNICATIONS_WHATSAPP"], permission: { kind: "TENANT_ADMIN" }, built: true,
+    description: "Manage WhatsApp connections, numbers and templates.",
   },
   "communication.inbox.reply": {
     features: [], permission: { kind: "RECORD_MODULE", need: "write" }, built: false,

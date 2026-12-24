@@ -84,6 +84,14 @@ export function isFavoriteRecord(type: RecordType, id: string): boolean {
   return getFavoriteRecords().some((entry) => entry.type === type && entry.id === id);
 }
 
+/** The favourites of one kind, taken out of this browser (or only read, with `dryRun`). */
+export function removeFavoriteRecords(type: RecordType, { dryRun = false } = {}): FavoriteRecord[] {
+  const all = getFavoriteRecords();
+  const taken = all.filter((entry) => entry.type === type);
+  if (taken.length && !dryRun) safeWrite(userScopedKey(FAVORITES_STORAGE_KEY), all.filter((entry) => entry.type !== type));
+  return taken;
+}
+
 export function toggleFavoriteRecord(type: RecordType, id: string, label: string): FavoriteRecord[] {
   if (typeof window === "undefined" || !id || !label) return [];
   const existing = getFavoriteRecords();

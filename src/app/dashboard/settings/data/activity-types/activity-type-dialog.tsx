@@ -66,12 +66,12 @@ const iconOptions = [
     { value: "Phone", label: "Phone", icon: Phone },
     { value: "Mail", label: "Email", icon: Mail },
     { value: "Calendar", label: "Meeting", icon: Calendar },
-    { value: "Users", label: "Group Meeting", icon: Users },
+    { value: "Users", label: "Group meeting", icon: Users },
     { value: "FileText", label: "Note", icon: FileText },
     { value: "CheckCircle2", label: "Task", icon: CheckCircle2 },
     { value: "MessageSquare", label: "Message", icon: MessageSquare },
-    { value: "Video", label: "Video Call", icon: Video },
-    { value: "Coffee", label: "Lunch/Coffee", icon: Coffee },
+    { value: "Video", label: "Video call", icon: Video },
+    { value: "Coffee", label: "Lunch/coffee", icon: Coffee },
     { value: "Briefcase", label: "Presentation", icon: Briefcase },
 ];
 
@@ -175,7 +175,7 @@ export function ActivityTypeDialog({
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title={activityType ? "Edit Activity Type" : "Create Activity Type"}
+            title={activityType ? "Edit activity type" : "Add activity type"}
             subtitle="Configure activity types for logging interactions and tasks."
             maxWidth="sm"
             actions={
@@ -185,7 +185,7 @@ export function ActivityTypeDialog({
                     </Button>
                     <Button type="submit" form="activity-type-form" disabled={loading}>
                         {loading ? <Loader2 className="size-4 animate-spin" /> : null}
-                        {loading ? "Saving..." : activityType ? "Update Type" : "Create Type"}
+                        {loading ? "Saving…" : activityType ? "Save changes" : "Add type"}
                     </Button>
                 </>
             }
@@ -200,7 +200,7 @@ export function ActivityTypeDialog({
                             <Input
                                 id="activity-type-name"
                                 {...field}
-                                placeholder="Phone Call"
+                                placeholder="Phone call"
                                 aria-invalid={!!errors.name}
                                 disabled={!!activityType?.isSystem}
                                 aria-describedby={activityType?.isSystem ? "activity-type-system-note" : undefined}
@@ -224,7 +224,7 @@ export function ActivityTypeDialog({
                             <div className="space-y-2">
                                 <Label>Icon</Label>
                                 <Select value={field.value} onValueChange={field.onChange}>
-                                    <SelectTrigger className="w-full">
+                                    <SelectTrigger aria-label="Icon" className="w-full">
                                         <SelectValue placeholder="Select icon">
                                             {selectedOption && (
                                                 <span className="flex items-center gap-2">
@@ -257,11 +257,11 @@ export function ActivityTypeDialog({
                             name="color"
                             control={control}
                             render={({ field }) => (
-                                <input
+                                <input aria-label="Colour"
                                     type="color"
                                     value={field.value}
                                     onChange={field.onChange}
-                                    className="h-10 w-[60px] cursor-pointer rounded-md border border-input bg-transparent p-0.5"
+                                    className="h-8 w-12 cursor-pointer rounded-md border border-input bg-transparent p-0.5"
                                 />
                             )}
                         />
@@ -300,12 +300,12 @@ export function ActivityTypeDialog({
                         control={control}
                         render={({ field }) => (
                             <div className="space-y-2">
-                                <Label>Default Outcome</Label>
+                                <Label>Default outcome</Label>
                                 <Select
                                     value={field.value || NO_OUTCOME}
                                     onValueChange={(value) => field.onChange(value === NO_OUTCOME ? "" : value)}
                                 >
-                                    <SelectTrigger className="w-full">
+                                    <SelectTrigger aria-label="Default outcome" className="w-full">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -314,9 +314,9 @@ export function ActivityTypeDialog({
                                         </SelectItem>
                                         <SelectItem value="SUCCESS">Success</SelectItem>
                                         <SelectItem value="FOLLOW_UP_NEEDED">Follow-up Needed</SelectItem>
-                                        <SelectItem value="NO_ANSWER">No Answer</SelectItem>
+                                        <SelectItem value="NO_ANSWER">No answer</SelectItem>
                                         <SelectItem value="VOICEMAIL">Voicemail</SelectItem>
-                                        <SelectItem value="NOT_INTERESTED">Not Interested</SelectItem>
+                                        <SelectItem value="NOT_INTERESTED">Not interested</SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>

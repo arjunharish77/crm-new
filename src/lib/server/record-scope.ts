@@ -39,6 +39,31 @@ export function recordAccessLevel(user: ScopedUser): RecordAccessLevel {
   return "ALL";
 }
 
+// The hierarchy (owner decision, 23 Dec 2026: "hierarchy should work for everything, all modules"):
+// a manager also sees the records of everyone below them -- the people who report to them, those
+// people's reports, and so on (User.managerId). It adds to the role's own/team access and never
+// replaces it. Not for partner logins, nor for an installed app acting as a person: neither may
+// gain records because of where someone sits in the reporting line.
+export function usesHierarchy(user: ScopedUser): boolean {
+  if (!user.tenantId || user.recordScopeActorId) return false;
+  const permissions = user.role && typeof user.role === "object" ? (user.role as any).permissions : null;
+  return !permissions?.isPartnerRole;
+}
+
+/** `(select ...)` of the ids below the person in $userIdParam. `union` (not `union all`) ends a loop of managers. */
+export function reportingLineSql(userIdParam: number, tenantIdParam: number): string {
+  return `(with recursive reporting_line(id) as (
+    select report.id from "User" report where report."tenantId" = $${tenantIdParam} and report."managerId" = $${userIdParam}
+    union
+    select report.id from "User" report join reporting_line above on report."managerId" = above.id where report."tenantId" = $${tenantIdParam}
+  ) select id from reporting_line)`;
+}
+
+/** ` or <owner column> in (everyone below this person)`, or "" when the hierarchy doesn't apply. */
+export function orReportsClause(user: ScopedUser, ownerColumn: string, userIdParam: number, tenantIdParam: number | null): string {
+  return tenantIdParam && usesHierarchy(user) ? ` or ${ownerColumn} in ${reportingLineSql(userIdParam, tenantIdParam)}` : "";
+}
+
 // Appends a scope clause (and its bound values) to an existing WHERE-clause builder. Call after
 // the tenant clause has already been added, passing that clause's own $-index (or null when
 // there is no tenant column, matching the existing OWN-scope callers' convention) so the
@@ -76,11 +101,13 @@ export function applyRecordScopeClause(
     ? ` or ${col("id")} = any(select rs."recordId" from "RecordShare" rs where rs."tenantId" = $${tenantIdParam} and rs."recordType" = '${recordType}' and ($${userIdParam} = any(rs."sharedUserIds") or exists (select 1 from "User" u where u.id = $${userIdParam} and u."teamId"::text = any(rs."sharedTeamIds"))))`
     : "";
 
+  const reportsClause = orReportsClause(user, col("ownerId"), userIdParam, tenantIdParam);
+
   // TEAM scope with no team assigned has nobody to share visibility with -- falls back to the
   // same "just my own records" behavior as OWN, rather than either erroring or (worse) matching
   // every other teamless user tenant-wide.
   if (level === "OWN" || !user.teamId) {
-    clauses.push(`(${col("ownerId")} = $${userIdParam}${shareClause})`);
+    clauses.push(`(${col("ownerId")} = $${userIdParam}${reportsClause}${shareClause})`);
     return;
   }
 
@@ -89,10 +116,10 @@ export function applyRecordScopeClause(
   const teamMembershipClause = tenantIdParam
     ? `${col("ownerId")} in (select id from "User" where "tenantId" = $${tenantIdParam} and "teamId"::text = $${teamIdParam})`
     : `${col("ownerId")} in (select id from "User" where "teamId"::text = $${teamIdParam})`;
-  clauses.push(`(${teamMembershipClause}${shareClause})`);
+  clauses.push(`(${teamMembershipClause}${reportsClause}${shareClause})`);
 }
 
-// Task visibility, by the same three levels (decision 2026-10-02): OWN sees the user's own
+// Task visibility, by the same three levels plus the hierarchy (decision 2026-10-02): OWN sees the user's own
 // tasks; TEAM sees their own plus tasks owned by members of their team (their own only when
 // they have no team, as above); ALL sees every task in the tenant. Tasks have no RecordShare,
 // so there is no share clause. Task lists used to narrow only for OWN, so a TEAM user could list
@@ -110,12 +137,13 @@ export function applyTaskScopeClause(
   const owner = alias ? `${alias}."ownerId"` : `"ownerId"`;
   values.push(user.recordScopeActorId ?? user.id);
   const userIdParam = values.length;
+  const reportsClause = orReportsClause(user, owner, userIdParam, tenantIdParam);
   if (level === "OWN" || !user.teamId) {
-    clauses.push(`${owner} = $${userIdParam}`);
+    clauses.push(reportsClause ? `(${owner} = $${userIdParam}${reportsClause})` : `${owner} = $${userIdParam}`);
     return;
   }
   values.push(user.teamId);
   const teamIdParam = values.length;
   const tenantFilter = tenantIdParam ? `"tenantId" = $${tenantIdParam} and ` : "";
-  clauses.push(`(${owner} = $${userIdParam} or ${owner} in (select id from "User" where ${tenantFilter}"teamId"::text = $${teamIdParam}))`);
+  clauses.push(`(${owner} = $${userIdParam} or ${owner} in (select id from "User" where ${tenantFilter}"teamId"::text = $${teamIdParam})${reportsClause})`);
 }

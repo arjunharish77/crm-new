@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// 16 Dec 2026: calls read as one line ("Successful Inbound Call with Ravi for 3m 20s") without change
-// history; the dialler's own recording link (MCube) plays through the CRM; changes show as a table.
+// 23 Dec 2026: calls read as one line ("Incoming call · 3 min 20 s") with their status in words; the dialler's own recording link (MCube) plays through the CRM; changes show as a table.
 
 const dbMocks = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), execute: vi.fn(), queryAsSystem: vi.fn(), executeAsSystem: vi.fn() }));
 const fileMocks = vi.hoisted(() => ({ readPrivateFile: vi.fn(), deletePrivateFile: vi.fn() }));
@@ -22,28 +21,37 @@ vi.mock("@/lib/server/outbound-request-guard", async (importOriginal) => ({
   resolveSafeOutboundDestination: guardMocks.resolveSafeOutboundDestination,
 }));
 
-import { callSummary, formatCallDuration } from "@/lib/server/record-feed";
+import { callStatusLabel, callSummary, dispositionNotes, formatCallDuration } from "@/lib/server/record-feed";
 import { readCallRecordingMediaForTenant } from "@/lib/server/call-recordings";
 import { safeOutboundFetchBytes } from "@/lib/server/safe-fetch";
 
 const admin = { id: "admin-1", tenantId: "tenant-a", isTenantAdmin: true };
-const users = new Map([["agent-1", { name: "Arjun Admin" }]]);
 
 describe("call one-line summary", () => {
   it("formats talk time", () => {
-    expect(formatCallDuration(8)).toBe("8s");
-    expect(formatCallDuration(200)).toBe("3m 20s");
-    expect(formatCallDuration(120)).toBe("2m");
-    expect(formatCallDuration(3900)).toBe("1h 5m");
+    expect(formatCallDuration(8)).toBe("8 s");
+    expect(formatCallDuration(200)).toBe("3 min 20 s");
+    expect(formatCallDuration(120)).toBe("2 min");
+    expect(formatCallDuration(3900)).toBe("1 h 5 min");
     expect(formatCallDuration(0)).toBeNull();
     expect(formatCallDuration(null)).toBeNull();
   });
 
-  it("reads status, direction, agent and duration; unknown parts are left out", () => {
-    expect(callSummary({ direction: "INBOUND", agentId: "agent-1", duration: 8 }, "Successful", { users })).toBe("Successful Inbound Call with Arjun Admin for 8s");
-    expect(callSummary({ direction: "OUTBOUND", agentId: "agent-1", duration: 200 }, "Successful", { users })).toBe("Successful Outbound Call with Arjun Admin for 3m 20s");
-    expect(callSummary({ direction: "INBOUND", agentId: "agent-1", duration: 0 }, "Missed", { users })).toBe("Missed Inbound Call with Arjun Admin");
-    expect(callSummary({ direction: "INBOUND", agentId: null, duration: null, status: "no-answer" }, null, { users })).toBe("No answer Inbound Call");
+  it("reads direction and talk time; unknown parts are left out", () => {
+    expect(callSummary({ direction: "OUTBOUND", duration: 91 })).toBe("Outgoing call · 1 min 31 s");
+    expect(callSummary({ direction: "INBOUND", duration: 0 })).toBe("Incoming call");
+    expect(callSummary({ direction: null, duration: null })).toBe("Call");
+  });
+
+  it("says the dialler's status in words", () => {
+    expect(["completed", "no-answer", "in progress", "BUSY", "missed"].map(callStatusLabel)).toEqual(["Answered", "No answer", "In progress", "Busy", "Missed"]);
+    expect(callStatusLabel("rejected_by-agent")).toBe("Rejected by agent");
+    expect(callStatusLabel(null)).toBeNull();
+  });
+
+  it("leaves the outcome out of a disposition's notes (it is the entry's outcome)", () => {
+    expect(dispositionNotes("Outcome: Follow up > Later\nNotes: Call after exams")).toBe("Notes: Call after exams");
+    expect(dispositionNotes("Outcome: Follow up")).toBeNull();
   });
 });
 

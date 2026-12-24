@@ -3,8 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { Copy, Eye, EyeOff, RefreshCw, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { SamplePayload } from "@/components/common/sample-payload";
+import { Section } from "@/components/common/section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SelectItem } from "@/components/ui/select";
+import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { ApiBox } from "../integrations-shared";
@@ -12,24 +15,17 @@ import { FieldMappingEditor, StatusMappingEditor } from "./call-update-mapping-e
 import { HEADER_MASK, samplePayloadData, type SampleFromRoute } from "./custom-connector-helpers";
 import type { PhoneSystemTabProps } from "./tab-props";
 
+// One topic of the tab: its name and help on the left, the controls on the right, no box.
 function Block({ title, help, children }: { title: string; help?: string; children: React.ReactNode }) {
-  return (
-    <section aria-label={title} className="min-w-0 space-y-3 rounded-lg border p-4">
-      <div>
-        <h4 className="text-base font-semibold">{title}</h4>
-        {help ? <p className="text-sm text-muted-foreground">{help}</p> : null}
-      </div>
-      {children}
-    </section>
-  );
+  return <Section layout="split" title={title} description={help}>{children}</Section>;
 }
 
 // Call updates (custom connector): the secret URL the dialler posts to, how its field names and
 // status words map to the CRM, copyable samples, and the signed JSON endpoint.
 export function CallUpdatesTab({ draft, onChange, hasUnsavedChanges, settings }: PhoneSystemTabProps) {
-  const [signedOpen, setSignedOpen] = useState(false);
   const [samples, setSamples] = useState<SampleFromRoute[] | null>(null);
   const [samplesError, setSamplesError] = useState<string | null>(null);
+  const [sampleId, setSampleId] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -43,9 +39,10 @@ export function CallUpdatesTab({ draft, onChange, hasUnsavedChanges, settings }:
 
   const secretSamples = (samples ?? []).filter((sample) => sample.id !== "signed-json");
   const signed = (samples ?? []).find((sample) => sample.id === "signed-json");
+  const shownSample = secretSamples.find((sample) => sample.id === sampleId) ?? secretSamples[0] ?? null;
 
   return (
-    <div data-slot="phone-tab-call-updates" className="min-w-0 space-y-5">
+    <div data-slot="phone-tab-call-updates" className="min-w-0">
       <PrivateUrls draft={draft} settings={settings} />
 
       <Block title="Field names" help="Tell the CRM what your dialler calls each field. Use a dotted name such as data.call_id for a value inside JSON.">
@@ -61,24 +58,24 @@ export function CallUpdatesTab({ draft, onChange, hasUnsavedChanges, settings }:
         {samplesError ? <p role="alert" className="text-sm text-destructive">{samplesError}</p> : null}
         {!samplesError && samples === null ? <SamplePayload sample={null} loading /> : null}
         {samples && secretSamples.length === 0 ? <p className="text-sm text-muted-foreground">Samples for the call-update URL appear once the phone system is saved with the custom connector.</p> : null}
-        <div className="space-y-6">
-          {secretSamples.map((sample) => (
-            <div key={sample.id} className="min-w-0 space-y-2">
-              <h5 className="text-sm font-semibold">{sample.title}</h5>
-              <SamplePayload sample={samplePayloadData(sample)} />
-            </div>
-          ))}
-        </div>
+        {/* One sample at a time, chosen from a list: three in a row made the tab very long. */}
+        {shownSample ? (
+          <div className="min-w-0 space-y-3">
+            {secretSamples.length > 1 ? (
+              <SelectField id="call-update-sample" label="Sample" className="w-72 max-w-full" value={shownSample.id} onValueChange={setSampleId}>
+                {secretSamples.map((sample) => <SelectItem key={sample.id} value={sample.id}>{sample.title}</SelectItem>)}
+              </SelectField>
+            ) : <h5 className="text-sm font-semibold">{shownSample.title}</h5>}
+            <SamplePayload sample={samplePayloadData(shownSample)} />
+          </div>
+        ) : null}
       </Block>
 
-      <details className="min-w-0 rounded-lg border p-4 [&_summary]:min-h-11" onToggle={(event) => setSignedOpen((event.currentTarget as HTMLDetailsElement).open)}>
-        <summary className="flex cursor-pointer items-center text-base font-semibold">Signed JSON endpoint (advanced)</summary>
-        <div className="mt-3 min-w-0 space-y-4">
-          <p className="text-sm text-muted-foreground">For a server that can sign its requests with X-Webhook-Timestamp and X-Webhook-Signature (hex HMAC-SHA256 of timestamp.rawBody) using the secret below. Plivo callbacks use Plivo&apos;s own signature instead.</p>
-          <SigningSecret draft={draft} settings={settings} open={signedOpen} />
-          {signed ? <div className="space-y-2"><h5 className="text-sm font-semibold">{signed.title}</h5><p className="text-xs text-muted-foreground">The sample reads the secret from $WEBHOOK_SECRET, so it never contains the secret itself.</p><SamplePayload sample={samplePayloadData(signed)} /></div> : null}
-        </div>
-      </details>
+      {/* Was a block that opened in place at the end of the tab; now a topic like the others. */}
+      <Block title="Signed JSON endpoint (advanced)" help="For a server that can sign its requests with X-Webhook-Timestamp and X-Webhook-Signature (hex HMAC-SHA256 of timestamp.rawBody) using this secret. Plivo callbacks use Plivo's own signature instead.">
+        <SigningSecret draft={draft} settings={settings} open />
+        {signed ? <div className="space-y-2"><h5 className="text-sm font-semibold">{signed.title}</h5><p className="text-xs text-muted-foreground">The sample reads the secret from $WEBHOOK_SECRET, so it never contains the secret itself.</p><SamplePayload sample={samplePayloadData(signed)} /></div> : null}
+      </Block>
     </div>
   );
 }
@@ -120,14 +117,14 @@ function SigningSecret({ draft, settings, open }: Pick<PhoneSystemTabProps, "dra
           ) : null}
           <div className="flex min-w-0 items-center gap-2">
             <Input id="phone-webhook-signing-secret" readOnly type="text" value={shown.value} autoComplete="off" spellCheck={false} className="font-mono text-xs" />
-            <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-9" aria-label="Copy signing secret" onClick={() => copyToClipboard(shown.value)}><Copy className="size-4" aria-hidden /></Button>
-            <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-9" aria-label="Hide signing secret" onClick={() => setShown(null)}><EyeOff className="size-4" aria-hidden /></Button>
+            <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-8" aria-label="Copy signing secret" onClick={() => copyToClipboard(shown.value)}><Copy className="size-4" aria-hidden /></Button>
+            <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-8" aria-label="Hide signing secret" onClick={() => setShown(null)}><EyeOff className="size-4" aria-hidden /></Button>
           </div>
         </>
       ) : draft.hasWebhookSecret ? (
         <div className="flex min-w-0 items-center gap-2">
           <Input id="phone-webhook-signing-secret" readOnly type="password" value={HEADER_MASK} aria-label="Webhook signing secret (saved, hidden)" className="font-mono text-xs" />
-          <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-9" disabled={revealing} aria-busy={revealing || undefined} onClick={reveal}>
+          <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-8" disabled={revealing} aria-busy={revealing || undefined} onClick={reveal}>
             <Eye className="size-4" aria-hidden />Reveal
           </Button>
         </div>
@@ -182,26 +179,26 @@ function PrivateUrls({ draft, settings }: Pick<PhoneSystemTabProps, "draft" | "s
   const urlBox = (masked: string | null, real: string | null | undefined, label: string) => (shown && real ? (
     <div className="flex min-w-0 items-center gap-2">
       <div className="min-w-0 flex-1"><ApiBox value={real} onCopy={copyToClipboard} /></div>
-      <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-9" aria-label={`Hide ${label}`} onClick={() => setShown(null)}><EyeOff className="size-4" aria-hidden /></Button>
+      <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-8" aria-label={`Hide ${label}`} onClick={() => setShown(null)}><EyeOff className="size-4" aria-hidden /></Button>
     </div>
   ) : (
     <div className="flex min-w-0 items-center gap-2">
       <Input readOnly value={masked ?? ""} aria-label={`${label} (private token hidden)`} className="font-mono text-xs" />
-      <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-9" disabled={busy !== null} aria-busy={busy === "reveal" || undefined} onClick={() => run("reveal")}>
+      <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-8" disabled={busy !== null} aria-busy={busy === "reveal" || undefined} onClick={() => run("reveal")}>
         <Eye className="size-4" aria-hidden />Reveal
       </Button>
     </div>
   ));
 
   return (
-    <div ref={block} className="min-w-0 space-y-5">
+    <div ref={block} className="min-w-0">
       <Block title="Call-update URL" help="Give this address to your dialler as its call-status (webhook) URL. It accepts JSON, form fields or a GET query.">
         {draft.callUpdateUrl ? (
           <>
             {shown?.once ? <Alert variant="info"><TriangleAlert /><AlertDescription>Copy the new URLs now and paste them into your dialler. You won&apos;t see them again here; later an admin can Reveal them, and each reveal is recorded in the audit log.</AlertDescription></Alert> : null}
             {urlBox(draft.callUpdateUrl, shown?.callUpdateUrl, "call-update URL")}
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" disabled={busy !== null} aria-busy={busy === "rotate" || undefined} onClick={() => run("rotate")}>
+              <Button type="button" variant="outline" className="min-h-11 sm:min-h-8" disabled={busy !== null} aria-busy={busy === "rotate" || undefined} onClick={() => run("rotate")}>
                 <RefreshCw className={busy === "rotate" ? "size-4 animate-spin" : "size-4"} aria-hidden />Get a new URL
               </Button>
               <p className="text-xs text-muted-foreground">Anyone with this address can post call updates for your workspace, so keep it private. The last part (hidden here) is its password. A new URL stops the old one at once. Reveal is for admins only and is recorded in the audit log.</p>

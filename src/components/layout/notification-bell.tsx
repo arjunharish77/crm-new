@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Bell } from 'lucide-react';
 import { useNotifications } from '@/providers/notification-provider';
+import { openChatFromNotification } from '@/lib/whatsapp/open-chat';
 import { formatWorkspaceRelativeTime } from '@/lib/date-format';
 
 // Every notification's `data` payload already carries the ids needed to jump straight to the
@@ -21,6 +22,8 @@ import { formatWorkspaceRelativeTime } from '@/lib/date-format';
 // Tasks open in the tasks page's editor (?taskId=).
 export function resolveNotificationLink(data: any): string | null {
     if (!data || typeof data !== 'object') return null;
+    if (data.event === 'REPORT_SCHEDULE_APPROVAL') return '/dashboard/approvals';
+    if (data.event === 'REPORT_SCHEDULES_PAUSED' || data.event === 'REPORT_SCHEDULE_HANDED_OVER' || data.event === 'REPORT_SCHEDULE_REJECTED') return '/dashboard/reports/schedules';
     if (data.viewId) return `/dashboard/views?viewId=${data.viewId}`;
     if (data.entityType === 'APPLICATION' && data.entityId) return `/dashboard/applications/${encodeURIComponent(data.entityId)}`;
     if (data.entityType === 'OPPORTUNITY' && data.entityId) return `/dashboard/opportunities/${data.entityId}`;
@@ -40,7 +43,7 @@ export function NotificationBell() {
         const link = resolveNotificationLink(notif.data);
         markAsRead(notif.id);
         setOpen(false);
-        if (link) router.push(link);
+        if (!openChatFromNotification(notif.data) && link) router.push(link);
     };
 
     // The unread count is part of the button's name (UI/UX plan §11.6 M), not only a red dot.
@@ -64,7 +67,7 @@ export function NotificationBell() {
                 <TooltipContent>{label}</TooltipContent>
             </Tooltip>
 
-            <DropdownMenuContent align="end" className="flex max-h-[520px] w-[360px] flex-col p-0">
+            <DropdownMenuContent align="end" className="flex max-h-[520px] w-[min(360px,calc(100vw-1rem))] flex-col p-0">
                 <DropdownMenuLabel className="flex items-center justify-between px-4 py-3">
                     <span className="text-sm font-semibold">Notifications</span>
                     {unreadCount > 0 && (
@@ -80,7 +83,7 @@ export function NotificationBell() {
                 <DropdownMenuSeparator className="m-0" />
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     {notifications.length === 0 ? (
-                        <div className="p-8 text-center text-sm text-muted-foreground">You&apos;re all caught up.</div>
+                        <div className="p-5 text-center text-sm text-muted-foreground">You&apos;re all caught up.</div>
                     ) : (
                         <ul>
                             {notifications.map((notif, i) => (

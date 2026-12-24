@@ -18,7 +18,7 @@ async function main() {
   const out = "ui-audit-2026-09/usage-limits";
   fs.mkdirSync(out, { recursive: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const writes = [];
@@ -48,9 +48,9 @@ async function main() {
 
     // --- Platform admin: usage card and limit editor.
     await page.goto(`${BASE}/platform-admin/tenants/fixture`);
-    const section = page.getByRole("combobox", { name: "Tenant section", exact: true });
+    const section = page.getByRole("combobox", { name: "Workspace section", exact: true });
     if (await section.isVisible().catch(() => false)) await section.selectOption("users");
-    else await page.getByRole("group", { name: "Tenant section" }).getByRole("button", { name: "Users & usage", exact: true }).click();
+    else await page.getByRole("tab", { name: "Users & usage", exact: true }).click();
     await page.getByText("Usage & limits", { exact: true }).waitFor();
     await page.getByText("Limit reached: new uploads are refused.", { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole("progressbar", { name: "Active users used" }).getAttribute("aria-valuenow"), "90");
@@ -73,15 +73,15 @@ async function main() {
 
     // --- Create Tenant: optional limit fields.
     await page.goto(`${BASE}/platform-admin/tenants`);
-    await page.getByRole("button", { name: "Create Tenant", exact: true }).click();
+    await page.getByRole("button", { name: "Create workspace", exact: true }).first().click();
     await page.getByText("Usage limits (optional — unlimited unless set)", { exact: true }).click();
     await page.getByLabel("Active users", { exact: true }).fill("50");
     await page.getByLabel("Messages per month", { exact: true }).fill("20000");
-    await page.getByLabel("Tenant Name", { exact: true }).fill("Tenant fixture");
-    await page.getByLabel("Admin Name", { exact: true }).fill("Admin fixture");
-    await page.getByLabel("Admin Email", { exact: true }).fill("admin@example.invalid");
+    await page.getByLabel("Workspace name", { exact: true }).fill("Tenant fixture");
+    await page.getByLabel("Admin name", { exact: true }).fill("Admin fixture");
+    await page.getByLabel("Admin email", { exact: true }).fill("admin@example.invalid");
     await page.getByLabel("Password", { exact: true }).fill("Fixture-Passw0rd!");
-    await page.getByRole("button", { name: "Provision Tenant", exact: true }).click();
+    await page.getByRole("button", { name: "Create workspace", exact: true }).click();
     await page.waitForTimeout(500);
     const created = writes.filter((w) => w.path === "/api/platform-admin/tenants").at(-1);
     assert.deepEqual(created.body.limits, { maxActiveUsers: 50, maxPartnerLogins: null, maxStorageMb: null, maxMonthlyMessages: 20000 });
@@ -89,8 +89,9 @@ async function main() {
 
     // --- Tenant admin: read-only usage.
     me = { id: "tenant-admin", tenantId: "t1", name: "Tenant Admin", isTenantAdmin: true, role: { name: "Admin", permissions: { modules: { admin: "full" }, recordAccess: "ALL" } }, features: flags, moduleEntitlements: {} };
-    await page.goto(`${BASE}/dashboard/settings/modules`);
-    await page.getByRole("heading", { name: "Usage and limits", exact: true }).waitFor();
+    // Usage and limits is a tab of Settings › Modules (?section=usage) since 24 Dec 2026, not a heading under the list.
+    await page.goto(`${BASE}/dashboard/settings/workspace/modules?section=usage`);
+    await page.getByText("Password resets and other system messages never count.", { exact: false }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Save limits" }).count(), 0);
     assert.ok(await page.getByText("Password resets and other system messages never count.", { exact: false }).isVisible());
     checks.push("Tenant admins see usage read-only (no limit editor)");

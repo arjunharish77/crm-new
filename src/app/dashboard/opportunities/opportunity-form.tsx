@@ -20,6 +20,8 @@ import { OpportunityType, StageDefinition } from '@/types/opportunities';
 import { useObjectMetadata } from '@/hooks/use-object-metadata';
 import { formFieldType } from '@/lib/custom-field-types';
 import { useRecordAccess } from '@/hooks/use-record-access';
+import { statusDisplay } from '@/lib/display/status';
+import { storageGet } from '@/lib/storage';
 
 interface OpportunityFormProps {
     initialData?: any;
@@ -27,10 +29,22 @@ interface OpportunityFormProps {
     onCancel?: () => void;
 }
 
-// Radix Select doesn't allow an empty string as an item value, so "no
-// selection" is represented with this sentinel and translated back to "" at
-// the react-hook-form boundary.
-const NONE_VALUE = '__none__';
+const PRIORITIES = ['LOW', 'MEDIUM', 'HIGH'];
+const LAST_TYPE_KEY = 'unnatify.opportunities.selectedTypeId';
+
+/**
+ * What a new opportunity starts with: the type last chosen on the Opportunities page (or the only one
+ * the person may create), that type's first stage, and medium priority. Whatever the caller sets wins.
+ */
+export function newOpportunityDefaults(types: OpportunityType[], initialData: Record<string, any> | undefined, lastTypeId: string | null): Record<string, any> {
+    const type = types.find((item) => item.id === initialData?.opportunityTypeId)
+        ?? (initialData?.opportunityTypeId ? undefined : types.length === 1 ? types[0] : types.find((item) => item.id === lastTypeId));
+    return {
+        priority: 'MEDIUM',
+        ...initialData,
+        ...(type ? { opportunityTypeId: type.id, stageId: initialData?.stageId || type.stages?.[0]?.id || '' } : {}),
+    };
+}
 
 /**
  * Opportunity creation/edit form.
@@ -86,16 +100,19 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
         setOptionsError(false);
         apiFetch<OpportunityType[]>('/opportunity-types').then((typesResponse) => {
             if (!active) return;
-            const typesData = Array.isArray(typesResponse) ? typesResponse : [];
-            setTypes(typesData);
-
-            // Pre-select the type if editing
-            if (initialData?.opportunityTypeId) {
-                setSelectedType(typesData.find(x => x.id === initialData.opportunityTypeId) || null);
-            }
+            setTypes(Array.isArray(typesResponse) ? typesResponse : []);
         }).catch(() => { if (active) setOptionsError(true); }).finally(() => { if (active) setLoadingOptions(false); });
         return () => { active = false; };
-    }, [initialData, attempt]);
+    }, [attempt]);
+
+    // Stable until the types arrive or the record changes: the form resets when its data changes.
+    const formData = useMemo(
+        () => (initialData?.id ? initialData : newOpportunityDefaults(types, initialData, storageGet(LAST_TYPE_KEY))),
+        [initialData, types],
+    );
+    useEffect(() => {
+        setSelectedType(allTypes.find((type) => type.id === formData?.opportunityTypeId) ?? null);
+    }, [allTypes, formData]);
 
     const fieldOverrides = {
         // Lead: searched on the server, so a preselected lead shows by name even when it isn't
@@ -130,16 +147,14 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
                 control={control}
                 render={({ field: hookField }) => (
                     <div className="space-y-2">
-                        <Label htmlFor="opportunity-form-type">Opportunity Type *</Label>
+                        <Label htmlFor="opportunity-form-type">Opportunity type *</Label>
                         <Select
-                            value={hookField.value || NONE_VALUE}
+                            value={hookField.value || ''}
                             onValueChange={(value) => {
                                 // Ignore the hidden native select's transient empty value during reset.
-                                // Clearing a type is an explicit selection of the None option.
                                 if (!value) return;
-                                const nextValue = value === NONE_VALUE ? '' : value;
-                                hookField.onChange(nextValue);
-                                const type = types.find(t => t.id === nextValue) || null;
+                                hookField.onChange(value);
+                                const type = types.find(t => t.id === value) || null;
                                 setSelectedType(type);
                                 // Auto-set first stage of the selected type
                                 const firstStage = type?.stages?.[0];
@@ -147,10 +162,9 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
                             }}
                         >
                             <SelectTrigger id="opportunity-form-type" aria-invalid={!!errors.opportunityTypeId} className="w-full">
-                                <SelectValue placeholder="Select a type" />
+                                <SelectValue placeholder="Choose a type" />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value={NONE_VALUE}>None</SelectItem>
                                 {types.map(t => (
                                     <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
                                 ))}
@@ -176,7 +190,7 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
                             disabled={!selectedType}
                         >
                             <SelectTrigger id="opportunity-form-stage" aria-invalid={!!errors.stageId} className="w-full">
-                                <SelectValue placeholder="Select a stage" />
+                                <SelectValue placeholder={selectedType ? "Choose a stage" : "Choose a type first"} />
                             </SelectTrigger>
                             <SelectContent>
                                 {(selectedType?.stages || []).map((s: StageDefinition) => (
@@ -194,6 +208,34 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
             />
         ),
 
+        priority: ({ field, control, errors }: any) => (
+            <Controller
+                name="priority"
+                control={control}
+                render={({ field: hookField }) => {
+                    // A saved value outside the list (an import) stays selectable, so an edit never loses it.
+                    const saved = hookField.value ? String(hookField.value) : '';
+                    const known = PRIORITIES.find((option) => option === saved.toUpperCase());
+                    return (
+                        <div className="space-y-2">
+                            <Label htmlFor="opportunity-form-priority">{field.label}{field.isRequired ? ' *' : ''}</Label>
+                            <Select value={known ?? saved} onValueChange={(value) => { if (value) hookField.onChange(value); }}>
+                                <SelectTrigger id="opportunity-form-priority" aria-invalid={!!errors.priority} className="w-full">
+                                    <SelectValue placeholder="Choose a priority" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {[...(saved && !known ? [saved] : []), ...PRIORITIES].map((option) => (
+                                        <SelectItem key={option} value={option}>{statusDisplay('priority', option).label}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            {errors.priority && <p className="text-xs text-destructive">{errors.priority.message}</p>}
+                        </div>
+                    );
+                }}
+            />
+        ),
+
         // Expected close date picker — plain shadcn-styled date input, no
         // calendar-popover component exists in this repo yet.
         expectedCloseDate: ({ control, errors }: any) => (
@@ -205,7 +247,7 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
 
                     return (
                         <div className="space-y-2">
-                            <Label htmlFor="opportunity-form-close-date">Expected Close Date</Label>
+                            <Label htmlFor="opportunity-form-close-date">Expected close date</Label>
                             <Input id="opportunity-form-close-date"
                                 type="date"
                                 value={inputValue}
@@ -232,7 +274,7 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
     return (
         <DynamicFormRenderer
             metadata={metadata}
-            initialData={initialData}
+            initialData={formData}
             fieldOverrides={fieldOverrides as any}
             onSuccess={onSuccess}
             onCancel={onCancel}

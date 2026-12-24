@@ -6,6 +6,8 @@ import { randomUUID } from "crypto";
 import { seedDefaultStages } from "@/lib/repositories/stages-postgres";
 import { execute, query, queryOne, jsonbParam, queryAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { ASSIGNMENT_RULE_ORDER_SQL } from "@/lib/server/distribution-engine";
+import { DatabaseError } from "@/lib/db/errors";
 import * as pgAdminModules from "@/lib/repositories/admin-modules-postgres";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { ruleScoreForLead } from "@/lib/server/lead-rule-score";
@@ -55,6 +57,7 @@ async function updateReturning<T>(
   whereSql: string,
   whereValues: unknown[],
   returning: string,
+  client?: Queryable,
 ) {
   const cleaned = cleanPatch(patch);
   const columns = Object.keys(cleaned);
@@ -65,6 +68,7 @@ async function updateReturning<T>(
   const result = await queryOne<T & Record<string, unknown>>(
     `update "${table}" set ${assignments} ${shiftedWhere} returning ${returning}`,
     values.concat(whereValues),
+    client,
   );
   if (!result) throw new Error(`${table.toUpperCase()}_NOT_FOUND`);
   return result as T;
@@ -233,7 +237,7 @@ export async function listAssignmentRulesForTenant(user: TenantUser) {
             "isDefault", "createdAt", "updatedAt"
      from "AssignmentRule"
      where "tenantId" = $1 and "deletedAt" is null
-     order by priority desc`,
+     order by ${ASSIGNMENT_RULE_ORDER_SQL}`,
     [tenantId],
   );
 
@@ -333,17 +337,26 @@ async function loadAssignmentRuleForTenant(tenantId: string, ruleId: string, cli
 
 // A default (catch-all) rule always matches -- its conditions are forced empty regardless
 // of what's passed in, and only one may exist per tenant+entityType, so marking a new rule
-// default silently un-defaults whichever rule previously held that slot rather than leaving
-// two catch-alls to race on priority order.
-async function clearOtherDefaultRules(tenantId: string, entityType: string, exceptId?: string) {
+// default un-defaults whichever rule previously held that slot. The old default is an ordinary
+// rule from then on, so it goes below the others: its stored priority was never used while it was
+// the default, and a rule without conditions near the top would take every record.
+async function clearOtherDefaultRules(tenantId: string, entityType: string, client: Queryable, exceptId?: string) {
   const clauses = ['"tenantId" = $1', '"entityType" = $2', '"isDefault" = true'];
   const values: unknown[] = [tenantId, entityType];
   if (exceptId) {
     values.push(exceptId);
     clauses.push(`id <> $${values.length}`);
   }
-  await execute(`update "AssignmentRule" set "isDefault" = false where ${clauses.join(" and ")}`, values);
+  await execute(
+    `update "AssignmentRule" set "isDefault" = false, priority = ${LOWEST_RULE_PRIORITY_SQL} where ${clauses.join(" and ")}`,
+    values,
+    client,
+  );
 }
+
+// One below every other ordinary rule for the same records ($1 tenant, $2 entity type).
+const LOWEST_RULE_PRIORITY_SQL = `(select coalesce(min(other.priority), 1) - 1 from "AssignmentRule" other
+   where other."tenantId" = $1 and other."entityType" = $2 and other."isDefault" = false and other."deletedAt" is null)`;
 
 export async function createAssignmentRuleForTenant(user: TenantUser, input: Record<string, unknown>) {
   const tenantId = requireTenantId(user);
@@ -354,9 +367,9 @@ export async function createAssignmentRuleForTenant(user: TenantUser, input: Rec
   const now = new Date().toISOString();
   const ruleId = randomUUID();
 
-  if (isDefault) await clearOtherDefaultRules(tenantId, entityType);
-
   return withTransaction(user, async (client) => {
+    if (isDefault) await clearOtherDefaultRules(tenantId, entityType, client);
+
     await execute(
       `insert into "AssignmentRule"
          (id, "tenantId", name, description, "entityType", priority, "isActive", "isDefault", strategy, "targetGroupId", "territoryField", "ruleSetId", "roundRobinCursor", "createdAt", "updatedAt")
@@ -404,24 +417,31 @@ export async function updateAssignmentRuleForTenant(user: TenantUser, id: string
     payload.territoryField = config.territoryField ? String(config.territoryField) : null;
   }
 
-  if (payload.isDefault === true) {
-    const entityType = String(payload.entityType ?? (await queryOne<any>('select "entityType" from "AssignmentRule" where id = $1 and "tenantId" = $2', [id, tenantId]))?.entityType ?? "LEAD");
-    await clearOtherDefaultRules(tenantId, entityType, id);
-  }
-
   return withTransaction(user, async (client) => {
+    const current = await queryOne<{ entityType: string; isDefault: boolean }>(
+      'select "entityType", "isDefault" from "AssignmentRule" where "tenantId" = $1 and id = $2 and "deletedAt" is null',
+      [tenantId, id],
+      client,
+    );
+    if (!current) throw new Error("ASSIGNMENTRULE_NOT_FOUND");
+    const entityType = String(payload.entityType ?? current.entityType ?? "LEAD");
+    const willBeDefault = "isDefault" in payload ? payload.isDefault === true : current.isDefault;
+    if (willBeDefault) {
+      // Also when a default rule moves to the other record type, which may have its own default.
+      await clearOtherDefaultRules(tenantId, entityType, client, id);
+    } else if (current.isDefault && !("priority" in input)) {
+      // No longer the default: it stays at the bottom unless a place was given (see above).
+      const lowest = await queryOne<{ priority: number }>(`select ${LOWEST_RULE_PRIORITY_SQL} as priority`, [tenantId, entityType], client);
+      payload.priority = Number(lowest?.priority ?? 0);
+    }
+
     // An archived rule can't be edited; restore it first.
-    const updated = await updateReturning<any>("AssignmentRule", payload, 'where "tenantId" = $1 and id = $2 and "deletedAt" is null', [tenantId, id], "id");
+    const updated = await updateReturning<any>("AssignmentRule", payload, 'where "tenantId" = $1 and id = $2 and "deletedAt" is null', [tenantId, id], "id", client);
     if (!updated) throw new Error("ASSIGNMENTRULE_NOT_FOUND");
 
     if ("config" in input) {
-      // isDefault may not be part of THIS patch (e.g. only config changed) -- fall back to the
-      // row's current isDefault so a config-only edit on an existing default rule still forces
-      // its conditions empty, matching create's behavior.
-      const isDefault = "isDefault" in payload
-        ? payload.isDefault === true
-        : Boolean((await queryOne<any>('select "isDefault" from "AssignmentRule" where "tenantId" = $1 and id = $2', [tenantId, id], client))?.isDefault);
-      await writeAssignmentRuleChildRows(tenantId, id, config, isDefault, client);
+      // A config-only edit on a default rule still forces its conditions empty, as create does.
+      await writeAssignmentRuleChildRows(tenantId, id, config, willBeDefault, client);
     }
 
     return loadAssignmentRuleForTenant(tenantId, id, client);
@@ -437,7 +457,8 @@ export async function deleteAssignmentRuleForTenant(user: TenantUser, id: string
 }
 
 // Drag/drop reordering: the dragged-into order becomes the new priority order top-to-bottom
-// (index 0 = highest priority), matching distribution-engine's `order by priority desc`.
+// (index 0 = highest priority). A default rule in the list keeps its place at the end whatever
+// priority it gets here (ASSIGNMENT_RULE_ORDER_SQL).
 export async function reorderAssignmentRulesForTenant(user: TenantUser, orderedIds: string[]) {
   const tenantId = requireTenantId(user);
   await assertModuleEnabled(tenantId, "DISTRIBUTION", { isPlatformAdmin: user.isPlatformAdmin });
@@ -805,10 +826,68 @@ export async function updateOpportunityTypeConfigForTenant(user: TenantUser, id:
   );
 }
 
+export type OpportunityTypeUsage = { opportunities: number; mergedOpportunities: number; customFields: number; commissionRules: number; numberRules: number };
+
+// What each opportunity type holds, for the settings cards and for the delete check. Opportunities
+// merged into another are counted apart: nobody sees them, but they still belong to the type.
+export async function getOpportunityTypeUsageForTenant(user: TenantUser, id?: string): Promise<Map<string, OpportunityTypeUsage>> {
+  const tenantId = requireTenantId(user);
+  const rows = await query<OpportunityTypeUsage & { id: string }>(
+    `select t.id,
+            (select count(*)::int from "Opportunity" o where o."opportunityTypeId" = t.id and o."mergedIntoId" is null) as opportunities,
+            (select count(*)::int from "Opportunity" o where o."opportunityTypeId" = t.id and o."mergedIntoId" is not null) as "mergedOpportunities",
+            (select count(*)::int from "FieldDefinition" f where f."tenantId" = t."tenantId" and f."entityTypeId" = t.id and f."deletedAt" is null) as "customFields",
+            (select count(*)::int from "CommissionRule" c where c."opportunityTypeId" = t.id) as "commissionRules",
+            (select count(*)::int from "ApplicationNumberRule" n where n."opportunityTypeId" = t.id) as "numberRules"
+     from "OpportunityType" t where t."tenantId" = $1${id ? " and t.id = $2" : ""}`,
+    id ? [tenantId, id] : [tenantId],
+  );
+  return new Map(rows.map(({ id: typeId, ...usage }) => [typeId, usage]));
+}
+
+/** "16 opportunities and 1 commission rule": what keeps a type from being deleted. Null when nothing does. */
+export function describeOpportunityTypeUsage(usage: OpportunityTypeUsage): string | null {
+  const parts = ([
+    [usage.opportunities, "opportunity", "opportunities"],
+    [usage.mergedOpportunities, "merged opportunity", "merged opportunities"],
+    [usage.commissionRules, "commission rule", "commission rules"],
+    [usage.numberRules, "application number rule", "application number rules"],
+  ] as const).filter(([count]) => count > 0).map(([count, one, many]) => `${count.toLocaleString("en-IN")} ${count === 1 ? one : many}`);
+  if (!parts.length) return null;
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+export function opportunityTypeInUseMessage(usage: OpportunityTypeUsage) {
+  return `It's used by ${describeOpportunityTypeUsage(usage) ?? "other records"}. Deactivate it instead: what it holds stays, and nothing new can be created in it.`;
+}
+
+export class OpportunityTypeInUseError extends Error {
+  constructor(readonly usage: OpportunityTypeUsage) {
+    super(`This type can't be deleted. ${opportunityTypeInUseMessage(usage)}`);
+    this.name = "OpportunityTypeInUseError";
+  }
+}
+
+// Refused while anything still uses the type. A type nothing uses goes with its stages (database
+// cascade) and its own fields.
 export async function deleteOpportunityTypeConfigForTenant(user: TenantUser, id: string) {
   await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   const tenantId = requireTenantId(user);
-  await execute('delete from "OpportunityType" where "tenantId" = $1 and id = $2', [tenantId, id]);
+  const usage = (await getOpportunityTypeUsageForTenant(user, id)).get(id);
+  if (!usage) return;
+  if (describeOpportunityTypeUsage(usage)) throw new OpportunityTypeInUseError(usage);
+  try {
+    await withTransaction(user, async (tx) => {
+      await execute('delete from "OpportunityType" where "tenantId" = $1 and id = $2', [tenantId, id], tx);
+      await execute('update "FieldDefinition" set "deletedAt" = $1, "isActive" = false where "tenantId" = $2 and "entityTypeId" = $3 and "deletedAt" is null', [new Date().toISOString(), tenantId, id], tx);
+    });
+  } catch (error) {
+    // Something started using it between the check and the delete.
+    if (error instanceof DatabaseError && error.code === "23503") {
+      throw new OpportunityTypeInUseError((await getOpportunityTypeUsageForTenant(user, id)).get(id) ?? usage);
+    }
+    throw error;
+  }
 }
 
 export async function reorderOpportunityTypesForTenant(user: TenantUser, ids: string[]) {

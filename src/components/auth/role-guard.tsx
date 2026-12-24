@@ -10,6 +10,8 @@ interface RoleGuardProps {
     children: React.ReactNode;
     requiredRole: string; // e.g. "Admin"
     fallbackRoute?: string;
+    /** Shown instead of sending the person to `fallbackRoute`. */
+    denied?: React.ReactNode;
 }
 
 function roleName(userRole: unknown) {
@@ -37,7 +39,7 @@ function roleMatches(userRole: unknown, requiredRole: string, isPlatformAdmin?: 
     return roleName(userRole).toLowerCase() === required;
 }
 
-export function RoleGuard({ children, requiredRole, fallbackRoute = "/dashboard" }: RoleGuardProps) {
+export function RoleGuard({ children, requiredRole, fallbackRoute = "/dashboard", denied }: RoleGuardProps) {
     const { user, isLoading, isAuthenticated } = useAuth();
     const router = useRouter();
 
@@ -48,19 +50,19 @@ export function RoleGuard({ children, requiredRole, fallbackRoute = "/dashboard"
                 return;
             }
 
-            if (!roleMatches(user?.role, requiredRole, user?.isPlatformAdmin, (user as any)?.isTenantAdmin)) {
+            if (!denied && !roleMatches(user?.role, requiredRole, user?.isPlatformAdmin, (user as any)?.isTenantAdmin)) {
                 // If user doesn't have the role, redirect
                 router.push(fallbackRoute);
             }
         }
-    }, [user, isLoading, isAuthenticated, requiredRole, fallbackRoute, router]);
+    }, [user, isLoading, isAuthenticated, requiredRole, fallbackRoute, denied, router]);
 
     if (isLoading) {
-        return <div className="flex items-center justify-center p-8">Loading authorization...</div>;
+        return <div className="flex items-center justify-center p-8">Loading authorization…</div>;
     }
 
     if (!user || !roleMatches(user.role, requiredRole, user.isPlatformAdmin, (user as any).isTenantAdmin)) {
-        return null; // Don't render children while redirecting
+        return user && denied ? <>{denied}</> : null; // Don't render children while redirecting
     }
 
     return <>{children}</>;

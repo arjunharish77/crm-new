@@ -35,9 +35,9 @@ export const ATTRIBUTION_MODEL = {
 
 export const CAVEATS = {
   opens: "Opens are estimates. Privacy features (for example Apple Mail Privacy Protection) can record opens that never happened, and blocked images hide real ones.",
-  clicks: "Clicks include automated clicks by mail security scanners. 'Human-like' clicks leave out clicks flagged as automated; the flag is a heuristic, not proof.",
-  attribution: `${ATTRIBUTION_MODEL.label}. Last eligible click within the window before the conversion (model ${ATTRIBUTION_MODEL.id} v${ATTRIBUTION_MODEL.version}).`,
-  cohort: "Counts are grouped by when each email was sent (its cohort). Later events (deliveries, clicks) are added to the email's send day.",
+  clicks: "Clicks include automated clicks by mail security scanners. 'Human-like' clicks leave out clicks that look automated, which is a good guess, not proof.",
+  attribution: `${ATTRIBUTION_MODEL.label}. A conversion is credited to the last campaign email the lead clicked in the days before it.`,
+  cohort: "Each email counts on the day it was sent. A later delivery, open or click is added to that day.",
   financial: "Amounts are estimates from the price in force when each credit was reserved, in that price's currency.",
 } as const;
 

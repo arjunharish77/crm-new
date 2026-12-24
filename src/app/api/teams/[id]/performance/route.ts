@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { getTeamForTenant } from "@/lib/server/admin-modules";
 import { getTeamPerformanceForTenant } from "@/lib/server/inbuilt-reports";
+import { parseReportFilters } from "@/lib/server/report-scope";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
 
 // Gap checklist Module 17's "embedded analytics surfaces" sub-item ("partner/counselor/team
@@ -15,7 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const team = await getTeamForTenant(user, id);
     if (!team) return NextResponse.json({ message: "Team not found" }, { status: 404 });
     const memberUserIds = (team.members ?? []).map((member: any) => member.userId);
-    const performance = await getTeamPerformanceForTenant(user, memberUserIds);
+    const performance = await getTeamPerformanceForTenant(user, memberUserIds, parseReportFilters(new URL(request.url).searchParams, user.id));
     return NextResponse.json(performance);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

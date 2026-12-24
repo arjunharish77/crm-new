@@ -125,3 +125,5 @@ Production health and version facts come only from LEDGER entries (owner-reporte
 - Start every task at [README.md](README.md), then the relevant module doc.
 - After each task: update the module doc (Done / Pending / decisions), [crm/BACKLOG.md](crm/BACKLOG.md) and append a dated entry to [LEDGER.md](LEDGER.md).
 - Read `docs-archive/` only when something in these docs is unclear or contradictory, and then fix the new doc.
+- **Screens:** build to `docs/crm/DESIGN_SYSTEM.md` and look at every changed screen in a browser before calling it done (desktop, 390 px wide and dark mode). When you add or change a shared pattern, update that file in the same task.
+

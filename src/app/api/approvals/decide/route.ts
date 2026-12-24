@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireInternalUser } from "@/lib/server/auth";
 import { canUseApprovalInbox, decideApprovalItem, type ApprovalEntityType } from "@/lib/server/approval-inbox";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { SCHEDULE_CHANGED_MESSAGE } from "@/lib/server/report-schedule-approvals";
 import { legacyCampaignErrorResponse } from "@/lib/server/marketing-campaign-http";
 import { CampaignServiceError } from "@/lib/server/communication-campaigns";
 import { CommGateError } from "@/lib/server/comm-gates";
@@ -36,6 +37,7 @@ export async function POST(request: Request) {
     if (refused) return refused;
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
+    if (error instanceof Error && error.message === "REPORT_SCHEDULE_CHANGED") return userMessage(SCHEDULE_CHANGED_MESSAGE, 409);
     if (error instanceof Error && error.message === "PAYOUT_REJECTION_NOT_SUPPORTED") return badRequest("Payouts can't be rejected -- hold them instead from the Payout Cycles page");
     if (error instanceof Error && error.message === "SCORING_MODEL_VERSION_REJECTION_NOT_SUPPORTED") return badRequest("A scoring model version can't be rejected -- it simply stays unpromoted");
     if (error instanceof Error && error.message === "TEMPLATE_SELF_APPROVAL") return forbidden("You can't approve a template you wrote. Ask another admin to review it.");

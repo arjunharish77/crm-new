@@ -3,6 +3,10 @@ export const DUPLICATE_FIELDS = {
  Lead: ["name", "email", "phone", "company", "source", "status"],
  Opportunity: ["title", "leadId", "opportunityTypeId", "stageId", "priority"],
 } as const;
+export const DUPLICATE_FIELD_LABELS: Record<string, string> = {
+ name: "Name", email: "Email", phone: "Phone", company: "Company", source: "Source", status: "Status",
+ title: "Title", leadId: "Lead", opportunityTypeId: "Opportunity type", stageId: "Stage", priority: "Priority",
+};
 export const duplicateRuleInput = z.object({
  id: z.string().uuid().optional(), version: z.number().int().positive().optional(),
  entity: z.enum(["Lead", "Opportunity"]), name: z.string().trim().min(1).max(100),

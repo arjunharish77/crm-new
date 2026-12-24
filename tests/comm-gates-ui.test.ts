@@ -15,7 +15,7 @@ describe("emergency stop panel", () => {
     const html = render(createElement(EmergencyStopPanel, { stop: stop(), onChanged: async () => undefined }));
     expect(html).toContain('data-emergency-stop="inactive"');
     expect(html).toContain("Running");
-    expect(html).toContain("Stop all tenant communications");
+    expect(html).toContain("Stop all workspace communications");
     expect(html).toContain("Platform sign-in and security email is never affected.");
   });
   it("stopped: shows who, when and why, and offers resume", () => {
@@ -24,7 +24,7 @@ describe("emergency stop panel", () => {
     expect(html).toContain("Stopped");
     expect(html).toContain("ops@example.com");
     expect(html).toContain("SES incident");
-    expect(html).toContain("Resume tenant communications");
+    expect(html).toContain("Resume workspace communications");
   });
 });
 

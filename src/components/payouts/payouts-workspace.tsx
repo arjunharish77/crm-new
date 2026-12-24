@@ -106,7 +106,7 @@ export function PayoutsWorkspace() {
     }
 
     return (
-        <div className="mx-auto min-w-0 max-w-5xl">
+        <div className="mx-auto min-w-0 max-w-[1680px]">
             <PageHeader
                 title="Payouts"
                 description="Partner payouts and reward requests waiting for you."
@@ -359,7 +359,7 @@ function RedemptionsPanel({ onWaitingCount }: { onWaitingCount: (count: number) 
     };
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             {waiting.length ? (
                 <ul className="divide-y rounded-xl border bg-card">{waiting.map(row)}</ul>
             ) : (

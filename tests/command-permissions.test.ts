@@ -5,16 +5,16 @@ const BASE = {
   hasCreateLead: false,
   hasCreateOpportunity: false,
   hasCreateActivity: false,
-  canAccessModule: () => true,
-  automationEnabled: false,
+  hasCreateTask: false,
+  canAccessModule: () => true as boolean,
   isAdmin: false,
 };
 
 // Gap checklist Module 10's tests bullet -- "command permissions" (the global command palette).
 describe("visibleCommandIds", () => {
-  it("always includes the always-on navigate and My account commands", () => {
+  it("always includes My account", () => {
     const ids = visibleCommandIds(BASE);
-    expect(ids).toEqual(expect.arrayContaining(["nav-views", "nav-reports", "nav-exports", "account-pages"]));
+    expect(ids).toEqual(expect.arrayContaining(["account-pages"]));
   });
 
   it("hides create-lead when the caller has no onCreateLead handler, even with module access", () => {
@@ -50,14 +50,14 @@ describe("visibleCommandIds", () => {
     expect(idsModuleDisabled).not.toEqual(expect.arrayContaining(["create-opportunity", "create-activity"]));
   });
 
-  it("create-task depends only on module access, not a handler prop (tasks has no onCreateTask callback)", () => {
-    expect(visibleCommandIds({ ...BASE, canAccessModule: () => true })).toContain("create-task");
-    expect(visibleCommandIds({ ...BASE, canAccessModule: () => false })).not.toContain("create-task");
+  it("create-task opens the task window, so it needs the handler and the module too", () => {
+    expect(visibleCommandIds({ ...BASE, hasCreateTask: true })).toContain("create-task");
+    expect(visibleCommandIds(BASE)).not.toContain("create-task");
+    expect(visibleCommandIds({ ...BASE, hasCreateTask: true, canAccessModule: () => false })).not.toContain("create-task");
   });
 
-  it("shows nav-automations only when automationEnabled is true", () => {
-    expect(visibleCommandIds({ ...BASE, automationEnabled: false })).not.toContain("nav-automations");
-    expect(visibleCommandIds({ ...BASE, automationEnabled: true })).toContain("nav-automations");
+  it("has no page links of its own: \"Go to\" is the main menu's list, with the same rules (B5)", () => {
+    expect(visibleCommandIds({ ...BASE, isAdmin: true }).filter((id) => id.startsWith("nav-"))).toEqual([]);
   });
 
   it("hides Settings and its pages from a non-admin, who gets My account instead", () => {

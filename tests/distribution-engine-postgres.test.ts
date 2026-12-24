@@ -108,7 +108,8 @@ vi.mock("@/lib/db/query", () => ({
     if (sql.includes('from "AssignmentRule"') && sql.includes('"entityType" = $2')) {
       return state.rules
         .filter((rule) => rule.tenantId === params[0] && rule.entityType === params[1] && rule.isActive)
-        .sort((a, b) => b.priority - a.priority);
+        // Follows the query's own order, so a change to it shows here.
+        .sort((a, b) => (/order by "isDefault" asc/.test(sql) ? Number(a.isDefault) - Number(b.isDefault) : 0) || b.priority - a.priority);
     }
     if (sql.includes('from "DistributionCondition"')) {
       const ruleIds: string[] = params[1] ?? [];
@@ -426,6 +427,38 @@ describe("direct Postgres distribution engine", () => {
 
     expect(result.ruleId).toBe("rule-high");
     expect(result.assignedUserId).toBe("user-high");
+  });
+
+  describe("the default rule", () => {
+    const website = { tenantId: "tenant-1", entityType: "LEAD", strategy: "ROUND_ROBIN", conditions: [{ field: "source", value: "Website" }], targets: [{ userId: "user-web" }] };
+    const catchAll = { tenantId: "tenant-1", entityType: "LEAD", strategy: "ROUND_ROBIN", isDefault: true };
+    const actor = { id: "admin-1", tenantId: "tenant-1" };
+
+    beforeEach(() => {
+      state.users.push({ id: "user-web", name: "Web" }, { id: "user-rest", name: "Rest" }, { id: "user-other", name: "Other" });
+      state.leads.push({ id: "lead-1", tenantId: "tenant-1", ownerId: null });
+    });
+
+    it("is tried last even with the highest priority, in real assignment and in a simulation", async () => {
+      pushRule({ ...catchAll, id: "rule-default", name: "Everything else", priority: 9, targets: [{ userId: "user-rest" }] });
+      pushRule({ ...website, id: "rule-web", name: "Website", priority: 1 });
+      const { distributeRecord, simulateDistribution } = await import("@/lib/server/distribution-engine");
+
+      const simulated = await simulateDistribution(actor, "LEAD", { source: "Website" });
+      expect(simulated.result.ruleId).toBe("rule-web");
+      expect((await simulateDistribution(actor, "LEAD", { source: "Referral" })).result.ruleId).toBe("rule-default");
+      const real = await distributeRecord(actor, "LEAD", "lead-1", { source: "Website" });
+      expect(real).toMatchObject({ ruleId: "rule-web", assignedUserId: "user-web" });
+    });
+
+    it("uses the higher of two default rules, after the ordinary ones", async () => {
+      pushRule({ ...catchAll, id: "default-a", name: "A", priority: 50, targets: [{ userId: "user-rest" }] });
+      pushRule({ ...catchAll, id: "default-b", name: "B", priority: 40, targets: [{ userId: "user-other" }] });
+      pushRule({ ...website, id: "rule-web", name: "Website", priority: 1 });
+      const { simulateDistribution } = await import("@/lib/server/distribution-engine");
+      expect((await simulateDistribution(actor, "LEAD", { source: "Website" })).result.ruleId).toBe("rule-web");
+      expect((await simulateDistribution(actor, "LEAD", { source: "Referral" })).result.ruleId).toBe("default-a");
+    });
   });
 
   it("simulateDistribution exposes per-candidate skip reasons without mutating any state, and persists a DistributionSimulation row", async () => {

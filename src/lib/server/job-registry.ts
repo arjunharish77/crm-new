@@ -70,6 +70,15 @@ const realtimeEntries = makeRegistry({
     repeatMs: 5_000, isTenantScoped: false,
     description: "Projects committed provider events (comm.provider_event_inbox) onto platform and tenant messages: state, suppression, quarantine. Batches of 500 looped within a 4.5 s budget per tick (WP-3P F5).",
   },
+  // WhatsApp (22 Dec 2026): the web app sends and processes at once; these pick up what it couldn't finish.
+  "whatsapp.sendDue": {
+    name: "whatsapp.sendDue", queueClass: "realtime", isRecurring: true, repeatMs: 5_000, isTenantScoped: false,
+    description: "Sends WhatsApp messages that are due (retries, automations, interrupted requests) and closes sends whose answer was lost.",
+  },
+  "whatsapp.processEvents": {
+    name: "whatsapp.processEvents", queueClass: "realtime", isRecurring: true, repeatMs: 5_000, isTenantScoped: false,
+    description: "Processes stored WhatsApp webhook events (messages, delivery updates, template changes), removes old ones and copies files customers sent.",
+  },
   // Communications P2 WP-L: tenant message lifecycle -> timeline activities and nested history.
   "communications.syncMessageTimelines": {
     name: "communications.syncMessageTimelines", queueClass: "realtime", isRecurring: true,

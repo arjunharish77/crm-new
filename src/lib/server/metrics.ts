@@ -1,5 +1,8 @@
 import { randomUUID } from "crypto";
-import { execute, query, queryOne, queryAsSystem, jsonbParam } from "@/lib/db/query";
+import { execute, query, queryOne, queryAsSystem, jsonbParam, type Queryable } from "@/lib/db/query";
+import { withTransaction } from "@/lib/db/transaction";
+import { createAuditLog } from "@/lib/repositories/leads-postgres";
+import { datasetStatus } from "@/lib/report-datasets";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import {
   MetricAggregation,
@@ -7,7 +10,9 @@ import {
   MetricQueryResult,
   ReportObject,
   ReportOperator,
+  NO_GROUP_VALUE,
   executeMetricQueryForTenant,
+  executeReportQueryForTenant,
   validateMetricQueryDefinition,
 } from "@/lib/server/reporting-query";
 
@@ -117,6 +122,23 @@ function appendTenantClause(user: TenantUser, values: unknown[]): string {
   return `"tenantId" = $${values.length}`;
 }
 
+type MetricCalculation = Pick<ReturnType<typeof formatMetricRecord>, "root" | "aggregation" | "aggregateField" | "filters" | "groupBy">;
+
+// How a metric is worked out, in one fixed form, so two versions can be compared whatever order the
+// database returned their keys in.
+function calculationOf(metric: MetricCalculation): MetricCalculation {
+  const field = (ref: MetricFieldRef | null) => (ref ? { object: ref.object, field: ref.field } : null);
+  return {
+    root: metric.root,
+    aggregation: metric.aggregation,
+    aggregateField: field(metric.aggregateField),
+    filters: metric.filters.map((filter) => ({ object: filter.object, field: filter.field, operator: filter.operator ?? "equals", value: filter.value ?? null })),
+    groupBy: field(metric.groupBy),
+  };
+}
+
+const METRIC_CHANGED = "METRIC_CALCULATION_CHANGED";
+
 export async function listMetricsForTenant(user: TenantUser) {
   assertMetricPermission(user, "view");
   const values: unknown[] = [user.id];
@@ -221,6 +243,8 @@ export async function updateMetricDefinitionForTenant(user: TenantUser, id: stri
     input.aggregateField !== undefined || input.filters !== undefined || input.groupBy !== undefined;
   let effectiveGroupBy: MetricFieldRef | null = null;
   let existing: Awaited<ReturnType<typeof getMetricForTenant>> = null;
+  let after: MetricCalculation | null = null;
+  let changed = false;
   if (definitionChanged || input.grain !== undefined) {
     // Existing.edit permission was already asserted above; this internal fetch only needs to
     // resolve the current definition, so it goes through the same visibility-scoped getter --
@@ -245,6 +269,10 @@ export async function updateMetricDefinitionForTenant(user: TenantUser, id: stri
     patch.groupByObject = validated.groupBy?.object ?? null;
     patch.groupByField = validated.groupBy?.field ?? null;
     effectiveGroupBy = validated.groupBy;
+    // "Checked" vouches for one way of working the figure out, so another way isn't checked yet.
+    after = calculationOf(validated as MetricCalculation);
+    changed = JSON.stringify(after) !== JSON.stringify(calculationOf(existing!));
+    if (changed && existing!.certificationStatus === "CERTIFIED") Object.assign(patch, { certificationStatus: "UNCERTIFIED", certifiedBy: null, certifiedAt: null });
   } else if (existing) {
     effectiveGroupBy = existing.groupBy;
   }
@@ -272,15 +300,46 @@ export async function updateMetricDefinitionForTenant(user: TenantUser, id: stri
   // convention -- sharing (visibility) only ever widens who can VIEW, never who can change a
   // definition. Certifying/deprecating someone else's metric is the one non-owner exception,
   // and it's a separate function (setMetricGovernanceForTenant) for exactly that reason.
-  const row = await queryOne<any>(
-    `update "Metric"
-     set ${assignments}
-     where id = $${idPosition} and "ownerId" = $${ownerPosition} and ${tenantClause}
-     returning ${METRIC_COLUMNS}`,
-    values,
-  );
-  if (!row) throw new Error("METRIC_NOT_FOUND");
+  const save = async (tx?: Queryable) => {
+    const saved = await queryOne<any>(
+      `update "Metric"
+       set ${assignments}
+       where id = $${idPosition} and "ownerId" = $${ownerPosition} and ${tenantClause}
+       returning ${METRIC_COLUMNS}`,
+      values,
+      tx,
+    );
+    if (!saved) throw new Error("METRIC_NOT_FOUND");
+    if (changed) {
+      const before = calculationOf(existing!);
+      await execute(
+        `insert into "MetricVersion" (id, "tenantId", "metricId", calculation, "changedBy") values ($1, $2, $3, $4, $5)`,
+        [randomUUID(), user.tenantId, id, jsonbParam(before), user.id],
+        tx,
+      );
+      await createAuditLog(user as any, METRIC_CHANGED, "METRIC", id, before, after, null, tx);
+    }
+    return saved;
+  };
+  // Another calculation and the version it replaces are saved together, or not at all.
+  const row = changed ? await withTransaction({ id: user.id, tenantId: user.tenantId }, save) : await save();
   return formatMetricRecord({ ...row, __viewerId: user.id });
+}
+
+// What the metric was before each change of its calculation (#292), newest first (migration 0210).
+// Anyone who can see the metric can see how it changed.
+export async function getMetricHistoryForTenant(user: TenantUser, id: string, limit = 50) {
+  const metric = await getMetricForTenant(user, id);
+  if (!metric) throw new Error("METRIC_NOT_FOUND");
+  const rows = await query<{ id: string; before: MetricCalculation; createdAt: string; changedBy: string | null }>(
+    `select v.id, v.calculation as before, v."changedAt" as "createdAt", u.name as "changedBy"
+     from "MetricVersion" v left join "User" u on u.id = v."changedBy"
+     where v."tenantId" = $1 and v."metricId" = $2
+     order by v."changedAt" desc, v.id
+     limit $3`,
+    [user.tenantId, id, limit],
+  );
+  return { now: calculationOf(metric), changes: rows };
 }
 
 export async function setMetricGovernanceForTenant(user: TenantUser, id: string, input: MetricGovernanceInput) {
@@ -342,6 +401,50 @@ export async function getMetricValueForTenant(user: TenantUser, id: string): Pro
     filters: metric.filters,
     groupBy: metric.groupBy,
   });
+}
+
+// What each kind of record shows when a figure is opened. Leads, stages and activity types are left
+// out where the viewer can't use them.
+const RECORD_FIELDS: Record<MetricQueryDefinition["root"], Array<MetricFieldRef & { label: string }>> = {
+  lead: [
+    { object: "lead", field: "name", label: "Lead" },
+    { object: "lead", field: "status", label: "Status" },
+    { object: "leadOwner", field: "name", label: "Owner" },
+    { object: "lead", field: "createdAt", label: "Created" },
+  ],
+  opportunity: [
+    { object: "opportunity", field: "title", label: "Opportunity" },
+    { object: "stage", field: "name", label: "Stage" },
+    { object: "opportunity", field: "amount", label: "Amount" },
+    { object: "opportunityOwner", field: "name", label: "Owner" },
+    { object: "opportunity", field: "createdAt", label: "Created" },
+  ],
+  activity: [
+    { object: "activityType", field: "name", label: "Activity" },
+    { object: "lead", field: "name", label: "Lead" },
+    { object: "activity", field: "outcome", label: "Outcome" },
+    { object: "activityCreator", field: "name", label: "Logged by" },
+    { object: "activity", field: "createdAt", label: "Logged" },
+  ],
+};
+export const METRIC_RECORDS_LIMIT = 200;
+
+// The records behind a metric's figure (#288), or behind one of its groups: the same filters and
+// record access as the figure, one row for each record, newest first.
+export async function getMetricRecordsForTenant(user: TenantUser, id: string, group: string | null = null, file = false) {
+  const metric = await getMetricForTenant(user, id);
+  if (!metric) throw new Error("METRIC_NOT_FOUND");
+  const inGroup: MetricFilterInput[] = metric.groupBy && group !== null
+    ? [{ ...metric.groupBy, ...(group === NO_GROUP_VALUE ? { operator: "is_empty" as const, value: null } : { operator: "equals" as const, value: group }) }]
+    : [];
+  return executeReportQueryForTenant(user, {
+    root: metric.root,
+    fields: RECORD_FIELDS[metric.root].filter((field) => datasetStatus(user as any, field.object) === "open"),
+    filters: [...metric.filters, ...inGroup],
+    orderBy: { object: metric.root, field: "createdAt", direction: "desc" },
+    limit: METRIC_RECORDS_LIMIT,
+    relatedRows: "LATEST",
+  }, { everyRow: file });
 }
 
 // --- Metric grain (gap checklist Module 17's semantic metric layer, "grain" sub-item) ---

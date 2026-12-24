@@ -15,7 +15,7 @@ import {
 // rather than silently drifting from scripts/worker.ts's own recurring-job arrays (which
 // assertRegistryConsistency() cross-checks against this registry at worker startup).
 describe("JOB_REGISTRY", () => {
-  it("classifies the ten realtime jobs", () => {
+  it("classifies the twelve realtime jobs", () => {
     expect(jobNamesForClass("realtime").sort()).toEqual(
       [
         "voiceBots.dispatchCalls",
@@ -23,6 +23,8 @@ describe("JOB_REGISTRY", () => {
         "communications.projectProviderEvents",
         "communications.expirePlatformIntents",
         "communications.syncMessageTimelines",
+        "whatsapp.sendDue",
+        "whatsapp.processEvents",
         "webhooks.processOutbox",
         "tasks.processReminders",
         "tasks.processReminderEscalations",
@@ -122,10 +124,10 @@ describe("JOB_REGISTRY", () => {
     expect(queueNames.size).toBe(4);
   });
 
-  it("totals 63 distinct job names across all four classes (59 recurring + 4 dynamic)", () => {
-    expect(Object.keys(JOB_REGISTRY)).toHaveLength(63);
+  it("totals 65 distinct job names across all four classes (61 recurring + 4 dynamic)", () => {
+    expect(Object.keys(JOB_REGISTRY)).toHaveLength(65);
     const recurringCount = Object.values(JOB_REGISTRY).filter((entry) => entry.isRecurring).length;
-    expect(recurringCount).toBe(59);
+    expect(recurringCount).toBe(61);
   });
 });
 

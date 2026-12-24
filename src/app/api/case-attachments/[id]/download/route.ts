@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { requireInternalUser } from "@/lib/server/auth";
-import { badRequest, forbidden, safeContentDispositionFilename, serverError, unauthorized } from "@/lib/server/http";
+import { forbidden, safeContentDispositionFilename, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { canOpenCase } from "@/lib/server/case-access";
 import { queryOne } from "@/lib/db/query";
 import { readPrivateFile } from "@/lib/storage/file-storage";
 
@@ -13,12 +14,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const { id } = await params;
 
     const attachment = await queryOne<any>(
-      `select a.filename, a."contentType", f."storageKey", f."storageDriver" from "CaseAttachment" a
+      `select a."caseId", a.filename, a."contentType", f."storageKey", f."storageDriver" from "CaseAttachment" a
        join "FileObject" f on f.id = a."fileObjectId"
        where a."tenantId" = $1 and a.id = $2`,
       [user.tenantId, id],
     );
-    if (!attachment) return badRequest("Attachment not found");
+    // Only for people who can open the case; a missing file and someone else's get the same answer.
+    if (!attachment || !(await canOpenCase(user, attachment.caseId))) return userMessage("This file doesn't exist, or you don't have access to its case.", 404);
     if (attachment.storageDriver !== "local") return serverError("Unsupported storage driver", new Error(attachment.storageDriver));
 
     const buffer = await readPrivateFile(attachment.storageKey);

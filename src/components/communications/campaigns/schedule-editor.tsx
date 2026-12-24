@@ -114,7 +114,8 @@ export function ScheduleEditor({ id, draft, onChange, workspaceTimeZone, error, 
   };
   return (
     <fieldset className="space-y-3" aria-describedby={error ? `${id}-error` : undefined}>
-      <legend className="text-sm font-medium">Schedule</legend>
+      {/* The section it sits in is titled "Schedule", so the group's own name is for screen readers. */}
+      <legend className="sr-only">Schedule</legend>
       <RadioGroup aria-label="When to send" className="flex flex-wrap gap-3 text-sm" id={id} value={draft.mode} disabled={disabled} onValueChange={(mode) => set({ mode: mode as ScheduleMode })}>
         {([["NONE", "Not scheduled (send by hand after approval)"], ["ONE_TIME", "Once"], ["RECURRING", "Repeating"]] as const).map(([mode, label]) => (
           <div key={mode} className="inline-flex items-center gap-2">
@@ -123,22 +124,25 @@ export function ScheduleEditor({ id, draft, onChange, workspaceTimeZone, error, 
           </div>
         ))}
       </RadioGroup>
+      {/* One line: the date and time of a single send, then the time zone. */}
       {draft.mode !== "NONE" ? (
-        <div className="space-y-1.5">
-          <label htmlFor="campaign-timezone" className="text-xs font-medium">Time zone</label>
-          <TimeZoneSelect id="campaign-timezone" value={draft.timezone} onChange={(zone) => set({ timezone: zone })} disabled={disabled} />
-          {draft.timezone !== workspaceTimeZone ? <p className="text-xs text-muted-foreground">The workspace uses {workspaceTimeZone}.</p> : null}
-        </div>
-      ) : null}
-      {draft.mode === "ONE_TIME" ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label htmlFor={`${id}-date`} className="text-xs font-medium">Date</label>
-            <Input id={`${id}-date`} type="date" value={draft.date} disabled={disabled} onChange={(event) => set({ date: event.target.value })} />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor={`${id}-time`} className="text-xs font-medium">Time</label>
-            <Input id={`${id}-time`} type="time" value={draft.time} disabled={disabled} onChange={(event) => set({ time: event.target.value })} />
+        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,11rem)_minmax(0,9rem)_minmax(0,22rem)]">
+          {draft.mode === "ONE_TIME" ? (
+            <>
+              <div className="space-y-1.5">
+                <label htmlFor={`${id}-date`} className="text-xs font-medium">Date</label>
+                <Input id={`${id}-date`} type="date" value={draft.date} disabled={disabled} onChange={(event) => set({ date: event.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor={`${id}-time`} className="text-xs font-medium">Time</label>
+                <Input id={`${id}-time`} type="time" value={draft.time} disabled={disabled} onChange={(event) => set({ time: event.target.value })} />
+              </div>
+            </>
+          ) : null}
+          <div className={draft.mode === "ONE_TIME" ? "space-y-1.5 sm:col-span-2 lg:col-span-1" : "space-y-1.5 sm:col-span-2 lg:col-span-3 lg:max-w-88"}>
+            <label htmlFor="campaign-timezone" className="text-xs font-medium">Time zone</label>
+            <TimeZoneSelect id="campaign-timezone" value={draft.timezone} onChange={(zone) => set({ timezone: zone })} disabled={disabled} />
+            {draft.timezone !== workspaceTimeZone ? <p className="text-xs text-muted-foreground">The workspace uses {workspaceTimeZone}.</p> : null}
           </div>
         </div>
       ) : null}
@@ -205,7 +209,7 @@ export function ScheduleEditor({ id, draft, onChange, workspaceTimeZone, error, 
         </div>
       ) : null}
       {draft.mode !== "NONE" ? (
-        <div className="space-y-3">
+        <div className="grid items-start gap-3 lg:grid-cols-2">
           <div className="space-y-1.5" id="campaign-late-send">
             <label className="inline-flex items-start gap-2 text-sm">
               <Checkbox checked={draft.lateSend} disabled={disabled} onCheckedChange={(checked) => set({ lateSend: checked === true })} aria-describedby={`${id}-late-help`} />

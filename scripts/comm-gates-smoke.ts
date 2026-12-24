@@ -32,7 +32,7 @@ const ROOT = resolve(__dirname, "..");
 const MIGRATION = "0179_communication_gates.sql";
 const hex = randomBytes(4).toString("hex");
 const P = `wpa_${hex}`;
-const COMM_KEYS = ["COMMUNICATIONS_EMAIL", "COMMUNICATIONS_EMAIL_BULK", "COMMUNICATIONS_EMAIL_WORKFLOW", "COMMUNICATIONS_EMAIL_API", "COMMUNICATIONS_EMAIL_CAMPAIGNS"];
+const COMM_KEYS = ["COMMUNICATIONS_EMAIL", "COMMUNICATIONS_EMAIL_BULK", "COMMUNICATIONS_EMAIL_WORKFLOW", "COMMUNICATIONS_EMAIL_API", "COMMUNICATIONS_EMAIL_CAMPAIGNS", "COMMUNICATIONS_WHATSAPP"];
 
 function adminBaseUrl() {
   if (process.env.NODE_ENV === "production") throw new Error("Never run this smoke in production.");

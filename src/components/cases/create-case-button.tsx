@@ -13,6 +13,7 @@ import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { PhoneText } from "@/components/common/phone-text";
 import { initialCaseChoice, type CaseCreateOptions } from "@/lib/case-defaults";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
 import { LifeBuoy } from "lucide-react";
 import { Slot } from "@radix-ui/react-slot";
 
@@ -98,6 +99,10 @@ export function CreateCaseButton({ relatedLeadId, relatedOpportunityId, requeste
         }
     };
 
+    // Asks before a started case is thrown away (Cancel, Escape or a click outside).
+    const canDismiss = useEditorDismissGuard(open && !!(subject.trim() || description.trim()), open && submitting);
+    const requestClose = () => { if (canDismiss(requestClose)) setOpen(false); };
+
     return (
         <>
             {/* Slot, not a <span onClick> (UI/UX plan gap check D6). */}
@@ -113,13 +118,13 @@ export function CreateCaseButton({ relatedLeadId, relatedOpportunityId, requeste
             )}
             <StandardDialog
                 open={open}
-                onClose={() => setOpen(false)}
+                onClose={requestClose}
                 title="Create case"
                 icon={<LifeBuoy className="size-5" />}
                 maxWidth="xs"
                 actions={
                     <>
-                        <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+                        <Button variant="ghost" onClick={requestClose} disabled={submitting}>Cancel</Button>
                         <Button onClick={handleCreate} disabled={submitting}>
                             {submitting ? "Creating…" : "Create case"}
                         </Button>

@@ -43,7 +43,7 @@ interface ExecutionLogViewerProps {
 export function ExecutionLogViewer({ steps }: ExecutionLogViewerProps) {
     if (!steps || steps.length === 0) {
         return (
-            <div className="p-8 text-center">
+            <div className="p-5 text-center">
                 <p className="text-sm text-muted-foreground">No execution steps found.</p>
             </div>
         );

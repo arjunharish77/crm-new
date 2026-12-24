@@ -25,7 +25,7 @@ export function SelectField({ id, label, required, help, error, value, onValueCh
     const helpId = help ? `${id}-help` : undefined;
     const errorId = error ? `${id}-error` : undefined;
     return (
-        <div className={cn("space-y-1.5", className)}>
+        <div className={cn("space-y-1", className)}>
             <Label htmlFor={id}>{label}{required ? <span aria-hidden className="text-destructive"> *</span> : null}</Label>
             <Select value={value} onValueChange={onValueChange} disabled={disabled}>
                 <SelectTrigger id={id} className={cn("w-full", triggerClassName)} aria-required={required || undefined} aria-invalid={error ? true : undefined} aria-describedby={[errorId, helpId].filter(Boolean).join(" ") || undefined}>

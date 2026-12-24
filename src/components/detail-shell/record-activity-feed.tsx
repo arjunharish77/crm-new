@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { FileText } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { FileText, Pencil } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDate, parseWorkspaceDate } from "@/lib/date-format";
 import type { ActivityType } from "@/types/activities";
-import type { FeedItem, FeedPage } from "@/types/record-feed";
+import type { FeedItem } from "@/types/record-feed";
 import { FeedRow, useOpenSet, type FeedRowModel } from "@/components/record-feed/feed-row";
 import { latestActivityText, MessageHistoryDialog, MessageTimelinePanel } from "@/components/record-feed/message-timeline";
 import { REALTIME_RESYNC_EVENT, RECORD_INVALIDATED_EVENT } from "@/lib/realtime-events";
@@ -13,13 +13,16 @@ import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import type { FeedNoteItem, RecordFeedPage } from "@/components/records/feed-note";
+import { applyNoteChange, NoteActions, type NoteChange } from "@/components/detail-shell/note-actions";
+import { EditActivityDialog } from "@/app/dashboard/activities/create-activity-dialog";
+import { useRecordAccess } from "@/hooks/use-record-access";
 
 type Range = "all" | "7d" | "30d" | "90d";
 const RANGE_LABEL: Record<Range, string> = { all: "Any time", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days" };
 const RANGE_DAYS: Record<Exclude<Range, "all">, number> = { "7d": 7, "30d": 30, "90d": 90 };
 
-export function feedItemToRow(item: FeedItem, options: { onOpenMessage?: (ref: string) => void; now?: Date } = {}): FeedRowModel {
+export function feedItemToRow(item: FeedItem, options: { onOpenMessage?: (ref: string) => void; now?: Date; extra?: ReactNode } = {}): FeedRowModel {
   const message = item.message;
   return {
     id: item.id, icon: item.icon, color: item.color, muted: item.kind === "deleted",
@@ -30,7 +33,7 @@ export function feedItemToRow(item: FeedItem, options: { onOpenMessage?: (ref: s
     // Moved up by a later event: the card keeps its own time, shown with its date.
     atFull: !!item.sortAt && formatWorkspaceDate(parseWorkspaceDate(item.sortAt)) !== formatWorkspaceDate(parseWorkspaceDate(item.at)),
     details: item.details, links: item.links, history: item.history,
-    extra: message && options.onOpenMessage ? <MessageTimelinePanel message={message} onOpen={() => options.onOpenMessage!(message.ref)} /> : undefined,
+    extra: message && options.onOpenMessage ? <MessageTimelinePanel message={message} onOpen={() => options.onOpenMessage!(message.ref)} /> : options.extra,
   };
 }
 
@@ -72,11 +75,12 @@ export function groupRowsByDay(items: FeedItem[], today = new Date()) {
 
 // A record's Activity tab: activities, notes and deleted items,
 // newest first, 25 at a time from the server. Each line opens in place; read-only.
-export function RecordActivityFeed({ entityType, entityId, refreshKey = 0 }: { entityType: "lead" | "opportunity"; entityId: string; refreshKey?: number }) {
+export function RecordActivityFeed({ entityType, entityId, refreshKey = 0, canWriteNotes = false }: { entityType: "lead" | "opportunity"; entityId: string; refreshKey?: number; canWriteNotes?: boolean }) {
   const [types, setTypes] = useState<ActivityType[]>([]);
   const [kind, setKind] = useState<string>("all");
   const [range, setRange] = useState<Range>("all");
-  const [items, setItems] = useState<FeedItem[]>([]);
+  const [items, setItems] = useState<FeedNoteItem[]>([]);
+  const [pinned, setPinned] = useState<FeedNoteItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -85,6 +89,8 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0 }: { e
   // P2 WP-L: the record's opaque realtime ref (from the feed response) and the open history modal.
   const [realtimeRef, setRealtimeRef] = useState<string | null>(null);
   const [openMessage, setOpenMessage] = useState<string | null>(null);
+  const { can } = useRecordAccess();
+  const [editing, setEditing] = useState<FeedItem | null>(null);
 
   useEffect(() => {
     apiFetch<ActivityType[]>("/activity-types").then((rows) => setTypes(Array.isArray(rows) ? rows.filter((type: any) => type.isActive !== false) : [])).catch(() => setTypes([]));
@@ -97,7 +103,7 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0 }: { e
     const params = new URLSearchParams({ kind });
     if (range !== "all") params.set("since", new Date(Date.now() - RANGE_DAYS[range] * 86_400_000).toISOString());
     if (after) params.set("cursor", after);
-    return apiFetch<FeedPage>(`/records/${entityType}/${encodeURIComponent(entityId)}/feed?${params.toString()}`, { signal });
+    return apiFetch<RecordFeedPage>(`/records/${entityType}/${encodeURIComponent(entityId)}/feed?${params.toString()}`, { signal });
   }, [entityType, entityId, kind, range]);
 
   const load = useCallback(async () => {
@@ -112,6 +118,7 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0 }: { e
       const page = await fetchPage(null, controller.signal);
       if (controller.signal.aborted) return;
       setItems(page.items);
+      setPinned(page.pinned ?? []);
       setCursor(page.nextCursor);
       setRealtimeRef(page.realtime?.ref ?? null);
     } catch {
@@ -158,6 +165,7 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0 }: { e
         const page = await fetchPage(null);
         const merged = mergeFeedHead(itemsRef.current, page.items, !!page.nextCursor);
         setItems(merged.items);
+        setPinned(page.pinned ?? []);
         if (!merged.keptOlder) setCursor(page.nextCursor);
         if (page.realtime?.ref) setRealtimeRef(page.realtime.ref);
       } catch {
@@ -185,21 +193,38 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0 }: { e
 
   useEffect(() => () => { if (refreshTimer.current) clearTimeout(refreshTimer.current); }, []);
 
-  const chips = [{ value: "all", label: "All" }, ...types.map((type) => ({ value: type.id, label: type.name })), { value: "notes", label: "Notes" }];
+  // Shown at once; the refresh then brings the change history and, after a delete, the "Note deleted" line.
+  const onNoteChanged = (change: NoteChange) => {
+    setItems((current) => applyNoteChange(current, change));
+    setPinned((current) => applyNoteChange(current, change).filter((item) => item.note?.isPinned));
+    refreshHead();
+  };
+  const extraOf = (item: FeedNoteItem) => {
+    if (item.note && canWriteNotes) return <NoteActions id={item.id} note={item.note} onChanged={onNoteChanged} />;
+    if (item.edit && can("activities", "edit", item.edit.typeId)) return <Button variant="outline" size="sm" onClick={() => setEditing(item)}><Pencil className="size-3.5" />Edit</Button>;
+    return undefined;
+  };
+  const row = (item: FeedNoteItem) => (
+    <FeedRow
+      key={item.id}
+      row={feedItemToRow(item, { onOpenMessage: setOpenMessage, extra: extraOf(item) })}
+      open={isOpen(item.id)}
+      onToggle={() => toggle(item.id)}
+    />
+  );
+  const pinnedIds = new Set(pinned.map((item) => item.id));
 
   return (
     <div className="space-y-3">
-      {/* chips and date menu: unchanged markup from the previous version */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="radiogroup" aria-label="Show" className="flex min-w-0 max-w-full gap-1 overflow-x-auto [scrollbar-width:none]">
-          {chips.map((chip) => (
-            <button key={chip.value} type="button" role="radio" aria-checked={kind === chip.value} onClick={() => setKind(chip.value)}
-              className={cn("h-7 shrink-0 rounded-full border px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                kind === chip.value ? "border-transparent bg-selected text-primary" : "border-border-strong text-muted-foreground hover:bg-muted")}>
-              {chip.label}
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={kind} onValueChange={setKind}>
+          <SelectTrigger size="sm" aria-label="Activity type" className="w-48"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All types</SelectItem>
+            {types.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}
+            <SelectItem value="notes">Notes</SelectItem>
+          </SelectContent>
+        </Select>
         <Select value={range} onValueChange={(value) => setRange(value as Range)}>
           <SelectTrigger size="sm" aria-label="Date range" className="w-36"><SelectValue /></SelectTrigger>
           <SelectContent>{(Object.keys(RANGE_LABEL) as Range[]).map((option) => <SelectItem key={option} value={option}>{RANGE_LABEL[option]}</SelectItem>)}</SelectContent>
@@ -207,10 +232,10 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0 }: { e
       </div>
       {loading ? (
         <div className="space-y-2" aria-busy="true">{Array.from({ length: 4 }).map((_, index) => <Skeleton key={index} className="h-14" />)}</div>
-      ) : failed && !items.length ? (
+      ) : failed && !items.length && !pinned.length ? (
         <ErrorState variant="inline" description="Activity couldn't be loaded." onRetry={load} />
-      ) : !items.length ? (
-        <div className="py-10 text-center">
+      ) : !items.length && !pinned.length ? (
+        <div className="py-6 text-center">
           <FileText size={20} className="mx-auto mb-2 text-muted-foreground" aria-hidden />
           <p className="text-sm font-medium">No activity yet</p>
           <p className="text-sm text-muted-foreground">{kind === "all" && range === "all" ? "Calls, messages, notes and other activity will appear here." : "Nothing matches this filter."}</p>
@@ -218,11 +243,17 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0 }: { e
       ) : (
         <>
           <div className="flex flex-col gap-4">
-            {groupRowsByDay(items).map((group) => (
+            {pinned.length ? (
+              <section aria-label="Pinned notes">
+                <h4 className="mb-1 text-xs font-medium text-muted-foreground">Pinned</h4>
+                <ul className="divide-y rounded-lg border">{pinned.map(row)}</ul>
+              </section>
+            ) : null}
+            {groupRowsByDay(items.filter((item) => !pinnedIds.has(item.id))).map((group) => (
               <section key={group.label} aria-label={group.label}>
                 <h4 className="mb-1 text-xs font-medium text-muted-foreground">{group.label}</h4>
                 <ul className="divide-y rounded-lg border">
-                  {group.items.map((item) => <FeedRow key={item.id} row={feedItemToRow(item, { onOpenMessage: setOpenMessage })} open={isOpen(item.id)} onToggle={() => toggle(item.id)} />)}
+                  {group.items.map(row)}
                 </ul>
               </section>
             ))}
@@ -231,6 +262,7 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0 }: { e
           {cursor ? <div className="text-center"><Button variant="outline" size="sm" isLoading={loadingMore} onClick={loadOlder}>Load older activity</Button></div> : null}
         </>
       )}
+      {editing?.edit ? <EditActivityDialog activity={{ id: editing.id, ...editing.edit }} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refreshHead(); }} /> : null}
       <MessageHistoryDialog messageRef={openMessage} open={!!openMessage} onOpenChange={(next) => { if (!next) setOpenMessage(null); }} />
     </div>
   );

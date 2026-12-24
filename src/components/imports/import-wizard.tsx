@@ -225,7 +225,7 @@ export function ImportWizard({ module }: { module: WizardModule }) {
         <div className="min-w-0 space-y-4">
             <ImportStepper current={state.step} isAvailable={(step) => canGoTo(state, step)} isDone={isDone} onGoTo={(step) => dispatch({ type: "GO_TO", step })} />
 
-            <Card className="min-w-0 gap-0 p-4 sm:p-6">
+            <Card className="min-w-0 gap-0 p-4 sm:p-4">
                 <div ref={panelRef} tabIndex={-1} className="min-w-0 focus-visible:outline-none" data-wizard-step={state.step}>
                     {state.step === "upload" ? (
                         <UploadStep module={module} file={state.file} error={fileError} reading={reading}
@@ -256,7 +256,7 @@ export function ImportWizard({ module }: { module: WizardModule }) {
                 </div>
 
                 {state.step !== "import" ? (
-                    <div className="mt-6 flex min-w-0 flex-wrap items-center justify-between gap-3 border-t pt-4">
+                    <div className="mt-4 flex min-w-0 flex-wrap items-center justify-between gap-3 border-t pt-4">
                         <div>
                             {stepIndex > 0 ? (
                                 <Button type="button" variant="outline" onClick={() => dispatch({ type: "BACK" })}>

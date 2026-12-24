@@ -8,10 +8,13 @@ import { toast } from "sonner";
 import { ShieldAlert, Check, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/common/empty-state";
+import { TableSkeleton } from "@/components/common/skeletons";
+import { StatusBadge } from "@/components/common/status-badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { plainStatus } from "@/lib/display/labels";
 
 type PrivilegedActionRequest = {
     id: string;
@@ -79,53 +82,63 @@ export default function TenantPrivilegedActionsPage() {
 
     return (
         <div className="min-w-0">
-            <PageHeader title="Approvals" description="Sensitive changes waiting for a second admin: permission template changes, API key rotations, reassignments and AI-drafted messages." />
+            <PageHeader title="Admin approvals" description={<p className="min-w-0 break-words">Sensitive admin changes waiting for a second admin. Payouts, campaigns and exports wait in <Link href="/dashboard/approvals" className="text-primary hover:underline">My work › Approvals</Link>.</p>} />
 
-            <Card className="overflow-hidden py-0">
-                {loading ? (
-                    <p role="status" className="p-4 text-sm text-muted-foreground">Loading…</p>
-                ) : requests.length === 0 ? (
-                    <p className="p-4 text-sm text-muted-foreground">Nothing is waiting for approval.</p>
-                ) : (
-                    <div className="divide-y">
-                        {requests.map((request) => {
-                            const isOwn = request.requestedBy === user?.id;
-                            return (
-                                <div key={request.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                                    <div className="min-w-0 flex-1 basis-64">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <p className="text-sm font-medium">{ACTION_LABELS[request.actionType] ?? request.actionType}</p>
-                                            <Badge variant="outline">{request.status}</Badge>
-                                        </div>
-                                        {request.actionType === "CONNECTOR_SECRET_UPDATE" && request.targetId && <p className="break-all text-xs text-muted-foreground">API key: <code>{request.targetId}</code></p>}
-                                        <p className="text-xs text-muted-foreground">Requested {formatWorkspaceDateTime(request.createdAt)}</p>
-                                    </div>
-                                    {request.status === "APPROVED" && request.actionType === "CONNECTOR_SECRET_UPDATE" && (
-                                        isOwn ? <Button asChild size="sm" variant="outline"><Link href="/dashboard/settings/security/api-keys">Complete in API keys</Link></Button>
-                                            : <span className="text-xs text-muted-foreground">Awaiting requester completion</span>
-                                    )}
-                                    {request.status === "PENDING" && (
-                                        isOwn ? (
-                                            <Badge variant="outline" className="text-muted-foreground">Awaiting another admin&apos;s approval</Badge>
-                                        ) : (
-                                            <div className="flex gap-2">
-                                                <Button size="sm" variant="outline" disabled={actingId === request.id} onClick={() => approve(request)}>
-                                                    <Check className="size-3.5" />
-                                                    Approve
-                                                </Button>
-                                                <Button size="sm" variant="ghost" disabled={actingId === request.id} onClick={() => reject(request)}>
-                                                    <X className="size-3.5" />
-                                                    Reject
-                                                </Button>
-                                            </div>
-                                        )
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                )}
-            </Card>
+            {loading ? (
+                <TableSkeleton rows={3} columns={4} hasToolbar={false} />
+            ) : requests.length === 0 ? (
+                <EmptyState icon={<ShieldAlert />} title="Nothing is waiting for approval" description="Permission template changes, API key rotations, reassignments and one-off messages show here when they need a second admin." />
+            ) : (
+                <div className="overflow-hidden rounded-xl border bg-card">
+                    <Table data-phone-cards>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Change</TableHead>
+                                <TableHead>Requested</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {requests.map((request) => {
+                                const isOwn = request.requestedBy === user?.id;
+                                return (
+                                    <TableRow key={request.id}>
+                                        <TableCell className="max-w-[26rem] whitespace-normal">
+                                            <p className="font-medium">{ACTION_LABELS[request.actionType] ?? request.actionType}</p>
+                                            {request.actionType === "CONNECTOR_SECRET_UPDATE" && request.targetId && <p className="break-all text-xs text-muted-foreground">API key: <code>{request.targetId}</code></p>}
+                                        </TableCell>
+                                        <TableCell data-label="Requested" className="text-muted-foreground">{formatWorkspaceDateTime(request.createdAt)}</TableCell>
+                                        <TableCell data-label="Status"><StatusBadge tone={request.status === "PENDING" ? "warning" : request.status === "REJECTED" ? "danger" : "success"} label={plainStatus(request.status)} /></TableCell>
+                                        <TableCell className="text-right">
+                                            {request.status === "APPROVED" && request.actionType === "CONNECTOR_SECRET_UPDATE" && (
+                                                isOwn ? <Button asChild size="sm" variant="outline"><Link href="/dashboard/settings/security/api-keys">Complete in API keys</Link></Button>
+                                                    : <span className="text-xs text-muted-foreground">Waiting for the requester to finish</span>
+                                            )}
+                                            {request.status === "PENDING" && (
+                                                isOwn ? (
+                                                    <span className="text-xs text-muted-foreground">Waiting for another admin</span>
+                                                ) : (
+                                                    <div className="flex justify-end gap-1">
+                                                        <Button size="sm" disabled={actingId === request.id} onClick={() => approve(request)}>
+                                                            <Check className="size-3.5" />
+                                                            Approve
+                                                        </Button>
+                                                        <Button size="sm" variant="outline" disabled={actingId === request.id} onClick={() => reject(request)}>
+                                                            <X className="size-3.5" />
+                                                            Reject
+                                                        </Button>
+                                                    </div>
+                                                )
+                                            )}
+                                        </TableCell>
+                                    </TableRow>
+                                );
+                            })}
+                        </TableBody>
+                    </Table>
+                </div>
+            )}
         </div>
     );
 }

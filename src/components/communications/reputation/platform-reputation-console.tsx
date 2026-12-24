@@ -12,7 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { StatusTone } from "@/lib/display/status";
+import { humanizeEnum, type StatusTone } from "@/lib/display/status";
+import { countOf } from "@/lib/display/labels";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // Communications P3 WP-3K: Super Admin view of email reputation and sending safety. Every workspace's
@@ -78,6 +79,21 @@ const KIND_TEXT: Record<string, string> = {
     WARMUP_CHANGED: "Warm-up changed by a platform admin",
 };
 
+// Reason codes are "<metric>_<level>_<window>" (rules.ts reasonCode), e.g. BOUNCE_PAUSED_7D. Shown in
+// words; the code stays as a tooltip because the audit log and alerts quote it.
+const REASON_METRIC: Record<string, string> = { BOUNCE: "Bounce rate", COMPLAINT: "Complaint rate", REJECT: "Reject rate" };
+const REASON_LEVEL: Record<string, string> = { WARNED: "over the warning limit", RESTRICTED: "over the limit that pauses marketing", PAUSED: "over the limit that pauses all email" };
+export function reasonText(code: string) {
+    const match = /^([A-Z]+)_(WARNED|RESTRICTED|PAUSED)_(7D|24H)$/.exec(code);
+    if (!match || !REASON_METRIC[match[1]]) return humanizeEnum(code);
+    return `${REASON_METRIC[match[1]]} ${REASON_LEVEL[match[2]]} (${match[3] === "7D" ? "last 7 days" : "last 24 hours"})`;
+}
+function ReasonList({ codes, className }: { codes: string[]; className?: string }) {
+    return <span className={className}>{codes.map((code, index) => <span key={code} title={code}>{index ? "; " : ""}{reasonText(code)}</span>)}</span>;
+}
+const workerName = (value: string) => humanizeEnum(value.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[.:]+/g, "_"));
+const DESTRUCTIVE_OUTLINE = "border-destructive/40 text-destructive hover:bg-destructive/5 hover:text-destructive";
+
 export function SendingStateBadge({ state, observed }: { state: State; observed?: State }) {
     const text = STATE_TEXT[state] ?? STATE_TEXT.PAUSED;
     return (
@@ -106,7 +122,7 @@ export function SharedAccountNotice({ mode }: { mode: Overview["mode"] }) {
             <p>Its quota, reputation and enforcement status are shared. These controls contain one workspace&apos;s problems; they do not isolate the account, so one workspace&apos;s bad campaign can still affect everyone, including sign-in email.</p>
             <p>
                 Mode: <strong>{mode === "ENFORCE" ? "Enforcing" : "Observe only"}</strong>
-                {mode === "ENFORCE" ? " — thresholds restrict and pause sending automatically." : " — thresholds are recorded and alerted but nothing is held automatically (COMM_REPUTATION_ENFORCE=observe). Warm-up caps and actions taken here still apply."}
+                {mode === "ENFORCE" ? ". Sending is limited and paused automatically at the limits below." : ". Crossing a limit is recorded and alerted, but nothing is held automatically. Warm-up limits and anything you do here still apply."}
             </p>
         </div>
     );
@@ -122,7 +138,7 @@ function AccountPanel({ account, settings }: { account: Account; settings: Setti
                         {account.accountPausedErrors1h ? `SES refused ${account.accountPausedErrors1h} sends as account paused or suspended in the last hour.` : "No account pause or suspension reported by SES in the last hour."}
                         {account.lastAccountPausedAt ? ` Last seen ${formatWorkspaceDateTime(account.lastAccountPausedAt)}.` : ""}
                     </p>
-                    <p className="text-muted-foreground">Service heartbeats: {account.serviceHeartbeats.length ? account.serviceHeartbeats.map((beat) => `${beat.worker} ${beat.seenAt ? formatWorkspaceDateTime(beat.seenAt) : "never"}`).join(", ") : "none"}.</p>
+                    <p className="text-muted-foreground">Workers last heard from: {account.serviceHeartbeats.length ? account.serviceHeartbeats.map((beat) => `${workerName(beat.worker).toLowerCase()} ${beat.seenAt ? formatWorkspaceDateTime(beat.seenAt) : "never"}`).join(", ") : "none"}.</p>
                 </div>
             ) : <p className="text-sm text-muted-foreground">The communications service&apos;s records aren&apos;t readable by this login, so account usage can&apos;t be shown.</p>}
         </Section>
@@ -143,11 +159,11 @@ function SettingsPanel({ settings, onSaved }: { settings: Settings; onSaved: () 
     const [editing, setEditing] = useState(false);
     const [reasonDialog, askReason] = useReasonDialog();
     const labels: Record<keyof typeof initial, string> = {
-        bounceWarnPpm: "Bounce warning (ppm)", bounceRestrictPpm: "Bounce restrict (ppm)", bouncePausePpm: "Bounce pause (ppm)",
-        complaintWarnPpm: "Complaint warning (ppm)", complaintRestrictPpm: "Complaint restrict (ppm)", complaintPausePpm: "Complaint pause (ppm)",
-        window7dMinAccepted: "7-day minimum accepted", window24hMinAccepted: "24-hour minimum accepted", warmupBaseCap: "Warm-up first-day cap",
-        warmupHealthyDays: "Healthy days per doubling", warmupAccountSharePpm: "Max share of account quota (ppm)", warmupMinAcceptedPerDay: "Sends for a day to count",
-        warmupMaxStage: "Max doublings", accountDailyQuota: "Account 24-hour quota",
+        bounceWarnPpm: "Bounces: warn at (per million)", bounceRestrictPpm: "Bounces: pause marketing at (per million)", bouncePausePpm: "Bounces: pause all email at (per million)",
+        complaintWarnPpm: "Complaints: warn at (per million)", complaintRestrictPpm: "Complaints: pause marketing at (per million)", complaintPausePpm: "Complaints: pause all email at (per million)",
+        window7dMinAccepted: "Fewest sends to judge 7 days", window24hMinAccepted: "Fewest sends to judge 24 hours", warmupBaseCap: "Warm-up cap on the first day",
+        warmupHealthyDays: "Healthy days before the cap doubles", warmupAccountSharePpm: "Largest share of the account quota (per million)", warmupMinAcceptedPerDay: "Sends for a day to count as healthy",
+        warmupMaxStage: "Most times the cap can double", accountDailyQuota: "Account quota for 24 hours",
     };
     const save = async () => {
         const reason = await askReason({ title: "Change reputation settings?", description: "New thresholds apply from the next evaluation (every few minutes). They affect every workspace.", label: "Reason (recorded in the platform audit log)", confirmLabel: "Save settings", required: true, validate: reasonRule });
@@ -168,7 +184,8 @@ function SettingsPanel({ settings, onSaved }: { settings: Settings; onSaved: () 
             actions={<Button type="button" variant="outline" size="sm" onClick={() => { setValues(initial); setEditing(!editing); }}>{editing ? "Cancel" : "Edit"}</Button>}
         >
             {editing ? (
-                <form className="grid gap-3 sm:grid-cols-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+                <form className="grid items-end gap-3 sm:grid-cols-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+                    <p className="text-xs text-muted-foreground sm:col-span-3">Rates are written per million sends: 10,000 per million is 1%.</p>
                     {(Object.keys(labels) as Array<keyof typeof initial>).map((key) => (
                         <div key={key} className="space-y-1">
                             <Label htmlFor={`rep-${key}`}>{labels[key]}</Label>
@@ -197,7 +214,7 @@ export function ScopeControls({ label, view, scope, domainId, onAction }: { labe
             <div className="flex flex-wrap items-center gap-2">
                 <span className="break-words font-medium">{label}</span>
                 <SendingStateBadge state={state} observed={observed} />
-                {view?.reasonCodes.length ? <span className="text-xs text-muted-foreground">{view.reasonCodes.join(", ")}</span> : null}
+                {view?.reasonCodes.length ? <ReasonList codes={view.reasonCodes} className="text-xs text-muted-foreground" /> : null}
             </div>
             {view ? (
                 <p className="text-sm text-muted-foreground">
@@ -213,7 +230,7 @@ export function ScopeControls({ label, view, scope, domainId, onAction }: { labe
                     <Button type="button" size="sm" variant="outline" onClick={() => onAction({ action: "RESTRICT", ...base }, { title: `Pause marketing for ${label}?`, description: "Marketing email is held; transactional and business email continue. Only a platform admin can restore it.", confirmLabel: "Pause marketing", typed: "RESTRICT", destructive: true })}>Pause marketing</Button>
                 ) : null}
                 {state !== "PAUSED" ? (
-                    <Button type="button" size="sm" variant="destructive" onClick={() => onAction({ action: "PAUSE", ...base }, { title: `Pause all email for ${label}?`, description: "Every email is held, transactional included. Queued messages wait until restored or expire. Only a platform admin can restore it.", confirmLabel: "Pause all email", typed: "PAUSE", destructive: true })}>Pause all email</Button>
+                    <Button type="button" size="sm" variant="outline" className={DESTRUCTIVE_OUTLINE} onClick={() => onAction({ action: "PAUSE", ...base }, { title: `Pause all email for ${label}?`, description: "Every email is held, transactional included. Queued messages wait until restored or expire. Only a platform admin can restore it.", confirmLabel: "Pause all email", typed: "PAUSE", destructive: true })}>Pause all email</Button>
                 ) : null}
             </div>
             <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void onAction({ action: "WARMUP", ...base, warmupStage: Number(stage) || 0, capOverride: cap ? Number(cap) : null }, { title: `Change warm-up for ${label}?`, description: "The cap never exceeds the account share limit, whatever is set here.", confirmLabel: "Save warm-up" }); }}>
@@ -233,10 +250,10 @@ function HistoryList({ events, showTenant }: { events: EventView[]; showTenant?:
                 <li key={event.id} className="break-words">
                     <span className="text-muted-foreground">{event.createdAt ? formatWorkspaceDateTime(event.createdAt) : ""}</span>{" "}
                     {showTenant && event.tenantName ? <strong>{event.tenantName}: </strong> : null}
-                    {event.scope === "DOMAIN" ? "domain " : ""}{KIND_TEXT[event.kind] ?? event.kind}
+                    {event.scope === "DOMAIN" ? "Domain: " : ""}{KIND_TEXT[event.kind] ?? humanizeEnum(event.kind)}
                     {event.fromState && event.toState ? ` (${STATE_TEXT[event.fromState]?.label ?? event.fromState} → ${STATE_TEXT[event.toState]?.label ?? event.toState})` : ""}
                     {event.warmupStage !== null && event.kind.startsWith("WARMUP") ? ` stage ${event.warmupStage}` : ""}
-                    {event.reasonCodes.length ? ` · ${event.reasonCodes.join(", ")}` : ""}
+                    {event.reasonCodes.length ? <> · <ReasonList codes={event.reasonCodes} /></> : null}
                     {event.actorEmail ? ` · ${event.actorEmail}` : ""}
                     {event.note ? ` · “${event.note}”` : ""}
                 </li>
@@ -268,8 +285,8 @@ function DetailPanel({ detail, onChanged }: { detail: Detail; onChanged: () => P
                 ))}
             </div>
             <div className="min-w-0 overflow-x-auto">
-                <Table>
-                    <TableHeader><TableRow><TableHead>Scope</TableHead><TableHead>Window</TableHead><TableHead className="text-right">Accepted</TableHead><TableHead className="text-right">Bounce</TableHead><TableHead className="text-right">Complaint</TableHead><TableHead className="text-right">Reject</TableHead><TableHead>Level</TableHead></TableRow></TableHeader>
+                <Table exportName="Email reputation limits" data-phone-cards>
+                    <TableHeader><TableRow><TableHead>For</TableHead><TableHead>Period</TableHead><TableHead className="text-right">Accepted</TableHead><TableHead className="text-right">Bounce</TableHead><TableHead className="text-right">Complaint</TableHead><TableHead className="text-right">Reject</TableHead><TableHead>Level</TableHead></TableRow></TableHeader>
                     <TableBody>
                         {detail.windows.map((w) => (
                             <TableRow key={`${w.scope}-${w.scopeKey}-${w.window}`}>
@@ -279,7 +296,7 @@ function DetailPanel({ detail, onChanged }: { detail: Detail; onChanged: () => P
                                 <TableCell className="text-right tabular-nums">{pct(w.bounceRatePercent)}</TableCell>
                                 <TableCell className="text-right tabular-nums">{pct(w.complaintRatePercent)}</TableCell>
                                 <TableCell className="text-right tabular-nums">{pct(w.rejectRatePercent)}</TableCell>
-                                <TableCell>{w.sufficient ? (STATE_TEXT[w.level]?.label ?? w.level) : "Too few to judge"}</TableCell>
+                                <TableCell>{w.sufficient ? (STATE_TEXT[w.level]?.label ?? humanizeEnum(w.level)) : "Too few to judge"}</TableCell>
                             </TableRow>
                         ))}
                     </TableBody>
@@ -309,23 +326,23 @@ export function PlatformReputationConsole() {
     if (failed) return <ErrorState title="Email reputation couldn't be loaded" onRetry={load} />;
     if (!overview) return <FormSkeleton rows={3} />;
     return (
-        <div className="min-w-0 space-y-4">
+        <div className="min-w-0 space-y-3">
             <SharedAccountNotice mode={overview.mode} />
             <AccountPanel account={overview.account} settings={overview.settings} />
             <Section title="Workspaces" description="Workspaces that have sent through the Communications service. Problems first.">
                 {overview.tenants.length ? (
                     <div className="min-w-0 overflow-x-auto">
-                        <Table>
-                            <TableHeader><TableRow><TableHead>Workspace</TableHead><TableHead>State</TableHead><TableHead>Last 7 days</TableHead><TableHead>Last 24 hours</TableHead><TableHead className="text-right">Marketing cap (used)</TableHead><TableHead /></TableRow></TableHeader>
+                        <Table exportName="Email reputation by workspace" data-phone-cards>
+                            <TableHeader><TableRow><TableHead>Workspace</TableHead><TableHead>State</TableHead><TableHead>Last 7 days</TableHead><TableHead>Last 24 hours</TableHead><TableHead className="text-right">Marketing cap (used)</TableHead><TableHead><span className="sr-only">Manage</span></TableHead></TableRow></TableHeader>
                             <TableBody>
                                 {overview.tenants.map((tenant) => (
                                     <TableRow key={tenant.tenantId} data-state={selected === tenant.tenantId ? "selected" : undefined}>
-                                        <TableCell className="min-w-0 break-words font-medium">{tenant.tenantName}{tenant.domainsNeedingAttention ? <span className="block text-xs text-muted-foreground">{tenant.domainsNeedingAttention} domain(s) need attention</span> : null}</TableCell>
+                                        <TableCell className="min-w-0 break-words font-medium">{tenant.tenantName}{tenant.domainsNeedingAttention ? <span className="block text-xs text-muted-foreground">{countOf(tenant.domainsNeedingAttention, "domain")} to check</span> : null}</TableCell>
                                         <TableCell><SendingStateBadge state={tenant.state} observed={tenant.observedState} /></TableCell>
                                         <TableCell className="text-sm">{windowCell(tenant.windows, "7D")}</TableCell>
                                         <TableCell className="text-sm">{windowCell(tenant.windows, "24H")}</TableCell>
                                         <TableCell className="text-right tabular-nums">{tenant.warmup.dailyCap.toLocaleString()} ({tenant.warmup.usedLast24h.toLocaleString()})</TableCell>
-                                        <TableCell><Button type="button" size="sm" variant="outline" onClick={() => setSelected(tenant.tenantId)}>Manage</Button></TableCell>
+                                        <TableCell><Button type="button" size="sm" variant="outline" aria-label={`Manage email reputation for ${tenant.tenantName}`} aria-pressed={selected === tenant.tenantId} onClick={() => setSelected(tenant.tenantId)}>Manage</Button></TableCell>
                                     </TableRow>
                                 ))}
                             </TableBody>

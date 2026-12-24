@@ -1,14 +1,16 @@
 "use client";
 
+import { useShortcutLabel } from "@/lib/keyboard-shortcuts";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Eye, Pencil, Save, Send, Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
+import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from "@dnd-kit/core";
 import type { Block, BlockDocument } from "@/lib/communication-templates/block-document";
 import type { TemplateVariable } from "@/lib/communication-templates/variables";
 import { apiFetch } from "@/lib/api";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
-import { useAskText } from "@/components/common/dialogs-provider";
+import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
 import { askAndRenameTemplate } from "@/components/communications/templates/builder/rename";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,19 +19,25 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { BlockCanvas } from "@/components/communications/templates/builder/block-canvas";
 import { BlockProperties, DocumentSettings, languageOptions } from "@/components/communications/templates/builder/block-properties";
+import { CANVAS_END, DesignCanvas, PALETTE_PREFIX } from "@/components/communications/templates/builder/design-canvas";
+import type { StarterDesign } from "@/components/communications/templates/builder/starter-designs";
 import { EmailPreview } from "@/components/communications/templates/builder/email-preview";
 import { RichTextEditor } from "@/components/communications/templates/builder/rich-text-editor";
 import { ApprovalBar } from "@/components/communications/templates/builder/approval-bar";
 import { VersionHistoryButton } from "@/components/communications/templates/builder/version-history";
 import { FieldInsertProvider, InsertFieldMenu, useCaretInsert, type FieldInsertContextValue } from "@/components/communications/templates/builder/insert-field-menu";
 import { contentPayload, draftFromVersion, type BuilderDraft } from "@/components/communications/templates/builder/draft";
-import { blockIdsWithIssues, describeIssue, type DescribedIssue } from "@/components/communications/templates/builder/issue-copy";
+import { blockIdsWithIssues, issuesToShow, type IssueArea, describeIssue, type DescribedIssue } from "@/components/communications/templates/builder/issue-copy";
 import { ensureVariable, variableLabel } from "@/components/communications/templates/builder/variable-insert";
 import {
   blockTypeLabel,
   defaultIdSource,
   duplicateInDocument,
   insertBlock,
+  insertBlockBefore,
+  joinFooter,
+  moveBlockToEnd,
+  splitFooter,
   moveBlockBy,
   newBlock,
   removeBlock,
@@ -50,6 +58,7 @@ import {
   type TemplatePurposeKind,
   type TemplateVersionView,
 } from "@/components/communications/templates/builder/types";
+import { segmentedItemClass, segmentedListClass } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 
 // Communications P3 WP-3C (LEDGER P3-01 Q5): the email template builder. Drag-and-drop blocks,
@@ -63,6 +72,9 @@ import { cn } from "@/lib/utils";
 // Ctrl/Cmd+S and undo of the last delete (TB-19/TB-23), versions (TB-27), notes and language (TB-28).
 
 export { contentPayload, draftFromVersion, type BuilderDraft };
+
+/** Stands for "the content has problems"; what the author reads depends on which are shown. */
+const PREVIEW_WAITING = "Fix the problems listed above to update the preview.";
 
 function issuesOf(error: unknown): ContentIssue[] {
   const body = (error as { body?: { issues?: ContentIssue[] } })?.body;
@@ -156,7 +168,15 @@ function CodeArea({ id, label, value, onChange, rows, mono, allowSystem = true }
   );
 }
 
+// What the pointer is over while dragging in the design: a block when there is one under it, otherwise the email itself ("at the end").
+const designCollisions: CollisionDetection = (args) => {
+  const hits = pointerWithin(args);
+  const blocks = hits.filter((hit) => hit.id !== CANVAS_END);
+  return blocks.length ? blocks : hits;
+};
+
 export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial: TemplateVersionView | null; newEditorType?: Exclude<TemplateEditorKind, "plain"> }) {
+  const saveKeys = useShortcutLabel({ key: "s", meta: true });
   const router = useRouter();
   const ids = useId();
   const fieldIds = { name: `${ids}-name`, subject: `${ids}-subject`, html: `${ids}-html`, text: `${ids}-text`, variables: `${ids}-variables` };
@@ -175,10 +195,18 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
   const [warnings, setWarnings] = useState<ContentIssue[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveAttempted, setSaveAttempted] = useState(false);
+  // S1: which parts the author has been in and left; their problems show, the others wait.
+  const [leftAreas, setLeftAreas] = useState<ReadonlySet<IssueArea>>(() => new Set());
+  const leave = useCallback((area: IssueArea) => setLeftAreas((current) => (current.has(area) ? current : new Set(current).add(area))), []);
   const [lastDeleted, setLastDeleted] = useState<DeletedBlock | null>(null);
   const [variablesOpen, setVariablesOpen] = useState(false);
   // Below xl the builder shows one pane at a time: Edit (blocks and settings) or Preview.
   const [pane, setPane] = useState<"edit" | "preview">("edit");
+  // The middle of the block builder: the design to click and drag in, or the exact email.
+  const [centre, setCentre] = useState<"design" | "preview">("design");
+  const [dragLabel, setDragLabel] = useState<string | null>(null);
+  const designSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const confirm = useConfirm();
   const previewSeq = useRef(0);
 
   // TB-19: closing, reloading or following a link with unsaved work asks first.
@@ -247,7 +275,7 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
         if (seq !== previewSeq.current) return;
         const found = issuesOf(error);
         setIssues(found);
-        setPreviewError(found.length ? "Fix the problems listed above to update the preview." : ((error as Error)?.message ?? "The preview couldn't be rendered."));
+        setPreviewError(found.length ? PREVIEW_WAITING : ((error as Error)?.message ?? "The preview couldn't be rendered."));
       } finally {
         if (seq === previewSeq.current) setPreviewLoading(false);
       }
@@ -351,9 +379,40 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
   };
 
   const context = { doc: draft.design, variables: draft.variables, fields };
-  const described = issues.slice(0, 30).map((issue) => describeIssue(issue, context));
+  const described = issuesToShow(issues.slice(0, 30).map((issue) => describeIssue(issue, context)), { checkAll: saveAttempted, left: leftAreas });
   const describedWarnings = warnings.slice(0, 20).map((warning) => describeIssue(warning, context));
-  const issueIds = useMemo(() => blockIdsWithIssues(issues, draft.design), [issues, draft.design]);
+  const shownBlocks = new Set(described.map((issue) => issue.blockId));
+  const issueIds = new Set([...blockIdsWithIssues(issues, draft.design)].filter((id) => shownBlocks.has(id)));
+  // Problems that aren't shown yet: say what the preview waits for instead of an error.
+  const previewWaiting = previewError === PREVIEW_WAITING && !described.length;
+  // A block dropped from the list goes above the block it is dropped on; a block of the email moves there.
+  const onDesignDrop = (event: DragEndEvent) => {
+    setDragLabel(null);
+    const activeId = String(event.active.id);
+    const overId = event.over ? String(event.over.id) : null;
+    if (!overId) return;
+    if (activeId.startsWith(PALETTE_PREFIX)) {
+      const block = newBlock(activeId.slice(PALETTE_PREFIX.length) as Block["type"]);
+      changeDesign((doc) => insertBlockBefore(doc, block, overId === CANVAS_END ? null : overId));
+      setSelectedId(block.id);
+      return;
+    }
+    if (overId === CANVAS_END) changeDesign((doc) => moveBlockToEnd(doc, activeId));
+    else if (overId !== activeId) changeDesign((doc) => reorderBody(doc, activeId, overId));
+  };
+  // A ready-made design replaces the blocks (never the footer or the email's settings), after asking when there is something to lose.
+  const applyStarter = async (design: StarterDesign) => {
+    const current = draftRef.current.design;
+    if (!current) return;
+    if (splitFooter(current).body.length && !(await confirm({ title: `Use "${design.name}"?`, description: "It replaces the blocks you have now. The footer and the email settings stay.", confirmLabel: "Replace the blocks", destructive: true }))) return;
+    const nameField = fields.find((field) => field.source === "lead" && field.fieldId === "lead_name");
+    const nameKey = nameField ? declare(nameField) : null;
+    const blocks = design.blocks(nameKey ?? null);
+    changeDesign((doc) => joinFooter(doc, blocks, splitFooter(doc).footer));
+    setSelectedId(blocks[0]?.id ?? null);
+    setCentre("design");
+  };
+
   const selected = draft.design?.blocks.find((block) => block.id === selectedId) ?? null;
   const labelFor = (key: string) => variableLabel(key, draft.variables, fields);
 
@@ -366,7 +425,7 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
       className="rounded-xl border bg-card px-3 py-2"
     >
       <summary className="cursor-pointer text-sm font-semibold">Variables ({draft.variables.length})</summary>
-      <div className="pt-2">
+      <div className="pt-2" onBlur={() => leave("variables")}>
         <VariablesPanel variables={draft.variables} fields={fields} onChange={(variables) => change({ variables })} />
       </div>
     </details>
@@ -384,13 +443,13 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
                 <Button type="button" size="sm" variant="outline" onClick={() => void renameSaved()}>Rename…</Button>
               </div>
             ) : (
-              <Input id={fieldIds.name} value={draft.name} maxLength={120} onChange={(event) => change({ name: event.target.value })} />
+              <Input id={fieldIds.name} value={draft.name} maxLength={120} onBlur={() => leave("name")} onChange={(event) => change({ name: event.target.value })} />
             )}
             {version ? <p id={`${fieldIds.name}-hint`} className="text-xs text-muted-foreground">Rename changes the name of every version; the content and approvals stay as they are.</p> : null}
           </div>
           <div className="space-y-1 text-sm xl:col-span-2">
             <label htmlFor={fieldIds.subject} className="font-medium">Subject</label>
-            <SubjectInput id={fieldIds.subject} value={draft.subject} onChange={(subject) => change({ subject })} />
+            <div onBlur={() => leave("subject")}><SubjectInput id={fieldIds.subject} value={draft.subject} onChange={(subject) => change({ subject })} /></div>
           </div>
           <div className="space-y-1 text-sm">
             <label htmlFor={`${ids}-purpose`} className="font-medium">Purpose</label>
@@ -440,7 +499,7 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
               <Button type="button" size="sm" variant="ghost" disabled aria-describedby={`${ids}-test-hint`}><Send /> Send test</Button>
             </span>
             <span id={`${ids}-test-hint`} className="sr-only">Test emails aren&apos;t available yet. They become available with the new sending pipeline.</span>
-            <Button type="button" size="sm" onClick={() => void save()} disabled={!canSave} aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S or ⌘S)">
+            <Button type="button" size="sm" onClick={() => void save()} disabled={!canSave} aria-keyshortcuts="Control+S Meta+S" title={`Save (${saveKeys})`}>
               <Save /> {saving ? "Saving…" : frozen ? "Save as new version" : "Save"}
             </Button>
           </div>
@@ -450,10 +509,10 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
 
         {described.length ? (
           <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 p-3">
-            <p className="text-sm font-medium text-destructive">{saveAttempted ? "Fix these before saving:" : "Problems found:"}</p>
+            <p className="text-sm font-medium text-destructive">{saveAttempted ? "Fix these before saving:" : "To fix:"}</p>
             <ul className="mt-1 space-y-0.5 text-xs text-destructive" aria-label="Problems">
               {described.map((issue, index) => (
-                <li key={`${issues[index].code}-${index}`} className="flex items-start gap-1">
+                <li key={`${issue.text}-${index}`} className="flex items-start gap-1">
                   <AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden />
                   {issue.blockId || issue.area ? (
                     <button type="button" className="text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => goToIssue(issue)}>
@@ -477,26 +536,28 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
           </ul>
         ) : null}
 
-        <div role="group" aria-label="Show" className="inline-flex rounded-xl border p-0.5 xl:hidden">
+        <div role="group" aria-label="Show" className={cn(segmentedListClass, "xl:hidden")}>
           {(["edit", "preview"] as const).map((key) => (
             <button
               key={key}
               type="button"
               aria-pressed={pane === key}
               onClick={() => setPane(key)}
-              className={cn("inline-flex items-center gap-1 rounded-lg px-3 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", pane === key && "bg-muted font-medium")}
+              className={segmentedItemClass(pane === key)}
             >
-              {key === "edit" ? <Pencil className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
+              {key === "edit" ? <Pencil aria-hidden /> : <Eye aria-hidden />}
               {key === "edit" ? "Edit" : "Preview"}
             </button>
           ))}
         </div>
 
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1.15fr)]" data-testid="builder-panes">
-          <div className={cn("grid min-w-0 items-start gap-6 md:grid-cols-2", pane === "preview" && "hidden xl:grid")}>
+        {/* Wide screens, block builder: blocks on the left, the email in the middle, settings on the right (second UI review, 23 Dec 2026). */}
+        <DndContext sensors={designSensors} collisionDetection={designCollisions} onDragStart={(event) => { const id = String(event.active.id); setDragLabel(id.startsWith(PALETTE_PREFIX) ? blockTypeLabel(id.slice(PALETTE_PREFIX.length) as Block["type"]) : blockTypeLabel(draftRef.current.design?.blocks.find((block) => block.id === id)?.type ?? "text")); setCentre("design"); }} onDragEnd={onDesignDrop} onDragCancel={() => setDragLabel(null)}>
+        <div className={cn("grid gap-4 xl:items-start", draft.editorType === "blocks" ? "xl:grid-cols-[300px_minmax(0,1fr)_340px]" : "xl:grid-cols-2")} data-testid="builder-panes">
+          <div className={cn("grid min-w-0 items-start gap-4", draft.editorType === "blocks" ? "md:grid-cols-2 xl:contents" : "", pane === "preview" && (draft.editorType === "blocks" ? "hidden xl:contents" : "hidden xl:grid"))}>
             {draft.editorType === "blocks" && draft.design ? (
               <>
-                <section aria-labelledby="builder-blocks" className="min-w-0 space-y-2">
+                <section aria-labelledby="builder-blocks" className="min-w-0 space-y-2 xl:sticky xl:top-[calc(var(--app-header-offset)+12px)] xl:order-1 xl:max-h-[calc(100dvh-var(--app-header-offset)-24px)] xl:overflow-y-auto xl:pr-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 id="builder-blocks" className="text-base font-semibold">Blocks</h2>
                     {lastDeleted ? (
@@ -510,6 +571,7 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
                     selectedId={selectedId}
                     purpose={draft.purpose}
                     issueIds={issueIds}
+                    dragPalette
                     actions={{
                       onSelect: setSelectedId,
                       onReorder: (activeId, overId) => changeDesign((doc) => reorderBody(doc, activeId, overId)),
@@ -531,8 +593,8 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
                     }}
                   />
                 </section>
-                <div className="min-w-0 space-y-4 md:sticky md:top-4 md:max-h-[calc(100vh-2rem)] md:overflow-y-auto md:pr-1">
-                  <section aria-labelledby="builder-properties" className="space-y-2">
+                <div className="min-w-0 space-y-4 md:sticky md:top-[calc(var(--app-header-offset)+12px)] md:max-h-[calc(100dvh-var(--app-header-offset)-24px)] md:overflow-y-auto md:pr-1 xl:order-3">
+                  <section aria-labelledby="builder-properties" className="space-y-2" onBlur={() => leave("blocks")}>
                     <h2 id="builder-properties" className="text-base font-semibold">{selected ? `${blockTypeLabel(selected.type)} settings` : "Email settings"}</h2>
                     {selected ? (
                       <BlockProperties key={selected.id} block={selected} variables={draft.variables} purpose={draft.purpose} onChange={(next) => changeDesign((doc) => updateBlock(doc, selected.id, () => next as typeof selected))} />
@@ -550,7 +612,7 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
             ) : null}
             {draft.editorType === "rich_text" && draft.richText ? (
               <>
-                <section aria-labelledby="builder-rich" className="min-w-0 space-y-2">
+                <section aria-labelledby="builder-rich" className="min-w-0 space-y-2" onBlur={() => leave("message")}>
                   <h2 id="builder-rich" className="text-base font-semibold">Message</h2>
                   <RichTextEditor
                     label="Message"
@@ -572,18 +634,46 @@ export function TemplateBuilder({ initial, newEditorType = "blocks" }: { initial
                     The HTML is sanitized on the server when you save and again when it is sent: scripts, forms, frames, event handlers, unsafe links and styles are removed. Images must use https addresses.
                     {draft.purpose === "MARKETING" ? " Marketing email must contain a link to {{system.unsubscribe_url}} and {{system.postal_address}}." : ""}
                   </p>
-                  <CodeArea id={fieldIds.html} label="HTML" value={draft.htmlBody} rows={16} mono onChange={(htmlBody) => change({ htmlBody })} />
-                  <CodeArea id={fieldIds.text} label="Plain-text version" value={draft.textBody} rows={6} onChange={(textBody) => change({ textBody })} />
+                  <div onBlur={() => leave("html")}><CodeArea id={fieldIds.html} label="HTML" value={draft.htmlBody} rows={16} mono onChange={(htmlBody) => change({ htmlBody })} /></div>
+                  <div onBlur={() => leave("text")}><CodeArea id={fieldIds.text} label="Plain-text version" value={draft.textBody} rows={6} onChange={(textBody) => change({ textBody })} /></div>
                 </section>
                 <div className="min-w-0 space-y-4">{variablesSection}</div>
               </>
             ) : null}
           </div>
-          <section aria-labelledby="builder-preview" className={cn("min-w-0 space-y-2 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:self-start xl:overflow-y-auto", pane === "edit" && "hidden xl:block")}>
-            <h2 id="builder-preview" className="text-base font-semibold">Preview</h2>
-            <EmailPreview preview={preview} loading={previewLoading} loadImages={loadImages} onLoadImagesChange={setLoadImages} error={previewError} variableLabel={labelFor} />
+          <section aria-labelledby="builder-preview" className={cn("min-w-0 space-y-2 xl:sticky xl:top-[calc(var(--app-header-offset)+12px)] xl:max-h-[calc(100dvh-var(--app-header-offset)-24px)] xl:self-start xl:overflow-y-auto", draft.editorType === "blocks" && "xl:order-2", pane === "edit" && "hidden xl:block")}>
+            {draft.editorType === "blocks" && draft.design ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="builder-preview" className="text-base font-semibold">{centre === "design" ? "Design" : "Preview"}</h2>
+                  <div role="group" aria-label="Show the email as" className={segmentedListClass}>
+                    {(["design", "preview"] as const).map((key) => (
+                      <button key={key} type="button" aria-pressed={centre === key} onClick={() => setCentre(key)} className={segmentedItemClass(centre === key)}>
+                        {key === "design" ? <Pencil aria-hidden /> : <Eye aria-hidden />}
+                        {key === "design" ? "Design" : "Preview"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {centre === "design" ? (
+                  <>
+                    <p className="text-xs text-muted-foreground">Click a block to change it on the right. Drag it to move it, or drag a new block in from the left. Preview shows the exact email.</p>
+                    <DesignCanvas doc={draft.design} selectedId={selectedId} onSelect={setSelectedId} issueIds={issueIds} variableLabel={labelFor} onStarter={(design) => void applyStarter(design)} />
+                  </>
+                ) : (
+                  <EmailPreview preview={preview} loading={previewLoading} loadImages={loadImages} onLoadImagesChange={setLoadImages} error={previewWaiting ? null : previewError} hint={previewWaiting ? "The preview shows once the email has a subject and some content." : null} variableLabel={labelFor} />
+                )}
+              </>
+            ) : (
+              <>
+                <h2 id="builder-preview" className="text-base font-semibold">Preview</h2>
+                <EmailPreview preview={preview} loading={previewLoading} loadImages={loadImages} onLoadImagesChange={setLoadImages} error={previewWaiting ? null : previewError} hint={previewWaiting ? "The preview shows once the email has a subject and some content." : null} variableLabel={labelFor} />
+              </>
+            )}
           </section>
         </div>
+        <DragOverlay dropAnimation={null}>{dragLabel ? <div className="pointer-events-none inline-flex items-center rounded-lg border border-primary bg-card px-3 py-1.5 text-sm font-medium shadow-md">{dragLabel}</div> : null}</DragOverlay>
+        </DndContext>
       </div>
     </FieldInsertProvider>
   );

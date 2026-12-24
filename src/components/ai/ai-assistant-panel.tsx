@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAiMessageDraft } from "@/providers/ai-message-draft-provider";
 import { Card } from "@/components/ui/card";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { useRouter } from "next/navigation";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 
 type EntityType = "LEAD" | "OPPORTUNITY";
@@ -45,16 +46,20 @@ const ACTIONS: Array<{ key: string; label: string; icon: any }> = [
 // result inline" -- building this as its own panel, triggered from the record's own detail
 // page, is a more honest fit than bolting record-scoped actions onto an unrelated global
 // search surface. See the checklist writeup for the full reasoning.
-export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientEmail, recipientPhone }: {
+export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientEmail, recipientPhone, open, onOpenChange }: {
     entityType: EntityType;
     entityId: string;
     entityLabel: string;
     recipientEmail?: string | null;
     recipientPhone?: string | null;
+    // Opened from the record's "More actions" menu ("More" on a phone), so the page holds the open state
+    // and closing it returns to whichever of the two is on screen.
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
 }) {
     const confirmAction = useConfirm();
+    const router = useRouter();
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
-    const [open, setOpen] = useState(false);
     const [workflow, setWorkflow] = useState<AiRecordWorkflow>(AI_RECORD_WORKFLOWS[0].key);
     const [runningAction, setRunningAction] = useState<string | null>(null);
     const [result, setResult] = useState<{ action: string; text: string } | null>(null);
@@ -74,7 +79,6 @@ export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientE
     const draftRequest = useRef<AbortController | null>(null);
     const sendPending = useRef(false);
     const actionRequest = useRef<AbortController | null>(null);
-    const opener = useRef<HTMLButtonElement | null>(null);
     const requestVersion = useRef(0);
     useEffect(() => {
         requestVersion.current += 1;
@@ -89,13 +93,26 @@ export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientE
             if (!(anchor instanceof HTMLAnchorElement) || anchor.target === "_blank" || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || anchor.hasAttribute("download")) return;
             const destination = new URL(anchor.href);
             if (destination.pathname === location.pathname && destination.search === location.search) return;
-            if (!window.confirm(sending ? "A message submission is pending. Leave this page? Check its status before sending again." : "Leave this page? Your unsent message will be kept while you stay signed in to this app.")) {
-                event.preventDefault(); event.stopPropagation();
-            }
+            event.preventDefault(); event.stopPropagation();
+            void confirmAction({
+                title: "Leave this page?",
+                description: sending ? "A message is still being sent. Check its status before you send it again." : "Your unsent message is kept while you stay signed in.",
+                confirmLabel: "Leave", cancelLabel: "Stay",
+            }).then((leave) => {
+                if (!leave) return;
+                if (destination.origin === location.origin) router.push(`${destination.pathname}${destination.search}${destination.hash}`);
+                else location.assign(destination.href);
+            });
         };
         document.addEventListener("click", navigate, true);
         return () => { document.removeEventListener("click", navigate, true); };
-    }, [composing, sending]);
+    }, [composing, sending, confirmAction, router]);
+    // Reopening the panel shows a message that was still being written.
+    const [wasOpen, setWasOpen] = useState(open);
+    if (open !== wasOpen) {
+        setWasOpen(open);
+        if (open && composing) setDraftOpen(true);
+    }
     const changeChannel = async (next: "EMAIL" | "WHATSAPP" | "SMS") => {
         if (sendPending.current || currentDraft().sending || draftRequest.current) return;
         if (composing && !(await confirmAction({ title: "Change channel?", description: "Your unsent message will be discarded.", confirmLabel: "Change channel", destructive: true }))) return;
@@ -189,13 +206,8 @@ export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientE
 
     return (
         <>
-            <Button ref={opener} variant="outline" className="h-9 rounded-xl px-3.5" onClick={() => { if (composing) setDraftOpen(true); setOpen(true); }}>
-                <Sparkles className="size-4" />
-                AI Assistant
-            </Button>
-
-            <Sheet open={open} onOpenChange={setOpen}>
-                <SheetContent onCloseAutoFocus={(event) => { if (opener.current?.isConnected) { event.preventDefault(); opener.current.focus(); } }} side="right" className="min-w-0 w-full gap-0 sm:max-w-[560px]">
+            <Sheet open={open} onOpenChange={onOpenChange}>
+                <SheetContent onCloseAutoFocus={(event) => { const menu = [...document.querySelectorAll<HTMLElement>("[data-record-menu]")].find((button) => button.getClientRects().length > 0); if (menu) { event.preventDefault(); menu.focus(); } }} side="right" className="min-w-0 w-full gap-0 sm:max-w-[560px]">
                     <SheetHeader className="border-b p-4">
                         <SheetTitle className="min-w-0 break-words pr-6 text-base [overflow-wrap:anywhere] [&>svg]:mb-2">
                             <Sparkles className="size-4" />

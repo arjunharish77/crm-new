@@ -7,7 +7,7 @@ import { DataCatalogSection } from "@/app/dashboard/reports/_components/report-s
 export default function DataCatalogSettingsPage() {
     return (
         <div className="@container/reports min-w-0">
-            <PageHeader title="Data catalog" description="The objects and fields that reports, metrics and the report builder can use." />
+            <PageHeader title="Data catalog" description="The records and fields that reports and the report builder can use." />
             <DataCatalogSection />
         </div>
     );

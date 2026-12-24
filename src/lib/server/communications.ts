@@ -40,6 +40,7 @@ import {
   type EmailRouting,
   type LegacyEmailRouteDecision,
 } from "@/lib/communication-routing/email-routing";
+import { hideContactsInText, hideContactsInValue, visibleAddress } from "@/lib/server/record-privacy";
 
 type TenantUser = {
   id: string;
@@ -441,7 +442,7 @@ export async function upsertSenderIdentityForTenant(user: TenantUser, input: Sen
 
 export async function listCommunicationSuppressionsForTenant(user: TenantUser) {
   const tenantId = requireTenantId(user);
-  return query<any>(
+  const rows = await query<any>(
     `select id, "tenantId", channel, address, reason, "createdAt"
      from "CommunicationSuppression"
      where "tenantId" = $1
@@ -449,6 +450,7 @@ export async function listCommunicationSuppressionsForTenant(user: TenantUser) {
      limit 500`,
     [tenantId],
   );
+  return rows.map((row) => ({ ...row, address: visibleAddress(user as any, row.address), reason: hideContactsInText(user as any, row.reason) }));
 }
 
 export async function upsertCommunicationConsentForTenant(user: TenantUser, input: ConsentInput) {
@@ -1305,7 +1307,7 @@ async function routedStepDeferral(tenantId: string, input: OutboxInput, client?:
 
 export async function listCommunicationOutboxForTenant(user: TenantUser, limit = 100) {
   const tenantId = requireTenantId(user);
-  return query<any>(
+  const rows = await query<any>(
     `select id, "tenantId", channel, recipient, subject, body, payload, status, attempts, "nextAttemptAt",
             "lastAttemptAt", "sentAt", error, "sourceType", "sourceId", "entityType", "entityId", "createdAt", "updatedAt"
      from "CommunicationOutbox"
@@ -1314,6 +1316,14 @@ export async function listCommunicationOutboxForTenant(user: TenantUser, limit =
      limit $2`,
     [tenantId, limit],
   );
+  return rows.map((row) => maskMessageForUser(user, row));
+}
+
+/** A sent message or its delivery event, without the address and typed contacts this person may not see (23 Dec 2026). */
+function maskMessageForUser(user: TenantUser, row: any) {
+  const masked = { ...row, recipient: visibleAddress(user as any, row.recipient) };
+  for (const key of ["subject", "body", "payload", "error", "providerPayload"]) if (key in masked) masked[key] = hideContactsInValue(user as any, masked[key]);
+  return masked;
 }
 
 export async function listCommunicationEventsForTenant(user: TenantUser, input: { entityType?: string | null; entityId?: string | null; limit?: number }) {
@@ -1321,7 +1331,7 @@ export async function listCommunicationEventsForTenant(user: TenantUser, input: 
   const entityType = String(input.entityType ?? "").trim().toUpperCase();
   const entityId = String(input.entityId ?? "").trim();
   if (!entityType || !entityId) throw new Error("COMMUNICATION_EVENT_ENTITY_REQUIRED");
-  return query<any>(
+  const rows = await query<any>(
     `select e.id, e."tenantId", e."outboxId", e.channel, e."eventType", e."providerMessageId", e."providerPayload",
             e."entityType", e."entityId", e."occurredAt", e."createdAt",
             o.recipient, o.subject, o.body, o.status, o."sourceType", o."sourceId"
@@ -1332,6 +1342,7 @@ export async function listCommunicationEventsForTenant(user: TenantUser, input: 
      limit $4`,
     [tenantId, entityType, entityId, Math.max(1, Math.min(200, Number(input.limit ?? 50)))],
   );
+  return rows.map((row) => maskMessageForUser(user, row));
 }
 
 async function getProviderForMessage(message: any) {

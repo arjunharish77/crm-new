@@ -184,7 +184,7 @@ export function InviteUserDialog({
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Invite User"
+            title="Invite user"
             subtitle="Add a new team member to your organization."
             icon={<UserPlus className="h-5 w-5" />}
             actions={
@@ -194,7 +194,7 @@ export function InviteUserDialog({
                     </Button>
                     <Button type="submit" form="invite-user-form" disabled={loading}>
                         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                        {loading ? "Inviting..." : "Invite User"}
+                        {loading ? "Inviting…" : "Invite user"}
                     </Button>
                 </>
             }
@@ -204,8 +204,8 @@ export function InviteUserDialog({
                     name="name"
                     control={control}
                     render={({ field }) => (
-                        <Field htmlFor="invite-full-name" label="Full Name" error={errors.name?.message}>
-                            <Input id="invite-full-name" {...field} placeholder="John Doe" />
+                        <Field htmlFor="invite-full-name" label="Full name" error={errors.name?.message}>
+                            <Input id="invite-full-name" {...field} placeholder="e.g. Ananya Sharma" />
                         </Field>
                     )}
                 />
@@ -215,7 +215,7 @@ export function InviteUserDialog({
                     control={control}
                     render={({ field }) => (
                         <Field htmlFor="invite-email" label="Email" error={errors.email?.message}>
-                            <Input id="invite-email" {...field} type="email" placeholder="john@example.com" />
+                            <Input id="invite-email" {...field} type="email" placeholder="ananya@example.com" />
                         </Field>
                     )}
                 />
@@ -259,7 +259,7 @@ export function InviteUserDialog({
                         name="password"
                         control={control}
                         render={({ field }) => (
-                            <Field htmlFor="invite-temporary-password" label="Temporary Password" error={errors.password?.message}>
+                            <Field htmlFor="invite-temporary-password" label="Temporary password" error={errors.password?.message}>
                                 <Input id="invite-temporary-password" {...field} type="password" autoComplete="new-password" aria-invalid={!!errors.password} aria-describedby="invite-temporary-password-rule" />
                                 <PasswordRuleList rule={passwordRule} password={watch("password")} id="invite-temporary-password-rule" />
                             </Field>
@@ -292,7 +292,7 @@ export function InviteUserDialog({
                     name="permissionTemplateId"
                     control={control}
                     render={({ field }) => (
-                        <Field htmlFor="invite-permission-template-override" label="Permission Template Override">
+                        <Field htmlFor="invite-permission-template-override" label="Permission template override">
                             <Select
                                 value={field.value || NONE_VALUE}
                                 onValueChange={(value) => field.onChange(value === NONE_VALUE ? "" : value)}

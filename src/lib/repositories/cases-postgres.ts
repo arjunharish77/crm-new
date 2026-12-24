@@ -11,8 +11,14 @@ import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { requesterFromLead, type CaseCreateOptions } from "@/lib/case-defaults";
 import { actorUserId, isSystemActor } from "@/lib/server/system-actor";
+import { canFilterByOwnerTeam } from "@/lib/owner-team-filter";
+import { applyFilterCondition } from "@/lib/query-filters";
+import { getTenantTimeZone } from "@/lib/server/date-format";
+import { applyCaseRecordClause, applyCaseScopeClause, canOpenEveryCase, caseAccessReasons, openableLinkedLead, type CaseAccessUser } from "@/lib/server/case-access";
 import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
+import { hideContactsInText, isFieldHidden, maskCaseForUser, restoreContactsInText, visibleAddress } from "@/lib/server/record-privacy";
+import { mayBeHiddenNumber, searchableText } from "@/lib/server/list-filters";
 
 // Gap checklist Module 16's app event bus, "case" event domain -- previously undelivered since
 // no automation-trigger-equivalent hook existed for Case at the time of that pass; confirmed
@@ -216,31 +222,81 @@ async function writeCaseAuditLog(
 export type CaseFilters = {
   statusId?: string | null;
   priorityId?: string | null;
+  // An id, or "none" for cases without one; ownerId also takes "me".
   queueId?: string | null;
   ownerId?: string | null;
   typeId?: string | null;
+  // The owner's team. Matches nothing for someone who may not filter by team.
+  teamId?: string | null;
+  // "open" (no closed date) or "closed"; anything else is no filter.
+  state?: string | null;
+  // The first and last day it was created, YYYY-MM-DD in the workspace's time zone.
+  createdFrom?: string | null;
+  createdTo?: string | null;
+  // Cases linked to this lead or opportunity; blank means no filter.
+  leadId?: string | null;
+  opportunityId?: string | null;
   // Free text: matches the subject, the requester's name or email, or the case number ("#42" or "42").
   q?: string | null;
+  sort?: { id: string; desc: boolean } | null;
   page?: number;
   limit?: number;
 };
 
+// Whitelisted sort columns; anything else is newest first. Statuses, priorities and queues sort by
+// the workspace's own order, not by id.
+const CASE_SORTS: Record<string, string> = {
+  caseNumber: '"caseNumber"',
+  statusId: '(select s."order" from "CaseStatus" s where s.id = "Case"."statusId")',
+  priorityId: '(select p.level from "CasePriority" p where p.id = "Case"."priorityId")',
+  queueId: '(select lower(q.name) from "CaseQueue" q where q.id = "Case"."queueId")',
+  ownerId: '(select lower(coalesce(u.name, u.email)) from "User" u where u.id = "Case"."ownerId")',
+  resolutionDueAt: '"resolutionDueAt"',
+  createdAt: '"createdAt"',
+};
+
+function wholeNumber(value: number | undefined, fallback: number) {
+  return Number.isFinite(value) ? Math.trunc(value as number) : fallback;
+}
+
+// Only the cases this person can open (case-access.ts), in the page and in the total.
 export async function listCasesForTenant(user: TenantUser, filters: CaseFilters = {}) {
   const tenantId = await assertServiceDeskEnabled(user);
   const clauses = ['"tenantId" = $1'];
   const values: unknown[] = [tenantId];
+  applyCaseScopeClause(clauses, values, user as CaseAccessUser, 1);
   for (const [column, value] of [
     ['"statusId"', filters.statusId],
     ['"priorityId"', filters.priorityId],
     ['"queueId"', filters.queueId],
-    ['"ownerId"', filters.ownerId],
+    ['"ownerId"', filters.ownerId === "me" ? user.id : filters.ownerId],
     ['"typeId"', filters.typeId],
   ] as const) {
-    if (value) {
+    if (value === "none") clauses.push(`${column} is null`);
+    else if (value) {
       values.push(value);
       clauses.push(`${column} = $${values.length}`);
     }
   }
+
+  if (filters.teamId) {
+    if (canFilterByOwnerTeam(user)) {
+      values.push(filters.teamId);
+      clauses.push(`"ownerId" in (select owner.id from "User" owner where owner."tenantId" = $1 and owner."teamId"::text = $${values.length})`);
+    } else clauses.push("false");
+  }
+  if (filters.state === "open") clauses.push('"closedAt" is null');
+  else if (filters.state === "closed") clauses.push('"closedAt" is not null');
+  const isDay = (value?: string | null): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (isDay(filters.createdFrom) || isDay(filters.createdTo)) {
+    const days = [isDay(filters.createdFrom) ? filters.createdFrom : "1970-01-01", isDay(filters.createdTo) ? filters.createdTo : "2999-12-31"];
+    applyFilterCondition(clauses, values, "createdAt", "between", days, "date", await getTenantTimeZone(tenantId));
+  }
+
+  const leadId = filters.leadId?.trim();
+  if (leadId) applyCaseRecordClause(clauses, values, user as CaseAccessUser, 1, "LEAD", leadId);
+  const opportunityId = filters.opportunityId?.trim();
+  if (opportunityId) applyCaseRecordClause(clauses, values, user as CaseAccessUser, 1, "OPPORTUNITY", opportunityId);
 
   const search = filters.q?.trim();
   if (search) {
@@ -248,35 +304,53 @@ export async function listCasesForTenant(user: TenantUser, filters: CaseFilters 
     const pattern = values.length;
     const number = /^#?(\d{1,9})$/.exec(search)?.[1];
     if (number) values.push(Number(number));
-    clauses.push(`(subject ilike $${pattern} or coalesce("requesterName", '') ilike $${pattern} or coalesce("requesterEmail", '') ilike $${pattern}${number ? ` or "caseNumber" = $${values.length}` : ""})`);
+    // Hidden fields aren't searched, so a search can't confirm a name, email or number (23 Dec 2026).
+    const searched = [
+      `$${pattern}::text is null`,
+      !mayBeHiddenNumber(user as any, search) && `${searchableText(user as any, "subject")} ilike $${pattern}`,
+      !isFieldHidden(user as any, "leads", "name") && `coalesce("requesterName", '') ilike $${pattern}`,
+      !isFieldHidden(user as any, "leads", "email") && `coalesce("requesterEmail", '') ilike $${pattern}`,
+      number && `"caseNumber" = $${values.length}`,
+    ].filter(Boolean);
+    clauses.push(`(${searched.join(" or ")})`);
   }
 
-  const page = Math.max(1, filters.page ?? 1);
-  const limit = Math.min(200, Math.max(1, filters.limit ?? 25));
+  const page = Math.max(1, wholeNumber(filters.page, 1));
+  const limit = Math.min(200, Math.max(1, wholeNumber(filters.limit, 25)));
   const offset = (page - 1) * limit;
+  const sortColumn = filters.sort && Object.hasOwn(CASE_SORTS, filters.sort.id) ? CASE_SORTS[filters.sort.id] : null;
+  const orderBy = sortColumn ? `${sortColumn} ${filters.sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc, id` : '"createdAt" desc, id';
 
   const [data, totalRow] = await Promise.all([
     query<any>(
-      `select ${CASE_COLUMNS} from "Case" where ${clauses.join(" and ")} order by "createdAt" desc limit $${values.length + 1} offset $${values.length + 2}`,
+      `select ${CASE_COLUMNS} from "Case" where ${clauses.join(" and ")} order by ${orderBy} limit $${values.length + 1} offset $${values.length + 2}`,
       [...values, limit, offset],
     ),
     queryOne<{ count: number }>(`select count(*)::int as count from "Case" where ${clauses.join(" and ")}`, values),
   ]);
 
-  return { data, meta: { total: totalRow?.count ?? 0, page, limit } };
+  return { data: data.map((row: any) => maskCaseForUser(user as any, row)), meta: { total: totalRow?.count ?? 0, page, limit } };
 }
 
+// Null for a missing case and for one this person can't open. `viewerAccess` says why they can
+// open it, `openLeadId` is the lead to link to (the surviving one after a merge; null when they
+// can't open it).
 export async function getCaseForTenant(user: TenantUser, id: string) {
   const tenantId = await assertServiceDeskEnabled(user);
-  const row = await queryOne<any>(`select ${CASE_COLUMNS} from "Case" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, id]);
+  const clauses = ['"tenantId" = $1', "id = $2"];
+  const values: unknown[] = [tenantId, id];
+  applyCaseScopeClause(clauses, values, user as CaseAccessUser, 1);
+  const row = await queryOne<any>(`select ${CASE_COLUMNS} from "Case" where ${clauses.join(" and ")} limit 1`, values);
   if (!row) return null;
 
-  const [comments, assignmentLog] = await Promise.all([
+  const [viewerAccess, openLead, comments, assignmentLog] = await Promise.all([
+    caseAccessReasons(user as CaseAccessUser, row),
+    openableLinkedLead(user as CaseAccessUser, row.relatedLeadId),
     query<any>('select id, "tenantId", "caseId", "authorId", body, "isInternal", "createdAt" from "CaseComment" where "tenantId" = $1 and "caseId" = $2 order by "createdAt" asc', [tenantId, id]),
     query<any>('select id, "tenantId", "caseId", "assignedToId", "assignedById", "queueId", reason, "assignedAt" from "CaseAssignmentLog" where "tenantId" = $1 and "caseId" = $2 order by "assignedAt" desc', [tenantId, id]),
   ]);
 
-  return { ...row, comments, assignmentLog };
+  return maskCaseForUser(user as any, { ...row, comments, assignmentLog, viewerAccess, openLeadId: openLead?.id ?? null });
 }
 
 export type CreateCaseInput = {
@@ -313,6 +387,18 @@ export async function caseRequesterPhone(tenantId: string, value: unknown, clien
 export async function assertCaseLinksVisible(user: TenantUser, input: Pick<CreateCaseInput, "relatedLeadId" | "relatedOpportunityId">) {
   if (input.relatedLeadId && !(await getLeadForTenant(user, input.relatedLeadId).catch(() => null))) throw new Error("CASE_LINK_NOT_ACCESSIBLE");
   if (input.relatedOpportunityId && !(await getOpportunityForTenant(user, input.relatedOpportunityId).catch(() => null))) throw new Error("CASE_LINK_NOT_ACCESSIBLE");
+}
+
+// Also for the API route only: a case with no owner, no queue and no lead is for admins alone, so
+// someone else creating one would lose it on saving. They become its owner instead.
+export async function withCreatorAsOwnerIfUnreachable(user: TenantUser, input: CreateCaseInput): Promise<CreateCaseInput> {
+  if (input.ownerId || input.queueId || canOpenEveryCase(user as CaseAccessUser)) return input;
+  let leadId = input.relatedLeadId || null;
+  if (!leadId && input.relatedOpportunityId) {
+    leadId = (await getOpportunityForTenant(user, input.relatedOpportunityId).catch(() => null))?.leadId ?? null;
+  }
+  if (leadId && (await openableLinkedLead(user as CaseAccessUser, leadId))) return input;
+  return { ...input, ownerId: user.id };
 }
 
 export async function createCaseForTenant(user: TenantUser, rawInput: CreateCaseInput) {
@@ -377,7 +463,7 @@ export async function createCaseForTenant(user: TenantUser, rawInput: CreateCase
       await execute(
         `insert into "CaseAssignmentLog" (id, "tenantId", "caseId", "assignedToId", "assignedById", "queueId", reason, "assignedAt")
          values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [randomUUID(), tenantId, id, ownerId, explicitOwnerId ? user.id : null, queueId, explicitOwnerId ? "Assigned at creation" : "Queue round robin", nowIso],
+        [randomUUID(), tenantId, id, ownerId, explicitOwnerId ? actorUserId(user) : null, queueId, explicitOwnerId ? "Assigned at creation" : "Queue round robin", nowIso],
         client,
       );
     }
@@ -414,6 +500,10 @@ export async function updateCaseForTenant(user: TenantUser, id: string, input: U
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   for (const key of ["subject", "description", "typeId", "priorityId", "queueId", "resolutionNotes"] as const) {
     if (input[key] !== undefined) patch[key] = input[key];
+  }
+  // Someone who saw "[number hidden]" in the text sends that back: the stored number stays.
+  for (const key of ["subject", "description", "resolutionNotes"] as const) {
+    if (typeof patch[key] === "string") patch[key] = restoreContactsInText(user as any, existing[key], patch[key] as string);
   }
 
   let statusEventType: string | null = null;
@@ -507,7 +597,7 @@ export async function assignCaseToUser(user: TenantUser, caseId: string, input: 
   await execute(
     `insert into "CaseAssignmentLog" (id, "tenantId", "caseId", "assignedToId", "assignedById", "queueId", reason, "assignedAt")
      values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [randomUUID(), tenantId, caseId, newOwner.id, user.id, existing.queueId, reason, now],
+    [randomUUID(), tenantId, caseId, newOwner.id, actorUserId(user), existing.queueId, reason, now],
   );
 
   if (previousOwnerId && previousOwnerId !== newOwner.id && previousOwnerId !== user.id) {
@@ -632,13 +722,19 @@ export async function listCasePrioritiesForTenant(user: TenantUser) {
 
 // Read-only config any service-desk user may see (Cases list filters, case detail, create dialog):
 // names and flags only. Admins keep the full, editable lists at the admin endpoints.
-export async function listCaseCreateOptions(user: TenantUser): Promise<CaseCreateOptions> {
+// `isMember` says whether this person is in the queue: a case they put in another queue may leave
+// their own list, and the forms say so before saving.
+export async function listCaseCreateOptions(user: TenantUser): Promise<CaseCreateOptions & { queues: Array<{ id: string; name: string; isMember: boolean }> }> {
   const tenantId = await assertServiceDeskEnabled(user);
   await ensureCaseDefaultsForTenant(tenantId);
   const types = await query<{ id: string; name: string }>('select id, name from "CaseType" where "tenantId" = $1 and "isActive" = true order by "order" asc, name', [tenantId]);
   const priorities = await query<{ id: string; name: string; level: number }>('select id, name, level from "CasePriority" where "tenantId" = $1 order by level asc', [tenantId]);
   const statuses = await query<{ id: string; name: string; category: string; isClosedStatus: boolean }>('select id, name, category, "isClosedStatus" from "CaseStatus" where "tenantId" = $1 order by "order" asc', [tenantId]);
-  const queues = await query<{ id: string; name: string }>('select id, name from "CaseQueue" where "tenantId" = $1 order by name asc', [tenantId]);
+  const queues = await query<{ id: string; name: string; isMember: boolean }>(
+    `select q.id, q.name, exists (select 1 from "CaseQueueMembership" m where m."tenantId" = q."tenantId" and m."queueId" = q.id and m."userId" = $2) as "isMember"
+     from "CaseQueue" q where q."tenantId" = $1 order by q.name asc`,
+    [tenantId, user.id],
+  );
   return { types, priorities, statuses, queues, defaultTypeId: await getDefaultCaseTypeId(tenantId), defaultPriorityId: await getDefaultCasePriorityId(tenantId) };
 }
 
@@ -944,7 +1040,10 @@ export async function processCaseSlaEscalations(limit = 200, now = new Date()) {
 // history rather than nothing. Previous cases from the same requester are found the same way.
 export async function getCaseCommunicationHistoryForTenant(user: TenantUser, caseId: string) {
   const tenantId = await assertServiceDeskEnabled(user);
-  const existing = await queryOne<any>(`select ${CASE_COLUMNS} from "Case" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, caseId]);
+  const clauses = ['"tenantId" = $1', "id = $2"];
+  const values: unknown[] = [tenantId, caseId];
+  applyCaseScopeClause(clauses, values, user as CaseAccessUser, 1);
+  const existing = await queryOne<any>(`select ${CASE_COLUMNS} from "Case" where ${clauses.join(" and ")} limit 1`, values);
   if (!existing) return null;
 
   let events: any[] = [];
@@ -969,15 +1068,25 @@ export async function getCaseCommunicationHistoryForTenant(user: TenantUser, cas
     ? await query<any>(`select channel, status from "CommunicationConsent" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, existing.relatedLeadId])
     : [];
 
+  const previousClauses = [
+    '"tenantId" = $1',
+    "id <> $2",
+    '(($3::text is not null and "requesterEmail" = $3) or ($4::text is not null and "requesterPhone" = $4))',
+  ];
+  const previousValues: unknown[] = [tenantId, caseId, existing.requesterEmail || null, existing.requesterPhone || null];
+  applyCaseScopeClause(previousClauses, previousValues, user as CaseAccessUser, 1);
   const previousCases = await query<any>(
-    `select id, "caseNumber", subject, "statusId", "createdAt" from "Case"
-     where "tenantId" = $1 and id <> $2
-       and (($3::text is not null and "requesterEmail" = $3) or ($4::text is not null and "requesterPhone" = $4))
-     order by "createdAt" desc limit 10`,
-    [tenantId, caseId, existing.requesterEmail || null, existing.requesterPhone || null],
+    `select id, "caseNumber", subject, "statusId", "createdAt" from "Case" where ${previousClauses.join(" and ")} order by "createdAt" desc limit 10`,
+    previousValues,
   );
 
-  return { events, outbox, suppressions, consent, previousCases };
+  return {
+    events,
+    outbox: outbox.map((row) => ({ ...row, recipient: visibleAddress(user as any, row.recipient), subject: hideContactsInText(user as any, row.subject) })),
+    suppressions: suppressions.map((row) => ({ ...row, address: visibleAddress(user as any, row.address) })),
+    consent,
+    previousCases: previousCases.map((row) => maskCaseForUser(user as any, row)),
+  };
 }
 
 // Worker job (checklist item 20's "stale/unassigned queue alerts"): notifies every member of a

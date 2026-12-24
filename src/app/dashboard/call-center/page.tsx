@@ -5,7 +5,7 @@ import { ModuleGate } from "@/components/common/module-gate";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { PhoneCall, PhoneMissed, PhoneOutgoing, CalendarClock, Users, RefreshCw, Circle, Coffee, CircleOff, ListOrdered } from "lucide-react";
 import { toast } from "sonner";
@@ -15,10 +15,14 @@ import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
 import { humanizeEnum } from "@/lib/display/status";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { ListPager, usePagedList } from "@/components/common/list-pager";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LogCallOutcomeDialog } from "@/components/telephony/log-call-outcome-dialog";
+import { emptyBoxesText } from "@/components/call-center/empty-boxes";
+import { PAGE_WIDE } from "@/components/layout/page-width";
+import { LeadStatusBadge } from "@/components/leads/lead-status";
 import { PhoneText } from "@/components/common/phone-text";
 import { isMissedCallStatus, callbackNumber } from "@/lib/telephony-call-status";
 import { useActiveCall } from "@/providers/active-call-provider";
@@ -95,7 +99,7 @@ type QueuedCallRow = {
 
 const STATUS_META = {
     ONLINE: { label: "Online", icon: Circle, className: "text-status-success-foreground" },
-    BREAK: { label: "On Break", icon: Coffee, className: "text-status-warning-foreground" },
+    BREAK: { label: "On break", icon: Coffee, className: "text-status-warning-foreground" },
     OFFLINE: { label: "Offline", icon: CircleOff, className: "text-muted-foreground" },
 } as const;
 
@@ -110,47 +114,60 @@ function recordHref(row: { leadId?: string | null; opportunityId?: string | null
     return null;
 }
 
-function CallListCard({ title, icon: Icon, calls, emptyText, onLogOutcome, onCallBack }: { title: string; icon: typeof PhoneCall; calls: CallRow[]; emptyText: string; onLogOutcome?: (call: CallRow) => void; onCallBack?: (call: CallRow) => void }) {
+// Every list on this page is one line a row and ten rows a page (UI review 23 Dec 2026, L15), so the
+// page stays about one screen however much is waiting. The 20-second refresh keeps the page a list is on.
+const ROW = "flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5";
+const PAGER = "mt-auto border-t px-3 py-2";
+// Cards of different heights fill two columns evenly (owner, 24 Dec 2026): a short card no longer
+// leaves a gap beside a long one, as it did in a grid. Reading order goes down the left column first.
+const CARDS = "-mb-3 gap-3 lg:columns-2 [&>*]:mb-3 [&>*]:break-inside-avoid";
+
+function CardHeader({ icon: Icon, title, count, children }: { icon?: typeof PhoneCall; title: string; count?: number; children?: ReactNode }) {
     return (
-        <Card className="overflow-hidden py-0">
-            <div className="flex items-center gap-2 border-b p-3">
-                <Icon className="size-4 text-primary" />
-                <h3 className="font-bold">{title}</h3>
-                <Badge variant="outline">{calls.length}</Badge>
-            </div>
-            <div className="divide-y">
-                {calls.length === 0 ? (
-                    <p className="p-3 text-sm text-muted-foreground">{emptyText}</p>
-                ) : (
-                    calls.map((call) => {
-                        const href = recordHref(call);
-                        const label = recordLabel(call);
-                        return (
-                            <div key={call.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
-                                <div className="min-w-0 flex-1 basis-40 break-words">
-                                    {href ? (
-                                        <Link href={href} className="block truncate text-sm font-medium text-primary hover:underline">
-                                            {label}
-                                        </Link>
-                                    ) : (
-                                        <span className="block truncate text-sm font-medium">{label}</span>
-                                    )}
-                                    <p className="text-xs text-muted-foreground">
-                                        {humanizeEnum(call.direction)} · {humanizeEnum(call.status)} · {call.toNumber || call.fromNumber ? <PhoneText value={call.toNumber || call.fromNumber} /> : call.numbersHidden ? "Hidden number" : "—"}
-                                    </p>
-                                </div>
-                                <div className="flex shrink-0 gap-1.5">
-                                    {onCallBack && isMissedCallStatus(call.status) && (callbackNumber(call) || call.numbersHidden) ? (
-                                        <Button size="xs" variant="outline" onClick={() => onCallBack(call)}><PhoneOutgoing className="size-3.5" />Call back</Button>
-                                    ) : null}
-                                    {onLogOutcome ? <Button size="xs" variant="outline" onClick={() => onLogOutcome(call)}>Disposition</Button> : null}
-                                </div>
-                                <span className="shrink-0 text-xs text-muted-foreground">{formatWorkspaceDateTime(call.startedAt)}</span>
+        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+            {Icon ? <Icon className="size-4 text-muted-foreground" aria-hidden /> : null}
+            <h3 className="font-semibold">{title}</h3>
+            {count === undefined ? null : <Badge variant="outline">{count}</Badge>}
+            {children}
+        </div>
+    );
+}
+
+function RecordName({ row }: { row: Parameters<typeof recordLabel>[0] }) {
+    const href = recordHref(row);
+    const label = recordLabel(row);
+    const className = "min-w-[6rem] truncate text-sm font-medium";
+    return href ? <Link href={href} title={label} className={cn(className, "hover:underline")}>{label}</Link> : <span title={label} className={className}>{label}</span>;
+}
+
+function CallListCard({ title, icon, calls, onLogOutcome, onCallBack }: { title: string; icon: typeof PhoneCall; calls: CallRow[]; onLogOutcome?: (call: CallRow) => void; onCallBack?: (call: CallRow) => void }) {
+    const pages = usePagedList(calls);
+    return (
+        <Card className="gap-0 overflow-hidden py-0">
+            <CardHeader icon={icon} title={title} count={calls.length} />
+            <ul className="divide-y">
+                {pages.items.map((call) => {
+                    const label = recordLabel(call);
+                    return (
+                        <li key={call.id} className={ROW}>
+                            <div className="flex min-w-0 flex-1 basis-56 items-baseline gap-2">
+                                <RecordName row={call} />
+                                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                                    {humanizeEnum(call.direction)} · {humanizeEnum(call.status)} · {call.toNumber || call.fromNumber ? <PhoneText value={call.toNumber || call.fromNumber} /> : call.numbersHidden ? "Hidden number" : "—"}
+                                </span>
                             </div>
-                        );
-                    })
-                )}
-            </div>
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{formatWorkspaceDateTime(call.startedAt)}</span>
+                                {onCallBack && isMissedCallStatus(call.status) && (callbackNumber(call) || call.numbersHidden) ? (
+                                    <Button size="xs" variant="outline" aria-label={`Call back ${label}`} onClick={() => onCallBack(call)}><PhoneOutgoing className="size-3.5" />Call back</Button>
+                                ) : null}
+                                {onLogOutcome ? <Button size="xs" variant="outline" aria-label={`Disposition for ${label}`} onClick={() => onLogOutcome(call)}>Disposition</Button> : null}
+                            </div>
+                        </li>
+                    );
+                })}
+            </ul>
+            <ListPager paging={pages} label={title} className={PAGER} />
         </Card>
     );
 }
@@ -166,137 +183,111 @@ function CallbacksCard({
     onLog: (row: CallbackRow) => void;
     now: number;
 }) {
+    const pages = usePagedList(callbacks);
     return (
-        <Card className="overflow-hidden py-0">
-            <div className="flex items-center gap-2 border-b p-3">
-                <CalendarClock className="size-4 text-primary" />
-                <h3 className="font-bold">{title}</h3>
-                <Badge variant="outline">{callbacks.length}</Badge>
-            </div>
-            <div className="divide-y">
-                {callbacks.length === 0 ? (
-                    <p className="p-3 text-sm text-muted-foreground">No callbacks due in the next 24 hours.</p>
-                ) : (
-                    callbacks.map((row) => {
-                        const overdue = new Date(row.callbackAt).getTime() <= now;
-                        const href = recordHref(row);
-                        const label = recordLabel(row);
-                        return (
-                            <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
-                                <div className="min-w-0 flex-1 basis-40 break-words">
-                                    {href ? (
-                                        <Link href={href} className="block truncate text-sm font-medium text-primary hover:underline">
-                                            {label}
-                                        </Link>
-                                    ) : (
-                                        <span className="block truncate text-sm font-medium">{label}</span>
-                                    )}
-                                    <p className="text-xs text-muted-foreground">{row.nextAction || "Callback"} · {row.leadPhone || (row.numbersHidden ? "Hidden number" : "—")}</p>
-                                </div>
-                                <div className="flex max-w-full flex-wrap items-center gap-2">
-                                    <Badge variant={overdue ? "destructive" : "outline"}>{formatWorkspaceDateTime(row.callbackAt)}</Badge>
-                                    <Button size="sm" variant="outline" onClick={() => onLog(row)}>
-                                        Disposition
-                                    </Button>
-                                </div>
+        <Card className="gap-0 overflow-hidden py-0">
+            <CardHeader icon={CalendarClock} title={title} count={callbacks.length} />
+            <ul className="divide-y">
+                {pages.items.map((row) => {
+                    const overdue = new Date(row.callbackAt).getTime() <= now;
+                    return (
+                        <li key={row.id} className={ROW}>
+                            <div className="flex min-w-0 flex-1 basis-56 items-baseline gap-2">
+                                <RecordName row={row} />
+                                <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{row.leadPhone ? <PhoneText value={row.leadPhone} /> : row.numbersHidden ? "Hidden number" : "No number"}</span>
+                                {row.nextAction ? <span title={row.nextAction} className="min-w-0 truncate text-xs text-muted-foreground">{row.nextAction}</span> : null}
                             </div>
-                        );
-                    })
-                )}
-            </div>
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                {overdue ? <Badge tone="danger">Overdue</Badge> : null}
+                                <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{formatWorkspaceDateTime(row.callbackAt)}</span>
+                                <Button size="xs" variant="outline" aria-label={`Disposition for ${recordLabel(row)}`} onClick={() => onLog(row)}>
+                                    Disposition
+                                </Button>
+                            </div>
+                        </li>
+                    );
+                })}
+            </ul>
+            <ListPager paging={pages} label={title} className={PAGER} />
         </Card>
     );
 }
 
 function DispositionsCard({ title, dispositions }: { title: string; dispositions: DispositionRow[] }) {
+    const pages = usePagedList(dispositions);
     return (
-        <Card className="overflow-hidden py-0">
-            <div className="flex items-center gap-2 border-b p-3">
-                <h3 className="font-bold">{title}</h3>
-                <Badge variant="outline">{dispositions.length}</Badge>
-            </div>
-            <div className="divide-y">
-                {dispositions.length === 0 ? (
-                    <p className="p-3 text-sm text-muted-foreground">No outcomes logged yet.</p>
-                ) : (
-                    dispositions.slice(0, 8).map((row) => {
-                        const href = recordHref(row);
-                        const label = recordLabel(row);
-                        return (
-                            <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
-                                <div className="min-w-0 flex-1 basis-40 break-words">
-                                    {href ? (
-                                        <Link href={href} className="block truncate text-sm font-medium text-primary hover:underline">
-                                            {label}
-                                        </Link>
-                                    ) : (
-                                        <span className="block truncate text-sm font-medium">{label}</span>
-                                    )}
-                                    <p className="text-xs text-muted-foreground">
-                                        {row.groupName ? `${row.groupName} · ` : ""}
-                                        {row.parentOutcomeName ? `${row.parentOutcomeName} › ` : ""}
-                                        {row.outcomeName || "Removed outcome"}
-                                    </p>
-                                </div>
-                                <span className="shrink-0 text-xs text-muted-foreground">{formatWorkspaceDateTime(row.createdAt)}</span>
+        <Card className="gap-0 overflow-hidden py-0">
+            <CardHeader title={title} count={dispositions.length} />
+            <ul className="divide-y">
+                {pages.items.map((row) => {
+                    const outcome = `${row.groupName ? `${row.groupName} · ` : ""}${row.parentOutcomeName ? `${row.parentOutcomeName} › ` : ""}${row.outcomeName || "Removed outcome"}`;
+                    return (
+                        <li key={row.id} className={ROW}>
+                            <div className="flex min-w-0 flex-1 basis-56 items-baseline gap-2">
+                                <RecordName row={row} />
+                                <span title={outcome} className="min-w-0 truncate text-xs text-muted-foreground">{outcome}</span>
                             </div>
-                        );
-                    })
-                )}
-            </div>
+                            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">{formatWorkspaceDateTime(row.createdAt)}</span>
+                        </li>
+                    );
+                })}
+            </ul>
+            <ListPager paging={pages} label={title} className={PAGER} />
         </Card>
     );
 }
 
+// The server sends the five most recently changed, so this list needs no pages.
 function OpenRecordsCard({ title, records, hrefBase }: { title: string; records: RecordRow[]; hrefBase: string }) {
     return (
-        <Card className="overflow-hidden py-0">
-            <div className="flex items-center gap-2 border-b p-3">
-                <h3 className="font-bold">{title}</h3>
-                <Badge variant="outline">{records.length}</Badge>
-            </div>
-            <div className="divide-y">
-                {records.length === 0 ? (
-                    <p className="p-3 text-sm text-muted-foreground">Nothing assigned right now.</p>
-                ) : (
-                    records.map((row) => (
-                        <Link key={row.id} href={`${hrefBase}/${row.id}`} className="block p-3 text-sm hover:bg-accent/50">
-                            <p className="break-words font-medium text-primary">{row.name || row.title}</p>
-                            <p className="text-xs text-muted-foreground">{row.stageName || row.status || ""}</p>
+        <Card className="gap-0 overflow-hidden py-0">
+            <CardHeader title={title} count={records.length} />
+            <ul className="divide-y">
+                {records.map((row) => (
+                    <li key={row.id}>
+                        <Link href={`${hrefBase}/${row.id}`} className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                            <span className="min-w-0 truncate font-medium">{row.name || row.title}</span>
+                            {row.stageName ? <span className="shrink-0 text-xs text-muted-foreground">{row.stageName}</span> : row.status ? <LeadStatusBadge value={row.status} className="shrink-0" /> : null}
                         </Link>
-                    ))
-                )}
-            </div>
+                    </li>
+                ))}
+            </ul>
         </Card>
     );
 }
 
+const STATUS_ORDER: Record<string, number> = { ONLINE: 0, BREAK: 1, OFFLINE: 2 };
+
+// People who can take a call now come first; within a status the order the server sent is kept.
 function AgentAvailabilityCard({ agents }: { agents: AgentAvailabilityRow[] }) {
+    const sorted = useMemo(() => [...agents].sort((a, b) => (STATUS_ORDER[a.status] ?? 3) - (STATUS_ORDER[b.status] ?? 3)), [agents]);
+    const pages = usePagedList(sorted);
+    const online = agents.filter((agent) => agent.status === "ONLINE").length;
+    const onBreak = agents.filter((agent) => agent.status === "BREAK").length;
     return (
-        <Card className="overflow-hidden py-0">
-            <div className="flex items-center gap-2 border-b p-3">
-                <Users className="size-4 text-primary" />
-                <h3 className="font-bold">Agent Availability</h3>
-                <Badge variant="outline">{agents.length}</Badge>
-            </div>
-            <div className="divide-y">
-                {agents.map((agent) => {
-                    const Meta = STATUS_META[agent.status];
+        <Card className="gap-0 overflow-hidden py-0">
+            <CardHeader icon={Users} title="Agent availability" count={agents.length}>
+                <span className="text-xs text-muted-foreground">{online} online{onBreak ? ` · ${onBreak} on break` : ""}</span>
+            </CardHeader>
+            <ul className="divide-y">
+                {pages.items.map((agent) => {
+                    const Meta = STATUS_META[agent.status] ?? STATUS_META.OFFLINE;
                     const Icon = Meta.icon;
                     return (
-                        <div key={agent.userId} className="flex flex-wrap items-center justify-between gap-2 p-3">
-                            <span className="text-sm font-medium">{agent.name}</span>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                <span>{agent.callsToday} calls · {agent.openTaskWorkload} open</span>
-                                <span className={`flex items-center gap-1 ${Meta.className}`}>
-                                    <Icon className="size-3 fill-current" />
+                        <li key={agent.userId} className={cn(ROW, "justify-between")}>
+                            <span className="min-w-0 flex-1 basis-32 truncate text-sm font-medium" title={agent.name}>{agent.name}</span>
+                            <div className="flex shrink-0 flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                                <span className="tabular-nums">{agent.callsToday === 1 ? "1 call" : `${agent.callsToday} calls`} today · {agent.openTaskWorkload === 1 ? "1 open task" : `${agent.openTaskWorkload} open tasks`}</span>
+                                <span className={cn("flex w-20 items-center gap-1", Meta.className)}>
+                                    <Icon className="size-3 fill-current" aria-hidden />
                                     {Meta.label}
                                 </span>
                             </div>
-                        </div>
+                        </li>
                     );
                 })}
-            </div>
+            </ul>
+            <ListPager paging={pages} label="Agent availability" className={PAGER} />
         </Card>
     );
 }
@@ -332,6 +323,9 @@ function QueueBacklogCard({ queues, agents, onChanged }: { queues: QueueHealthRo
         { waiting: 0, unclaimed: 0, oldest: 0, ageTotal: 0 },
     );
     const averageWait = totals.waiting ? Math.round(totals.ageTotal / totals.waiting) : 0;
+    const queuePages = usePagedList(queues);
+    // Only one team is open at a time, so its waiting calls share one pager.
+    const callPages = usePagedList(queuedCalls, 10, expandedTeamId);
 
     const toggleTeam = async (teamId: string, retry = false) => {
         const request = ++queueRequest.current;
@@ -346,7 +340,7 @@ function QueueBacklogCard({ queues, agents, onChanged }: { queues: QueueHealthRo
             const data = await apiFetch<QueuedCallRow[]>(`/call-queues/team/${teamId}/calls`);
             if (request === queueRequest.current) setQueuedCalls(Array.isArray(data) ? data : []);
         } catch {
-            if (request === queueRequest.current) setQueueError("Could not load queued calls.");
+            if (request === queueRequest.current) setQueueError("The waiting calls couldn't be loaded.");
         } finally {
             if (request === queueRequest.current) setLoadingCalls(false);
         }
@@ -363,7 +357,7 @@ function QueueBacklogCard({ queues, agents, onChanged }: { queues: QueueHealthRo
             updateCall(callId, { claimedBy: claimed?.claimedBy ?? null });
             onChanged();
         } catch (error: any) {
-            toast.error(error?.message || "Failed to claim call");
+            toast.error(error?.message || "The call couldn't be claimed");
         } finally {
             setBusyId(null);
         }
@@ -384,58 +378,48 @@ function QueueBacklogCard({ queues, agents, onChanged }: { queues: QueueHealthRo
             toast.success("Call released to the queue");
             onChanged();
         } catch (error: any) {
-            toast.error(error?.message || "Failed to release call");
+            toast.error(error?.message || "The call couldn't be released");
         } finally {
             setBusyId(null);
         }
     };
 
     return (
-        <Card className="overflow-hidden py-0">
-            <div className="flex items-center gap-2 border-b p-3">
-                <ListOrdered className="size-4 text-primary" />
-                <h3 className="font-semibold">Queue backlog</h3>
-                <Badge variant="outline">{queues.length}</Badge>
-            </div>
+        <Card className="gap-0 overflow-hidden py-0">
+            <CardHeader icon={ListOrdered} title="Calls waiting" count={queues.length} />
             {queues.length > 0 ? (
-                <dl className="grid grid-cols-2 gap-3 border-b p-3 sm:grid-cols-4">
+                <dl className="grid grid-cols-2 gap-x-3 gap-y-2 border-b px-3 py-2 sm:grid-cols-4">
                     <div>
                         <dt className="text-xs text-muted-foreground">Waiting</dt>
-                        <dd className="text-lg font-semibold">{formatCount(totals.waiting)}</dd>
+                        <dd className="text-base font-semibold">{formatCount(totals.waiting)}</dd>
                     </div>
                     <div>
                         <dt className="text-xs text-muted-foreground">Unclaimed</dt>
-                        <dd className={cn("text-lg font-semibold", totals.unclaimed > 0 && "text-destructive")}>{formatCount(totals.unclaimed)}</dd>
+                        <dd className={cn("text-base font-semibold", totals.unclaimed > 0 && "text-status-warning-foreground")}>{formatCount(totals.unclaimed)}</dd>
                     </div>
                     <div>
                         <dt className="text-xs text-muted-foreground">Average wait</dt>
-                        <dd className="text-lg font-semibold">{formatWait(averageWait)}</dd>
+                        <dd className="text-base font-semibold">{formatWait(averageWait)}</dd>
                     </div>
                     <div>
                         <dt className="text-xs text-muted-foreground">Longest wait</dt>
-                        <dd className="text-lg font-semibold">{formatWait(totals.oldest)}</dd>
+                        <dd className="text-base font-semibold">{formatWait(totals.oldest)}</dd>
                     </div>
                 </dl>
             ) : null}
             <div className="divide-y">
-                {queues.length === 0 ? (
-                    <p className="p-3 text-sm text-muted-foreground">
-                        No queued calls. Calls queue for the team chosen in{" "}
-                        <Link className="font-medium text-primary underline-offset-4 hover:underline" href="/dashboard/settings/integrations?section=phone-system">Settings › Integrations › Phone system</Link>.
-                    </p>
-                ) : (
-                    queues.map((queue) => (
+                {queuePages.items.map((queue) => (
                         <div key={queue.teamId}>
                             <button
                                 type="button"
                                 aria-expanded={expandedTeamId === queue.teamId}
                                 onClick={() => toggleTeam(queue.teamId)}
-                                className="flex w-full flex-wrap items-center justify-between gap-2 p-3 text-left hover:bg-accent/50"
+                                className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                             >
                                 <span className="text-sm font-medium">{queue.teamName}</span>
                                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                                     <span>{formatCount(queue.totalQueued)} waiting</span>
-                                    <Badge tone={queue.unclaimed > 0 ? "danger" : "neutral"}>{formatCount(queue.unclaimed)} unclaimed</Badge>
+                                    {queue.unclaimed > 0 ? <Badge tone="warning">{formatCount(queue.unclaimed)} unclaimed</Badge> : null}
                                     <span>average {formatWait(queue.avgAgeMinutes)}</span>
                                     <span>longest {formatWait(queue.oldestAgeMinutes)}</span>
                                 </div>
@@ -443,43 +427,46 @@ function QueueBacklogCard({ queues, agents, onChanged }: { queues: QueueHealthRo
                             {expandedTeamId === queue.teamId && (
                                 <div className="divide-y border-t bg-muted/20">
                                     {loadingCalls ? (
-                                        <p className="p-3 text-sm text-muted-foreground">Loading...</p>
+                                        <p className="px-3 py-2 text-sm text-muted-foreground">Loading…</p>
                                     ) : queueError ? (
                                         <ErrorState description={queueError} onRetry={() => toggleTeam(queue.teamId, true)} />
                                     ) : queuedCalls.length === 0 ? (
-                                        <p className="p-3 text-sm text-muted-foreground">Nothing queued right now.</p>
+                                        <p className="px-3 py-2 text-sm text-muted-foreground">Nothing queued right now.</p>
                                     ) : (
-                                        queuedCalls.map((call) => (
-                                            <div key={call.id} className="flex flex-wrap items-center justify-between gap-2 p-3 pl-6">
-                                                <div className="min-w-0 flex-1 basis-40 break-words">
-                                                    <p className="block truncate text-sm font-medium">
-                                                        {call.leadName || call.opportunityTitle || ((call.fromNumber || call.toNumber) ? <PhoneText value={call.fromNumber || call.toNumber} /> : call.numbersHidden ? "Hidden number" : "Unknown")}
-                                                    </p>
-                                                    <p className="text-xs text-muted-foreground">
-                                                        {humanizeEnum(call.queueType)} · {humanizeEnum(call.priority)} · queued {formatWorkspaceDateTime(call.queuedAt)}
-                                                    </p>
-                                                </div>
-                                                {call.claimedBy ? (
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <Badge tone="info">{agentName(call.claimedBy) ? `Claimed by ${agentName(call.claimedBy)}` : "Claimed"}</Badge>
-                                                        <Button size="sm" variant="outline" isLoading={busyId === call.id} disabled={busyId === call.id} onClick={() => release(call, queue.teamName)}>
-                                                            Release
-                                                        </Button>
+                                        <>
+                                            {callPages.items.map((call) => (
+                                                <div key={call.id} className={cn(ROW, "pl-6")}>
+                                                    <div className="flex min-w-0 flex-1 basis-56 items-baseline gap-2">
+                                                        <span className="min-w-[6rem] truncate text-sm font-medium">
+                                                            {call.leadName || call.opportunityTitle || ((call.fromNumber || call.toNumber) ? <PhoneText value={call.fromNumber || call.toNumber} /> : call.numbersHidden ? "Hidden number" : "Unknown")}
+                                                        </span>
+                                                        <span className="min-w-0 truncate text-xs text-muted-foreground">
+                                                            {humanizeEnum(call.queueType)} · {humanizeEnum(call.priority)} · queued {formatWorkspaceDateTime(call.queuedAt)}
+                                                        </span>
                                                     </div>
-                                                ) : (
-                                                    <Button size="sm" isLoading={busyId === call.id} disabled={busyId === call.id} onClick={() => claim(call.id)}>
-                                                        Claim
-                                                    </Button>
-                                                )}
-                                            </div>
-                                        ))
+                                                    {call.claimedBy ? (
+                                                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                                            <Badge tone="info">{agentName(call.claimedBy) ? `Claimed by ${agentName(call.claimedBy)}` : "Claimed"}</Badge>
+                                                            <Button size="xs" variant="outline" isLoading={busyId === call.id} disabled={busyId === call.id} onClick={() => release(call, queue.teamName)}>
+                                                                Release
+                                                            </Button>
+                                                        </div>
+                                                    ) : (
+                                                        <Button size="xs" isLoading={busyId === call.id} disabled={busyId === call.id} onClick={() => claim(call.id)}>
+                                                            Claim
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            ))}
+                                            <ListPager paging={callPages} label={`Calls waiting for ${queue.teamName}`} className="px-3 py-2 pl-6" />
+                                        </>
                                     )}
                                 </div>
                             )}
                         </div>
-                    ))
-                )}
+                    ))}
             </div>
+            <ListPager paging={queuePages} label="Teams with calls waiting" className={PAGER} />
         </Card>
     );
 }
@@ -491,43 +478,41 @@ type MyCampaign = { id: string; name: string; description: string | null; module
 function MyCampaignsCard({ refreshToken }: { refreshToken: number }) {
     const [campaigns, setCampaigns] = useState<MyCampaign[] | null>(null);
     const [failed, setFailed] = useState(false);
+    const [retry, setRetry] = useState(0);
     useEffect(() => {
         apiFetch<MyCampaign[]>("/call-campaigns?mine=1")
             .then((data) => { setCampaigns(Array.isArray(data) ? data : []); setFailed(false); })
             .catch(() => setFailed(true));
-    }, [refreshToken]);
+    }, [refreshToken, retry]);
 
+    const pages = usePagedList(campaigns ?? []);
+    if (campaigns && campaigns.length === 0) return null;
     return (
-        <Card className="overflow-hidden py-0 lg:col-span-2">
-            <div className="flex items-center gap-2 border-b p-3">
-                <PhoneOutgoing className="size-4 text-primary" aria-hidden />
-                <h3 className="font-semibold">My campaigns</h3>
-                {campaigns ? <Badge variant="outline">{campaigns.length}</Badge> : null}
-            </div>
+        <Card className="gap-0 overflow-hidden py-0">
+            <CardHeader icon={PhoneOutgoing} title="My campaigns" count={campaigns?.length} />
             {failed && !campaigns ? (
-                <ErrorState variant="inline" description="Your campaigns couldn't be loaded." className="m-3" />
+                <ErrorState variant="inline" description="Your campaigns couldn't be loaded." onRetry={() => setRetry((value) => value + 1)} className="m-3" />
             ) : !campaigns ? (
-                <p className="p-3 text-sm text-muted-foreground">Loading your campaigns…</p>
-            ) : campaigns.length === 0 ? (
-                <p className="p-3 text-sm text-muted-foreground">No active calling campaigns for you right now.</p>
+                <p className="px-3 py-2 text-sm text-muted-foreground">Loading your campaigns…</p>
             ) : (
                 <ul className="divide-y">
-                    {campaigns.map((campaign) => (
-                        <li key={campaign.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-                            <div className="min-w-0 flex-1 basis-56">
-                                <p className="font-medium">{campaign.name}</p>
-                                <p className="text-xs text-muted-foreground">
+                    {pages.items.map((campaign) => (
+                        <li key={campaign.id} className={ROW}>
+                            <div className="flex min-w-0 flex-1 basis-56 items-baseline gap-2">
+                                <span className="min-w-[6rem] truncate text-sm font-medium" title={campaign.name}>{campaign.name}</span>
+                                <span className="min-w-0 truncate text-xs text-muted-foreground">
                                     {campaign.dueNow === 0 ? "No calls due now" : `${campaign.dueNow} call${campaign.dueNow === 1 ? "" : "s"} due now`}
                                     {campaign.assignedTeamName ? ` · ${campaign.assignedTeamName}` : ""}
-                                </p>
+                                </span>
                             </div>
-                            <Button size="sm" variant={campaign.dueNow ? "default" : "outline"} asChild>
-                                <Link href={`/dashboard/call-center/campaigns/${campaign.id}`}>Start calling</Link>
+                            <Button size="xs" variant={campaign.dueNow ? "default" : "outline"} asChild>
+                                <Link href={`/dashboard/call-center/campaigns/${campaign.id}`} aria-label={`Start calling ${campaign.name}`}>Start calling</Link>
                             </Button>
                         </li>
                     ))}
                 </ul>
             )}
+            <ListPager paging={pages} label="My campaigns" className={PAGER} />
         </Card>
     );
 }
@@ -553,7 +538,7 @@ function CallCenterWorkspacePageContent() {
         setRefreshToken((token) => token + 1);
         apiFetch<Workspace>("/call-center/workspace")
             .then(data => { setWorkspace(data); setFetchError(null); })
-            .catch(() => setFetchError("Could not refresh the call center workspace. Any displayed data is from the last successful refresh."))
+            .catch(() => setFetchError("The call center couldn't be refreshed. What you see is from the last time it worked."))
             .finally(() => {
                 setLoading(false);
                 setRefreshing(false);
@@ -569,13 +554,22 @@ function CallCenterWorkspacePageContent() {
     useVisibleInterval(load, POLL_INTERVAL_MS);
 
     if (loading) {
-        return <p className="text-sm text-muted-foreground">Loading the call center…</p>;
+        return (
+            <div className={cn(PAGE_WIDE, "space-y-4")} aria-busy="true">
+                <PageHeader title="Call center" description="Calls, callbacks and assigned records. Refreshes every 20 seconds." />
+                <p role="status" className="text-sm text-muted-foreground">Loading the call center…</p>
+            </div>
+        );
     }
 
-    if (!workspace || now === null) return <ErrorState title="Call center unavailable" description={fetchError || "Workspace data is unavailable."} onRetry={load} />;
+    if (!workspace || now === null) return <ErrorState title="Call center unavailable" description="Your calls couldn't be loaded." onRetry={load} />;
+
+    const present = (entries: Array<[string, number]>) => emptyBoxesText(entries.filter(([, count]) => count === 0).map(([label]) => label));
+    const myEmpty = present([["live calls", workspace.myLiveCalls.length], ["missed calls today", workspace.myMissedCallsToday.length], ["callbacks due", workspace.myCallbacksDue.length]]);
+    const teamEmpty = workspace.team ? present([["live calls", workspace.team.liveCalls.length], ["calls waiting", workspace.team.queueHealth.length], ["missed calls today", workspace.team.missedCallsToday.length], ["callbacks due", workspace.team.callbacksDue.length]]) : null;
 
     return (
-        <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
+        <div className={cn(PAGE_WIDE, "space-y-4 [overflow-wrap:anywhere]")}>
             <PageHeader title="Call center" description="Calls, callbacks and assigned records. Refreshes every 20 seconds." actions={
                 <Button variant="outline" size="sm" onClick={load} disabled={refreshing}>
                     <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />Refresh
@@ -583,31 +577,37 @@ function CallCenterWorkspacePageContent() {
             } />
             {fetchError && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 p-3 text-sm"><p className="min-w-0 flex-1 basis-60">{fetchError}</p><Button variant="outline" size="sm" onClick={load} disabled={refreshing}>Try again</Button></div>}
 
-            <div>
-                <h2 className="mb-2 text-base font-semibold">My work</h2>
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                    <MyCampaignsCard refreshToken={refreshToken} />
-                    <CallListCard title="Live calls" icon={PhoneCall} calls={workspace.myLiveCalls} emptyText="No calls in progress." onLogOutcome={logCallOutcome} />
-                    <CallListCard title="Missed calls today" icon={PhoneMissed} calls={workspace.myMissedCallsToday} emptyText="No missed calls today." onLogOutcome={logCallOutcome} onCallBack={callBack} />
-                    <CallbacksCard title="Callbacks due" callbacks={workspace.myCallbacksDue} onLog={setLogOutcomeFor} now={now} />
-                    <DispositionsCard title="Recent outcomes" dispositions={workspace.myRecentDispositions} />
-                    <OpenRecordsCard title="My open leads" records={workspace.myOpenLeads} hrefBase="/dashboard/leads" />
-                    <OpenRecordsCard title="My open opportunities" records={workspace.myOpenOpportunities} hrefBase="/dashboard/opportunities" />
+            <section aria-labelledby="call-center-mine">
+                <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <h2 id="call-center-mine" className="text-base font-semibold">My work</h2>
+                    {myEmpty ? <p className="text-sm text-muted-foreground">{myEmpty}</p> : null}
                 </div>
-            </div>
+                <div className={CARDS}>
+                    {workspace.myLiveCalls.length ? <CallListCard title="Live calls" icon={PhoneCall} calls={workspace.myLiveCalls} onLogOutcome={logCallOutcome} /> : null}
+                    {workspace.myMissedCallsToday.length ? <CallListCard title="Missed calls today" icon={PhoneMissed} calls={workspace.myMissedCallsToday} onLogOutcome={logCallOutcome} onCallBack={callBack} /> : null}
+                    {workspace.myCallbacksDue.length ? <CallbacksCard title="Callbacks due" callbacks={workspace.myCallbacksDue} onLog={setLogOutcomeFor} now={now} /> : null}
+                    <MyCampaignsCard refreshToken={refreshToken} />
+                    {workspace.myOpenLeads.length ? <OpenRecordsCard title="My open leads" records={workspace.myOpenLeads} hrefBase="/dashboard/leads" /> : null}
+                    {workspace.myOpenOpportunities.length ? <OpenRecordsCard title="My open opportunities" records={workspace.myOpenOpportunities} hrefBase="/dashboard/opportunities" /> : null}
+                    {workspace.myRecentDispositions.length ? <DispositionsCard title="Recent outcomes" dispositions={workspace.myRecentDispositions} /> : null}
+                </div>
+            </section>
 
             {workspace.team && (
-                <div>
-                    <h2 className="mb-2 text-base font-semibold">Team</h2>
-                    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                        <CallListCard title="Team live calls" icon={PhoneCall} calls={workspace.team.liveCalls} emptyText="No calls in progress." onLogOutcome={logCallOutcome} />
-                        <CallListCard title="Team missed calls today" icon={PhoneMissed} calls={workspace.team.missedCallsToday} emptyText="No missed calls today." onLogOutcome={logCallOutcome} onCallBack={callBack} />
-                        <CallbacksCard title="Team callbacks due" callbacks={workspace.team.callbacksDue} onLog={setLogOutcomeFor} now={now} />
-                        <AgentAvailabilityCard agents={workspace.team.agentAvailability} />
-                        <QueueBacklogCard queues={workspace.team.queueHealth} agents={workspace.team.agentAvailability} onChanged={load} />
-                        <DispositionsCard title="Team recent outcomes" dispositions={workspace.team.recentDispositions} />
+                <section aria-labelledby="call-center-team">
+                    <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <h2 id="call-center-team" className="text-base font-semibold">Team</h2>
+                        {teamEmpty ? <p className="text-sm text-muted-foreground">{teamEmpty}</p> : null}
                     </div>
-                </div>
+                    <div className={CARDS}>
+                        {workspace.team.liveCalls.length ? <CallListCard title="Team live calls" icon={PhoneCall} calls={workspace.team.liveCalls} onLogOutcome={logCallOutcome} /> : null}
+                        {workspace.team.queueHealth.length ? <QueueBacklogCard queues={workspace.team.queueHealth} agents={workspace.team.agentAvailability} onChanged={load} /> : null}
+                        {workspace.team.missedCallsToday.length ? <CallListCard title="Team missed calls today" icon={PhoneMissed} calls={workspace.team.missedCallsToday} onLogOutcome={logCallOutcome} onCallBack={callBack} /> : null}
+                        {workspace.team.callbacksDue.length ? <CallbacksCard title="Team callbacks due" callbacks={workspace.team.callbacksDue} onLog={setLogOutcomeFor} now={now} /> : null}
+                        {workspace.team.agentAvailability.length ? <AgentAvailabilityCard agents={workspace.team.agentAvailability} /> : null}
+                        {workspace.team.recentDispositions.length ? <DispositionsCard title="Team recent outcomes" dispositions={workspace.team.recentDispositions} /> : null}
+                    </div>
+                </section>
             )}
 
             <LogCallOutcomeDialog

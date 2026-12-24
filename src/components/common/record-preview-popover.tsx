@@ -11,6 +11,7 @@ import Link from "next/link";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Badge } from "@/components/ui/badge";
+import { LeadStatusBadge } from "@/components/leads/lead-status";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
@@ -66,7 +67,9 @@ function RecordPreviewContent({
   return (
     <Popover onOpenChange={(open) => { if (open) load(); }}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent aria-label={`${entityType === "lead" ? "Lead" : "Opportunity"} preview`} className="w-72 max-w-[calc(100dvw-2rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto break-words" align="start">
+      {/* The pop-up is drawn elsewhere on the page, but its clicks still reach the table row it was
+          opened from, which opened the row's own editor on top. */}
+      <PopoverContent onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} aria-label={`${entityType === "lead" ? "Lead" : "Opportunity"} preview`} className="w-72 max-w-[calc(100dvw-2rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto break-words" align="start">
         {loading ? (
           <div className="flex items-center justify-center py-4">
             <Loader2 className="size-4 animate-spin text-muted-foreground" />
@@ -76,26 +79,26 @@ function RecordPreviewContent({
         ) : entityType === "lead" ? (
           <div className="space-y-1.5">
             <p className="font-bold leading-tight">{data.name}</p>
-            <Badge variant="outline" className="text-xs font-semibold uppercase">{data.status}</Badge>
+            <LeadStatusBadge value={data.status} />
             <p className="text-xs text-muted-foreground">{data.email || "No email"}</p>
             <p className="text-xs text-muted-foreground">{data.company || "No company"}</p>
             <p className="text-xs text-muted-foreground">Score: {data.score ?? 0}</p>
             <Button asChild size="sm" variant="outline" className="mt-2 w-full">
               <Link href={`${PAGE_PATHS.lead}/${data.id}`}>
                 <ExternalLink className="size-3.5" />
-                Open Lead
+                Open lead
               </Link>
             </Button>
           </div>
         ) : (
           <div className="space-y-1.5">
             <p className="font-bold leading-tight">{data.title}</p>
-            {data.stage?.label || data.stage?.name ? <Badge variant="outline" className="text-xs font-semibold uppercase">{data.stage.label || data.stage.name}</Badge> : null}
+            {data.stage?.label || data.stage?.name ? <Badge variant="outline" className="text-xs">{data.stage.label || data.stage.name}</Badge> : null}
             <p className="text-xs text-muted-foreground">{formatCurrency(data.amount ?? 0)}</p>
             <Button asChild size="sm" variant="outline" className="mt-2 w-full">
               <Link href={`${PAGE_PATHS.opportunity}/${data.id}`}>
                 <ExternalLink className="size-3.5" />
-                Open Opportunity
+                Open opportunity
               </Link>
             </Button>
           </div>

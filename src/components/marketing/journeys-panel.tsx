@@ -5,6 +5,7 @@ import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { plainStatus } from "@/lib/display/labels";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -16,6 +17,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { Plus, ExternalLink, Play, Pause, Send, History, RotateCcw, UploadCloud, Users } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { PageTabs } from "@/components/common/page-tabs";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useConfirmDialog } from "@/components/common/confirm-dialog";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -364,7 +366,7 @@ export function JourneysPanel() {
     };
 
     if (!moduleEnabled) {
-        return <EmptyState title="Journey Orchestration isn't enabled" description="Ask a platform admin to enable this module for your tenant." />;
+        return <EmptyState title="Journey Orchestration isn't enabled" description="Ask a platform admin to switch this module on for your workspace." />;
     }
 
     if (loadError) return <ErrorState description="Marketing journeys could not be loaded." onRetry={fetchJourneys} />;
@@ -375,14 +377,14 @@ export function JourneysPanel() {
             {confirmDialog}
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-sm font-bold">Marketing Journeys</h2>
+                    <h2 className="text-base font-semibold">Journeys</h2>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                        Branching, multi-step outreach on top of Views/Lists as audiences and the existing Automation workflow builder.
+                        A journey takes a list of people through steps over time, such as a message, a wait and a follow-up task.
                     </p>
                 </div>
                 <Button size="sm" onClick={() => setCreateOpen(true)}>
                     <Plus className="size-4" />
-                    New Journey
+                    New journey
                 </Button>
             </div>
 
@@ -412,9 +414,9 @@ export function JourneysPanel() {
                                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                                         <span className="min-w-0 break-words text-sm font-bold">{journey.name}</span>
                                         <Badge variant="outline" className={cn("rounded-md text-xs font-semibold", STATUS_CLASSNAMES[journey.status])}>
-                                            {journey.status}
+                                            {plainStatus(journey.status)}
                                         </Badge>
-                                        <Badge variant="outline" className="rounded-md text-xs">{journey.targetModule}</Badge>
+                                        <Badge variant="outline" className="rounded-md text-xs">{journey.targetModule === "OPPORTUNITY" ? "Opportunities" : "Leads"}</Badge>
                                         <Badge variant="outline" className="rounded-md text-xs">
                                             {journey.currentVersion > 0 ? `v${journey.currentVersion}` : "Unpublished"}
                                         </Badge>
@@ -442,7 +444,7 @@ export function JourneysPanel() {
                                     <Button size="sm" variant="outline" asChild>
                                         <Link href={`/dashboard/automations-v2/${journey.automationId}`} target="_blank">
                                             <ExternalLink className="size-4" />
-                                            Edit Workflow
+                                            Edit workflow
                                         </Link>
                                     </Button>
                                     <Button size="sm" variant="outline" onClick={() => openVersions(journey)}>
@@ -481,12 +483,12 @@ export function JourneysPanel() {
             <StandardDialog
                 open={createOpen}
                 onClose={() => setCreateOpen(false)}
-                title="New Marketing Journey"
+                title="New journey"
                 maxWidth="sm"
                 actions={
                     <>
                         <Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button>
-                        <Button disabled={creating || !form.name.trim() || !audienceReady} onClick={handleCreate}>{creating ? "Creating..." : "Create Journey"}</Button>
+                        <Button disabled={creating || !form.name.trim() || !audienceReady} onClick={handleCreate}>{creating ? "Creating…" : "Create journey"}</Button>
                     </>
                 }
             >
@@ -501,7 +503,7 @@ export function JourneysPanel() {
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
                         <div className="min-w-0 space-y-1.5">
-                            <Label htmlFor="journey-field-3">Target Module</Label>
+                            <Label htmlFor="journey-field-3">For</Label>
                             <Select value={form.targetModule} onValueChange={(value) => setForm((f) => ({ ...f, targetModule: value as Journey["targetModule"], audienceType: value === "OPPORTUNITY" && f.audienceType === "LEAD_LIST" ? "SAVED_VIEW" : f.audienceType, audienceConfig: {} }))}>
                                 <SelectTrigger id="journey-field-3" className="w-full"><SelectValue /></SelectTrigger>
                                 <SelectContent>
@@ -511,20 +513,20 @@ export function JourneysPanel() {
                             </Select>
                         </div>
                         <div className="min-w-0 space-y-1.5">
-                            <Label htmlFor="journey-field-4">Audience Source</Label>
+                            <Label htmlFor="journey-field-4">Audience</Label>
                             <Select value={form.audienceType} onValueChange={(value) => setForm((f) => ({ ...f, audienceType: value as Journey["audienceType"], audienceConfig: {} }))}>
                                 <SelectTrigger id="journey-field-4" className="w-full"><SelectValue /></SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="LEAD_LIST" disabled={form.targetModule !== "LEAD"}>Lead List</SelectItem>
-                                    <SelectItem value="SAVED_VIEW">Saved View</SelectItem>
-                                    <SelectItem value="MANUAL">Manual Record Ids</SelectItem>
+                                    <SelectItem value="LEAD_LIST" disabled={form.targetModule !== "LEAD"}>Lead list</SelectItem>
+                                    <SelectItem value="SAVED_VIEW">View</SelectItem>
+                                    <SelectItem value="MANUAL">Typed-in record IDs</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
                     </div>
                     {form.audienceType === "LEAD_LIST" && (
                         <div className="min-w-0 space-y-1.5">
-                            <Label htmlFor="journey-field-5">Lead List</Label>
+                            <Label htmlFor="journey-field-5">Lead list</Label>
                             <Select value={form.audienceConfig.leadListId || ""} onValueChange={(value) => setForm((f) => ({ ...f, audienceConfig: { leadListId: value } }))}>
                                 <SelectTrigger id="journey-field-5" className="w-full"><SelectValue placeholder="Select a list" /></SelectTrigger>
                                 <SelectContent>
@@ -537,7 +539,7 @@ export function JourneysPanel() {
                     )}
                     {form.audienceType === "SAVED_VIEW" && (
                         <div className="min-w-0 space-y-1.5">
-                            <Label htmlFor="journey-field-6">Saved View</Label>
+                            <Label htmlFor="journey-field-6">View</Label>
                             <Select disabled={viewsState !== "ready"} value={form.audienceConfig.savedViewId || ""} onValueChange={(value) => setForm((f) => ({ ...f, audienceConfig: { savedViewId: value } }))}>
                                 <SelectTrigger id="journey-field-6" className="w-full"><SelectValue placeholder="Select a view" /></SelectTrigger>
                                 <SelectContent>
@@ -569,7 +571,7 @@ export function JourneysPanel() {
             <StandardDialog
                 open={!!versionsJourney}
                 onClose={() => setVersionsJourney(null)}
-                title={versionsJourney ? `Version History — ${versionsJourney.name}` : "Version History"}
+                title={versionsJourney ? `Version history: ${versionsJourney.name}` : "Version history"}
                 maxWidth="sm"
                 actions={<Button variant="ghost" onClick={() => setVersionsJourney(null)}>Close</Button>}
             >
@@ -638,19 +640,13 @@ export function JourneysPanel() {
                     const shown = enrollmentFilter === "ALL" ? enrollments : enrollments.filter((item) => item.status === enrollmentFilter);
                     return (
                         <div className="space-y-3">
-                            <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-1">
-                                {ENROLLMENT_FILTERS.map((filter) => (
-                                    <Button
-                                        key={filter}
-                                        size="xs"
-                                        variant={enrollmentFilter === filter ? "secondary" : "ghost"}
-                                        aria-pressed={enrollmentFilter === filter}
-                                        onClick={() => setEnrollmentFilter(filter)}
-                                    >
-                                        {filter === "ALL" ? "All" : ENROLLMENT_STATUS[filter].label} ({filter === "ALL" ? enrollments.length : counts[filter] ?? 0})
-                                    </Button>
-                                ))}
-                            </div>
+                            <PageTabs
+                                label="Filter by status"
+                                idPrefix="enrolment-status"
+                                value={enrollmentFilter}
+                                onChange={setEnrollmentFilter}
+                                tabs={ENROLLMENT_FILTERS.map((filter) => ({ value: filter, label: filter === "ALL" ? "All" : ENROLLMENT_STATUS[filter].label, count: filter === "ALL" ? enrollments.length : counts[filter] ?? 0 }))}
+                            />
                             {shown.length === 0 ? (
                                 <EmptyState variant="inline" kind="no-match" title="No enrolments with this status" />
                             ) : (

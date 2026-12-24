@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import { createAuditLog, listAuditLogsForTenant } from "@/lib/server/crm";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
 import { requireCurrentUser } from "@/lib/server/auth";
+import { listAuditLogPage } from "@/lib/server/audit-log-list";
 
 // Entity types this codebase's own AuditLog writers already tag privacy-relevant events with
 // (export.ts, communications.ts, privacy-postgres.ts) -- an admin picking the "Privacy" quick
 // filter previously had to already know to type e.g. COMMUNICATION_CONSENT into a free-text
 // box; this is the one place that list is defined.
 const PRIVACY_ENTITY_TYPES = ["EXPORT_REQUEST", "COMMUNICATION_CONSENT", "COMMUNICATION_SUPPRESSION", "PRIVACY_REQUEST"];
+const list = (value: string | null) => (value ?? "").split(",").map((item) => item.trim()).filter(Boolean).slice(0, 50);
 
 export async function GET(request: Request) {
   try {
@@ -30,6 +32,23 @@ export async function GET(request: Request) {
     // account › My activity), whatever userId they ask for -- it used to return every entry.
     const isAdmin = !!(user.isTenantAdmin || user.isPlatformAdmin);
     const userId = !isAdmin ? user.id : userIdParam === "me" ? user.id : userIdParam;
+    // The screens ask for one page at a time (?page=), with names; without it the answer is still
+    // the plain list other callers use.
+    if (searchParams.has("page")) {
+      return NextResponse.json(await listAuditLogPage(user, {
+        userId,
+        // A pick-list choice can stand for more than one stored spelling ("LEAD,Lead").
+        actions: list(action),
+        entityTypes: entityTypes ?? list(entityType),
+        reviewStatus,
+        flagged,
+        legalHold,
+        dateFrom,
+        dateBefore: searchParams.get("dateBefore") ?? undefined,
+        page: Number(searchParams.get("page")) || 1,
+        pageSize: Number(searchParams.get("limit")) || undefined,
+      }));
+    }
     const logs = await listAuditLogsForTenant(user, {
       entityType: entityTypes ? undefined : entityType,
       entityTypes,

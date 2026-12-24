@@ -15,6 +15,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { apiFetch } from "@/lib/api";
+import { humanizeEnum } from "@/lib/display/status";
 
 interface ManageMembersDialogProps {
     open: boolean;
@@ -79,7 +80,7 @@ export function ManageMembersDialog({ open, onOpenChange, group, onSuccess }: Ma
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title={`Manage Members: ${group.name}`}
+            title={`Members of ${group.name}`}
             subtitle="Add or remove users from this sales group."
             maxWidth="sm"
             actions={
@@ -92,7 +93,7 @@ export function ManageMembersDialog({ open, onOpenChange, group, onSuccess }: Ma
                 <div className="flex items-end gap-2">
                     <div className="min-w-0 flex-1">
                         <Select value={selectedUser} onValueChange={setSelectedUser}>
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger aria-label="Add user" className="w-full">
                                 <SelectValue placeholder="Add user" />
                             </SelectTrigger>
                             <SelectContent>
@@ -105,7 +106,7 @@ export function ManageMembersDialog({ open, onOpenChange, group, onSuccess }: Ma
                         </Select>
                     </div>
                     <Select value={selectedRole} onValueChange={setSelectedRole}>
-                        <SelectTrigger className="w-[120px] shrink-0">
+                        <SelectTrigger aria-label="Role in the group" className="w-[120px] shrink-0">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -125,7 +126,7 @@ export function ManageMembersDialog({ open, onOpenChange, group, onSuccess }: Ma
 
                 <div className="max-h-[300px] overflow-y-auto rounded-lg border border-border">
                     {group.members?.length === 0 && (
-                        <p className="py-6 text-center text-sm text-muted-foreground">No members yet.</p>
+                        <p className="py-4 text-center text-sm text-muted-foreground">No members yet.</p>
                     )}
                     {group.members?.map((member: any) => (
                         <div
@@ -143,7 +144,7 @@ export function ManageMembersDialog({ open, onOpenChange, group, onSuccess }: Ma
                             </div>
                             <div className="flex items-center gap-2">
                                 <Badge variant="outline" className="h-5 rounded text-xs">
-                                    {member.role}
+                                    {humanizeEnum(member.role)}
                                 </Badge>
                                 <Button
                                     variant="ghost"

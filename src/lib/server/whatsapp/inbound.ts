@@ -1,0 +1,260 @@
+import { createHash, randomUUID } from "node:crypto";
+import { queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
+import { makesLead, metaErrorCode, nextStatus, optOutRequest, type MessageStatus } from "@/lib/whatsapp/rules";
+import { parseMetaWebhook, readWebhookBody, type WhatsAppEvent } from "@/lib/whatsapp/meta-events";
+import { logEvent } from "@/lib/server/logger";
+import { asWorkspace, inWorkspace, whatsAppState } from "@/lib/server/whatsapp/access";
+import { openConnectionSecrets, sameToken, type ConnectionRow } from "@/lib/server/whatsapp/connections";
+import { applyBatch, doneItems, failureCode } from "@/lib/server/whatsapp/event-batch";
+import { signatureMatches } from "@/lib/server/whatsapp/meta-client";
+import { chatRecipients, ensureConversation, findConversation, leadsWithPhone, linkLead, loadConversation, lockNumber, notifyNewMessage, signalChat, syncTimeline, updateContact, type Conversation } from "@/lib/server/whatsapp/store";
+
+// Receiving. The route checks the signature over the raw body and stores the event before it answers;
+// processing happens right after, or in the worker, and is safe to repeat.
+
+const MAX_ATTEMPTS = 8;
+/** Old events are cleared this often, not on every five-second run of the worker. */
+const PURGE_EVERY_MS = 60 * 60 * 1000;
+
+// Before a workspace is known: a webhook names only the connection (as the other provider webhooks do).
+const connectionForWebhook = (id: string) => /^[0-9a-f-]{36}$/.test(id)
+  ? queryOneAsSystem<ConnectionRow>(`select id, "tenantId", provider, name, status, "accountId", secrets from public."WhatsAppConnection" where id = $1 and provider = 'META'`, [id])
+  : Promise.resolve(null);
+
+/** Meta's one-time check of the webhook address: returns the challenge to echo, or null. */
+export async function verifyWebhook(connectionId: string, params: URLSearchParams): Promise<string | null> {
+  const challenge = params.get("hub.challenge") ?? "";
+  if (params.get("hub.mode") !== "subscribe" || !/^[A-Za-z0-9_-]{1,200}$/.test(challenge)) return null;
+  const row = await connectionForWebhook(connectionId);
+  if (!row || !sameToken(params.get("hub.verify_token") ?? "", openConnectionSecrets(row).verifyToken ?? "")) return null;
+  await executeAsSystem(`update public."WhatsAppConnection" set "webhookVerifiedAt" = now(), "updatedAt" = now() where id = $1`, [row.id]);
+  return challenge;
+}
+
+/** PostgreSQL saying "I can't hold this content" (a data error, or a body nested too deep), as opposed to "I can't answer now". */
+const unstorable = (error: unknown) => /^(22|54001$)/.test(String((error as { code?: unknown } | null)?.code ?? ""));
+
+/**
+ * Stores one signed event. REFUSED for an unknown connection or a wrong signature (the caller can't tell
+ * which). UNREADABLE for a signed body that can't be read or kept: it is recorded (without content) and
+ * answered, because Meta would otherwise send the same body again for days.
+ */
+export async function receiveWebhook(connectionId: string, rawBody: Buffer, signature: string | null): Promise<{ result: "STORED"; eventId: string; tenantId: string } | { result: "IGNORED" | "REFUSED" | "UNREADABLE" }> {
+  const row = await connectionForWebhook(connectionId);
+  if (!row || !signatureMatches(rawBody, signature, openConnectionSecrets(row).appSecret)) return { result: "REFUSED" };
+  if (row.status !== "ACTIVE") return { result: "IGNORED" };
+  const payloadHash = createHash("sha256").update(rawBody).digest("hex");
+  const unreadable = async () => {
+    await executeAsSystem(
+      `insert into public."WhatsAppWebhookEvent" (id, "tenantId", "connectionId", "payloadHash", payload, state, "errorCode", "processedAt") values ($1, $2, $3, $4, null, 'FAILED', 'UNREADABLE', now())
+       on conflict ("connectionId", "payloadHash") do nothing`, [randomUUID(), row.tenantId, row.id, payloadHash]);
+    logEvent("warn", "whatsapp_event_unreadable", { tenantId: row.tenantId, connectionId: row.id, bytes: rawBody.length });
+    return { result: "UNREADABLE" as const };
+  };
+  const body = readWebhookBody(rawBody);
+  if (!body) return unreadable();
+  let stored: { id: string } | null;
+  try {
+    stored = await queryOneAsSystem<{ id: string }>(
+      `insert into public."WhatsAppWebhookEvent" (id, "tenantId", "connectionId", "payloadHash", payload) values ($1, $2, $3, $4, $5)
+       on conflict ("connectionId", "payloadHash") do nothing returning id`,
+      [randomUUID(), row.tenantId, row.id, payloadHash, JSON.stringify(body.payload)]);
+  } catch (error) {
+    // Only content the database can't hold. A database that is down must still make Meta send it again.
+    if (!unstorable(error)) throw error;
+    return unreadable();
+  }
+  await executeAsSystem(`update public."WhatsAppConnection" set "lastWebhookAt" = now() where id = $1 and ("lastWebhookAt" is null or "lastWebhookAt" < now() - interval '1 minute')`, [row.id]);
+  return stored ? { result: "STORED", eventId: stored.id, tenantId: row.tenantId } : { result: "IGNORED" };
+}
+
+type StoredEvent = { id: string; tenantId: string; connectionId: string; accountId: string; payload: unknown; attempts: number };
+
+/** Processes stored events: one by id (right after it arrived) or everything that is due (the worker). */
+export async function processWebhookEvents(options: { eventId?: string; limit?: number } = {}) {
+  // Claiming moves the next attempt two minutes ahead, so a second worker leaves the event alone.
+  const claimed = await queryAsSystem<StoredEvent>(
+    // Chosen once in a materialised step: `e.id in (select … limit $2 for update skip locked)` can be run again
+    // for every outer row and then claims every waiting event, not $2.
+    `with due as materialized (select x.id from public."WhatsAppWebhookEvent" x where x.state = 'PENDING' and x."nextAttemptAt" <= now() and ($1::text is null or x.id = $1)
+                      order by x."receivedAt" limit $2 for update skip locked)
+     update public."WhatsAppWebhookEvent" e set attempts = e.attempts + 1, "nextAttemptAt" = now() + interval '2 minutes'
+       from public."WhatsAppConnection" c, due
+      where c.id = e."connectionId" and e.id = due.id
+      returning e.id, e."tenantId", e."connectionId", c."accountId", e.payload, e.attempts`, [options.eventId ?? null, options.limit ?? 100]);
+  const result = { processed: 0, failed: 0, skipped: 0 };
+  for (const event of claimed) {
+    try {
+      const parsed = parseMetaWebhook(event.payload);
+      // Each item by itself: one that fails is the only one tried again, and never holds back the rest.
+      const outcome = await applyBatch({
+        accountIds: parsed.accountIds, items: parsed.events, alreadyDone: doneItems(event.payload),
+        connectionFor: (accountId) => (accountId === event.accountId ? Promise.resolve(event.connectionId) : workspaceConnection(event.tenantId, accountId)),
+        apply: (connectionId, item) => applyEvent({ ...event, connectionId }, item),
+      });
+      if (outcome.failed.length) {
+        result.failed++;
+        await retryLater(event, outcome.failed[0].code, outcome.done);
+        continue;
+      }
+      // Something in it was for an account this workspace hasn't connected: said on the connection, not hidden.
+      const skipped = outcome.skippedAccounts.length > 0;
+      await executeAsSystem(`update public."WhatsAppWebhookEvent" set state = 'PROCESSED', payload = null, "processedAt" = now(), "errorCode" = $2 where id = $1`, [event.id, skipped ? "ACCOUNT_NOT_CONNECTED" : null]);
+      if (skipped) {
+        result.skipped++;
+        logEvent("warn", "whatsapp_event_skipped", { eventId: event.id, tenantId: event.tenantId, connectionId: event.connectionId, code: "ACCOUNT_NOT_CONNECTED", accounts: outcome.skippedAccounts.length });
+      }
+      result.processed++;
+    } catch (error) {
+      result.failed++;
+      await retryLater(event, failureCode(error), doneItems(event.payload));
+    }
+  }
+  if (!options.eventId) await purgeEvents();
+  return result;
+}
+
+/** Another active Meta connection of the SAME workspace with this account id; never another workspace's. */
+async function workspaceConnection(tenantId: string, accountId: string): Promise<string | null> {
+  return (await queryOneAsSystem<{ id: string }>(
+    `select id from public."WhatsAppConnection" where "tenantId" = $1 and provider = 'META' and status = 'ACTIVE' and "accountId" = $2 limit 1`, [tenantId, accountId]))?.id ?? null;
+}
+
+// Tried again with a growing wait; after the last try it is FAILED and counted on the connection's
+// health line. What was already done is kept with the body, so only the failing items are repeated.
+async function retryLater(event: StoredEvent, code: string, done: number[]) {
+  await executeAsSystem(
+    `update public."WhatsAppWebhookEvent" set state = case when attempts >= $2 then 'FAILED' else 'PENDING' end, "errorCode" = $3, "nextAttemptAt" = now() + make_interval(secs => least(1800, 10 * power(2, attempts))),
+        payload = case when jsonb_typeof(payload) = 'object' then payload || jsonb_build_object('_done', $4::jsonb) else payload end where id = $1`,
+    [event.id, MAX_ATTEMPTS, code, JSON.stringify(done)]);
+  logEvent(event.attempts >= MAX_ATTEMPTS ? "error" : "warn", "whatsapp_event_failed", { eventId: event.id, tenantId: event.tenantId, code, attempts: event.attempts });
+}
+
+// A processed event keeps only its fingerprint (30 days, so a repeat is recognised); a failed one keeps
+// its content for 7 days so it can be looked into. At most once an hour in each process: the worker
+// runs every five seconds, and neither statement needs to.
+let purgedAt = 0;
+/** Whether the purge is due; claims the hour when it is. */
+export function purgeDue(now: number = Date.now()): boolean {
+  if (purgedAt && now - purgedAt < PURGE_EVERY_MS) return false;
+  purgedAt = now;
+  return true;
+}
+async function purgeEvents() {
+  if (!purgeDue()) return;
+  await executeAsSystem(`delete from public."WhatsAppWebhookEvent" where "receivedAt" < now() - interval '30 days'`);
+  await executeAsSystem(`update public."WhatsAppWebhookEvent" set payload = null where state = 'FAILED' and payload is not null and "receivedAt" < now() - interval '7 days'`);
+}
+
+async function applyEvent(stored: StoredEvent, event: WhatsAppEvent) {
+  const { tenantId, connectionId } = stored;
+  if (event.type === "TEMPLATE_STATUS" || event.type === "TEMPLATE_CATEGORY") {
+    if (event.type === "TEMPLATE_CATEGORY" && !["MARKETING", "UTILITY", "AUTHENTICATION"].includes(event.category)) return;
+    const column = event.type === "TEMPLATE_STATUS" ? "status" : "category";
+    await inWorkspace(tenantId, (tx) => tx.query(
+      `update public."WhatsAppTemplate" set ${column} = $5, "updatedAt" = now() where "tenantId" = $1 and "connectionId" = $2 and name = $3 and language = $4`,
+      [tenantId, connectionId, event.name, event.language, event.type === "TEMPLATE_STATUS" ? event.status : event.category]));
+    return;
+  }
+  const createLeadFor = await inWorkspace(tenantId, async (tx) => {
+    // A number that isn't this connection's is not this workspace's message.
+    const number = (await tx.query<{ id: string }>(`select id from public."WhatsAppNumber" where "tenantId" = $1 and "connectionId" = $2 and "externalId" = $3 and "isActive"`, [tenantId, connectionId, event.numberId])).rows[0];
+    if (!number) return null;
+    await lockNumber(tx, number.id);
+    if (event.type === "MESSAGE") return applyMessage(tx, tenantId, number.id, event);
+    if (event.type === "STATUS") await applyStatus(tx, tenantId, event);
+    else {
+      const conversation = await findConversation(tx, tenantId, number.id, { userId: event.previousUserId, phone: event.previousPhone });
+      if (conversation) await signalChat(tx, await updateContact(tx, conversation, event.contact));
+    }
+    return null;
+  });
+  if (createLeadFor) await createLead(createLeadFor);
+}
+
+async function applyMessage(tx: Queryable, tenantId: string, numberId: string, event: Extract<WhatsAppEvent, { type: "MESSAGE" }>): Promise<Conversation | null> {
+  const known = (await tx.query(`select 1 from public."WhatsAppMessage" where "tenantId" = $1 and "providerMessageId" = $2`, [tenantId, event.providerId])).rows[0];
+  if (known) return null;
+  const conversation = await ensureConversation(tx, tenantId, numberId, event.contact);
+  // A clock ahead of ours must not keep the reply time open longer than it is.
+  const at = event.at.getTime() > Date.now() ? new Date() : event.at;
+  await tx.query(
+    `insert into public."WhatsAppMessage" (id, "tenantId", "conversationId", direction, kind, body, media, "replyToProviderId", "providerMessageId", status, source, "occurredAt")
+     values ($1, $2, $3, 'IN', $4, $5, $6, $7, $8, 'RECEIVED', 'CUSTOMER', $9)`,
+    [randomUUID(), tenantId, conversation.id, event.kind, event.body, event.media ? JSON.stringify({ ...event.media, state: "PENDING" }) : null, event.replyTo, event.providerId, at]);
+  await tx.query(
+    `update public."WhatsAppConversation" set "lastInboundAt" = greatest("lastInboundAt", $3), "lastReceivedAt" = clock_timestamp(), "lastMessageAt" = greatest("lastMessageAt", $3), "updatedAt" = now() where "tenantId" = $1 and id = $2`,
+    [tenantId, conversation.id, at]);
+  // Typed, or the tap of a "Stop" button under a template.
+  const asked = optOutRequest(event.kind, event.body);
+  if (asked === "STOP") await recordStop(tx, conversation);
+  if (asked === "START") await recordStart(tx, conversation);
+  await syncTimeline(tx, tenantId, conversation.id);
+  const recipients = await chatRecipients(tx, tenantId, conversation.leadId);
+  await signalChat(tx, conversation, recipients);
+  if ((await whatsAppState(tx, tenantId)) === "OFF") return null;
+  await notifyNewMessage(tx, conversation, recipients);
+  if (conversation.leadId || !conversation.contactPhone) return null;
+  const settings = (await tx.query<{ unknownNumbers: string }>(`select "unknownNumbers" from public."WhatsAppSettings" where "tenantId" = $1`, [tenantId])).rows[0];
+  if (settings?.unknownNumbers !== "CREATE_LEAD") return null;
+  // A number two leads already share stayed unlinked on purpose; a third lead would only be a duplicate.
+  return makesLead(settings.unknownNumbers, conversation, (await leadsWithPhone(tx, tenantId, conversation.contactPhone)).length) ? conversation : null;
+}
+
+// "STOP": no more templates, until the customer writes "START" or an admin lifts the block on the
+// suppressions page. A lead's Do not WhatsApp flag is not set: that would also stop answers.
+async function recordStop(tx: Queryable, { tenantId, id, contactPhone }: Conversation) {
+  await tx.query(`update public."WhatsAppConversation" set "optedOutAt" = case when "contactPhone" is null then now() end where "tenantId" = $1 and id = $2`, [tenantId, id]);
+  if (contactPhone) {
+    await tx.query(
+      `insert into "CommunicationSuppression" (id, "tenantId", channel, address, reason, "createdAt") values ($1, $2, 'WHATSAPP', $3, 'STOP reply', now())
+       on conflict ("tenantId", channel, address) do nothing`, [randomUUID(), tenantId, contactPhone]);
+  }
+}
+
+// Lifts only what the customer's own STOP set; a block an admin added stays.
+async function recordStart(tx: Queryable, { tenantId, id, contactPhone }: Conversation) {
+  await tx.query(`update public."WhatsAppConversation" set "optedOutAt" = null where "tenantId" = $1 and id = $2`, [tenantId, id]);
+  if (contactPhone) await tx.query(`delete from "CommunicationSuppression" where "tenantId" = $1 and channel = 'WHATSAPP' and address = $2 and reason = 'STOP reply'`, [tenantId, contactPhone]);
+}
+
+async function applyStatus(tx: Queryable, tenantId: string, event: Extract<WhatsAppEvent, { type: "STATUS" }>) {
+  // Our own id comes back with each update, so it is matched even when Meta's answer to the send was lost.
+  const message = (await tx.query<{ id: string; conversationId: string; status: MessageStatus; occurredAt: Date }>(
+    `select id, "conversationId", status, "occurredAt" from public."WhatsAppMessage" where "tenantId" = $1 and direction = 'OUT' and (id = $2 or "providerMessageId" = $3)
+      order by (id = $2) desc limit 1 for update`, [tenantId, event.reference, event.providerId])).rows[0];
+  if (!message) return;
+  const status = nextStatus(message.status, event.status);
+  await tx.query(
+    `update public."WhatsAppMessage" set status = $3, "providerMessageId" = coalesce("providerMessageId", $4), "claimId" = null, "leaseExpiresAt" = null, "nextAttemptAt" = null,
+        "errorCode" = case when $3 = 'FAILED' then coalesce($5, "errorCode") else null end, pricing = coalesce($6, pricing),
+        "sentAt" = case when $7 = 'FAILED' then "sentAt" else least("sentAt", $8) end, "deliveredAt" = case when $7 in ('DELIVERED', 'READ') then least("deliveredAt", $8) else "deliveredAt" end,
+        "readAt" = case when $7 = 'READ' then least("readAt", $8) else "readAt" end, "updatedAt" = now()
+      where "tenantId" = $1 and id = $2`,
+    [tenantId, message.id, status, event.providerId, event.status === "FAILED" ? metaErrorCode(event.errorCode) : null, event.pricing ? JSON.stringify(event.pricing) : null, event.status, event.at]);
+  let conversation = await loadConversation(tx, tenantId, message.conversationId, true);
+  if (!conversation) return;
+  if (event.contact.userId && !conversation.contactUserId) conversation = await updateContact(tx, conversation, { ...event.contact, name: null });
+  if (status === "FAILED" && message.status !== "FAILED") await syncTimeline(tx, tenantId, conversation.id, message.occurredAt);
+  await signalChat(tx, conversation);
+}
+
+/** W4, when the workspace chose it: a message from an unknown number becomes a lead, once per chat. */
+async function createLead(conversation: Conversation) {
+  const { tenantId } = conversation;
+  const [{ loadActor }, { createLeadForTenant }] = await Promise.all([import("@/lib/server/voice-bot-calls"), import("@/lib/repositories/leads-postgres")]);
+  const actor = await loadActor(tenantId, []);
+  if (!actor) return;
+  try {
+    const lead = (await asWorkspace(tenantId, () => createLeadForTenant(
+      { ...actor, changeSource: { kind: "MESSAGE_PROVIDER", channel: "WHATSAPP", label: "WhatsApp message" } } as never,
+      { name: conversation.contactName ?? conversation.contactPhone, phone: conversation.contactPhone, source: "WhatsApp" }, `whatsapp-inbound:${conversation.id}`))) as { id: string };
+    await inWorkspace(tenantId, async (tx) => {
+      const current = await loadConversation(tx, tenantId, conversation.id, true);
+      if (current && !current.leadId) await signalChat(tx, await linkLead(tx, current, lead.id), await chatRecipients(tx, tenantId, lead.id));
+    });
+  } catch (error) {
+    // A duplicate rule or a required field can refuse the lead: the chat stays on the unknown numbers list.
+    logEvent("warn", "whatsapp_lead_not_created", { tenantId, conversationId: conversation.id, code: String((error as Error)?.message ?? "").split(":")[0].slice(0, 60) });
+  }
+}

@@ -41,7 +41,7 @@ describe("upload", () => {
 describe("map", () => {
     it("blocks on a missing required field and on a field mapped twice", () => {
         const noName = run(loaded(), { type: "NEXT" }, { type: "SET_MAPPINGS", mappings: { Name: "", Email: "email", City: "", Notes: "" } });
-        expect(stepBlocker(noName, "map")).toBe("Map the required field: Lead Name.");
+        expect(stepBlocker(noName, "map")).toBe("Map the required field: Lead name.");
         expect(wizardReducer(noName, { type: "NEXT" }).step).toBe("map");
         const twice = wizardReducer(noName, { type: "SET_MAPPINGS", mappings: { Name: "name", Email: "email", City: "email", Notes: "" } });
         expect(stepBlocker(twice, "map")).toMatch(/one column only/);

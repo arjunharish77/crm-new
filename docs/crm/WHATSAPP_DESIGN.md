@@ -1,6 +1,6 @@
 # WhatsApp in Communications: design for the first release
 
-Status: **proposed, 22 Dec 2026, waiting for the owner's approval. Nothing is built.** Spec: P4/P5, D16–D22, sections 12–14 of the archived Communications specification. Provider facts below were read from Meta's and Engati's own documentation on 22 Dec 2026 and must be rechecked at release.
+Status: **approved by the owner 22 Dec 2026** (including running in the CRM app and worker, and migration 0209). Steps 1–5 and the setup guide are implemented locally and locally tested (23 Dec 2026); see [modules/whatsapp.md](modules/whatsapp.md). Spec: P4/P5, D16–D22, sections 12–14 of the archived Communications specification. Provider facts below were read from Meta's and Engati's own documentation on 22 Dec 2026 and must be rechecked at release.
 
 ## Owner decisions (22 Dec 2026)
 
@@ -11,7 +11,9 @@ Status: **proposed, 22 Dec 2026, waiting for the owner's approval. Nothing is bu
 | W3 | Chat access is the same as the lead's. Only the lead's owner gets the count and notification; workspace admins when the lead has no owner |
 | W4 | Unknown numbers: an admin chooses per workspace between a list and creating a lead. Starts on the list |
 | W5 | No test accounts yet: build against stand-ins, with a setup guide. Not live until proven on a real account |
-| W6 | Templates are written in Meta or Engati. The CRM syncs or registers them, maps blanks to lead fields and previews them |
+| W6 | Templates are written in Meta or Engati. The CRM syncs or registers them, maps blanks to lead fields and previews them. **Changed 23 Dec 2026 ("option for both"):** a Meta template can also be written in the CRM, with a phone preview, and sent to Meta for review from there; templates made in Meta keep syncing in |
+| W7 | **Partner logins (24 Dec 2026, "option to turn it off or on"):** each workspace's admin decides, in Settings › WhatsApp › Chat rules. Off by default. When on, a partner login chats only with its own leads, from the workspace's number; it never sees chats from unknown numbers, other leads' chats or the settings |
+| W8 | **Unread after a lead is reassigned (24 Dec 2026, "A"):** the read state is handed over. What the old owner had read stays read for the new owner; a message nobody had read stays unread. A database rule on the lead does it, so every way of changing an owner agrees |
 
 ## Provider facts that shape the design
 
@@ -31,16 +33,16 @@ Status: **proposed, 22 Dec 2026, waiting for the owner's approval. Nothing is bu
 
 ## How it works
 
-- **Where it runs: the CRM app and worker, not the separate email service.** That service holds only Amazon keys by design and never sees workspace credentials; WhatsApp needs each workspace's own token. The app receives webhooks, the worker sends and processes. No new container. This differs from spec D01 and needs approval.
+- **Where it runs: the CRM app and worker, not the separate email service.** That service holds only Amazon keys by design and never sees workspace credentials; WhatsApp needs each workspace's own token. The app receives webhooks, the worker sends and processes. No new container. This differs from spec D01; approved 22 Dec 2026.
 - **Receiving:** `/api/communications/webhooks/whatsapp/<connection id>`. The raw body's signature is checked with the app secret before parsing, the event is stored, then answered at once; the worker processes it. Repeats are ignored by Meta's message ID. Numbers that don't belong to the connection are refused.
-- **Sending:** the message is stored first and shown as sending. The worker checks access, Do not WhatsApp, consent for marketing templates, the 24-hour window, template status and connection health again, then sends once. If the answer is lost, it is marked "not confirmed" and never re-sent automatically.
+- **Sending:** the message is stored first and shown as sending. The worker checks Do not WhatsApp, a STOP from the customer, the 24-hour window, template status and whether the connection is active again, then sends once (the sender's access was checked when the message was stored; there is no separate consent rule for marketing templates). If the answer is lost, it is marked "not confirmed" and never re-sent automatically.
 - **Live updates** use the existing notification stream.
-- **Files:** images, PDF, Office documents, audio and video within WhatsApp's limits, in private storage behind the lead's permissions. The CRM has no malware scanner, so received files are checked by content type, never opened inline except images, and downloaded as attachments.
+- **Files:** images, PDF, Office documents, audio and video within WhatsApp's limits, in private storage behind the lead's permissions. The CRM has no malware scanner, so received files are checked by content type, shown in the page only when they really are a photo, audio or video, and otherwise downloaded as attachments.
 - **Privacy:** tokens and app secrets sealed with the existing keyring; message text never in logs or notifications ("New WhatsApp message from <lead name>"). Masked phone numbers stay masked in the chat. Export, erasure and merge include chats.
 
-## Data (new migration, needs approval)
+## Data (migration 0209, approved)
 
-`WhatsAppConnection`, `WhatsAppNumber`, `WhatsAppTemplate`, `WhatsAppConversation`, `WhatsAppMessage`, `WhatsAppConversationRead` (unread per user), `WhatsAppWebhookEvent`. All per workspace, with the usual row security and foreign keys. Existing tables aren't changed, so a rollback leaves them unused. New module key `COMMUNICATIONS_WHATSAPP`, off by default and switched on per workspace by the Super Admin.
+`WhatsAppSettings`, `WhatsAppConnection`, `WhatsAppNumber`, `WhatsAppTemplate`, `WhatsAppConversation`, `WhatsAppMessage`, `WhatsAppConversationRead` (unread per user), `WhatsAppWebhookEvent`. All per workspace, with the usual row security and foreign keys. Existing tables aren't changed, so a rollback leaves them unused. New module key `COMMUNICATIONS_WHATSAPP`, off by default and switched on per workspace by the Super Admin.
 
 ## Build order
 
@@ -53,4 +55,4 @@ One release after step 5; Engati follows when an account exists. Each step has u
 
 ## Not in this release
 
-Team inbox with assignment, bulk campaigns, writing templates in the CRM, chatbots, Meta's one-click sign-up (needs Meta's approval of Unnatify as a provider), calls over WhatsApp.
+Team inbox with assignment, bulk campaigns, chatbots, Meta's one-click sign-up (needs Meta's approval of Unnatify as a provider), calls over WhatsApp.

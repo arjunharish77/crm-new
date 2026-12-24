@@ -22,6 +22,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { nodeColor } from './node-colors';
+import { humanizeEnum } from "@/lib/display/status";
 
 const ICONS: Record<string, any> = {
     trigger: Zap,
@@ -125,8 +126,8 @@ export const ExpressiveNode = memo(({ data, selected }: NodeProps) => {
             </div>
 
             <div className="flex flex-col">
-                <span className="mb-0.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                    {data.type !== 'trigger' ? String(data.type).replace(/_/g, ' ') : 'Trigger'}
+                <span className="mb-0.5 text-xs font-semibold text-muted-foreground">
+                    {humanizeEnum(data.type)}
                 </span>
                 <span className="text-sm font-semibold leading-tight">{data.label}</span>
                 {summary ? (
@@ -144,7 +145,7 @@ export const ExpressiveNode = memo(({ data, selected }: NodeProps) => {
             >
                 <Tooltip>
                     <TooltipTrigger asChild>
-                        <button
+                        <button aria-label="Clone node"
                             type="button"
                             className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             onClick={(event) => {
@@ -159,7 +160,7 @@ export const ExpressiveNode = memo(({ data, selected }: NodeProps) => {
                 </Tooltip>
                 <Tooltip>
                     <TooltipTrigger asChild>
-                        <button
+                        <button aria-label="Delete node"
                             type="button"
                             className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             onClick={(event) => {
@@ -187,7 +188,7 @@ export const ExpressiveNode = memo(({ data, selected }: NodeProps) => {
             />
             <Tooltip>
                 <TooltipTrigger asChild>
-                    <button
+                    <button aria-label="Add next step"
                         type="button"
                         className="absolute -bottom-[18px] left-1/2 flex size-7 -translate-x-1/2 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                         onClick={(event) => {

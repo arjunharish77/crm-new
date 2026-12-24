@@ -45,7 +45,7 @@ export function BotsPanel({ onCreate }: { onCreate: () => void }) {
                 />
             ) : (
                 <div className="overflow-x-auto rounded-lg border">
-                    <Table>
+                    <Table exportName="Voice bots">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>Name</TableHead>

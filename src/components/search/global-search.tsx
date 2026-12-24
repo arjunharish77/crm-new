@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Command } from "cmdk";
 import {
     Search,
@@ -11,23 +11,19 @@ import {
     Activity as ActivityIcon,
     LayoutGrid,
     BarChart3,
-    Download,
-    Workflow,
     Settings,
     History,
     Star,
     Megaphone,
     type LucideIcon,
 } from "lucide-react";
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
-import { useFeature } from "@/components/auth/feature-gate";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useNavigationItems } from "@/components/layout/use-navigation-items";
 import { formatCurrency } from "@/lib/utils";
 import { getFavoriteRecords, getRecentRecords, type FavoriteRecord, type RecentRecord, type RecordType } from "@/lib/recent-records";
-import { contextualRecordDefaults, type RecordDefaults } from "@/lib/contextual-defaults";
-import { taskCreateHref } from "@/lib/create-menu";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useVisibleSettingsPages } from "@/hooks/use-settings-pages";
 import { settingsGroupTitle } from "@/lib/settings-pages";
@@ -43,12 +39,15 @@ const ACCOUNT_KEYWORDS: Record<string, string[]> = {
 };
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useModuleAccess } from "@/hooks/use-module-access";
+import { useReportFavourites } from "@/hooks/use-report-favourites";
 import { usePhoneDisplayFormat } from "@/components/common/phone-text";
 import { displayPhone } from "@/lib/phone-client";
 
 interface SearchResult {
     id: string;
-    type: 'lead' | 'opportunity' | 'activity' | 'task' | 'partner';
+    type: 'lead' | 'opportunity' | 'activity' | 'task' | 'partner' | 'case' | 'application';
+    number?: number | string; // Case, Application
+    program?: string | null; // Application
     name?: string; // Lead, Partner
     title?: string; // Opportunity, Task
     notes?: string; // Activity
@@ -58,6 +57,7 @@ interface SearchResult {
     amount?: number;
     leadId?: string | null;
     opportunityId?: string | null;
+    leadName?: string | null; // Opportunity
 }
 
 // "Global command palette" (gap checklist: "Add global command palette with permission-scoped
@@ -74,17 +74,15 @@ export function visibleCommandIds(input: {
     hasCreateLead: boolean;
     hasCreateOpportunity: boolean;
     hasCreateActivity: boolean;
+    hasCreateTask: boolean;
     canAccessModule: (key: string) => boolean;
-    automationEnabled: boolean;
     isAdmin: boolean;
 }): string[] {
     const ids: string[] = [];
     if (input.hasCreateLead && input.canAccessModule("leads")) ids.push("create-lead");
     if (input.hasCreateOpportunity && input.canAccessModule("opportunities")) ids.push("create-opportunity");
-    if (input.canAccessModule("tasks")) ids.push("create-task");
+    if (input.hasCreateTask && input.canAccessModule("tasks")) ids.push("create-task");
     if (input.hasCreateActivity && input.canAccessModule("activities")) ids.push("create-activity");
-    ids.push("nav-views", "nav-reports", "nav-exports");
-    if (input.automationEnabled) ids.push("nav-automations");
     // My account is for everyone; Settings and its pages only for admins (decision 8).
     ids.push("account-pages");
     if (input.isAdmin) ids.push("settings-home", "settings-pages");
@@ -100,7 +98,35 @@ type CommandDef = {
     perform: () => void;
 };
 
-const EMPTY_RESULTS = { leads: [], opportunities: [], activities: [], tasks: [], partners: [] };
+// Three results of each kind (UI review 23 Dec 2026, P14), so many leads never push the other kinds
+// out of sight; "See all" opens the page's own list with the same search. The server returns up to 8.
+export const RESULTS_PER_TYPE = 3;
+const SEE_ALL: Partial<Record<keyof typeof EMPTY_RESULTS, { path: string; noun: string }>> = {
+    leads: { path: "/dashboard/leads", noun: "leads" },
+    opportunities: { path: "/dashboard/opportunities", noun: "opportunities" },
+    tasks: { path: "/dashboard/tasks", noun: "tasks" },
+    activities: { path: "/dashboard/activities", noun: "activities" },
+    cases: { path: "/dashboard/cases", noun: "cases" },
+    applications: { path: "/dashboard/applications", noun: "applications" },
+};
+
+/** The rows to show for one kind, and the list to open for the rest (null when everything is shown). */
+export function resultsForType<T>(type: keyof typeof EMPTY_RESULTS, rows: T[], query: string): { rows: T[]; seeAll: { href: string; label: string } | null } {
+    const target = SEE_ALL[type];
+    // Partners have no searchable list of their own here, so all of theirs are shown.
+    if (!target || rows.length <= RESULTS_PER_TYPE) return { rows, seeAll: null };
+    // The tasks page opens on "My open tasks"; the search covers everyone's and closed ones too.
+    const params = new URLSearchParams({ q: query.trim(), ...(type === "tasks" ? { view: "all", owner: "all" } : {}) });
+    return { rows: rows.slice(0, RESULTS_PER_TYPE), seeAll: { href: `${target.path}?${params.toString()}`, label: `See all matching ${target.noun}` } };
+}
+
+const EMPTY_RESULTS = { leads: [], opportunities: [], activities: [], tasks: [], partners: [], cases: [], applications: [] };
+
+/** Focuses a field with the cursor after its text, nothing selected. */
+export function focusAfterText(field: { value: string; focus: () => void; setSelectionRange: (start: number, end: number) => void }) {
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+}
 
 export function GlobalSearch({
     open,
@@ -108,22 +134,25 @@ export function GlobalSearch({
     onCreateLead,
     onCreateOpportunity,
     onCreateActivity,
-    recordDefaults,
+    onCreateTask,
+    initialQuery = "",
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    /** What was typed while search was still being fetched (layout/search-opening). */
+    initialQuery?: string;
     onCreateLead?: () => void;
     onCreateOpportunity?: () => void;
     onCreateActivity?: () => void;
-    recordDefaults?: RecordDefaults;
+    onCreateTask?: () => void;
 }) {
     const router = useRouter();
-    const pathname = usePathname();
     const { user } = useAuth();
     const phoneFormat = usePhoneDisplayFormat();
-    const automationEnabled = useFeature("automationEnabled");
-    const contextDefaults = recordDefaults ?? contextualRecordDefaults(pathname);
-    const [query, setQuery] = useState("");
+    const { items: navigationItems, settings: settingsItem } = useNavigationItems();
+    const [query, setQuery] = useState(initialQuery);
+    // True until the first focus, when search opened with text typed while it was being fetched.
+    const typedAheadPending = useRef(initialQuery !== "");
     const nextSearchSignal = useAbortableRequest();
     const [loading, setLoading] = useState(false);
     const [searchError, setSearchError] = useState(false);
@@ -135,6 +164,8 @@ export function GlobalSearch({
         activities: SearchResult[];
         tasks: SearchResult[];
         partners: SearchResult[];
+        cases: SearchResult[];
+        applications: SearchResult[];
     }>(EMPTY_RESULTS);
 
     useEffect(() => {
@@ -157,7 +188,7 @@ export function GlobalSearch({
         setLoading(true);
         setSearchError(false);
         apiFetch(`/search?q=${encodeURIComponent(debouncedQuery)}`, { signal })
-            .then(setResults)
+            .then((found) => setResults({ ...EMPTY_RESULTS, ...(found as object) }))
             .catch((error) => {
                 // A superseded search (the user kept typing before this one resolved) --
                 // the newer request already owns `results`/`loading`, so this stale one must
@@ -183,6 +214,8 @@ export function GlobalSearch({
             router.push(result.opportunityId ? `/dashboard/opportunities/${result.opportunityId}` : result.leadId ? `/dashboard/leads/${result.leadId}` : `/dashboard/activities`);
         }
         if (type === 'task') router.push(`/dashboard/tasks?taskId=${id}`);
+        if (type === 'case') router.push(`/dashboard/cases/${id}`);
+        if (type === 'application') router.push(`/dashboard/applications/${id}`);
         if (type === 'partner') router.push(`/dashboard/settings/access/partners/${id}`);
     };
 
@@ -193,9 +226,11 @@ export function GlobalSearch({
     // command rather than silently hiding something the user actually has access to.
     // The rule the server enforces (lib/module-access.ts): "create" commands need "write".
     const can = useModuleAccess();
+    const { favourites: reportFavourites } = useReportFavourites(open && can("reports"));
     const canAccessModule = useCallback((key: string) => can(key, "write"), [can]);
     const isAdmin = !!user?.isTenantAdmin || !!user?.isPlatformAdmin;
-    const settingsPages = useVisibleSettingsPages();
+    // Asked only once the box is open, so a page that never searches doesn't make the request.
+    const settingsPages = useVisibleSettingsPages(open);
 
     const commands = useMemo<CommandDef[]>(() => {
         const list: CommandDef[] = [];
@@ -204,8 +239,8 @@ export function GlobalSearch({
             hasCreateLead: !!onCreateLead,
             hasCreateOpportunity: !!onCreateOpportunity,
             hasCreateActivity: !!onCreateActivity,
+            hasCreateTask: !!onCreateTask,
             canAccessModule,
-            automationEnabled,
             isAdmin,
         }));
 
@@ -215,18 +250,16 @@ export function GlobalSearch({
         if (onCreateOpportunity && visible.has("create-opportunity")) {
             list.push({ id: "create-opportunity", label: "Create opportunity", keywords: ["new", "deal"], icon: Target, group: "Create", perform: () => { onOpenChange(false); onCreateOpportunity(); } });
         }
-        if (visible.has("create-task")) {
-            list.push({ id: "create-task", label: "Create task", keywords: ["new"], icon: ListChecks, group: "Create", perform: () => go(taskCreateHref(contextDefaults)) });
+        if (onCreateTask && visible.has("create-task")) {
+            list.push({ id: "create-task", label: "Create task", keywords: ["new"], icon: ListChecks, group: "Create", perform: () => { onOpenChange(false); onCreateTask(); } });
         }
         if (onCreateActivity && visible.has("create-activity")) {
             list.push({ id: "create-activity", label: "Log activity", keywords: ["new", "call", "note"], icon: ActivityIcon, group: "Create", perform: () => { onOpenChange(false); onCreateActivity(); } });
         }
 
-        list.push({ id: "nav-views", label: "Views", icon: LayoutGrid, group: "Navigate", perform: () => go("/dashboard/views") });
-        list.push({ id: "nav-reports", label: "Reports", icon: BarChart3, group: "Navigate", perform: () => go("/dashboard/reports") });
-        list.push({ id: "nav-exports", label: "Exports", keywords: ["csv", "download"], icon: Download, group: "Navigate", perform: () => go("/dashboard/exports") });
-        if (visible.has("nav-automations")) {
-            list.push({ id: "nav-automations", label: "Automations", keywords: ["workflow"], icon: Workflow, group: "Navigate", perform: () => go("/dashboard/automations-v2") });
+        // The same pages, names and rules as the main menu.
+        for (const item of navigationItems) {
+            list.push({ id: `nav:${item.href}`, label: item.name, keywords: item.keywords, icon: item.icon, group: "Go to", perform: () => go(item.href) });
         }
 
         if (visible.has("account-pages")) {
@@ -234,8 +267,8 @@ export function GlobalSearch({
                 list.push({ id: `account:${page.href}`, label: page.title, keywords: ["my account", ...(ACCOUNT_KEYWORDS[page.href] ?? [])], icon: page.icon, group: "My account", perform: () => go(page.href) });
             }
         }
-        if (visible.has("settings-home")) {
-            list.push({ id: "settings-home", label: "Settings", icon: Settings, group: "Settings", perform: () => go("/dashboard/settings") });
+        if (settingsItem && visible.has("settings-home")) {
+            list.push({ id: "settings-home", label: settingsItem.name, icon: Settings, group: "Settings", perform: () => go(settingsItem.href) });
         }
         if (visible.has("settings-pages")) {
             for (const page of settingsPages) {
@@ -244,14 +277,15 @@ export function GlobalSearch({
         }
 
         return list;
-    }, [onCreateLead, onCreateOpportunity, onCreateActivity, automationEnabled, isAdmin, canAccessModule, router, onOpenChange, contextDefaults.leadId, contextDefaults.opportunityId, settingsPages]);
+    }, [onCreateLead, onCreateOpportunity, onCreateActivity, onCreateTask, navigationItems, isAdmin, canAccessModule, router, onOpenChange, settingsPages, settingsItem]);
 
     // cmdk's own filter is off (shouldFilter={false} below): it kept a row's first keywords, so a
     // record found by phone after an email search was hidden. Records are already filtered by
     // the server; commands, recents and favourites are matched here.
     const needle = query.trim().toLowerCase();
     const matches = (text: string) => !needle || text.toLowerCase().includes(needle);
-    const visibleFavorites = favorites.filter((record) => matches(record.label));
+    // Starred reports come from the server, the same on every device; the rest is kept in this browser.
+    const visibleFavorites = [...favorites.filter((record) => record.type !== "report"), ...reportFavourites.saved.map((report) => ({ type: "report" as const, id: report.id, label: report.name }))].filter((record) => matches(record.label));
     const visibleRecent = recent.filter((record) => matches(record.label));
     const commandGroups = useMemo(() => {
         const term = query.trim().toLowerCase();
@@ -277,7 +311,16 @@ export function GlobalSearch({
         if (record.type === "task") return `/dashboard/tasks?taskId=${record.id}`;
         if (record.type === "view") return `/dashboard/views?viewId=${record.id}`;
         if (record.type === "report") return `/dashboard/reports/custom/${record.id}`;
-        return `/dashboard/marketing?campaignId=${record.id}`; // campaign
+        return `/dashboard/marketing/campaigns/${record.id}`; // campaign (a newer email campaign is sent on to its own page)
+    };
+
+    const seeAll = (type: keyof typeof EMPTY_RESULTS) => {
+        const all = resultsForType(type, results[type], debouncedQuery).seeAll;
+        return all ? (
+            <Command.Item key={`${type}-all`} value={`see all ${type}`} onSelect={() => { onOpenChange(false); router.push(all.href); }}>
+                <span className="text-sm text-primary">{all.label}</span>
+            </Command.Item>
+        ) : null;
     };
 
     const hasAnyResults = Object.values(results).some((group) => group.length > 0);
@@ -291,13 +334,28 @@ export function GlobalSearch({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="p-0 overflow-hidden max-w-2xl bg-popover text-popover-foreground">
-                <Command shouldFilter={false} className="[&_[cmdk-item]]:px-4 [&_[cmdk-item]]:py-3 [&_[cmdk-item]]:cursor-pointer [&_[cmdk-item][aria-selected='true']]:bg-muted">
+            <DialogContent
+                className="p-0 overflow-hidden max-w-2xl bg-popover text-popover-foreground"
+                onOpenAutoFocus={(event) => {
+                    // Text handed over from the stand-in is still being typed: the cursor goes after it.
+                    // (The usual focus selects the field's text, and the next letter would replace it.)
+                    if (!typedAheadPending.current) return;
+                    typedAheadPending.current = false;
+                    const field = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLInputElement>("input");
+                    if (!field) return;
+                    event.preventDefault();
+                    focusAfterText(field);
+                }}
+            >
+                <DialogTitle className="sr-only">Search</DialogTitle>
+                <DialogDescription className="sr-only">Find leads, opportunities, applications, cases, tasks, activities and pages, or run a command.</DialogDescription>
+                <Command label="Search" shouldFilter={false} className="[&_[cmdk-item]]:px-4 [&_[cmdk-item]]:py-3 [&_[cmdk-item]]:cursor-pointer [&_[cmdk-item][aria-selected='true']]:bg-muted">
                     <div className="flex items-center border-b px-3">
                         <Search className="mr-2 h-4 w-4 shrink-0 opacity-50" />
                         <Command.Input
+                            aria-label="Search records, pages and commands"
                             className="flex h-12 w-full rounded-md bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                            placeholder="Search leads, opportunities, tasks… or type a command"
+                            placeholder="Search leads, cases, applications… or type a command"
                             value={query}
                             onValueChange={setQuery}
                         />
@@ -309,7 +367,7 @@ export function GlobalSearch({
                         ) : loading && !hasAnyResults && query.trim().length >= 2 ? (
                             <div role="status" className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />Searching…</div>
                         ) : null}
-                        <Command.Empty className="px-4 py-6 text-center text-sm text-muted-foreground">{loading ? "Searching…" : "No matches."}</Command.Empty>
+                        <Command.Empty className="px-4 py-4 text-center text-sm text-muted-foreground">{loading ? "Searching…" : "No matches."}</Command.Empty>
 
                         {visibleFavorites.length > 0 && !hasAnyResults && (
                             <Command.Group heading="Favorites" className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
@@ -356,7 +414,7 @@ export function GlobalSearch({
                         {/* Records first while searching (UI/UX plan §11.6 M). */}
                         {results.leads.length > 0 && (
                             <Command.Group heading="Leads" className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-                                {results.leads.map((lead) => (
+                                {resultsForType("leads", results.leads, debouncedQuery).rows.map((lead) => (
                                     <Command.Item key={lead.id} value={`lead ${lead.id}`} onSelect={() => handleSelect(lead)}>
                                         <div className="flex min-w-0 flex-col">
                                             <span className="truncate font-medium text-foreground">{lead.name}</span>
@@ -364,35 +422,66 @@ export function GlobalSearch({
                                         </div>
                                     </Command.Item>
                                 ))}
+                                {seeAll("leads")}
                             </Command.Group>
                         )}
 
                         {results.opportunities.length > 0 && (
                             <Command.Group heading="Opportunities" className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-                                {results.opportunities.map((opp) => (
+                                {resultsForType("opportunities", results.opportunities, debouncedQuery).rows.map((opp) => (
                                     <Command.Item key={opp.id} value={`opportunity ${opp.id}`} onSelect={() => handleSelect(opp)}>
                                         <div className="flex min-w-0 flex-col">
                                             <span className="truncate font-medium text-foreground">{opp.title}</span>
-                                            <span className="text-xs tabular-nums text-muted-foreground">{opp.amount ? formatCurrency(opp.amount) : "Opportunity"}</span>
+                                            <span className="truncate text-xs tabular-nums text-muted-foreground">{[opp.leadName, opp.amount ? formatCurrency(opp.amount) : null].filter(Boolean).join(" · ") || "Opportunity"}</span>
                                         </div>
                                     </Command.Item>
                                 ))}
+                                {seeAll("opportunities")}
+                            </Command.Group>
+                        )}
+
+                        {results.applications.length > 0 && (
+                            <Command.Group heading="Applications" className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                                {resultsForType("applications", results.applications, debouncedQuery).rows.map((application) => (
+                                    <Command.Item key={application.id} value={`application ${application.id}`} onSelect={() => handleSelect(application)}>
+                                        <div className="flex min-w-0 flex-col">
+                                            <span className="truncate font-medium text-foreground">{application.number}</span>
+                                            <span className="truncate text-xs text-muted-foreground">{[application.name, application.program].filter(Boolean).join(" · ") || "Application"}</span>
+                                        </div>
+                                    </Command.Item>
+                                ))}
+                                {seeAll("applications")}
+                            </Command.Group>
+                        )}
+
+                        {results.cases.length > 0 && (
+                            <Command.Group heading="Cases" className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                                {resultsForType("cases", results.cases, debouncedQuery).rows.map((item) => (
+                                    <Command.Item key={item.id} value={`case ${item.id}`} onSelect={() => handleSelect(item)}>
+                                        <div className="flex min-w-0 flex-col">
+                                            <span className="truncate font-medium text-foreground">{item.title || `Case #${item.number}`}</span>
+                                            <span className="truncate text-xs text-muted-foreground">{[`Case #${item.number}`, item.name].filter(Boolean).join(" · ")}</span>
+                                        </div>
+                                    </Command.Item>
+                                ))}
+                                {seeAll("cases")}
                             </Command.Group>
                         )}
 
                         {results.tasks.length > 0 && (
                             <Command.Group heading="Tasks" className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-                                {results.tasks.map((task) => (
+                                {resultsForType("tasks", results.tasks, debouncedQuery).rows.map((task) => (
                                     <Command.Item key={task.id} value={`task ${task.id}`} onSelect={() => handleSelect(task)}>
                                         <span className="truncate font-medium text-foreground">{task.title}</span>
                                     </Command.Item>
                                 ))}
+                                {seeAll("tasks")}
                             </Command.Group>
                         )}
 
                         {results.activities.length > 0 && (
                             <Command.Group heading="Activities" className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-                                {results.activities.map((act) => (
+                                {resultsForType("activities", results.activities, debouncedQuery).rows.map((act) => (
                                     <Command.Item key={act.id} value={`activity ${act.id}`} onSelect={() => handleSelect(act)}>
                                         <div className="flex min-w-0 flex-col">
                                             <span className="max-w-[440px] truncate font-medium text-foreground">{act.notes || "Activity"}</span>
@@ -400,6 +489,7 @@ export function GlobalSearch({
                                         </div>
                                     </Command.Item>
                                 ))}
+                                {seeAll("activities")}
                             </Command.Group>
                         )}
 

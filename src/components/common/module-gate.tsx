@@ -18,8 +18,8 @@ export function ModuleGate({ moduleKey, name, children }: { moduleKey: string; n
             <div className="min-w-0">
                 <EmptyState
                     icon={<Lock className="size-10 text-muted-foreground opacity-50" />}
-                    title={`${name} is not enabled`}
-                    description={`Ask a platform admin to enable the ${name} module for this workspace.`}
+                    title={`The ${name} module isn't turned on`}
+                    description="Ask Unnatify to turn it on for this workspace."
                 />
             </div>
         );

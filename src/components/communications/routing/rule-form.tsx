@@ -12,8 +12,10 @@ import { ROUTING_FIELDS } from "@/lib/communication-senders/routing";
 import type { SenderCategory } from "@/lib/communication-senders/constants";
 import type { RoutingAdminView, RoutingRuleInput, RoutingRuleView } from "./types";
 import { OptionSelect } from "@/components/communications/shared/option-select";
+import { emailSettingsHref } from "@/components/communications/email-settings-links";
+import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
 
-// Communications P3 WP-3J: add or change one routing rule. Conditions use the CRM's own ConditionBuilder
+// Communications P3 WP-3J: add or change one routing rule, in a window (Email › Routing). Conditions use the CRM's own ConditionBuilder
 // with the routing field list (routing.ts ROUTING_FIELDS); lists of people, teams, roles, campaigns and
 // workflows come from the workspace.
 // UI audit 2026-12-16: MR-03 "Email senders" is a link; MR-06 the shared Select.
@@ -54,6 +56,11 @@ export function RoutingRuleForm({ data, rule, saving, error, onSubmit, onCancel,
         name: name.trim(), description: description.trim(), categories, conditions: conditions as RoutingRuleInput["conditions"], conditionLogic: logic, senderId, status: active ? "ACTIVE" : "DISABLED",
     });
     const ready = !!name.trim() && categories.length > 0 && !!senderId;
+    // The form sits in a window: with something changed, Escape, a click outside and the close button
+    // ask before closing, and nothing closes the window while the rule saves.
+    const fieldsNow = JSON.stringify([name, description, categories, conditions, logic, senderId, active]);
+    const [openedWith] = useState(fieldsNow);
+    useEditorDismissGuard(fieldsNow !== openedWith, saving);
 
     return (
         <form className="min-w-0 space-y-4" onSubmit={(e) => { e.preventDefault(); if (ready) onSubmit(input()); }} aria-label={rule ? `Edit ${rule.name}` : "Add a routing rule"}>
@@ -86,17 +93,17 @@ export function RoutingRuleForm({ data, rule, saving, error, onSubmit, onCancel,
                     ]} />
             </div>
             <p className="text-xs text-muted-foreground">
-                Whoever sends must be allowed to use this sender (<Link className="underline underline-offset-2" href="/dashboard/communications/senders">Email senders</Link>). If they aren&apos;t, or its domain can&apos;t send right now, the email is blocked and they choose a sender; it never falls back to another rule or the default.
+                Whoever sends must be allowed to use this sender (<Link className="underline underline-offset-2" href={emailSettingsHref("senders")}>Senders</Link>). If they aren&apos;t, or its domain can&apos;t send right now, the email is blocked and they choose a sender; it never falls back to another rule or the default.
             </p>
             <div className="flex items-center gap-3">
                 <Switch id={`${idPrefix}-active`} checked={active} onCheckedChange={(checked) => setActive(!!checked)} />
                 <Label htmlFor={`${idPrefix}-active`}>Rule is on</Label>
             </div>
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-row-reverse flex-wrap gap-2">
                 <Button type="submit" disabled={saving || !ready}>{rule ? "Save rule" : "Add rule"}</Button>
                 {onTest ? <Button type="button" variant="outline" disabled={saving || !ready} onClick={() => onTest(input())}>Test before saving</Button> : null}
-                {onCancel ? <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button> : null}
+                {onCancel ? <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button> : null}
             </div>
         </form>
     );

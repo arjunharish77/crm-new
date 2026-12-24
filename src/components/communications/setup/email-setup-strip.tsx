@@ -6,16 +6,16 @@ import { AlertTriangle, ArrowRight, CheckCircle2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
 import type { EmailSetupView } from "@/components/communications/setup/email-setup-checklist";
+import { EMAIL_SETTINGS_PATH } from "@/components/communications/email-settings-links";
 
-// SU-05 + X-04 (Piece 3 UI audit, 21 Dec 2026). On the email pages (Campaigns, Templates, Senders,
-// Domains, Email routing):
-//   - while the workspace can't send yet, a banner: "Email isn't ready yet: 3 of 7 steps left · Open Email setup";
-//   - once it can, a quiet "Part of Email setup (7 of 7 done)" link;
-//   - the page's next step in the setup order Domains → Senders → Routing → Templates → Campaigns.
-// The checklist API is for workspace admins only, so other people see only the next-step link. The
-// checklist is fetched once per page view and shared by every strip on the page.
+// SU-05 + X-04 (Piece 3 UI audit, 21 Dec 2026), narrowed by S2 (UI review 23 Dec 2026):
+//   - on a setup tab or page (Domains, Senders, Routing, Templates), only the next step in the setup
+//     order Domains → Senders → Routing → Templates → Campaigns;
+//   - where email is sent (Campaigns), the banner "Email isn't ready yet: 3 of 7 steps left · Open
+//     Email setup" while the workspace can't send. Email setup itself shows the whole checklist.
+// The checklist API is for workspace admins only. It is fetched once per page view.
 
-const SETUP_PATH = "/dashboard/communications/setup";
+const SETUP_PATH = EMAIL_SETTINGS_PATH;
 let cached: { at: number; promise: Promise<EmailSetupView | null> } | null = null;
 
 function loadSetup(): Promise<EmailSetupView | null> {
@@ -38,7 +38,8 @@ export function setupStripText(view: Pick<EmailSetupView, "readyToSend" | "progr
 
 export function EmailSetupStrip({ next }: { next?: { label: string; href: string } }) {
   const { user } = useAuth();
-  const admin = !!(user as { isTenantAdmin?: boolean } | null)?.isTenantAdmin;
+  // A page with a next step is a setup page: it doesn't repeat the banner.
+  const admin = !next && !!(user as { isTenantAdmin?: boolean } | null)?.isTenantAdmin;
   const [view, setView] = useState<EmailSetupView | null>(null);
   useEffect(() => {
     if (!admin) return;

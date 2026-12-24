@@ -6,10 +6,12 @@ import { ErrorState } from "@/components/common/error-state";
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { FileText, Plus, Pencil, Trash2, History } from "lucide-react";
+import { Plus, Pencil, Trash2, History } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { IconButton } from "@/components/ui/icon-button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EmptyState } from "@/components/common/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -43,10 +45,10 @@ type ScriptVersion = { id: string; version: number; name: string; content: strin
 // as opportunityTypeId, the closest real matchable dimension, and labeled honestly here
 // rather than pretending a Course concept exists.
 const CONDITION_FIELDS: ConditionFieldOption[] = [
-    { key: "source", label: "Lead Source", type: "text" },
-    { key: "opportunityTypeId", label: "Opportunity Type (Course)", type: "text" },
-    { key: "stageId", label: "Opportunity Stage Id", type: "text" },
-    { key: "predictiveScore.scoreBand", label: "Score Band", type: "select", options: ["HOT", "WARM", "COLD", "RISK"] },
+    { key: "source", label: "Lead source", type: "text" },
+    { key: "opportunityTypeId", label: "Opportunity type (course)", type: "text" },
+    { key: "stageId", label: "Opportunity stage ID", type: "text" },
+    { key: "predictiveScore.scoreBand", label: "Score band", type: "select", options: ["HOT", "WARM", "COLD", "RISK"] },
 ];
 
 function emptyScript(): Partial<CallScript> {
@@ -102,48 +104,55 @@ function CallScriptsSettingsPageContent() {
     };
 
     return (
-        <div className="min-w-0 space-y-4">
-            <PageHeader title="Call scripts" description="Manage scripts, objection responses and required call guidance." actions={
+        <div className="min-w-0">
+            <PageHeader title="Call scripts" description="What agents say on a call, how to answer objections, and lines they must read out." actions={
                 <Button onClick={() => setDialog({ open: true, script: emptyScript() })}>
                     <Plus className="size-4" />
-                    Add Script
+                    Add script
                 </Button>
             } />
 
             {loading ? (
-                <p className="text-sm text-muted-foreground">Loading...</p>
+                <p className="text-sm text-muted-foreground">Loading…</p>
             ) : loadError ? (
                 <ErrorState description={loadError} onRetry={load} />
             ) : scripts.length === 0 ? (
-                <Card className="p-6 text-center text-sm text-muted-foreground">No call scripts configured yet.</Card>
+                <div className="rounded-lg border bg-card">
+                    <EmptyState variant="inline" title="No call scripts yet" description="A script tells the agent what to say on a call." action={<Button size="sm" variant="outline" onClick={() => setDialog({ open: true, script: emptyScript() })}><Plus className="size-4" />Add script</Button>} />
+                </div>
             ) : (
-                <div className="space-y-2">
-                    {scripts.map((script) => (
-                        <Card key={script.id} className="p-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <FileText className="size-4 text-primary" />
-                                    <span className="font-bold">{script.name}</span>
-                                    {!script.isActive && <Badge variant="outline">Inactive</Badge>}
-                                    <Badge variant="outline">v{script.version}</Badge>
-                                    <span className="text-xs text-muted-foreground">
-                                        {script.matchConditions?.conditions?.length ?? 0} match condition(s)
-                                    </span>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                    <Button variant="ghost" size="icon" onClick={() => openHistory(script)}>
-                                        <History className="size-4" />
-                                    </Button>
-                                    <Button variant="ghost" size="icon" onClick={() => setDialog({ open: true, script })}>
-                                        <Pencil className="size-4" />
-                                    </Button>
-                                    <Button variant="ghost" size="icon" onClick={() => remove(script)}>
-                                        <Trash2 className="size-4" />
-                                    </Button>
-                                </div>
-                            </div>
-                        </Card>
-                    ))}
+                <div className="overflow-hidden rounded-lg border bg-card">
+                    <Table exportName="Call scripts">
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Script</TableHead>
+                                <TableHead>Used when</TableHead>
+                                <TableHead>Version</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {scripts.map((script) => {
+                                const conditions = script.matchConditions?.conditions?.length ?? 0;
+                                return (
+                                    <TableRow key={script.id}>
+                                        <TableCell className="max-w-0 w-full truncate font-medium">{script.name}</TableCell>
+                                        <TableCell>{conditions === 0 ? "Every call (fallback)" : `${conditions} condition${conditions === 1 ? "" : "s"} match`}</TableCell>
+                                        <TableCell>v{script.version}</TableCell>
+                                        <TableCell><Badge tone={script.isActive ? "success" : "neutral"}>{script.isActive ? "Active" : "Inactive"}</Badge></TableCell>
+                                        <TableCell>
+                                            <div className="flex items-center justify-end gap-1">
+                                                <IconButton label={`Version history of ${script.name}`} onClick={() => openHistory(script)}><History className="size-4" /></IconButton>
+                                                <IconButton label={`Edit ${script.name}`} onClick={() => setDialog({ open: true, script })}><Pencil className="size-4" /></IconButton>
+                                                <IconButton label={`Delete ${script.name}`} onClick={() => remove(script)}><Trash2 className="size-4" /></IconButton>
+                                            </div>
+                                        </TableCell>
+                                    </TableRow>
+                                );
+                            })}
+                        </TableBody>
+                    </Table>
                 </div>
             )}
 
@@ -162,10 +171,10 @@ function CallScriptsSettingsPageContent() {
             )}
 
             {historyFor && (
-                <StandardDialog open onClose={() => setHistoryFor(null)} title={`Version History -- ${historyFor.name}`} maxWidth="md">
+                <StandardDialog open onClose={() => setHistoryFor(null)} title={`Version history: ${historyFor.name}`} maxWidth="md">
                     <div className="space-y-3">
                         {versions.length === 0 ? (
-                            <p className="text-sm text-muted-foreground">No prior versions -- this is the first version.</p>
+                            <p className="text-sm text-muted-foreground">No earlier versions yet.</p>
                         ) : (
                             versions.map((version) => (
                                 <div key={version.id} className="rounded-md border p-3">
@@ -245,27 +254,27 @@ function ScriptDialog({
         <StandardDialog
             open
             onClose={onClose}
-            title={script.id ? "Edit Call Script" : "Add Call Script"}
-            maxWidth="lg"
+            title={script.id ? "Edit call script" : "Add call script"}
+            maxWidth="md"
             actions={
                 <>
                     <Button variant="outline" onClick={onClose}>
                         Cancel
                     </Button>
                     <Button disabled={saving} onClick={save}>
-                        {saving ? "Saving..." : "Save"}
+                        {saving ? "Saving…" : "Save"}
                     </Button>
                 </>
             }
         >
-            <div className="space-y-4">
+            <div className="space-y-3">
                 <div className="space-y-1.5">
                     <Label htmlFor="call-script-name">Name</Label>
-                    <Input id="call-script-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Enterprise Renewal -- Hot Leads" />
+                    <Input id="call-script-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. MBA admissions follow-up" />
                 </div>
 
                 <ConditionBuilder
-                    title="Match Conditions"
+                    title="Match conditions"
                     description="Leave empty for a catch-all fallback script. A script matching more conditions wins over a more generic one."
                     fields={withoutModelScoreFields(CONDITION_FIELDS, modelScoringOn)}
                     conditions={conditions}
@@ -275,24 +284,25 @@ function ScriptDialog({
                 />
 
                 <div className="space-y-1.5">
-                    <Label htmlFor="call-script-content">Script Content</Label>
-                    <Textarea id="call-script-content" rows={6} value={content} onChange={(e) => setContent(e.target.value)} placeholder="What the agent should say..." />
+                    <Label htmlFor="call-script-content">Script content</Label>
+                    <Textarea id="call-script-content" rows={6} value={content} onChange={(e) => setContent(e.target.value)} placeholder="What the agent should say…" />
                 </div>
 
                 <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between">
-                        <Label>Objection Handling</Label>
+                        <Label>Objection handling</Label>
                         <Button size="sm" variant="outline" onClick={addObjection}>
                             <Plus className="size-3.5" />
-                            Add
+                            Add objection
                         </Button>
                     </div>
+                    {objectionHandling.length === 0 ? <p className="text-xs text-muted-foreground">None yet. Add what a caller may object to and how to answer.</p> : null}
                     {objectionHandling.map((entry, index) => (
-                        <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-2 rounded-md border p-2">
-                            <Input placeholder="Objection" value={entry.objection} onChange={(e) => updateObjection(index, { objection: e.target.value })} />
+                        <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <Input aria-label="Objection" placeholder="Objection" value={entry.objection} onChange={(e) => updateObjection(index, { objection: e.target.value })} />
                             <div className="flex gap-1">
-                                <Input placeholder="Response" value={entry.response} onChange={(e) => updateObjection(index, { response: e.target.value })} />
-                                <Button variant="ghost" size="icon" onClick={() => removeObjection(index)}>
+                                <Input aria-label="Response" placeholder="Response" value={entry.response} onChange={(e) => updateObjection(index, { response: e.target.value })} />
+                                <Button aria-label="Remove objection" variant="ghost" size="icon" onClick={() => removeObjection(index)}>
                                     <Trash2 className="size-3.5" />
                                 </Button>
                             </div>
@@ -302,16 +312,17 @@ function ScriptDialog({
 
                 <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between">
-                        <Label>Required Compliance Lines</Label>
+                        <Label>Required compliance lines</Label>
                         <Button size="sm" variant="outline" onClick={addComplianceLine}>
                             <Plus className="size-3.5" />
-                            Add
+                            Add line
                         </Button>
                     </div>
+                    {complianceLines.length === 0 ? <p className="text-xs text-muted-foreground">None yet. Add a line the agent must read out, such as a recording notice.</p> : null}
                     {complianceLines.map((line, index) => (
                         <div key={index} className="flex gap-1">
-                            <Input value={line} onChange={(e) => updateComplianceLine(index, e.target.value)} placeholder="e.g. This call may be recorded for quality purposes." />
-                            <Button variant="ghost" size="icon" onClick={() => removeComplianceLine(index)}>
+                            <Input aria-label="Compliance line" value={line} onChange={(e) => updateComplianceLine(index, e.target.value)} placeholder="e.g. This call may be recorded for quality purposes." />
+                            <Button aria-label="Remove compliance line" variant="ghost" size="icon" onClick={() => removeComplianceLine(index)}>
                                 <Trash2 className="size-3.5" />
                             </Button>
                         </div>
@@ -319,8 +330,8 @@ function ScriptDialog({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                    <Switch checked={isActive} onCheckedChange={setIsActive} />
-                    <Label>Active</Label>
+                    <Switch id="call-script-active" checked={isActive} onCheckedChange={setIsActive} />
+                    <Label htmlFor="call-script-active">Active</Label>
                 </div>
             </div>
         </StandardDialog>

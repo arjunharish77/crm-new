@@ -10,6 +10,7 @@ import type { VoiceBotConfig } from "@/lib/voice-bot-config";
 import { voiceBotAccess } from "@/lib/voice-bot-access-level";
 import { useAuth } from "@/providers/auth-provider";
 import { PageHeader } from "@/components/layout/page-header";
+import { PAGE_WIDE } from "@/components/layout/page-width";
 import { PageTabs, usePageTab } from "@/components/common/page-tabs";
 import { ModuleGate } from "@/components/common/module-gate";
 import { SaveBar } from "@/components/common/save-bar";
@@ -52,7 +53,9 @@ const draftOf = (bot: VoiceBotDetail): Draft => {
 };
 
 // A voice bot's builder (UI/UX plan builder template): back to the list, the bot's name and
-// status, Go live / Pause, what's missing before it can go live, five tabs and one save bar.
+// status, Go live / Pause, what's missing before it can go live, the tabs and one save bar.
+// The page uses the wide width (UI review 23 Dec 2026, L11): each tab lays its sections out in
+// rows across it, so a tab is close to one screen instead of two.
 function VoiceBotBuilder() {
     const { id } = useParams<{ id: string }>();
     const router = useRouter();
@@ -214,7 +217,7 @@ function VoiceBotBuilder() {
     const status = BOT_STATUS[bot.status];
     const showReadiness = bot.status !== "LIVE" && bot.readiness.length > 0;
     return (
-        <div className="min-w-0 pb-20">
+        <div className={PAGE_WIDE}>
             <PageHeader
                 title={bot.name}
                 backHref="/dashboard/voice-bots?tab=bots"
@@ -247,7 +250,7 @@ function VoiceBotBuilder() {
                 </section>
             ) : null}
             <PageTabs tabs={TABS} value={tab} onChange={setTab} label="Bot settings" />
-            <div role="tabpanel" aria-labelledby={`tab-${tab}`} className="max-w-5xl">
+            <div role="tabpanel" aria-labelledby={`tab-${tab}`}>
                 {tab === "basics" ? <BasicsPanel name={draft.name} onNameChange={(name) => setDraft({ ...draft, name })} nameError={nameError} config={config} update={update} providers={providers} catalog={catalog} opportunityTypes={opportunityTypes} /> : null}
                 {tab === "conversation" ? <ConversationPanel config={config} update={update} catalog={catalog} fields={bot.fields} teams={teams} providers={providers} showErrors={showErrors} /> : null}
                 {tab === "fields" ? <FieldsPanel botId={bot.id} fields={bot.fields} onChanged={fieldsChanged} /> : null}

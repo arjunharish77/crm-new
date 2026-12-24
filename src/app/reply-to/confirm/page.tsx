@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, MailCheck } from "lucide-react";
+import { CheckCircle2, Link as LinkIcon, MailCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { BrandLogo } from "@/components/brand/brand-logo";
 
 // Communications P2 WP-G: the owner of an outside mailbox confirms it may be used as a Reply-To
 // address. The token is in the URL fragment (never sent to a server log) and is posted only when
@@ -46,30 +47,37 @@ export default function ReplyToConfirmPage() {
     };
 
     return (
-        <main className="mx-auto flex min-h-dvh w-full min-w-0 max-w-md break-words flex-col items-center justify-center p-6 text-center">
+        <main className="flex min-h-dvh min-w-0 flex-col items-center justify-center gap-6 break-words bg-background p-4 text-foreground">
+            <BrandLogo className="h-8" />
+            <div className="flex w-full max-w-md min-w-0 flex-col items-center rounded-xl border bg-card p-6 text-center sm:p-8">
             {state === "done" ? (
                 <>
                     <CheckCircle2 className="mb-4 size-10 text-primary" aria-hidden />
-                    <h1 className="text-lg font-bold">Reply-To address confirmed</h1>
+                    <h1 className="text-lg font-semibold">Reply-To address confirmed</h1>
                     <p className="mt-1 w-full min-w-0 break-words text-sm text-muted-foreground">
                         Replies to emails from this workspace can now go to {address ?? "this mailbox"}. You can close this page.
                     </p>
                 </>
             ) : state === "missing" ? (
-                <p className="text-sm text-muted-foreground">This confirmation link is incomplete. Open the link from the email again.</p>
+                <>
+                    <LinkIcon className="mb-4 size-10 text-muted-foreground" aria-hidden />
+                    <h1 className="text-lg font-semibold">This link is incomplete</h1>
+                    <p className="mt-1 text-sm text-muted-foreground">Open the link in the email again. If it still doesn&apos;t work, ask the person who sent it for a new one.</p>
+                </>
             ) : (
                 <>
                     <MailCheck className="mb-4 size-10 text-muted-foreground" aria-hidden />
-                    <h1 className="text-lg font-bold">Confirm your Reply-To address</h1>
+                    <h1 className="text-lg font-semibold">Confirm your Reply-To address</h1>
                     <p className="mt-1 w-full min-w-0 break-words text-sm text-muted-foreground">
                         A workspace on Unnatify asked to use your mailbox as the Reply-To address for its emails. Confirm only if you expected this.
                     </p>
                     {message ? <p role="alert" className="mt-3 text-sm text-destructive">{message}</p> : null}
                     <Button className="mt-6 h-auto min-h-10 w-full whitespace-normal" disabled={!token || state === "submitting"} onClick={confirm}>
-                        {state === "submitting" ? "Confirming..." : "Confirm this address"}
+                        {state === "submitting" ? "Confirming…" : "Confirm this address"}
                     </Button>
                 </>
             )}
+            </div>
         </main>
     );
 }

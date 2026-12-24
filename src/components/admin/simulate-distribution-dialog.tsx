@@ -54,16 +54,16 @@ export function SimulateDistributionDialog({ open, onClose }: SimulateDialogProp
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Simulate Distribution"
+            title="Simulate distribution"
             subtitle="See which rule and user would be picked, without actually assigning anything"
             icon={<FlaskConical className="size-5" />}
             maxWidth="md"
         >
             <div className="mb-3 space-y-3 rounded-lg border bg-muted/30 p-4">
                 <div className="space-y-2">
-                    <Label>Entity Type</Label>
+                    <Label>Entity type</Label>
                     <Select value={entityType} onValueChange={(value) => { setEntityType(value as any); setRecordId(""); setOutcome(null); }}>
-                        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectTrigger aria-label="Entity type" className="w-full"><SelectValue /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value="LEAD">Lead</SelectItem>
                             <SelectItem value="OPPORTUNITY">Opportunity</SelectItem>
@@ -76,7 +76,7 @@ export function SimulateDistributionDialog({ open, onClose }: SimulateDialogProp
                 </div>
                 <Button onClick={runSimulation} disabled={simulating || !recordId} className="w-full">
                     {simulating ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                    {simulating ? "Simulating..." : "Run Simulation"}
+                    {simulating ? "Simulating…" : "Run simulation"}
                 </Button>
             </div>
 
@@ -85,7 +85,7 @@ export function SimulateDistributionDialog({ open, onClose }: SimulateDialogProp
                     {outcome.error ? (
                         <Alert variant="destructive">
                             <XCircle className="size-4" />
-                            <AlertTitle>Simulation Failed</AlertTitle>
+                            <AlertTitle>Simulation failed</AlertTitle>
                             <AlertDescription>{outcome.error}</AlertDescription>
                         </Alert>
                     ) : (
@@ -103,7 +103,7 @@ export function SimulateDistributionDialog({ open, onClose }: SimulateDialogProp
                     {Array.isArray(outcome.trace) && outcome.trace.length > 0 && (
                         <div className="overflow-hidden rounded-lg border">
                             <div className="border-b bg-muted/50 px-3 py-2">
-                                <span className="text-sm font-semibold">Rules Evaluated</span>
+                                <span className="text-sm font-semibold">Rules evaluated</span>
                             </div>
                             <div className="max-h-[280px] overflow-y-auto divide-y">
                                 {outcome.trace.map((step: any, index: number) => (

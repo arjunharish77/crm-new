@@ -6,23 +6,38 @@ import Link from "next/link";
 import { ErrorState } from "@/components/common/error-state";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/providers/auth-provider";
+import { isPartnerUser } from "@/lib/navigation-access";
+import { PageHeader, type PageHeaderMenuItem } from "@/components/layout/page-header";
+import { PAGE_WIDE } from "@/components/layout/page-width";
+import { ListToolbar } from "@/components/common/list-toolbar";
+import { StatusBadge } from "@/components/common/status-badge";
+import { LeadStatusBadge } from "@/components/leads/lead-status";
+import { cardPillColumn, filterSummary, viewCellKind } from "@/components/views/view-display";
+import { formatMoney } from "@/lib/display/format";
+import { humanizeEnum } from "@/lib/display/status";
+import { plural } from "@/lib/bulk-selection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DataTable } from "@/components/ui/data-table";
 import type { ColumnDef } from "@tanstack/react-table";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/common/empty-state";
+import { PhoneText } from "@/components/common/phone-text";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
-import { useFeature, useModuleEnabled } from "@/components/auth/feature-gate";
-import { SaveViewDialog } from "@/components/views/save-view-dialog";
-import { fieldLabel, getSmartViewFields, isSmartViewModuleEnabled, smartViewModuleDisabledReason, SMART_VIEW_MODULE_OPTIONS, type SmartViewReferenceOptions } from "@/components/views/smart-view-fields";
+import { useCanAnyType, useRecordAccess } from "@/hooks/use-record-access";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { NEW_TAB, SaveViewDialog } from "@/components/views/save-view-dialog";
+import { fieldLabel, getSmartViewFields, isSmartViewModule, isSmartViewModuleEnabled, smartViewModuleDisabledReason, smartViewModuleLabel, type CaseViewOptions, type SmartViewReferenceOptions } from "@/components/views/smart-view-fields";
+import { useSmartViewFeatures } from "@/components/views/use-smart-view-features";
+import { ViewTabStrip } from "@/components/views/view-tab-strip";
 import { applySmartViewFilters } from "@/components/views/smart-view-filtering";
 import { SERVER_FILTERED_PATHS, serverListUrl, serverSortKey, toServerQuery, type ServerGroup } from "@/components/views/smart-view-server-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useUrlState } from "@/hooks/use-url-state";
+import { tableExportRequest } from "@/lib/table-export-keys";
 import { viewRecordHref, viewRecordLabel, ViewRowActionsMenu } from "@/components/views/view-row-actions";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -31,7 +46,7 @@ import { cn } from "@/lib/utils";
 import { FilterConfig } from "@/types/filters";
 import { SmartViewModule, SmartViewTab } from "@/types/smart-views";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
-import { Archive, ChevronLeft, ChevronRight, Copy, LayoutList, MessageSquare, MoreHorizontal, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, Star, Trash2, UserCog } from "lucide-react";
+import { LayoutList, Plus, RefreshCw, Star } from "lucide-react";
 import { toast } from "sonner";
 import { getFavoriteRecords, isFavoriteRecord, recordRecentView, toggleFavoriteRecord } from "@/lib/recent-records";
 import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
@@ -71,7 +86,7 @@ type CurrentUser = {
     role?: string | { name: string; permissions?: any } | null;
 };
 
-// Round-2 plan wave 3 (C9): "Set as default" is applied when Smart Views opens -- the view set as
+// Round-2 plan wave 3 (C9): "Set as default" is applied when Views opens -- the view set as
 // default for this person's persona, else the general default, else the first view as before.
 function viewPersona(user: CurrentUser | null): NonNullable<ViewRecord["defaultPersona"]> {
     const permissions = user?.role && typeof user.role === "object" ? user.role.permissions : null;
@@ -116,6 +131,8 @@ const DEFAULT_COLUMNS: Record<SmartViewModule, string[]> = {
     OPPORTUNITIES: ["title", "amount", "stageId", "priority", "expectedCloseDate"],
     ACTIVITIES: ["typeId", "outcome", "notes", "dueAt", "slaStatus"],
     TASKS: ["title", "status", "priority", "ownerId", "dueAt"],
+    CASES: ["subject", "caseNumber", "statusId", "priorityId", "ownerId", "resolutionDueAt"],
+    APPLICATIONS: ["applicationNumber", "applicantName", "programName", "stageName", "intakeName", "createdAt"],
     PARTNERS: ["legalBusinessName", "status", "partnerLoginRole", "canAccessPayouts"],
     PAYOUTS: ["partnerId", "status", "amount", "isHeld", "createdAt"],
     REPORTS: ["name", "module", "createdBy", "createdAt"],
@@ -124,30 +141,43 @@ const DEFAULT_COLUMNS: Record<SmartViewModule, string[]> = {
 export default function ViewsPage() {
     const confirm = useConfirm();
     const askText = useAskText();
-    const opportunityEnabled = useFeature("opportunityEnabled");
-    const advancedReporting = useFeature("advancedReporting");
-    const payoutsEnabled = useFeature("payoutsEnabled");
+    const features = useSmartViewFeatures();
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
+    // The signed-in person's profile is already loaded for the whole app, so it isn't asked for again.
+    const { user: signedInUser, isLoading: userLoading } = useAuth();
+    const currentUser = signedInUser as CurrentUser | null;
+    const userLoaded = !userLoading;
+    // The user list is for people inside the workspace; the API refuses it to partners.
+    const canListUsers = !!signedInUser && !isPartnerUser(signedInUser as Parameters<typeof isPartnerUser>[0]);
     const [views, setViews] = useState<ViewRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [builderOpen, setBuilderOpen] = useState(false);
     const [editingView, setEditingView] = useState<ViewRecord | null>(null);
-    const [selectedViewId, setSelectedViewId] = useState<string | null>(null);
+    // Which tab the editor opens on; null is the first one.
+    const [builderTab, setBuilderTab] = useState<string | null>(null);
+    // The open view and tab are in the address, so Back from a record returns to the same tab and a
+    // link opens it. With no view named, the person's default view is open.
+    const [viewParam, setViewParam] = useUrlState<string>("viewId", "");
+    const [tabParam, setTabParam] = useUrlState<string>("tab", "");
+    const [startViewId, setStartViewId] = useState<string | null>(null);
     // "Pin/favorite support" (gap checklist's "recent/favorite records" item) -- a personal,
     // per-browser favorite list, distinct from a SavedView's own `isPinned` field (that one is
     // the view's own creator-set property, shown to everyone it's shared with; this is this
     // viewer's own quick-access list, same as the star toggle Leads/Opportunities detail pages
     // now have).
     const [favoriteViewIds, setFavoriteViewIds] = useState<string[]>([]);
-    const [activeTabId, setActiveTabId] = useState<string | null>(null);
     const [recordsByTab, setRecordsByTab] = useState<Record<string, any[]>>({});
-    const [tabErrors, setTabErrors] = useState<Record<string, string>>({});
+    const [tabErrors, setTabErrors] = useState<Record<string, string | undefined>>({});
+    // Tabs whose records this person may not open.
+    const [closedTabs, setClosedTabs] = useState<Record<string, string | undefined>>({});
     const [truncatedTabs, setTruncatedTabs] = useState<Record<string, Coverage | undefined>>({});
     const [loadingRecords, setLoadingRecords] = useState(false);
     const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
     const [search, setSearch] = useState("");
-    const debouncedSearch = useDebouncedValue(search, 300);
+    const typedSearch = useDebouncedValue(search, 300);
+    // Clearing the search, or opening another tab, counts at once.
+    const debouncedSearch = search.trim() ? typedSearch : "";
     // Server-filtered tabs: totals for the tab headers, and the active tab's current page.
     const [tabTotals, setTabTotals] = useState<Record<string, number | undefined>>({});
     const [browserOnlyTabs, setBrowserOnlyTabs] = useState<Record<string, string>>({});
@@ -159,9 +189,6 @@ export default function ViewsPage() {
     const [serverError, setServerError] = useState<string | null>(null);
     const [chipTotals, setChipTotals] = useState<Record<string, number | null>>({});
     const [refreshToken, setRefreshToken] = useState(0);
-    const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
-    const [userLoaded, setUserLoaded] = useState(false);
-    const defaultViewApplied = useRef(false);
     const [users, setUsers] = useState<Array<{ id: string; name?: string | null; email?: string | null }>>([]);
     const [leadLists, setLeadLists] = useState<Array<{ id: string; name: string }>>([]);
     const [activityTypes, setActivityTypes] = useState<Array<{ id: string; name: string }>>([]);
@@ -173,7 +200,7 @@ export default function ViewsPage() {
     const [commentsDialogOpen, setCommentsDialogOpen] = useState(false);
     const [commentDraft, setCommentDraft] = useState("");
     const [postingComment, setPostingComment] = useState(false);
-    const [deepLinkViewId, setDeepLinkViewId] = useState<string | null>(null);
+    const [caseOptions, setCaseOptions] = useState<CaseViewOptions | null>(null);
     const [deepLinkSummary, setDeepLinkSummary] = useState<{ id: string; name: string; ownerId: string; ownerName: string } | null>(null);
     const [requestingAccess, setRequestingAccess] = useState(false);
 
@@ -184,15 +211,13 @@ export default function ViewsPage() {
     );
 
     const fetchViews = useCallback(async () => {
-        setLoading(true);
         setFetchError(null);
         try {
             const data = await apiFetch<ViewRecord[]>("/saved-views?module=ALL");
-            const records = Array.isArray(data) ? data : [];
-            setViews(records);
-            setSelectedViewId((current) => current && records.some((view) => view.id === current) ? current : records[0]?.id ?? null);
+            // Saved filters of other pages (the audit log) are kept in the same place; they aren't views.
+            setViews((Array.isArray(data) ? data : []).filter((view) => normalizeTabs(view).length > 0));
         } catch {
-            setFetchError("Failed to load Smart Views.");
+            setFetchError("The views couldn't be loaded.");
         } finally {
             setLoading(false);
         }
@@ -210,59 +235,56 @@ export default function ViewsPage() {
 
     useEffect(() => {
         fetchViews();
-        apiFetch<CurrentUser>("/auth/me").then(setCurrentUser).catch(() => setCurrentUser(null)).finally(() => setUserLoaded(true));
-        fetchCached("users", () => apiFetch<any[]>("/users")).then((data) => setUsers(Array.isArray(data) ? data : [])).catch(() => setUsers([]));
         apiFetch<any[]>("/lead-lists").then((data) => setLeadLists(Array.isArray(data) ? data : [])).catch(() => setLeadLists([]));
         fetchCached("activity-types", () => apiFetch<any[]>("/activity-types")).then((data) => setActivityTypes(Array.isArray(data) ? data : [])).catch(() => setActivityTypes([]));
         fetchCached("opportunity-types", () => apiFetch<any[]>("/opportunity-types")).then((data) => setOpportunityTypes(Array.isArray(data) ? data : [])).catch(() => setOpportunityTypes([]));
-        // Read via window.location rather than next/navigation's useSearchParams -- this page
-        // isn't wrapped in a Suspense boundary and nothing else in the app uses that hook yet.
-        const viewId = new URLSearchParams(window.location.search).get("viewId");
-        if (viewId) setDeepLinkViewId(viewId);
     }, [fetchViews]);
 
-    // Once the views and the signed-in person are known, open the default view -- unless a link
-    // named a view, or another view was already picked.
     useEffect(() => {
-        if (defaultViewApplied.current || !userLoaded || loading || !views.length) return;
-        defaultViewApplied.current = true;
-        if (new URLSearchParams(window.location.search).get("viewId")) return;
-        const preferred = defaultViewId(views, currentUser);
-        setSelectedViewId((current) => (current === views[0]?.id || !current ? preferred : current));
+        if (!canListUsers) return;
+        fetchCached("users", () => apiFetch<any[]>("/users")).then((data) => setUsers(Array.isArray(data) ? data : [])).catch(() => setUsers([]));
+    }, [canListUsers]);
+
+    // The default view is worked out once, so changing the default doesn't switch the open view.
+    useEffect(() => {
+        if (!userLoaded || loading || !views.length) return;
+        setStartViewId((current) => current ?? defaultViewId(views, currentUser));
     }, [userLoaded, loading, views, currentUser]);
 
     // A deep-linked View that isn't in this user's normal (access-filtered) list means they
     // don't have access to it -- look up just enough to offer "Request access" without
     // exposing its actual data.
     useEffect(() => {
-        if (!deepLinkViewId || loading) return;
-        if (views.some((view) => view.id === deepLinkViewId)) {
-            setSelectedViewId(deepLinkViewId);
+        if (loading) return;
+        if (!viewParam || views.some((view) => view.id === viewParam)) {
             setDeepLinkSummary(null);
             return;
         }
-        apiFetch<any>(`/saved-views/${deepLinkViewId}/summary`).then(setDeepLinkSummary).catch(() => setDeepLinkSummary(null));
-    }, [deepLinkViewId, views, loading]);
+        apiFetch<any>(`/saved-views/${encodeURIComponent(viewParam)}/summary`).then(setDeepLinkSummary).catch(() => setDeepLinkSummary(null));
+    }, [viewParam, views, loading]);
 
     const selectedView = useMemo(
-        () => views.find((view) => view.id === selectedViewId) ?? views[0] ?? null,
-        [selectedViewId, views]
+        () => userLoaded ? views.find((view) => view.id === viewParam) ?? views.find((view) => view.id === (startViewId ?? defaultViewId(views, currentUser))) ?? views[0] ?? null : null,
+        [viewParam, startViewId, views, userLoaded, currentUser]
     );
 
     const tabs = useMemo(() => normalizeTabs(selectedView), [selectedView]);
     const activeTab = useMemo(
-        () => tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null,
-        [activeTabId, tabs]
+        () => tabs.find((tab) => tab.id === tabParam) ?? tabs[0] ?? null,
+        [tabParam, tabs]
     );
+    const selectTab = (id: string) => setTabParam(id === tabs[0]?.id ? "" : id);
 
     useEffect(() => {
-        setActiveTabId(tabs[0]?.id ?? null);
         setSearch("");
-    }, [selectedViewId]);
-
-    useEffect(() => {
         setSelectedRecordIds([]);
-    }, [activeTabId]);
+    }, [selectedView?.id, activeTab?.id]);
+
+    // The names of case statuses, priorities, types and queues, once a tab lists cases.
+    const showsCases = features.casesEnabled && tabs.some((tab) => tab.module === "CASES");
+    useEffect(() => {
+        if (showsCases) loadCaseOptions().then(setCaseOptions);
+    }, [showsCases]);
 
     // Each server-filtered tab's filter group (null = no filters). A tab missing here filters in
     // the browser.
@@ -285,59 +307,65 @@ export default function ViewsPage() {
         return true;
     }, []);
 
-    const loadRecords = useCallback(async (view: ViewRecord | null, nextTabs: SmartViewTab[]) => {
-        if (!view || nextTabs.length === 0) return;
-        setLoadingRecords(true);
-        const nextRecords: Record<string, any[]> = {};
-        const nextErrors: Record<string, string> = {};
-        const nextTruncated: Record<string, Coverage | undefined> = {};
-        const nextTotals: Record<string, number | undefined> = {};
-
-        await Promise.all(nextTabs.map(async (tab) => {
-            if (!isSmartViewModuleEnabled(tab.module, { opportunityEnabled, advancedReporting, payoutsEnabled })) {
-                nextRecords[tab.id] = [];
-                nextErrors[tab.id] = smartViewModuleDisabledReason(tab.module) ?? `The ${moduleLabel(tab.module)} module is disabled for this tenant.`;
-                return;
-            }
+    // One tab: how many records match and, when it filters in the browser, the records themselves.
+    const loadTab = useCallback(async (tab: SmartViewTab): Promise<{ records: any[]; total?: number; coverage?: Coverage; error?: string; closed?: string } | null> => {
+        if (!isSmartViewModuleEnabled(tab.module, features)) {
+            return { records: [], closed: smartViewModuleDisabledReason(tab.module) ?? noAccessText(tab.module) };
+        }
+        try {
             if (isServerTab(tab.id)) {
-                try {
-                    const response: any = await apiFetch(serverListUrl(tab.module, [serverQueries[tab.id]], { page: 1, limit: 1 }));
-                    nextRecords[tab.id] = [];
-                    nextTotals[tab.id] = Number(response?.meta?.total ?? 0);
-                } catch (error: any) {
-                    nextRecords[tab.id] = [];
-                    if (!fallBackToBrowser(tab.id, error)) nextErrors[tab.id] = error?.message || `Failed to load ${moduleLabel(tab.module)}`;
-                }
-                return;
+                const response: any = await apiFetch(serverListUrl(tab.module, [serverQueries[tab.id]], { page: 1, limit: 1 }));
+                return { records: [], total: Number(response?.meta?.total ?? 0) };
             }
-            try {
-                const { records, coverage } = await fetchRecordsForTab(tab, currentUser);
-                nextTruncated[tab.id] = coverage.checked < coverage.total ? coverage : undefined;
-                nextRecords[tab.id] = applySmartViewFilters(records, tab.filters ?? EMPTY_FILTERS);
-            } catch (error: any) {
-                nextRecords[tab.id] = [];
-                nextErrors[tab.id] = error?.status === 408
-                    ? `This tab took too long to load. Try narrowing its filters or splitting it into a separate View.`
-                    : error?.message || `Failed to load ${moduleLabel(tab.module)}`;
-            }
-        }));
+            const { records, coverage } = await fetchRecordsForTab(tab, currentUser, canListUsers);
+            return { records: applySmartViewFilters(records, tab.filters ?? EMPTY_FILTERS), coverage: coverage.checked < coverage.total ? coverage : undefined };
+        } catch (error: any) {
+            if (isServerTab(tab.id) && fallBackToBrowser(tab.id, error)) return null; // loaded again, filtered here
+            if (error?.status === 403) return { records: [], closed: noAccessText(tab.module) };
+            return { records: [], error: error?.status === 408 ? "This tab took too long to load. Add a filter so it has fewer records." : error?.message || `${smartViewModuleLabel(tab.module)} couldn't be loaded.` };
+        }
+    }, [currentUser, canListUsers, features, isServerTab, serverQueries, fallBackToBrowser]);
 
-        setRecordsByTab(nextRecords);
-        setTabErrors(nextErrors);
-        setTruncatedTabs(nextTruncated);
-        setTabTotals(nextTotals);
+    // Tabs show their counts as they arrive, so a slow one doesn't hold up the others. A load for a
+    // view that is no longer open is dropped.
+    const loadRun = useRef(0);
+    const loadRecords = useCallback(async (nextTabs: SmartViewTab[]) => {
+        const run = ++loadRun.current;
+        if (!nextTabs.length) return;
+        setLoadingRecords(true);
+        await Promise.all(nextTabs.map(async (tab) => {
+            const result = await loadTab(tab);
+            if (!result || run !== loadRun.current) return;
+            setRecordsByTab((current) => ({ ...current, [tab.id]: result.records }));
+            setTabTotals((current) => ({ ...current, [tab.id]: result.total }));
+            setTruncatedTabs((current) => ({ ...current, [tab.id]: result.coverage }));
+            setTabErrors((current) => ({ ...current, [tab.id]: result.error }));
+            setClosedTabs((current) => ({ ...current, [tab.id]: result.closed }));
+        }));
+        if (run !== loadRun.current) return;
         setLastUpdatedAt(new Date().toISOString());
         setLoadingRecords(false);
-    }, [currentUser, opportunityEnabled, advancedReporting, payoutsEnabled, isServerTab, serverQueries, fallBackToBrowser]);
+    }, [loadTab]);
+
+    // Another view starts empty: older views can share a tab id.
+    useEffect(() => {
+        setRecordsByTab({});
+        setTabTotals({});
+        setTruncatedTabs({});
+        setTabErrors({});
+        setClosedTabs({});
+        setBrowserOnlyTabs((current) => (Object.keys(current).length ? {} : current));
+    }, [selectedView?.id]);
 
     useEffect(() => {
-        loadRecords(selectedView, tabs);
-    }, [loadRecords, selectedView, tabs]);
+        if (!userLoaded) return;
+        loadRecords(tabs);
+    }, [userLoaded, loadRecords, tabs]);
 
     const refresh = useCallback(() => {
-        loadRecords(selectedView, tabs);
+        loadRecords(tabs);
         setRefreshToken((current) => current + 1);
-    }, [loadRecords, selectedView, tabs]);
+    }, [loadRecords, tabs]);
 
     // A new tab starts on page 1 in its own sort order; a new search goes back to page 1.
     useEffect(() => {
@@ -345,14 +373,14 @@ export default function ViewsPage() {
         setServerRows([]);
         setTableSort(activeTab?.sort?.field ? { id: activeTab.sort.field, desc: activeTab.sort.order !== "asc" } : null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab?.id, selectedViewId]);
+    }, [activeTab?.id, selectedView?.id]);
     useEffect(() => {
         setPageState((current) => ({ ...current, pageIndex: 0 }));
     }, [debouncedSearch]);
 
     // The active server-filtered tab's page: its matches, searched and sorted on the server.
     useEffect(() => {
-        if (!activeTab || !activeIsServer) return;
+        if (!userLoaded || !activeTab || !activeIsServer) return;
         let cancelled = false;
         setServerLoading(true);
         setServerError(null);
@@ -372,7 +400,7 @@ export default function ViewsPage() {
                 if (cancelled) return;
                 setServerRows([]);
                 setServerTotal(0);
-                if (!fallBackToBrowser(activeTab.id, error)) setServerError(error?.message || `Failed to load ${moduleLabel(activeTab.module)}`);
+                if (!fallBackToBrowser(activeTab.id, error)) setServerError(error?.message || `${smartViewModuleLabel(activeTab.module)} couldn't be loaded.`);
             })
             .finally(() => {
                 if (!cancelled) setServerLoading(false);
@@ -380,7 +408,7 @@ export default function ViewsPage() {
         return () => {
             cancelled = true;
         };
-    }, [activeTab, activeIsServer, activeServerGroup, pageState, debouncedSearch, tableSort, refreshToken, currentUser, fallBackToBrowser]);
+    }, [activeTab, activeIsServer, activeServerGroup, pageState, debouncedSearch, tableSort, refreshToken, userLoaded, currentUser, fallBackToBrowser]);
 
     // Count chips on a server-filtered tab: the tab's filters plus the chip's, counted on the
     // server. A chip the server can't count shows a dash rather than a guess.
@@ -411,17 +439,17 @@ export default function ViewsPage() {
     const cloneView = async (view: ViewRecord) => {
         try {
             await apiFetch(`/saved-views/${view.id}?action=clone`, { method: "POST" });
-            toast.success("Smart View cloned");
+            toast.success("View duplicated");
             fetchViews();
         } catch {
-            toast.error("Failed to clone Smart View");
+            toast.error("The view couldn't be duplicated");
         }
     };
 
     // Delete moves the view to "Recently deleted" (decision 31): Undo in the toast, restore for 30
     // days. Archive / Show archived is a separate state that stays as it was.
     const [deletedToken, setDeletedToken] = useState(0);
-    const { archive: archiveView } = useArchiveActions({ basePath: "/saved-views", archiveKind: "saved-view", noun: "Smart View", onChange: () => { fetchViews(); setDeletedToken((token) => token + 1); } });
+    const { archive: archiveView } = useArchiveActions({ basePath: "/saved-views", archiveKind: "saved-view", noun: "view", onChange: () => { fetchViews(); setDeletedToken((token) => token + 1); } });
     const deleteView = async (view: ViewRecord) => {
         await archiveView({ id: view.id, name: view.name });
     };
@@ -433,11 +461,11 @@ export default function ViewsPage() {
                 body: JSON.stringify(patch),
             });
             setViews((current) => current.map((item) => item.id === view.id ? updated : item));
-            setSelectedViewId(updated.id);
-            toast.success("Smart View updated");
+            if (viewParam !== updated.id) setViewParam(updated.id);
+            toast.success("View updated");
             fetchViews();
         } catch (error: any) {
-            toast.error(error?.message || "Failed to update Smart View");
+            toast.error(error?.message || "The view couldn't be updated");
         }
     };
 
@@ -453,7 +481,8 @@ export default function ViewsPage() {
     };
 
     const openView = (id: string) => {
-        setSelectedViewId(id);
+        setViewParam(id);
+        setTabParam("");
         apiFetch(`/saved-views/${id}/open`, { method: "POST" }).catch(() => undefined);
         const view = views.find((v) => v.id === id);
         if (view) recordRecentView("view", id, view.name);
@@ -477,10 +506,10 @@ export default function ViewsPage() {
     };
 
     const requestAccess = async () => {
-        if (!deepLinkViewId) return;
+        if (!deepLinkSummary) return;
         setRequestingAccess(true);
         try {
-            await apiFetch(`/saved-views/${deepLinkViewId}/request-access`, { method: "POST" });
+            await apiFetch(`/saved-views/${deepLinkSummary.id}/request-access`, { method: "POST" });
             toast.success("Access requested");
         } catch (error: any) {
             toast.error(error?.message || "Failed to request access");
@@ -490,7 +519,7 @@ export default function ViewsPage() {
     };
 
     const renameView = async (view: ViewRecord) => {
-        const name = await askText({ title: "Rename Smart View", label: "Name", defaultValue: view.name, required: true, singleLine: true, confirmLabel: "Rename" });
+        const name = await askText({ title: "Rename view", label: "Name", defaultValue: view.name, required: true, singleLine: true, confirmLabel: "Rename" });
         if (!name?.trim() || name.trim() === view.name) return;
         await updateView(view, { name: name.trim() });
     };
@@ -512,7 +541,7 @@ export default function ViewsPage() {
                 body: JSON.stringify({ displayOrder: view.displayOrder ?? (index + 1) * 10 }),
             }),
         ]);
-        toast.success("Smart View order updated");
+        toast.success("View order updated");
         fetchViews();
     };
 
@@ -530,24 +559,49 @@ export default function ViewsPage() {
     const leadCustomFields = useCustomFieldDefinitions("LEAD");
     const opportunityCustomFields = useCustomFieldDefinitions("OPPORTUNITY");
     const statusOptions = useLeadStatusOptions(activeTab);
-    const columns = useMemo(() => activeTab ? columnsForTab(activeTab, {
+    const references = useMemo<SmartViewReferenceOptions>(() => ({
         customFields: { LEADS: customFieldFilterFields(leadCustomFields), OPPORTUNITIES: customFieldFilterFields(opportunityCustomFields) },
         leadStatuses: statusOptions,
         modelScoringOn,
-    }) : [], [activeTab, leadCustomFields, opportunityCustomFields, statusOptions, modelScoringOn]);
+        caseOptions,
+        users: users.map((user) => ({ label: user.name || user.email || "User", value: user.id })),
+        activityTypes: activityTypes.map((type) => ({ label: type.name, value: type.id })),
+        stages: opportunityTypes.flatMap((type: any) => (type.stages ?? []).map((stage: any) => ({ label: stage.name || stage.label, value: stage.id }))),
+    }), [leadCustomFields, opportunityCustomFields, statusOptions, modelScoringOn, caseOptions, users, activityTypes, opportunityTypes]);
+    const columns = useMemo(() => activeTab ? columnsForTab(activeTab, references) : [], [activeTab, references]);
+    // What the tab shows, in words, so the filter is never hidden behind a count.
+    const summary = useMemo(() => activeTab ? filterSummary(smartViewModuleLabel(activeTab.module), activeTab.filters, getSmartViewFields(activeTab.module, references)) : "", [activeTab, references]);
     // Server-filtered: the page the server returned. In the browser: a page of the filtered rows.
     const tableRows = useMemo(
         () => activeIsServer ? serverRows : visibleRecords.slice(pageState.pageIndex * pageState.pageSize, (pageState.pageIndex + 1) * pageState.pageSize),
         [activeIsServer, serverRows, visibleRecords, pageState],
     );
     const tableTotal = activeIsServer ? serverTotal : visibleRecords.length;
+    // The view as a file: its filters and search go along (or, when it filters in the browser, the rows it found).
+    const { can } = useRecordAccess();
+    const canExportOpportunities = useCanAnyType("opportunities", "export");
+    const canExportActivities = useCanAnyType("activities", "export");
+    const mayExport = activeTab?.module === "LEADS" ? can("leads", "export") : activeTab?.module === "OPPORTUNITIES" ? canExportOpportunities : activeTab?.module === "ACTIVITIES" ? canExportActivities : true;
+    const exportButton = activeTab && mayExport ? (
+        <QueueExportButton
+            key={activeTab.id}
+            {...(activeTab.module === "CASES" || activeTab.module === "APPLICATIONS"
+                ? { moduleName: "REPORTS" as const, filters: { ...tableExportRequest(activeTab.module), selectedIds: visibleRecords.map((record) => String(record.id)) } }
+                : { moduleName: activeTab.module, filters: activeIsServer ? { urlFilters: JSON.stringify(activeServerGroup ? [activeServerGroup] : []), q: debouncedSearch.trim() || null } : { selectedIds: visibleRecords.map((record) => String(record.id)) } })}
+            selectedIds={selectedRecordIds}
+            currentPageIds={tableRows.map((record) => record.id)}
+            totalItems={tableTotal}
+            disabled={!tableTotal}
+            size="sm"
+        />
+    ) : null;
     const tableColumns = useMemo<ColumnDef<any, any>[]>(() => activeTab ? columns.map((column, index) => ({
         id: column.key,
         accessorFn: (record: any) => displayValue(activeTab.module, record, column.key),
         header: column.label,
         enableSorting: activeIsServer && !!serverSortKey(activeTab.module, column.key),
         cell: ({ row }: { row: { original: any } }) => {
-            const value = formatCell(displayValue(activeTab.module, row.original, column.key));
+            const value = <ViewCell module={activeTab.module} record={row.original} column={column.key} />;
             // The first column opens the record (UI/UX plan §5.9).
             const href = index === 0 ? viewRecordHref(activeTab.module, row.original) : null;
             return href ? <Link href={href} onClick={(event) => event.stopPropagation()} className="font-medium hover:underline">{value}</Link> : value;
@@ -563,276 +617,218 @@ export default function ViewsPage() {
     }, [activeRecords, activeTab?.countChips]);
     const visibleViews = useMemo(() => views.filter((view) => showArchived || !view.isArchived), [views, showArchived]);
     const duplicateOfView = selectedView?.possibleDuplicateOfId ? views.find((view) => view.id === selectedView.possibleDuplicateOfId) : null;
-    const sharedTargetCount = (selectedView?.sharedUserIds?.length ?? 0)
-        + (selectedView?.sharedTeamIds?.length ?? 0)
-        + (selectedView?.sharedSalesGroupIds?.length ?? 0)
-        + (selectedView?.sharedRoleIds?.length ?? 0);
+    const sharedWith = selectedView ? sharedWithText(selectedView) : "";
+    // The API lets only the owner and admins change a view, so nobody else is offered it.
+    const canEditView = !!selectedView && (canShareViews || (!!currentUser?.id && selectedView.ownerId === currentUser.id));
+    const isFavorite = !!selectedView && favoriteViewIds.includes(selectedView.id);
+    // `tab`: the tab the editor opens on, or NEW_TAB to add one.
+    const openBuilder = (view: ViewRecord | null, tab: string | null = null) => {
+        setEditingView(view);
+        setBuilderTab(tab);
+        setBuilderOpen(true);
+    };
+
+    const menuItems: PageHeaderMenuItem[] = [];
+    if (selectedView && canEditView) {
+        menuItems.push(
+            { label: "Edit view", onSelect: () => openBuilder(selectedView) },
+            { label: "Rename", onSelect: () => renameView(selectedView) },
+        );
+    }
+    if (selectedView) {
+        menuItems.push(
+            { label: "Duplicate", onSelect: () => cloneView(selectedView) },
+            { label: selectedView.comments?.length ? `Comments (${selectedView.comments.length})` : "Comments", onSelect: () => setCommentsDialogOpen(true) },
+        );
+    }
+    if (selectedView && canEditView) {
+        menuItems.push(
+            { label: "Move up", onSelect: () => moveView(selectedView, -1), separatorBefore: true },
+            { label: "Move down", onSelect: () => moveView(selectedView, 1) },
+            { label: "Open by default", onSelect: () => setPersonaDefault(selectedView, null) },
+        );
+        if (canShareViews) {
+            menuItems.push(
+                { label: "Open by default for admins", onSelect: () => setPersonaDefault(selectedView, "ADMIN") },
+                { label: "Open by default for managers", onSelect: () => setPersonaDefault(selectedView, "MANAGER") },
+                { label: "Open by default for reps", onSelect: () => setPersonaDefault(selectedView, "REP") },
+                { label: "Open by default for partners", onSelect: () => setPersonaDefault(selectedView, "PARTNER") },
+            );
+        }
+    }
+    if (showArchived || views.some((view) => view.isArchived)) {
+        menuItems.push({ label: showArchived ? "Hide archived views" : "Show archived views", onSelect: () => setShowArchived((current) => !current), separatorBefore: true });
+    }
+    if (selectedView && canEditView) {
+        menuItems.push({ label: selectedView.isArchived ? "Unarchive" : "Archive", onSelect: () => toggleArchiveView(selectedView), separatorBefore: true });
+        if (canShareViews) menuItems.push({ label: "Transfer ownership", onSelect: () => { setTransferTargetUserId(""); setTransferDialogOpen(true); } });
+        menuItems.push({ label: "Delete", onSelect: () => deleteView(selectedView), destructive: true });
+    }
+
+    // "…" while it loads, "Off" when the person can't open that record type, "—" when it couldn't load.
+    const tabCount = (tab: SmartViewTab) => {
+        if (closedTabs[tab.id]) return "Off";
+        if (tabErrors[tab.id]) return "—";
+        const count = isServerTab(tab.id) ? tabTotals[tab.id] : recordsByTab[tab.id]?.length;
+        return count === undefined ? "…" : `${count.toLocaleString()}${truncatedTabs[tab.id] ? "+" : ""}`;
+    };
+    const cardPill = activeTab ? cardPillColumn(activeTab.module, columns.map((column) => column.key)) : null;
+    const busy = loadingRecords || serverLoading;
+    const rowMenu = (record: any) => activeTab ? (
+        <ViewRowActionsMenu
+            module={activeTab.module}
+            record={record}
+            quickActions={hasModuleWriteAccess(currentUser, activeTab.module) ? activeTab.quickActions ?? [] : []}
+            users={users}
+            leadLists={leadLists}
+            activityTypes={activityTypes}
+            stagesByOpportunityTypeId={stagesByOpportunityTypeId}
+            onDone={refresh}
+        />
+    ) : null;
 
     return (
-        <div className="flex min-w-0 flex-col bg-background">
+        <div className={cn(PAGE_WIDE, "space-y-3")}>
             {deepLinkSummary ? (
-                <div className="flex flex-wrap items-center gap-2 border-b bg-amber-50 px-4 py-2.5 text-sm dark:bg-amber-950/30">
+                <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted px-3 py-2 text-sm">
                     <span>
-                        You don&apos;t have access to &quot;{deepLinkSummary.name}&quot; (owned by {deepLinkSummary.ownerName}).
+                        You don&apos;t have access to &quot;{deepLinkSummary.name}&quot;. It belongs to {deepLinkSummary.ownerName}.
                     </span>
-                    <Button size="sm" disabled={requestingAccess} onClick={requestAccess}>
-                        {requestingAccess ? "Requesting..." : "Request access"}
+                    <Button size="sm" variant="outline" disabled={requestingAccess} onClick={requestAccess}>
+                        {requestingAccess ? "Requesting…" : "Request access"}
                     </Button>
                 </div>
             ) : null}
-            <div className="border-b bg-card px-4 py-3 md:px-5">
-                <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                                <LayoutList className="size-4" />
-                            </div>
-                            <h1 className="text-2xl font-semibold tracking-tight">Smart Views</h1>
-                        </div>
-                        <Select value={selectedViewId ?? ""} onValueChange={openView} disabled={loading || visibleViews.length === 0}>
-                            <SelectTrigger aria-label="Smart View" className="h-9 w-full min-w-0 max-w-[460px] rounded-md font-semibold">
-                                <SelectValue placeholder="Select Smart View" />
+
+            <PageHeader
+                title="Views"
+                description={!loading && userLoaded && !fetchError && selectedView && activeTab ? (
+                    <>
+                        <Select value={selectedView.id} onValueChange={openView}>
+                            <SelectTrigger aria-label="View" className="h-8 w-full font-medium text-foreground sm:w-72">
+                                <SelectValue placeholder="Choose a view" />
                             </SelectTrigger>
                             <SelectContent>
-                                {visibleViews.map((view) => (
+                                {(visibleViews.some((view) => view.id === selectedView.id) ? visibleViews : [selectedView, ...visibleViews]).map((view) => (
                                     <SelectItem key={view.id} value={view.id}>
-                                        {view.name}{view.isArchived ? " (Archived)" : ""}
+                                        {view.name}{view.isArchived ? " (archived)" : ""}
                                     </SelectItem>
                                 ))}
                             </SelectContent>
                         </Select>
-                        <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                            <Checkbox checked={showArchived} onCheckedChange={(checked) => setShowArchived(!!checked)} />
-                            Show archived
-                        </label>
-                        {selectedView?.isPinned ? <Star className="size-4 fill-amber-500 text-amber-500" /> : null}
-                        {selectedView && (
-                            <Button variant="ghost" size="icon-sm" onClick={toggleFavoriteView} aria-label={favoriteViewIds.includes(selectedView.id) ? "Remove from favorites" : "Add to favorites"}>
-                                <Star className={cn("size-4", favoriteViewIds.includes(selectedView.id) ? "fill-amber-500 text-amber-500" : "text-muted-foreground")} />
-                            </Button>
-                        )}
-                        {selectedView?.isShared ? <Badge variant="secondary" className="rounded-md">{selectedView.scope === "TENANT_DEFAULT" ? "Tenant" : "Assigned"}</Badge> : <Badge variant="outline" className="rounded-md">Private</Badge>}
-                        {activeTab ? <Badge variant="outline" className="rounded-md">{moduleLabel(activeTab.module)}</Badge> : null}
-                        {selectedView?.isArchived ? <Badge variant="secondary" className="rounded-md">Archived</Badge> : null}
-                        {selectedView?.isStale ? <Badge variant="outline" className="rounded-md text-muted-foreground">Stale</Badge> : null}
-                        {duplicateOfView ? (
-                            <Badge variant="outline" className="rounded-md" title={`Same module and filters as "${duplicateOfView.name}"`}>
-                                Possible duplicate of &quot;{duplicateOfView.name}&quot;
-                            </Badge>
-                        ) : null}
-                        {sharedTargetCount > 0 ? (
-                            <span className="text-xs text-muted-foreground">
-                                Shared with {selectedView?.sharedUserIds?.length ? `${selectedView.sharedUserIds.length} user${selectedView.sharedUserIds.length === 1 ? "" : "s"}` : null}
-                                {selectedView?.sharedTeamIds?.length ? `, ${selectedView.sharedTeamIds.length} team${selectedView.sharedTeamIds.length === 1 ? "" : "s"}` : ""}
-                                {selectedView?.sharedSalesGroupIds?.length ? `, ${selectedView.sharedSalesGroupIds.length} sales group${selectedView.sharedSalesGroupIds.length === 1 ? "" : "s"}` : ""}
-                                {selectedView?.sharedRoleIds?.length ? `, ${selectedView.sharedRoleIds.length} role${selectedView.sharedRoleIds.length === 1 ? "" : "s"}` : ""}
-                            </span>
-                        ) : null}
-                        {selectedView && (selectedView.viewCount ?? 0) > 0 ? (
-                            <span className="text-xs text-muted-foreground">Opened {selectedView.viewCount}x{selectedView.lastOpenedAt ? `, last ${relativeTime(selectedView.lastOpenedAt)}` : ""}</span>
-                        ) : null}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Button variant="outline" size="sm" onClick={refresh} disabled={!selectedView || loadingRecords}>
-                            <RefreshCw className={cn("size-4", loadingRecords && "animate-spin")} />
-                            Refresh
+                        <Button variant="ghost" size="icon-sm" onClick={toggleFavoriteView} aria-pressed={isFavorite} aria-label={isFavorite ? "Remove from favourites" : "Add to favourites"}>
+                            <Star className={cn("size-4", isFavorite ? "fill-amber-500 text-amber-500" : "text-muted-foreground")} />
                         </Button>
-                        <Button size="sm" onClick={() => {
-                            setEditingView(null);
-                            setBuilderOpen(true);
-                        }}>
-                            <Plus className="size-4" />
-                            New Smart View
-                        </Button>
-                        {selectedView ? (
-                            <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                    <Button variant="outline" size="icon-sm" aria-label="Smart View actions">
-                                        <MoreHorizontal className="size-4" />
-                                    </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">
-                                    <DropdownMenuItem onClick={() => {
-                                        setEditingView(selectedView);
-                                        setBuilderOpen(true);
-                                    }}>
-                                        <Pencil className="size-4" />
-                                        Edit
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem onClick={() => renameView(selectedView)}>
-                                        <Pencil className="size-4" />
-                                        Rename
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem onClick={() => moveView(selectedView, -1)}>
-                                        <ChevronLeft className="size-4" />
-                                        Move up
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem onClick={() => moveView(selectedView, 1)}>
-                                        <ChevronRight className="size-4" />
-                                        Move down
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem onClick={() => setPersonaDefault(selectedView, null)}>
-                                        <Star className="size-4" />
-                                        Default for module
-                                    </DropdownMenuItem>
-                                    {canShareViews ? (
-                                        <>
-                                            <DropdownMenuItem onClick={() => setPersonaDefault(selectedView, "ADMIN")}>Default for Admin</DropdownMenuItem>
-                                            <DropdownMenuItem onClick={() => setPersonaDefault(selectedView, "MANAGER")}>Default for Manager</DropdownMenuItem>
-                                            <DropdownMenuItem onClick={() => setPersonaDefault(selectedView, "REP")}>Default for Rep</DropdownMenuItem>
-                                            <DropdownMenuItem onClick={() => setPersonaDefault(selectedView, "PARTNER")}>Default for Partner</DropdownMenuItem>
-                                        </>
-                                    ) : null}
-                                    <DropdownMenuItem onClick={() => cloneView(selectedView)}>
-                                        <Copy className="size-4" />
-                                        Clone
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem onClick={() => toggleArchiveView(selectedView)}>
-                                        <Archive className="size-4" />
-                                        {selectedView.isArchived ? "Unarchive" : "Archive"}
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem onClick={() => setCommentsDialogOpen(true)}>
-                                        <MessageSquare className="size-4" />
-                                        Comments{selectedView.comments?.length ? ` (${selectedView.comments.length})` : ""}
-                                    </DropdownMenuItem>
-                                    {canShareViews ? (
-                                        <DropdownMenuItem onClick={() => { setTransferTargetUserId(""); setTransferDialogOpen(true); }}>
-                                            <UserCog className="size-4" />
-                                            Transfer ownership
-                                        </DropdownMenuItem>
-                                    ) : null}
-                                    <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => deleteView(selectedView)}>
-                                        <Trash2 className="size-4" />
-                                        Delete
-                                    </DropdownMenuItem>
-                                </DropdownMenuContent>
-                            </DropdownMenu>
-                        ) : null}
-                    </div>
-                </div>
-            </div>
+                        <span>{sharedWith}</span>
+                        {selectedView.isPinned ? <Badge variant="outline">Pinned</Badge> : null}
+                        {selectedView.isArchived ? <Badge variant="secondary">Archived</Badge> : null}
+                        {selectedView.isStale ? <Badge variant="outline">Not used lately</Badge> : null}
+                        {duplicateOfView ? <span>Shows the same as &quot;{duplicateOfView.name}&quot;</span> : null}
+                    </>
+                ) : undefined}
+                primaryAction={<Button onClick={() => openBuilder(null)}><Plus className="size-4" />New view</Button>}
+                menuItems={menuItems}
+            />
 
-            {loading ? (
-                <div className="m-4 rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading Smart Views...</div>
+            {loading || !userLoaded ? (
+                <div role="status" className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">Loading views…</div>
             ) : fetchError ? (
                 <ErrorState description={fetchError} onRetry={fetchViews} />
             ) : views.length === 0 ? (
-                <div className="p-4">
-                    <EmptyState
-                        icon={<LayoutList className="size-12 text-muted-foreground opacity-50" />}
-                        title="No Smart Views assigned yet"
-                        description={canShareViews ? "Create a Smart View and assign it to users, teams, or sales groups." : "Create a private Smart View for your own workspace."}
-                        action={<Button onClick={() => setBuilderOpen(true)}><Plus className="size-4" />New Smart View</Button>}
-                    />
-                </div>
+                <EmptyState
+                    icon={<LayoutList className="size-12 text-muted-foreground opacity-50" />}
+                    title="No views yet"
+                    description={`A view puts your lists side by side as tabs, for example new leads, today's tasks and open cases. ${canShareViews ? "Make one for yourself or share it with your team." : "The ones you make are private to you."}`}
+                    action={<Button onClick={() => openBuilder(null)}><Plus className="size-4" />New view</Button>}
+                />
             ) : selectedView && activeTab ? (
                 <>
-                    <div className="border-b bg-surface-container-low">
-                        <div className="flex max-w-full overflow-x-auto px-2 md:px-4" role="group" aria-label="View sections">
-                            {tabs.map((tab) => {
-                                const active = tab.id === activeTab.id;
-                                const count = isServerTab(tab.id) ? tabTotals[tab.id] : recordsByTab[tab.id]?.length;
-                                const enabled = isSmartViewModuleEnabled(tab.module, { opportunityEnabled, advancedReporting, payoutsEnabled });
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        type="button"
-                                        aria-pressed={active}
-                                        onClick={() => setActiveTabId(tab.id)}
-                                        className={cn(
-                                            "min-h-[68px] w-48 shrink-0 border-x border-transparent px-4 py-2.5 text-left transition-colors",
-                                            active ? "border-x-border border-t-2 border-t-primary bg-background shadow-sm" : "text-muted-foreground hover:bg-background/70"
-                                        )}
-                                    >
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className={cn("truncate text-sm font-bold", active && "text-foreground")}>{tab.name}</span>
-                                            {!enabled ? (
-                                                <Badge variant="destructive" className="h-5 rounded-md px-1.5 text-xs">Disabled</Badge>
-                                            ) : tab.filters?.conditions?.length ? (
-                                                <Badge variant="outline" className="h-5 rounded-md px-1.5 text-xs">{tab.filters.conditions.length}</Badge>
-                                            ) : null}
-                                        </div>
-                                        <div className={cn("mt-0.5 text-lg font-semibold", active ? "text-primary" : "text-muted-foreground")}>
-                                            {!enabled || tabErrors[tab.id] ? "—" : loadingRecords && count === undefined ? "..." : (count ?? 0).toLocaleString()}
-                                        </div>
-                                        <div className="text-xs text-muted-foreground">{moduleLabel(tab.module)}</div>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    <div className="border-b bg-card px-4 py-3 md:px-5">
-                        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                                <span className={cn("size-2.5 rounded-full", tabErrors[activeTab.id] ? "bg-destructive" : "bg-primary")} />
-                                <span>Last Updated: {lastUpdatedAt ? relativeTime(lastUpdatedAt) : "Never"}</span>
-                                <span className="hidden sm:inline">|</span>
-                                <button type="button" className="font-semibold text-primary" onClick={refresh}>
-                                    Refresh
-                                </button>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                                <div className="flex h-9 items-center gap-2 rounded-md border bg-background px-3 text-sm font-semibold text-muted-foreground">
-                                    <SlidersHorizontal className="size-4" />
-                                    {activeTab.filters?.conditions?.length ?? 0} filters
-                                </div>
-                                <div className="relative w-full sm:w-[min(300px,100%)]">
-                                    <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                                    <Input
-                                        className="h-9 rounded-md pl-8"
-                                        value={search}
-                                        onChange={(event) => setSearch(event.target.value)}
-                                        aria-label={`Search ${moduleLabel(activeTab.module).toLowerCase()} in this view`}
-                                        placeholder={`Search ${moduleLabel(activeTab.module).toLowerCase()}`}
-                                    />
-                                </div>
-                                <Badge variant="outline" className="h-9 rounded-md px-3">
-                                    {activeIsServer && serverLoading ? "Loading…" : `${tableTotal.toLocaleString()} records`}
-                                </Badge>
-                                {!activeIsServer && truncatedTabs[activeTab.id] ? (
-                                    <Badge tone="warning" className="h-9 rounded-md px-3">
-                                        Checked the first {truncatedTabs[activeTab.id]!.checked.toLocaleString()} of {truncatedTabs[activeTab.id]!.total.toLocaleString()} {moduleLabel(activeTab.module).toLowerCase()}; later matches aren&apos;t shown
-                                    </Badge>
-                                ) : null}
-                            </div>
-                        </div>
-                        {activeTab.countChips?.length ? (
-                            <div className="mt-2 flex flex-wrap gap-2">
-                                {activeTab.countChips.map((chip) => (
-                                    <Badge key={chip.id} variant="secondary" className="rounded-md">
-                                        {chip.label}: {activeIsServer
-                                            ? (chipTotals[chip.id] === undefined ? "…" : chipTotals[chip.id] === null ? <span title="This count can't be worked out on the server">—</span> : chipTotals[chip.id]!.toLocaleString())
-                                            : (chipCounts.get(chip.id) ?? 0).toLocaleString()}
-                                    </Badge>
-                                ))}
-                            </div>
+                    <ViewTabStrip
+                        idPrefix="view"
+                        label={`Tabs in ${selectedView.name}`}
+                        tabs={tabs.map((tab) => ({ id: tab.id, name: tab.name, module: tab.module, count: tabCount(tab) }))}
+                        activeId={activeTab.id}
+                        onSelect={selectTab}
+                        action={canEditView ? (
+                            <Button variant="ghost" size="sm" onClick={() => openBuilder(selectedView, NEW_TAB)}>
+                                <Plus className="size-4" />
+                                <span className="max-sm:sr-only">Add tab</span>
+                            </Button>
                         ) : null}
-                        {selectedRecordIds.length > 0 && (
-                            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border bg-surface-container-low px-3 py-2">
-                                <span className="text-sm font-semibold">{selectedRecordIds.length} selected</span>
-                                <QueueExportButton
-                                    moduleName={activeTab.module}
-                                    selectedIds={selectedRecordIds}
-                                    currentPageIds={tableRows.map((record) => record.id)}
-                                    totalItems={tableTotal}
-                                    size="sm"
-                                />
+                    />
+
+                    <div role="tabpanel" id="view-panel" aria-labelledby={`view-tab-${activeTab.id}`} className="space-y-3">
+                        {closedTabs[activeTab.id] ? (
+                            <ErrorState
+                                kind="permission"
+                                title={`${smartViewModuleLabel(activeTab.module)} aren't available to you`}
+                                description={closedTabs[activeTab.id]}
+                                action={canEditView ? <Button variant="outline" size="sm" onClick={() => openBuilder(selectedView, activeTab.id)}>Edit tab</Button> : null}
+                            />
+                        ) : <>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                            <p className="min-w-0 break-words">{summary}</p>
+                            {canEditView ? <Button variant="link" size="sm" className="h-auto p-0" onClick={() => openBuilder(selectedView, activeTab.id)}>Edit tab</Button> : null}
+                        </div>
+
+                        {activeTab.countChips?.length ? (
+                            <ul aria-label="Counts" className="flex flex-wrap gap-2">
+                                {activeTab.countChips.map((chip) => (
+                                    <li key={chip.id}>
+                                        <Badge variant="secondary">
+                                            {chip.label}: {activeIsServer
+                                                ? (chipTotals[chip.id] === undefined ? "…" : chipTotals[chip.id] === null ? <span title="This count can't be worked out">—</span> : chipTotals[chip.id]!.toLocaleString())
+                                                : (chipCounts.get(chip.id) ?? 0).toLocaleString()}
+                                        </Badge>
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : null}
+
+                        {!activeIsServer && truncatedTabs[activeTab.id] ? (
+                            <p role="status" className="rounded-lg border bg-muted px-3 py-2 text-sm">
+                                Checked the first {truncatedTabs[activeTab.id]!.checked.toLocaleString()} of {truncatedTabs[activeTab.id]!.total.toLocaleString()} {smartViewModuleLabel(activeTab.module).toLowerCase()}. Later matches aren&apos;t shown.
+                            </p>
+                        ) : null}
+
+                        {selectedRecordIds.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2">
+                                <span className="text-sm font-medium">{selectedRecordIds.length} selected</span>
+                                {exportButton}
                                 <Button variant="ghost" size="sm" onClick={() => setSelectedRecordIds([])}>Clear</Button>
                             </div>
-                        )}
-                    </div>
+                        ) : null}
 
-                    <div className="min-h-0 min-w-0 flex-1 bg-background p-2 md:p-3">
                         <DataTable
-                            key={activeTab.id}
+                            key={`${selectedView.id}:${activeTab.id}`}
+                            className="border"
                             data={tableRows}
                             columns={tableColumns}
                             getRowId={(record) => String(record.id)}
-                            loading={activeIsServer ? serverLoading : loadingRecords}
+                            loading={activeIsServer ? serverLoading : recordsByTab[activeTab.id] === undefined}
                             error={tabErrors[activeTab.id] || (activeIsServer ? serverError : null)}
                             onRetry={refresh}
-                            emptyState={{ title: "No records found", description: search.trim() ? "Nothing matches this search in this tab." : "Adjust the Smart View filters or refresh this tab." }}
+                            toolbarActions={
+                                <ListToolbar
+                                    search={{ value: search, onChange: setSearch, placeholder: `Search ${smartViewModuleLabel(activeTab.module).toLowerCase()}`, label: `Search ${smartViewModuleLabel(activeTab.module).toLowerCase()} in this view` }}
+                                    actions={<>
+                                        {selectedRecordIds.length ? null : exportButton}
+                                        <Button variant="outline" size="sm" onClick={refresh} disabled={busy} title={lastUpdatedAt ? `Updated ${relativeTime(lastUpdatedAt)}` : undefined}>
+                                            <RefreshCw className={cn("size-4", busy && "animate-spin")} />
+                                            Refresh
+                                        </Button>
+                                    </>}
+                                />
+                            }
+                            emptyState={search.trim() ? {
+                                title: "Nothing matches this search",
+                                description: "Try other words, or clear the search.",
+                                kind: "no-match",
+                                action: <Button variant="outline" onClick={() => setSearch("")}>Clear search</Button>,
+                            } : {
+                                title: `No ${smartViewModuleLabel(activeTab.module).toLowerCase()} match this view`,
+                                description: "They appear here as soon as they match its filters.",
+                            }}
                             enableRowSelection
                             rowSelectionIds={selectedRecordIds}
                             onRowSelectionIdsChange={setSelectedRecordIds}
@@ -844,25 +840,36 @@ export default function ViewsPage() {
                             sort={activeIsServer ? tableSort : null}
                             onSortChange={activeIsServer ? (next) => { setTableSort(next); setPageState((current) => ({ ...current, pageIndex: 0 })); } : undefined}
                             defaultDensity={activeTab.density === "compact" ? "compact" : "comfortable"}
-                            rowActions={(record) => (
-                                <ViewRowActionsMenu
-                                    module={activeTab.module}
-                                    record={record}
-                                    quickActions={hasModuleWriteAccess(currentUser, activeTab.module) ? activeTab.quickActions ?? [] : []}
-                                    users={users}
-                                    leadLists={leadLists}
-                                    activityTypes={activityTypes}
-                                    stagesByOpportunityTypeId={stagesByOpportunityTypeId}
-                                    onDone={refresh}
-                                />
-                            )}
+                            rowActions={(record) => rowMenu(record)}
+                            mobileCard={(record) => {
+                                const [first, ...others] = columns;
+                                const href = viewRecordHref(activeTab.module, record);
+                                const title = first ? <ViewCell module={activeTab.module} record={record} column={first.key} /> : viewRecordLabel(record);
+                                return (
+                                    <div className="space-y-1">
+                                        <div className="flex items-start justify-between gap-2">
+                                            {href ? <Link href={href} className="min-w-0 break-words font-medium hover:underline">{title}</Link> : <span className="min-w-0 break-words font-medium">{title}</span>}
+                                            {cardPill ? <span className="shrink-0"><ViewCell module={activeTab.module} record={record} column={cardPill} /></span> : null}
+                                        </div>
+                                        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm">
+                                            {others.filter((column) => column.key !== cardPill).slice(0, 4).map((column) => (
+                                                <div key={column.key} className="contents">
+                                                    <dt className="text-muted-foreground">{column.label}</dt>
+                                                    <dd className="min-w-0 truncate"><ViewCell module={activeTab.module} record={record} column={column.key} /></dd>
+                                                </div>
+                                            ))}
+                                        </dl>
+                                    </div>
+                                );
+                            }}
                         />
+                        </>}
                     </div>
                 </>
             ) : null}
 
-            <div className="px-4 pb-4 md:px-5">
-                <ArchivedItemsSection kind="saved-view" basePath="/saved-views" noun="Smart View" title="Recently deleted" refreshToken={deletedToken} onChange={fetchViews} />
+            <div>
+                <ArchivedItemsSection kind="saved-view" basePath="/saved-views" noun="view" title="Recently deleted" refreshToken={deletedToken} onChange={fetchViews} />
             </div>
 
             <SaveViewDialog
@@ -875,9 +882,15 @@ export default function ViewsPage() {
                 filters={EMPTY_FILTERS}
                 canShare={canShareViews}
                 initialView={editingView}
-                onSuccess={() => {
+                startTab={builderTab}
+                onSuccess={(saved, tabId) => {
                     setBuilderOpen(false);
                     setEditingView(null);
+                    // Show what was just made or changed.
+                    if (saved?.id) {
+                        setViewParam(saved.id);
+                        setTabParam(tabId && tabId !== saved.tabs?.[0]?.id ? tabId : "");
+                    }
                     fetchViews();
                 }}
             />
@@ -886,10 +899,10 @@ export default function ViewsPage() {
                 <DialogContent className="sm:max-w-[425px]">
                     <DialogHeader>
                         <DialogTitle>Transfer ownership</DialogTitle>
-                        <DialogDescription>Move this Smart View to another user. They&apos;ll be able to edit or delete it going forward.</DialogDescription>
+                        <DialogDescription>The new owner can edit or delete this view.</DialogDescription>
                     </DialogHeader>
                     <Select value={transferTargetUserId} onValueChange={setTransferTargetUserId}>
-                        <SelectTrigger className="w-full"><SelectValue placeholder="Select a user" /></SelectTrigger>
+                        <SelectTrigger aria-label="New owner" className="w-full"><SelectValue placeholder="Select a user" /></SelectTrigger>
                         <SelectContent>
                             {users.filter((user) => user.id !== selectedView?.ownerId).map((user) => (
                                 <SelectItem key={user.id} value={user.id}>{user.name || user.email || "User"}</SelectItem>
@@ -907,6 +920,7 @@ export default function ViewsPage() {
                 <DialogContent className="sm:max-w-[425px]">
                     <DialogHeader>
                         <DialogTitle>Comments</DialogTitle>
+                        <DialogDescription>Everyone who can open this view sees these.</DialogDescription>
                     </DialogHeader>
                     <div className="max-h-64 space-y-2 overflow-y-auto">
                         {selectedView?.comments?.length ? (
@@ -915,7 +929,7 @@ export default function ViewsPage() {
                                 return (
                                     <div key={comment.id} className="rounded-md border bg-surface-container-low px-3 py-2 text-sm">
                                         <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                            <span className="font-semibold">{author?.name || author?.email || "Unknown"}</span>
+                                            <span className="font-semibold">{author?.name || author?.email || "Someone"}</span>
                                             <span>{relativeTime(comment.createdAt)}</span>
                                         </div>
                                         <p className="mt-1">{comment.body}</p>
@@ -927,9 +941,9 @@ export default function ViewsPage() {
                         )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Input value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} placeholder="Add a comment" />
+                        <Input value={commentDraft} onChange={(event) => setCommentDraft(event.target.value)} aria-label="Comment" className="min-w-0 flex-1" placeholder="Add a comment" />
                         <Button disabled={postingComment || !commentDraft.trim()} onClick={postComment}>
-                            {postingComment ? "Posting..." : "Post"}
+                            {postingComment ? "Posting…" : "Post"}
                         </Button>
                     </div>
                 </DialogContent>
@@ -938,10 +952,13 @@ export default function ViewsPage() {
     );
 }
 
+const noAccessText = (module: SmartViewModule) => `You can't open ${smartViewModuleLabel(module).toLowerCase()}. Ask an admin if you need them.`;
+
 function normalizeTabs(view: ViewRecord | null): SmartViewTab[] {
     if (!view) return [];
-    if (view.tabs?.length) return view.tabs;
-    const viewModule = String(view.module ?? "LEADS").toUpperCase() as SmartViewModule;
+    if (view.tabs?.length) return view.tabs.filter((tab) => isSmartViewModule(tab.module));
+    const viewModule = String(view.module ?? "LEADS").toUpperCase();
+    if (!isSmartViewModule(viewModule)) return [];
     return [{
         id: `${view.id}-default`,
         name: view.name,
@@ -951,10 +968,25 @@ function normalizeTabs(view: ViewRecord | null): SmartViewTab[] {
     }];
 }
 
-async function fetchRecordsForTab(tab: SmartViewTab, currentUser: CurrentUser | null) {
+// The names behind a case's ids; without them the list still loads, with a dash for each.
+const loadCaseOptions = () => fetchCached("case-options", () => apiFetch<CaseViewOptions>("/cases/options")).catch(() => null);
+
+// Cases carry only ids: their status, priority, type, queue and owner get names here.
+async function nameCases(records: any[], canListUsers: boolean) {
+    const [options, users] = await Promise.all([loadCaseOptions(), canListUsers ? fetchCached("users", () => apiFetch<any[]>("/users")).catch(() => []) : []]);
+    const byId = (rows: unknown) => new Map((Array.isArray(rows) ? rows : []).map((row: any) => [row.id, row]));
+    const [statuses, priorities, types, queues, owners] = [byId(options?.statuses), byId(options?.priorities), byId(options?.types), byId(options?.queues), byId(users)];
+    return records.map((record) => ({
+        ...record,
+        status: statuses.get(record.statusId), priority: priorities.get(record.priorityId), type: types.get(record.typeId), queue: queues.get(record.queueId), owner: owners.get(record.ownerId),
+    }));
+}
+
+async function fetchRecordsForTab(tab: SmartViewTab, currentUser: CurrentUser | null, canListUsers: boolean) {
     const paged = PAGED_ENDPOINTS[tab.module];
     if (paged) {
-        const { records, total } = await fetchAllPages(paged);
+        const { records: loaded, total } = await fetchAllPages(paged);
+        const records = tab.module === "CASES" ? await nameCases(loaded, canListUsers) : loaded;
         return { records: records.map((record: any) => decorateRecord(tab.module, record, currentUser)), coverage: { checked: records.length, total } };
     }
     const response = await fetchModuleData(tab.module);
@@ -971,6 +1003,8 @@ const PAGED_ENDPOINTS: Partial<Record<SmartViewModule, string>> = {
     ACTIVITIES: "/activities",
     TASKS: "/tasks",
     PAYOUTS: "/payouts",
+    CASES: "/cases",
+    APPLICATIONS: "/applications",
 };
 
 // Every page of a paged list, up to ROW_CAP, with the total the server reports.
@@ -981,10 +1015,11 @@ async function fetchAllPages(path: string): Promise<{ records: any[]; total: num
         const response: any = await apiFetch(`${path}?page=${page}&limit=${PAGE_SIZE}`);
         const data = Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : [];
         records.push(...data);
-        total = Number(response?.meta?.total ?? records.length);
+        const reported = response?.meta?.total ?? response?.total;
+        total = Number(reported ?? records.length);
         // Stop on an empty page or once the reported total is reached (a server may return
         // fewer than PAGE_SIZE per page, so a short page alone doesn't mean the end).
-        if (data.length === 0 || records.length >= total || !response?.meta) break;
+        if (data.length === 0 || records.length >= total || reported === undefined) break;
     }
     return { records, total: Math.max(total, records.length) };
 }
@@ -1016,6 +1051,13 @@ function decorateRecord(module: SmartViewModule, record: any, currentUser: Curre
             opportunityTitle: record.opportunity?.title || "Unknown opportunity",
             creatorName: record.user?.name || record.user?.email || "Unknown user",
         };
+    }
+    if (module === "CASES") {
+        const overdue = !!record.resolutionDueAt && !record.resolvedAt && !record.closedAt && new Date(record.resolutionDueAt).getTime() < Date.now();
+        return { ...record, ownerSegment, caseState: record.closedAt ? "CLOSED" : "OPEN", isOverdue: overdue };
+    }
+    if (module === "APPLICATIONS") {
+        return { ...record, ownerSegment, owner: record.ownerId ? { id: record.ownerId, name: record.ownerName } : null };
     }
     if (module === "PARTNERS") {
         return {
@@ -1094,8 +1136,19 @@ function countForChip(records: any[], chip: NonNullable<SmartViewTab["countChips
     }).length;
 }
 
-function moduleLabel(module: SmartViewModule) {
-    return SMART_VIEW_MODULE_OPTIONS.find((option) => option.value === module)?.label ?? module;
+// "Only you" / "Shared with 2 people and 1 team": who else sees the view.
+function sharedWithText(view: ViewRecord) {
+    if (!view.isShared) return "Only you can see this view";
+    if (view.scope === "TENANT_DEFAULT") return "Shared with everyone";
+    const parts = [
+        [view.sharedUserIds?.length ?? 0, "person", "people"],
+        [view.sharedTeamIds?.length ?? 0, "team", "teams"],
+        [view.sharedSalesGroupIds?.length ?? 0, "sales group", "sales groups"],
+        [view.sharedRoleIds?.length ?? 0, "role", "roles"],
+    ].filter(([count]) => Number(count) > 0).map(([count, one, many]) => plural(Number(count), String(one), String(many)));
+    // Sharing with "people, teams or groups" and choosing none means everyone; choosing no role means nobody.
+    if (!parts.length) return view.scope === "ROLE" ? "Not shared with anyone yet" : "Shared with everyone";
+    return `Shared with ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}`;
 }
 
 function relativeTime(value: string) {
@@ -1114,21 +1167,45 @@ function readValue(record: Record<string, any>, path: string) {
     return path.split(".").reduce((value, key) => value?.[key], record);
 }
 
+// Nobody or nothing set reads as a dash; only a record whose name can't be found says so.
 function displayValue(module: SmartViewModule, record: Record<string, any>, key: string) {
-    if (key === "ownerId") return record.owner?.name || record.owner?.email || record.ownerName || "Unknown user";
-    if (key === "createdBy") return record.user?.name || record.user?.email || record.creatorName || "Unknown user";
-    if (key === "stageId") return record.stage?.name || record.stageName || "Unknown stage";
-    if (key === "typeId") return record.type?.name || record.activityTypeName || "Unknown activity type";
-    if (key === "leadId") return record.lead?.name || record.lead?.email || record.leadName || "Unknown lead";
-    if (key === "opportunityId") return record.opportunity?.title || record.opportunityTitle || "Unknown opportunity";
-    if (key === "partnerId") return record.partner?.legalBusinessName || record.partner?.user?.name || record.partnerName || "Unknown partner";
-    if (key === "partnerOrganizationId") return record.partnerOrganization?.name || record.organization?.name || record.partnerOrganizationName || "No organization";
+    const named = (id: unknown, name: unknown, unknown: string) => name || (id ? unknown : null);
+    if (module === "CASES") {
+        if (key === "caseNumber") return `#${record.caseNumber}`;
+        if (key === "statusId") return named(record.statusId, record.status?.name, "Unknown status");
+        if (key === "priorityId") return named(record.priorityId, record.priority?.name, "Unknown priority");
+        if (key === "typeId") return named(record.typeId, record.type?.name, "Unknown type");
+        if (key === "queueId") return named(record.queueId, record.queue?.name, "Unknown queue");
+    }
+    if (key === "ownerId") return named(record.ownerId, record.owner?.name || record.owner?.email, "Unknown user");
+    if (key === "createdBy") return named(record.createdBy ?? record.userId, record.user?.name || record.user?.email, "Unknown user");
+    if (key === "stageId") return named(record.stageId, record.stage?.name, "Unknown stage");
+    if (key === "typeId") return named(record.typeId, record.type?.name, "Unknown activity type");
+    if (key === "leadId") return named(record.leadId, record.lead?.name || record.lead?.email, "Unknown lead");
+    if (key === "opportunityId") return named(record.opportunityId, record.opportunity?.title, "Unknown opportunity");
+    if (key === "partnerId") return named(record.partnerId, record.partner?.legalBusinessName || record.partner?.user?.name, "Unknown partner");
+    if (key === "partnerOrganizationId") return record.partnerOrganization?.name || record.organization?.name || record.partner?.organization?.name || null;
     if (module === "REPORTS" && key === "reportKey") return record.name || record.reportKey || "Report";
     return readValue(record, key);
 }
 
+// One value of a record: statuses and priorities as the same pills as the other lists.
+function ViewCell({ module, record, column }: { module: SmartViewModule; record: any; column: string }) {
+    const value = displayValue(module, record, column);
+    if (value === null || value === undefined || value === "") return <span className="text-muted-foreground">—</span>;
+    const kind = viewCellKind(module, column);
+    if (kind === "leadStatus") return <LeadStatusBadge value={value} />;
+    if (kind === "neutralPill") return <StatusBadge tone="neutral" label={humanizeEnum(value)} />;
+    if (column === "amount") return <>{formatMoney(value as string | number)}</>;
+    if (kind === "namePill") return <StatusBadge tone="neutral" label={String(value)} />;
+    if (kind === "words") return <>{humanizeEnum(value)}</>;
+    if (kind !== "plain") return <StatusBadge kind={kind} value={value} />;
+    if (column === "phone" || column === "requesterPhone") return <PhoneText value={value} />;
+    return <>{formatCell(value)}</>;
+}
+
 function formatCell(value: unknown) {
-    if (value === null || value === undefined || value === "") return <span className="text-muted-foreground">...</span>;
+    if (value === null || value === undefined || value === "") return <span className="text-muted-foreground">—</span>;
     if (typeof value === "boolean") return value ? "Yes" : "No";
     if (typeof value === "number") return Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
     if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value)) return formatWorkspaceDateTime(value);
@@ -1161,5 +1238,7 @@ function flattenForSearch(record: any) {
         leadName: record.lead?.name,
         opportunityTitle: record.opportunity?.title,
         partnerName: record.partner?.legalBusinessName || record.partner?.name,
+        // Cases: what their columns say ("#42", the status and queue names).
+        caseWords: record.caseNumber ? [`#${record.caseNumber}`, record.status?.name, record.priority?.name, record.queue?.name].filter(Boolean).join(" ") : undefined,
     };
 }

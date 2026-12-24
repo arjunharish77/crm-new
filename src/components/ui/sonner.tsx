@@ -17,6 +17,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      // Every message can be closed at once: a small x on its top right corner (globals.css).
+      closeButton
+      toastOptions={{ closeButtonAriaLabel: "Close this message" }}
       icons={{
         success: <CircleCheckIcon className="size-4" />,
         info: <InfoIcon className="size-4" />,

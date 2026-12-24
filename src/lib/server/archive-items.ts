@@ -26,7 +26,7 @@ type ArchiveKind = {
 };
 
 export const ARCHIVE_KINDS = {
-  "saved-view": { table: "CustomReport", entityType: "SAVED_VIEW", noun: "Smart View", scope: `"chartType" = 'SAVED_VIEW'`, access: "owner" },
+  "saved-view": { table: "CustomReport", entityType: "SAVED_VIEW", noun: "view", scope: `"chartType" = 'SAVED_VIEW'`, access: "owner" },
   "custom-report": { table: "CustomReport", entityType: "CUSTOM_REPORT", noun: "report", scope: `"chartType" is distinct from 'SAVED_VIEW'`, access: "owner" },
   "assignment-rule": { table: "AssignmentRule", entityType: "ASSIGNMENT_RULE", noun: "assignment rule", access: "admin" },
   "assignment-rule-set": { table: "DistributionRuleSet", entityType: "DISTRIBUTION_RULE_SET", noun: "rule set", access: "admin" },

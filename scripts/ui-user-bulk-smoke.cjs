@@ -13,19 +13,21 @@ async function main() {
   const c=await browser.newContext({storageState:process.env.CRM_AUDIT_AUTH_STATE,viewport:{width:1280,height:720}});
   const p=await c.newPage();p.setDefaultTimeout(15000);
   const users=[1,2,3].map(n=>({id:'ui-fixture-user-'+n,name:'UI fixture user '+n,email:'ui-fixture-'+n+'@example.test',status:'ACTIVE',createdAt:'2026-01-01T00:00:00Z'}));
-  let fail=true;const writes=[];
+  let fail=true;const writes=[],managerWrites=[];
   await p.route('**/api/users',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(users)}));
   await p.route('**/api/users/**',async r=>{
-   if(r.request().method()!=='PATCH') return r.fulfill({status:501,contentType:'application/json',body:JSON.stringify({message:'Fixture: bulk manager assignment is unavailable'})});
+   if(r.request().method()!=='PATCH') return r.fulfill({status:501,contentType:'application/json',body:JSON.stringify({message:'Fixture: not available'})});
    const id=new URL(r.request().url()).pathname.split('/').at(-1);
    const user=users.find(u=>u.id===id);assert.ok(user,'Only fixture users may be updated');
-   assert.deepEqual(r.request().postDataJSON(),{status:'INACTIVE'});writes.push(id);
+   const body=r.request().postDataJSON();
+   if('managerId' in body){assert.deepEqual(body,{managerId:'ui-fixture-user-2'});managerWrites.push(id);return r.fulfill({status:403,contentType:'application/json',body:JSON.stringify({message:'Fixture: manager cannot be changed'})});}
+   assert.deepEqual(body,{status:'INACTIVE'});writes.push(id);
    await new Promise(resolve=>setTimeout(resolve,400));
    if(fail && id==='ui-fixture-user-2') return r.fulfill({status:403,contentType:'application/json',body:JSON.stringify({message:'Fixture: user cannot be changed'})});
    user.status='INACTIVE';return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(user)});
   });
   await p.goto((process.env.CRM_UI_BASE_URL || 'http://localhost:3000')+'/dashboard/settings/access/users');
-  await p.getByText('UI fixture user 1',{exact:true}).waitFor();await p.waitForTimeout(2000);
+  await p.getByText('UI fixture user 1',{exact:true}).last().waitFor();await p.waitForTimeout(2000);
   await p.getByRole('checkbox',{name:'Select all rows on this page',exact:true}).check();
   assert.equal(await p.getByRole('checkbox',{name:'Select row',exact:true}).count(),3);
   assert.equal(await p.getByRole('button',{name:'Delete',exact:true}).count(),0);
@@ -37,9 +39,10 @@ async function main() {
    await p.screenshot({path:path.join(output,'selection-'+width+'.png')});
    results.push({scenario:'Named bulk action and toolbar containment',width,fixture:true,result:'passed'});
   }
-  p.once('dialog',d=>d.dismiss());await p.getByRole('button',{name:'Deactivate',exact:true}).click();assert.equal(writes.length,0);
+  const answer=async name=>{await p.getByRole('button',{name:'Deactivate',exact:true}).click();const ask=p.getByRole('dialog').or(p.getByRole('alertdialog'));await ask.waitFor();await ask.getByRole('button',{name,exact:true}).click();};
+  await answer('Cancel');assert.equal(writes.length,0);
   results.push({scenario:'Cancel confirmation sends no updates',fixture:true,result:'passed'});
-  p.once('dialog',d=>d.accept());await p.getByRole('button',{name:'Deactivate',exact:true}).click();
+  await answer('Deactivate');
   await p.getByRole('button',{name:'Deactivating…',exact:true}).waitFor();
   assert.equal(await p.getByRole('button',{name:'Deactivating…',exact:true}).isDisabled(),true);
   await p.getByText('2 of 3 users deactivated. 1 failed and remain selected for retry.',{exact:true}).waitFor();
@@ -47,12 +50,12 @@ async function main() {
   const checked=await p.getByRole('checkbox',{name:'Select row',exact:true}).evaluateAll(els=>els.map(el=>el.getAttribute('data-state')));
   assert.deepEqual(checked,['unchecked','checked','unchecked']);
   results.push({scenario:'Select all updates every ID; partial failure keeps only failed users selected',fixture:true,result:'passed'});
-  fail=false;p.once('dialog',d=>d.accept());await p.getByRole('button',{name:'Deactivate',exact:true}).click();
-  await p.getByText('1 users deactivated',{exact:true}).waitFor();
+  fail=false;await answer('Deactivate');
+  await p.getByText('1 user deactivated',{exact:true}).waitFor();
   assert.deepEqual(writes,['ui-fixture-user-1','ui-fixture-user-2','ui-fixture-user-3','ui-fixture-user-2']);
   assert.equal(await p.getByRole('button',{name:'Deactivate',exact:true}).count(),0);
-  await p.reload();await p.getByText('UI fixture user 1',{exact:true}).waitFor();
-  assert.equal(await p.getByText('INACTIVE',{exact:true}).count(),3);
+  await p.reload();await p.getByText('UI fixture user 1',{exact:true}).last().waitFor();
+  assert.equal(await p.getByRole('table').getByText('Inactive',{exact:true}).count(),3);
   results.push({scenario:'Retry sends only failed ID; refreshed data reflects successful responses',fixture:true,result:'passed'});
   await p.getByRole('checkbox',{name:'Select row',exact:true}).first().check();
   await p.getByRole('button',{name:'Manager',exact:true}).click();
@@ -60,7 +63,7 @@ async function main() {
   await dialog.getByRole('combobox').click();
   await p.getByRole('option',{name:/UI fixture user 2/}).click();
   await dialog.getByRole('button',{name:'Assign Manager',exact:true}).click();
-  await p.getByText('Fixture: bulk manager assignment is unavailable',{exact:true}).waitFor();
+  await p.getByText(/Fixture: manager cannot be changed|Your role|permission|access/i).first().waitFor();assert.deepEqual(managerWrites,['ui-fixture-user-1']);
   assert.equal(await dialog.isVisible(),true);
   assert.match(await dialog.getByRole('combobox').innerText(),/UI fixture user 2/);
   assert.equal(await p.getByText('Manager assigned successfully (Mock)',{exact:true}).count(),0);

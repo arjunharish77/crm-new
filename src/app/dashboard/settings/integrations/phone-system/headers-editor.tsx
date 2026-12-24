@@ -35,20 +35,20 @@ export function HeadersEditor({ label, rows, onChange }: {
               {kept ? (
                 <>
                   <Input readOnly value={HEADER_MASK} aria-label={`Header value, row ${n} (saved, hidden)`} className="font-mono" />
-                  <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-9" onClick={() => onChange(setHeaderValue(rows, index, ""))}>Replace</Button>
+                  <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-8" onClick={() => onChange(setHeaderValue(rows, index, ""))}>Replace</Button>
                 </>
               ) : (
                 <>
                   {/* Only a value typed on this screen can be in this box: the server never sends a saved one. */}
                   <Input type={visible ? "text" : "password"} autoComplete="new-password" spellCheck={false} placeholder="Header value" aria-label={`Header value, row ${n}`} value={row.value} className="font-mono" onChange={(event) => onChange(setHeaderValue(rows, index, event.target.value))} />
-                  <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-9" aria-label={`${visible ? "Hide" : "Show"} header value, row ${n}`} aria-pressed={visible} onClick={() => toggle(index)}>
+                  <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-8" aria-label={`${visible ? "Hide" : "Show"} header value, row ${n}`} aria-pressed={visible} onClick={() => toggle(index)}>
                     {visible ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
                   </Button>
-                  {canRestoreHeader(rows, index) ? <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-9" onClick={() => onChange(restoreHeaderValue(rows, index))}>Keep saved</Button> : null}
+                  {canRestoreHeader(rows, index) ? <Button type="button" variant="outline" className="min-h-11 shrink-0 sm:min-h-8" onClick={() => onChange(restoreHeaderValue(rows, index))}>Keep saved</Button> : null}
                 </>
               )}
             </div>
-            <Button type="button" variant="ghost" className="min-h-11 sm:size-9 sm:min-h-0 sm:px-0" aria-label={`Remove header, row ${n}`} onClick={() => onChange(removeHeaderRow(rows, index))}>
+            <Button type="button" variant="ghost" className="min-h-11 sm:size-8 sm:min-h-0 sm:px-0" aria-label={`Remove header, row ${n}`} onClick={() => onChange(removeHeaderRow(rows, index))}>
               <Trash2 className="size-4" aria-hidden /><span className="sm:hidden">Remove</span>
             </Button>
           </div>

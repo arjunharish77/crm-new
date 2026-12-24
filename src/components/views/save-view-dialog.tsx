@@ -1,10 +1,9 @@
 "use client";
 
 import { customFieldFilterFields } from "@/components/common/custom-field-columns";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { StandardDialog } from "@/components/common/standard-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -18,11 +17,19 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { FilterBuilder } from "@/components/filters/filter-builder";
-import { useFeature, useModuleEnabled } from "@/components/auth/feature-gate";
-import { fieldLabel, getSmartViewFields, getSmartViewQuickActions, isSmartViewModuleEnabled, SMART_VIEW_MODULE_OPTIONS, SmartViewReferenceOptions } from "@/components/views/smart-view-fields";
-import { BarChart3, Columns3, Layers3, Loader2, Plus, Settings2, Sparkles, Tags, Trash2, Users } from "lucide-react";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { firstTabNoteFor, moveTabTo } from "@/components/views/view-tabs";
+import { fieldLabel, getSmartViewFields, getSmartViewQuickActions, isSmartViewModuleEnabled, SMART_VIEW_MODULE_OPTIONS, smartViewModuleLabel, type CaseViewOptions, SmartViewReferenceOptions } from "@/components/views/smart-view-fields";
+import { useSmartViewFeatures } from "@/components/views/use-smart-view-features";
+import { ViewTabStrip } from "@/components/views/view-tab-strip";
+import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
+import { ArrowLeft, ArrowRight, ChevronDown, Loader2, Plus, Trash2 } from "lucide-react";
+import { useAuth } from "@/providers/auth-provider";
+import { isPartnerUser, isWorkspaceAdmin } from "@/lib/navigation-access";
+import { WORKING_ROW_ACTIONS } from "@/components/views/view-row-actions";
+import { cn } from "@/lib/utils";
 import { FilterConfig } from "@/types/filters";
-import { SmartViewChart, SmartViewCountChip, SmartViewModule, SmartViewScope, SmartViewSort, SmartViewTab } from "@/types/smart-views";
+import { SmartViewCountChip, SmartViewModule, SmartViewScope, SmartViewSort, SmartViewTab } from "@/types/smart-views";
 import { apiFetch } from "@/lib/api";
 import { fetchCached } from "@/lib/views-metadata-cache";
 import { toast } from "sonner";
@@ -38,12 +45,15 @@ interface SaveViewDialogProps {
     groupBy?: string | null;
     canShare?: boolean;
     initialView?: SavedViewForDialog | null;
-    onSuccess: (savedView: any) => void;
+    /** The tab to open on, or NEW_TAB to start with another one added. */
+    startTab?: string | null;
+    /** The saved view, and the tab that was open. */
+    onSuccess: (savedView: any, tabId?: string) => void;
 }
 
-const EMPTY_FILTERS: FilterConfig = { conditions: [], logic: "AND" };
+export const NEW_TAB = "new-tab";
 
-type BuilderStep = "filters" | "layout" | "insights" | "actions";
+const EMPTY_FILTERS: FilterConfig = { conditions: [], logic: "AND" };
 
 type SavedViewForDialog = {
     id: string;
@@ -59,13 +69,6 @@ type SavedViewForDialog = {
     sharedRoleIds?: string[];
 };
 
-const BUILDER_STEPS: Array<{ value: BuilderStep; label: string; description: string }> = [
-    { value: "filters", label: "Filters", description: "Conditions for this tab" },
-    { value: "layout", label: "Layout", description: "Columns, sort, density" },
-    { value: "insights", label: "Insights", description: "Charts and count chips" },
-    { value: "actions", label: "Actions", description: "Row actions" },
-];
-
 function normalizeModule(module: string): SmartViewModule {
     const normalized = module.toUpperCase();
     return SMART_VIEW_MODULE_OPTIONS.some((option) => option.value === normalized)
@@ -77,7 +80,7 @@ function createTab(module: string, filters: FilterConfig, overrides: Partial<Sma
     const smartModule = normalizeModule(overrides.module ?? module);
     return {
         id: overrides.id ?? `tab-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        name: overrides.name ?? SMART_VIEW_MODULE_OPTIONS.find((option) => option.value === smartModule)?.label ?? "Tab",
+        name: overrides.name ?? smartViewModuleLabel(smartModule),
         module: smartModule,
         filters: overrides.filters ?? filters,
         density: overrides.density,
@@ -115,13 +118,11 @@ export function SaveViewDialog({
     groupBy = null,
     canShare = true,
     initialView = null,
+    startTab = null,
     onSuccess,
 }: SaveViewDialogProps) {
-    const opportunityEnabled = useFeature("opportunityEnabled");
-    const advancedReporting = useFeature("advancedReporting");
-    const payoutsEnabled = useFeature("payoutsEnabled");
+    const features = useSmartViewFeatures();
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
-    const moduleFeatures = { opportunityEnabled, advancedReporting, payoutsEnabled };
     const [loading, setLoading] = useState(false);
     const [name, setName] = useState("");
     const [isDefault, setIsDefault] = useState(false);
@@ -140,16 +141,41 @@ export function SaveViewDialog({
     const [tabs, setTabs] = useState<SmartViewTab[]>([]);
     const statusOptions = useLeadStatusOptions(tabs);
     const [activeTabId, setActiveTabId] = useState("");
-    const [builderStep, setBuilderStep] = useState<BuilderStep>("filters");
+    const [moreOpen, setMoreOpen] = useState(false);
     const [referenceOptions, setReferenceOptions] = useState<Omit<SmartViewReferenceOptions, "users">>({});
     const wasOpenRef = useRef(false);
     const isEditing = Boolean(initialView?.id);
+    // Only ask for lists this person may read: the user list is refused to partners, partner records
+    // to anyone but admins, and people, teams and roles are needed only to share a view.
+    const { user } = useAuth();
+    const viewer = user as Parameters<typeof isPartnerUser>[0];
+    const canListUsers = !!viewer && !isPartnerUser(viewer);
+    const canListPartners = isWorkspaceAdmin(viewer);
+    const tabModules = new Set(tabs.map((tab) => tab.module));
+    const needsPartners = canListPartners && (tabModules.has("PARTNERS") || tabModules.has("PAYOUTS"));
+    const needsReports = tabModules.has("REPORTS");
+    const needsCases = !!features.casesEnabled && tabModules.has("CASES");
+    // Cases, applications and partner records are offered only to people who can open them.
+    const offersModule = (option: SmartViewModule) =>
+        option === "PARTNERS" ? canListPartners : option === "CASES" ? !!features.casesEnabled : option === "APPLICATIONS" ? !!features.applicationsEnabled : true;
+    // What the form started with, to ask before changes are thrown away.
+    const [startedWith, setStartedWith] = useState("");
+    const current = useMemo(
+        () => JSON.stringify([name, isDefault, isPinned, scope, sharedUserIds, sharedTeamIds, sharedSalesGroupIds, sharedRoleIds, tabs]),
+        [name, isDefault, isPinned, scope, sharedUserIds, sharedTeamIds, sharedSalesGroupIds, sharedRoleIds, tabs],
+    );
+    const canDismiss = useEditorDismissGuard(open && !!startedWith && current !== startedWith, open && loading);
+    const requestClose = () => { if (canDismiss(requestClose)) onOpenChange(false); };
 
     useEffect(() => {
         const wasOpen = wasOpenRef.current;
         wasOpenRef.current = open;
 
         if (open && !wasOpen) {
+            const started = (view: SavedViewForDialog | null, startTabs: SmartViewTab[]) => JSON.stringify([
+                view?.name ?? "", Boolean(view?.isDefault), Boolean(view?.isPinned), view && canShare ? (view.scope ?? (view.isShared ? "SHARED" : "PRIVATE")) : "PRIVATE",
+                view?.sharedUserIds ?? [], view?.sharedTeamIds ?? [], view?.sharedSalesGroupIds ?? [], view?.sharedRoleIds ?? [], startTabs,
+            ]);
             if (initialView) {
                 const nextTabs = cloneDialogTabs(initialView, module, filters, density);
                 setName(initialView.name ?? "");
@@ -160,8 +186,11 @@ export function SaveViewDialog({
                 setSharedTeamIds(initialView.sharedTeamIds ?? []);
                 setSharedSalesGroupIds(initialView.sharedSalesGroupIds ?? []);
                 setSharedRoleIds(initialView.sharedRoleIds ?? []);
-                setTabs(nextTabs);
-                setActiveTabId(nextTabs[0]?.id ?? "");
+                const added = startTab === NEW_TAB ? createTab(module, EMPTY_FILTERS) : null;
+                const shown = added ? [...nextTabs, added] : nextTabs;
+                setTabs(shown);
+                setActiveTabId(added?.id ?? shown.find((tab) => tab.id === startTab)?.id ?? shown[0]?.id ?? "");
+                setStartedWith(started(initialView, shown));
             } else {
                 const firstTab = createTab(module, filters, {
                     density,
@@ -171,8 +200,9 @@ export function SaveViewDialog({
                 });
                 setTabs([firstTab]);
                 setActiveTabId(firstTab.id);
+                setStartedWith(started(null, [firstTab]));
             }
-            setBuilderStep("filters");
+            setMoreOpen(false);
         } else if (!open && wasOpen) {
             setName("");
             setIsDefault(false);
@@ -184,9 +214,10 @@ export function SaveViewDialog({
             setSharedRoleIds([]);
             setTabs([]);
             setActiveTabId("");
-            setBuilderStep("filters");
+            setStartedWith("");
+            setMoreOpen(false);
         }
-    }, [canShare, columns, density, filters, groupBy, initialView, module, open, sort]);
+    }, [canShare, columns, density, filters, groupBy, initialView, module, open, sort, startTab]);
 
     useEffect(() => {
         if (!canShare && scope !== "PRIVATE") {
@@ -202,28 +233,29 @@ export function SaveViewDialog({
     useEffect(() => {
         if (!open) return;
         Promise.all([
-            fetchCached("users", () => apiFetch<any[]>("/users")).catch(() => []),
-            fetchCached("teams", () => apiFetch<any[]>("/teams")).catch(() => []),
-            fetchCached("sales-groups", () => apiFetch<any[]>("/sales-groups")).catch(() => []),
-            fetchCached("roles", () => apiFetch<any[]>("/roles")).catch(() => []),
+            canListUsers ? fetchCached("users", () => apiFetch<any[]>("/users")).catch(() => []) : [],
+            canShare ? fetchCached("teams", () => apiFetch<any[]>("/teams")).catch(() => []) : [],
+            canShare ? fetchCached("sales-groups", () => apiFetch<any[]>("/sales-groups")).catch(() => []) : [],
+            canShare ? fetchCached("roles", () => apiFetch<any[]>("/roles")).catch(() => []) : [],
         ]).then(([userData, teamData, groupData, roleData]) => {
             setUsers(Array.isArray(userData) ? userData : []);
             setTeams(Array.isArray(teamData) ? teamData : []);
             setSalesGroups(Array.isArray(groupData) ? groupData : []);
             setRoles(Array.isArray(roleData) ? roleData : []);
         });
-    }, [open]);
+    }, [open, canListUsers, canShare]);
 
     useEffect(() => {
         if (!open) return;
         Promise.all([
             fetchCached("opportunity-types", () => apiFetch<any[]>("/opportunity-types")).catch(() => []),
             fetchCached("activity-types", () => apiFetch<any[]>("/activity-types")).catch(() => []),
-            fetchCached("partners", () => apiFetch<any[]>("/partners")).catch(() => []),
-            fetchCached("reports/custom", () => apiFetch<any[]>("/reports/custom")).catch(() => []),
+            needsPartners ? fetchCached("partners", () => apiFetch<any[]>("/partners")).catch(() => []) : [],
+            needsReports ? fetchCached("reports/custom", () => apiFetch<any[]>("/reports/custom")).catch(() => []) : [],
             fetchCached("custom-fields:LEAD", () => apiFetch<any[]>("/custom-fields?objectType=LEAD")).catch(() => []),
             fetchCached("custom-fields:OPPORTUNITY", () => apiFetch<any[]>("/custom-fields?objectType=OPPORTUNITY")).catch(() => []),
-        ]).then(([opportunityTypeData, activityTypeData, partnerData, reportData, leadCustomFields, opportunityCustomFields]) => {
+            needsCases ? fetchCached("case-options", () => apiFetch<CaseViewOptions>("/cases/options")).catch(() => null) : null,
+        ]).then(([opportunityTypeData, activityTypeData, partnerData, reportData, leadCustomFields, opportunityCustomFields, caseOptions]) => {
             const opportunityTypes = Array.isArray(opportunityTypeData) ? opportunityTypeData : [];
             const activityTypes = Array.isArray(activityTypeData) ? activityTypeData : [];
             const partners = Array.isArray(partnerData) ? partnerData : [];
@@ -234,6 +266,7 @@ export function SaveViewDialog({
 
             const activeOnly = (rows: unknown) => (Array.isArray(rows) ? rows : []).filter((field: any) => field.isActive !== false);
             setReferenceOptions({
+                caseOptions,
                 customFields: {
                     LEADS: customFieldFilterFields(activeOnly(leadCustomFields)),
                     OPPORTUNITIES: customFieldFilterFields(activeOnly(opportunityCustomFields)),
@@ -247,15 +280,15 @@ export function SaveViewDialog({
                 reports: reports.map((report: any) => ({ label: report.name || report.reportKey || "Report", value: report.reportKey || report.id })).filter((option: any) => option.value),
             });
         });
-    }, [open]);
+    }, [open, needsPartners, needsReports, needsCases]);
 
     const onSubmit = async () => {
         if (name.trim().length < 2) {
-            toast.error("Smart View name is required");
+            toast.error("Give the view a name of at least two letters");
             return;
         }
         if (tabs.length === 0) {
-            toast.error("Add at least one Smart View tab");
+            toast.error("Add at least one tab");
             return;
         }
 
@@ -263,7 +296,7 @@ export function SaveViewDialog({
         try {
             const normalizedTabs = tabs.map((tab) => ({
                 ...tab,
-                name: tab.name.trim() || "Untitled tab",
+                name: tab.name.trim() || smartViewModuleLabel(tab.module),
                 filters: tab.filters ?? EMPTY_FILTERS,
             }));
             const savedView = await apiFetch(isEditing ? `/saved-views/${initialView?.id}` : "/saved-views", {
@@ -287,41 +320,56 @@ export function SaveViewDialog({
                     groupBy,
                 }),
             });
-            toast.success(isEditing ? "Smart View updated" : "Smart View saved");
-            onSuccess(savedView);
+            toast.success(isEditing ? "View updated" : "View saved");
+            onSuccess(savedView, isEditing ? activeTab?.id : undefined);
             onOpenChange(false);
-        } catch {
-            toast.error("Failed to save Smart View");
+        } catch (error: any) {
+            toast.error(error?.message || "The view couldn't be saved");
         } finally {
             setLoading(false);
         }
     };
 
     const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
+    const activeIndex = activeTab ? tabs.indexOf(activeTab) : -1;
+    const firstTabNote = firstTabNoteFor(tabs);
 
     const updateTab = (tabId: string, patch: Partial<SmartViewTab>) => {
         setTabs((current) => current.map((tab) => tab.id === tabId ? { ...tab, ...patch } : tab));
     };
 
     const addTab = () => {
-        const nextTab = createTab(module, EMPTY_FILTERS, { name: `Tab ${tabs.length + 1}` });
+        const nextTab = createTab(module, EMPTY_FILTERS);
         setTabs((current) => [...current, nextTab]);
         setActiveTabId(nextTab.id);
+        document.getElementById("save-view-tab-name")?.focus();
     };
 
+    const duplicateTab = () => {
+        if (!activeTab) return;
+        const copy = createTab(activeTab.module, activeTab.filters, { ...structuredClone(activeTab), id: undefined, name: `${activeTab.name.trim() || smartViewModuleLabel(activeTab.module)} copy` });
+        setTabs((current) => [...current.slice(0, activeIndex + 1), copy, ...current.slice(activeIndex + 1)]);
+        setActiveTabId(copy.id);
+        document.getElementById("save-view-tab-name")?.focus();
+    };
+
+    const moveTab = (by: -1 | 1) => setTabs((current) => moveTabTo(current, activeIndex, activeIndex + by));
+
     const removeTab = (tabId: string) => {
-        setTabs((current) => {
-            const next = current.filter((tab) => tab.id !== tabId);
-            if (activeTabId === tabId) {
-                setActiveTabId(next[0]?.id ?? "");
-            }
-            return next;
-        });
+        const index = tabs.findIndex((tab) => tab.id === tabId);
+        const next = tabs.filter((tab) => tab.id !== tabId);
+        if (index < 0 || !next.length) return;
+        setTabs(next);
+        // The tab next to it opens.
+        setActiveTabId(next[Math.min(index, next.length - 1)].id);
     };
 
     const changeActiveTabModule = (nextModule: SmartViewModule) => {
         if (!activeTab) return;
+        // A tab still called after its record type keeps doing so.
+        const renamed = !activeTab.name.trim() || activeTab.name === smartViewModuleLabel(activeTab.module) ? { name: smartViewModuleLabel(nextModule) } : {};
         updateTab(activeTab.id, {
+            ...renamed,
             module: nextModule,
             filters: EMPTY_FILTERS,
             columns: [],
@@ -331,7 +379,6 @@ export function SaveViewDialog({
             countChips: [],
             quickActions: [],
         });
-        setBuilderStep("filters");
     };
 
     const activeFields = activeTab ? getSmartViewFields(activeTab.module, {
@@ -340,7 +387,7 @@ export function SaveViewDialog({
         leadStatuses: statusOptions,
         users: users.map((user) => ({ label: user.name || user.email || "User", value: user.id })).filter((option) => option.value),
     }) : [];
-    const activeQuickActions = activeTab ? getSmartViewQuickActions(activeTab.module) : [];
+    const activeQuickActions = activeTab ? getSmartViewQuickActions(activeTab.module).filter((action) => WORKING_ROW_ACTIONS.has(action.value)) : [];
 
     const updateActiveTabColumns = (fieldKey: string, checked: boolean) => {
         if (!activeTab) return;
@@ -389,19 +436,6 @@ export function SaveViewDialog({
         });
     };
 
-    const updateChart = (patch: Partial<SmartViewChart>) => {
-        if (!activeTab) return;
-        updateTab(activeTab.id, {
-            chart: {
-                type: "none",
-                metric: "count",
-                field: null,
-                ...(activeTab.chart ?? {}),
-                ...patch,
-            },
-        });
-    };
-
     const toggleSelected = (values: string[], value: string, checked: boolean) =>
         checked ? [...new Set([...values, value])] : values.filter((item) => item !== value);
 
@@ -415,8 +449,8 @@ export function SaveViewDialog({
             <Label>{label}</Label>
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                    <Button variant="outline" className="w-full justify-between">
-                        {values.length === 0 ? `Select ${label.toLowerCase()}` : `${values.length} selected`}
+                    <Button variant="outline" aria-label={`${label}: ${values.length} chosen`} className="w-full justify-between">
+                        {values.length === 0 ? `Choose ${label.toLowerCase()}` : `${values.length} chosen`}
                     </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="max-h-64 w-72 overflow-y-auto">
@@ -428,7 +462,7 @@ export function SaveViewDialog({
                             checked={values.includes(item.id)}
                             onCheckedChange={(checked) => onChange(toggleSelected(values, item.id, Boolean(checked)))}
                         >
-                            {item.name || item.email || item.id}
+                            {item.name || item.email || "Unnamed"}
                         </DropdownMenuCheckboxItem>
                     ))}
                 </DropdownMenuContent>
@@ -449,475 +483,319 @@ export function SaveViewDialog({
             });
             setPreviewRecipients(Array.isArray(recipients) ? recipients : []);
         } catch {
-            toast.error("Failed to preview recipients");
+            toast.error("The people couldn't be loaded");
         } finally {
             setPreviewLoading(false);
         }
     };
 
+    const columnCount = activeTab?.columns?.length ?? 0;
+    // Settings tucked away that this tab already uses, so nobody has to open the section to find out.
+    const moreInUse = [
+        activeTab?.sort?.field ? "sorting" : null,
+        activeTab?.countChips?.length ? "counts" : null,
+        activeTab?.quickActions?.some((action) => WORKING_ROW_ACTIONS.has(action)) ? "row actions" : null,
+    ].filter(Boolean);
+
     return (
         <StandardDialog
             open={open}
-            onClose={() => onOpenChange(false)}
-            title={isEditing ? "Edit Smart View" : "Create Smart View"}
-            subtitle="Define tabs, record sources, filters, layout, and assignment."
-            maxWidth="lg"
+            onClose={requestClose}
+            title={isEditing ? "Edit view" : "New view"}
+            subtitle="A view holds one or more tabs. Each tab is its own list, of any record type."
+            maxWidth="md"
             actions={
                 <>
-                    <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
+                    <Button variant="outline" onClick={requestClose} disabled={loading}>
                         Cancel
                     </Button>
                     <Button onClick={onSubmit} disabled={loading}>
-                        {loading ? <Loader2 className="size-4 animate-spin" /> : isEditing ? "Update Smart View" : "Save Smart View"}
+                        {loading ? <Loader2 className="size-4 animate-spin" /> : null}
+                        {isEditing ? "Save changes" : "Save view"}
                     </Button>
                 </>
             }
         >
-            <div className="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
-                <aside className="space-y-3">
-                <div className="rounded-xl border bg-card p-3">
-                    <div className="mb-3 flex items-center gap-2">
-                        <Settings2 className="size-4 text-primary" />
-                        <p className="text-sm font-semibold">Smart View Setup</p>
-                    </div>
-                    <div className="space-y-2">
-                    <Label htmlFor="save-view-name">Smart View Name</Label>
-                    <Input
-                        id="save-view-name"
-                        placeholder="Hot leads in NY"
-                        value={name}
-                        onChange={(event) => setName(event.target.value)}
-                        autoFocus
-                    />
-                    </div>
+            <div className="space-y-4">
+                <div className="space-y-1.5">
+                    <Label htmlFor="save-view-name">View name</Label>
+                    <Input id="save-view-name" placeholder="My day" value={name} onChange={(event) => setName(event.target.value)} autoFocus={!startTab} />
                 </div>
-                {canShare ? (
-                    <div className="space-y-2 rounded-xl border bg-card p-3">
-                        <div className="flex items-center gap-2">
-                            <Users className="size-4 text-primary" />
-                            <p className="text-sm font-semibold">Visibility</p>
-                        </div>
-                        <Select value={scope} onValueChange={(value) => setScope(value as typeof scope)}>
-                            <SelectTrigger className="w-full">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="PRIVATE">Private to me</SelectItem>
-                                <SelectItem value="SHARED">Shared with selected users, teams, or sales groups</SelectItem>
-                                <SelectItem value="ROLE">Visible to roles</SelectItem>
-                                <SelectItem value="TENANT_DEFAULT">Tenant default view</SelectItem>
-                            </SelectContent>
-                        </Select>
-                        {scope === "SHARED" ? (
-                            <div className="grid gap-3 rounded-lg border bg-surface-container-low p-3">
-                                {renderTargetMenu("Users", users, sharedUserIds, setSharedUserIds)}
-                                {renderTargetMenu("Teams", teams, sharedTeamIds, setSharedTeamIds)}
-                                {renderTargetMenu("Sales groups", salesGroups, sharedSalesGroupIds, setSharedSalesGroupIds)}
-                                <label className="flex items-start gap-2 rounded-md bg-card px-3 py-2 text-sm font-medium">
-                                    <Checkbox
-                                        checked={sharedUserIds.length === 0 && sharedTeamIds.length === 0 && sharedSalesGroupIds.length === 0}
-                                        onCheckedChange={(checked) => {
-                                            if (checked) {
-                                                setSharedUserIds([]);
-                                                setSharedTeamIds([]);
-                                                setSharedSalesGroupIds([]);
-                                            }
-                                        }}
-                                    />
-                                    <span>Tenant-wide when no targets are selected</span>
-                                </label>
-                            </div>
-                        ) : null}
-                        {scope === "ROLE" ? (
-                            <div className="rounded-lg border bg-surface-container-low p-3">
-                                {renderTargetMenu("Roles", roles, sharedRoleIds, setSharedRoleIds)}
-                            </div>
-                        ) : null}
-                        {scope === "SHARED" || scope === "ROLE" ? (
-                            <div className="space-y-2">
-                                <Button type="button" variant="outline" size="sm" disabled={previewLoading} onClick={previewShare}>
-                                    {previewLoading ? "Loading..." : "Preview recipients"}
+
+                {activeTab ? (
+                    <div>
+                        <ViewTabStrip
+                            idPrefix="save-view"
+                            label="Tabs in this view"
+                            tabs={tabs.map((tab) => ({ id: tab.id, name: tab.name.trim() || smartViewModuleLabel(tab.module), module: tab.module }))}
+                            activeId={activeTab.id}
+                            onSelect={setActiveTabId}
+                            action={
+                                <Button type="button" variant="ghost" size="sm" onClick={addTab}>
+                                    <Plus className="size-4" />
+                                    <span className="max-sm:sr-only">Add tab</span>
                                 </Button>
-                                {previewRecipients ? (
-                                    <div className="rounded-lg border bg-surface-container-low p-3 text-sm">
-                                        {previewRecipients.length === 0 ? (
-                                            <p className="text-muted-foreground">No one would gain access with the current selection.</p>
-                                        ) : (
-                                            <>
-                                                <p className="mb-1 font-semibold">This will be visible to {previewRecipients.length} {previewRecipients.length === 1 ? "person" : "people"}:</p>
-                                                <p className="text-muted-foreground">{previewRecipients.map((recipient) => recipient.name || recipient.email || recipient.id).join(", ")}</p>
-                                            </>
-                                        )}
-                                    </div>
-                                ) : null}
-                            </div>
-                        ) : null}
-                    </div>
-                ) : (
-                    <div className="rounded-xl border bg-card p-3">
-                        <p className="text-sm font-semibold">Private Smart View</p>
-                        <p className="mt-1 text-xs text-muted-foreground">Your role can create Smart Views for yourself. Admins can assign Smart Views to users, teams, and sales groups.</p>
-                    </div>
-                )}
-                <div className="space-y-2 rounded-xl border bg-card p-3">
-                    {canShare ? (
-                    <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-container-low px-3 py-2">
-                        <div>
-                            <p className="text-sm font-semibold">Default</p>
-                            <p className="text-xs text-muted-foreground">Load automatically.</p>
-                        </div>
-                        <Switch checked={isDefault} onCheckedChange={setIsDefault} />
-                    </div>
-                    ) : null}
-                    <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-container-low px-3 py-2">
-                        <div>
-                            <p className="text-sm font-semibold">Pinned</p>
-                            <p className="text-xs text-muted-foreground">Keep near the top.</p>
-                        </div>
-                        <Switch checked={isPinned} onCheckedChange={setIsPinned} />
-                    </div>
-                </div>
-                </aside>
-                <main className="min-w-0 rounded-xl border bg-card p-3">
-                    <div className="mb-3 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-                        <div className="flex items-center gap-2">
-                            <Layers3 className="size-4" />
-                            <div>
-                                <p className="text-sm font-semibold">Smart View Tabs</p>
-                                <p className="text-xs text-muted-foreground">Each tab can point to any CRM module and carry its own conditions.</p>
-                            </div>
-                        </div>
-                        <Button type="button" variant="outline" size="sm" onClick={addTab}>
-                            <Plus className="size-4" />
-                            Add Tab
-                        </Button>
-                    </div>
-                    <div className="grid gap-3 xl:grid-cols-[260px_minmax(0,1fr)]">
-                    <div className="space-y-2 rounded-lg border bg-surface-container-low p-2">
-                        {tabs.map((tab) => (
-                            <button
-                                key={tab.id}
-                                type="button"
-                                onClick={() => setActiveTabId(tab.id)}
-                                className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition-colors ${activeTab?.id === tab.id ? "border-primary bg-primary/10 text-primary" : "bg-card hover:bg-accent"}`}
-                            >
-                                <span className="block max-w-[150px] truncate font-semibold">{tab.name || "Untitled tab"}</span>
-                                <span className="text-muted-foreground">
-                                    {SMART_VIEW_MODULE_OPTIONS.find((option) => option.value === tab.module)?.label}
-                                    {!isSmartViewModuleEnabled(tab.module, moduleFeatures) && (
-                                        <Badge variant="destructive" className="ml-1.5 h-4 rounded-md px-1 text-xs">Disabled</Badge>
-                                    )}
-                                </span>
-                            </button>
-                        ))}
-                    </div>
-                    {activeTab ? (
-                        <div className="min-w-0 space-y-3 rounded-lg border bg-background/80 p-3">
-                            <div className="rounded-lg border bg-surface-container-low p-3">
-                            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_220px_auto] md:items-end">
+                            }
+                        />
+                        <div role="tabpanel" id="save-view-panel" aria-labelledby={`save-view-tab-${activeTab.id}`} className="space-y-4 rounded-b-lg border border-t-0 p-3 sm:p-4">
+                            <div className="grid gap-3 sm:grid-cols-3">
                                 <div className="space-y-1.5">
-                                    <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Tab name</Label>
-                                    <Input
-                                        className="h-10 bg-background text-sm font-semibold"
-                                        value={activeTab.name}
-                                        onChange={(event) => updateTab(activeTab.id, { name: event.target.value })}
-                                        placeholder="My open leads"
-                                    />
+                                    <Label htmlFor="save-view-tab-name">Tab name</Label>
+                                    <Input id="save-view-tab-name" value={activeTab.name} placeholder={smartViewModuleLabel(activeTab.module)} autoFocus={!!startTab} onChange={(event) => updateTab(activeTab.id, { name: event.target.value })} />
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Module</Label>
-                                    <Select
-                                        value={activeTab.module}
-                                        onValueChange={(value) => changeActiveTabModule(value as SmartViewModule)}
-                                    >
-                                        <SelectTrigger className="h-10 w-full bg-background text-sm font-semibold">
-                                            <SelectValue />
-                                        </SelectTrigger>
+                                    <Label htmlFor="save-view-module">Shows</Label>
+                                    <Select value={activeTab.module} onValueChange={(value) => changeActiveTabModule(value as SmartViewModule)}>
+                                        <SelectTrigger id="save-view-module" className="w-full"><SelectValue /></SelectTrigger>
                                         <SelectContent>
-                                            {SMART_VIEW_MODULE_OPTIONS.map((option) => {
-                                                const enabled = isSmartViewModuleEnabled(option.value, moduleFeatures);
-                                                return (
-                                                    <SelectItem key={option.value} value={option.value} disabled={!enabled && option.value !== activeTab.module}>
-                                                        {option.label}{!enabled ? " (Disabled)" : ""}
-                                                    </SelectItem>
-                                                );
-                                            })}
+                                            {SMART_VIEW_MODULE_OPTIONS
+                                                .filter((option) => option.value === activeTab.module || offersModule(option.value))
+                                                .map((option) => {
+                                                    const enabled = isSmartViewModuleEnabled(option.value, features);
+                                                    return (
+                                                        <SelectItem key={option.value} value={option.value} disabled={!enabled && option.value !== activeTab.module}>
+                                                            {option.label}{!enabled ? " (turned off)" : ""}
+                                                        </SelectItem>
+                                                    );
+                                                })}
                                         </SelectContent>
                                     </Select>
                                 </div>
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    className="mb-0.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                    onClick={() => removeTab(activeTab.id)}
-                                    disabled={tabs.length === 1}
-                                    aria-label="Remove tab"
-                                >
-                                    <Trash2 className="size-4" />
-                                </Button>
-                            </div>
-                            </div>
-                            <div className="flex flex-wrap gap-1 rounded-lg border bg-surface-container-low p-1">
-                                {BUILDER_STEPS.map((step) => (
-                                    <button
-                                        key={step.value}
-                                        type="button"
-                                        onClick={() => setBuilderStep(step.value)}
-                                        className={`min-w-[132px] flex-1 rounded-md px-3 py-2 text-left transition-colors ${builderStep === step.value ? "bg-background text-primary shadow-sm" : "text-muted-foreground hover:bg-background/70 hover:text-foreground"}`}
-                                    >
-                                        <span className="block text-sm font-semibold">{step.label}</span>
-                                        <span className="block truncate text-xs leading-4">{step.description}</span>
-                                    </button>
-                                ))}
-                            </div>
-                            {builderStep === "filters" ? (
-                                <div className="rounded-lg border bg-card p-4">
-                                    <div className="mb-3 flex items-center justify-between gap-3">
-                                        <div>
-                                            <p className="text-sm font-semibold">Filter Conditions</p>
-                                            <p className="text-xs text-muted-foreground">Use fields from {SMART_VIEW_MODULE_OPTIONS.find((option) => option.value === activeTab.module)?.label} only.</p>
-                                        </div>
-                                        <Badge variant="outline" className="rounded-md">{activeTab.filters?.conditions?.length ?? 0} filters</Badge>
-                                    </div>
-                                    <FilterBuilder
-                                        fields={activeFields}
-                                        value={activeTab.filters}
-                                        onChange={(nextFilters) => updateTab(activeTab.id, { filters: nextFilters })}
-                                    />
+                                <div className="space-y-1.5">
+                                    <p className="text-sm font-medium leading-none">Columns</p>
+                                    {columnMenu()}
                                 </div>
-                            ) : null}
-                            {builderStep === "layout" ? (
-                                <div className="rounded-lg border bg-card p-4">
-                                    <div className="mb-4 flex items-center gap-2">
-                                        <Columns3 className="size-4" />
-                                        <p className="text-sm font-semibold">Columns & Layout</p>
-                                    </div>
-                                    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                                        <div className="space-y-1.5 rounded-lg bg-surface-container-low p-3 xl:col-span-2">
-                                            <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Visible columns</Label>
-                                            <DropdownMenu>
-                                                <DropdownMenuTrigger asChild>
-                                                    <Button variant="outline" className="h-10 w-full justify-between bg-background text-sm">
-                                                        {(activeTab.columns ?? []).length === 0 ? "Default columns" : `${activeTab.columns?.length} selected`}
-                                                    </Button>
-                                                </DropdownMenuTrigger>
-                                                <DropdownMenuContent align="start" className="max-h-64 w-72 overflow-y-auto">
-                                                    {activeFields.map((field) => (
-                                                        <DropdownMenuCheckboxItem
-                                                            key={field.key}
-                                                            checked={(activeTab.columns ?? []).includes(field.key)}
-                                                            onCheckedChange={(checked) => updateActiveTabColumns(field.key, Boolean(checked))}
-                                                        >
-                                                            {field.label}
-                                                        </DropdownMenuCheckboxItem>
-                                                    ))}
-                                                </DropdownMenuContent>
-                                            </DropdownMenu>
-                                        </div>
-                                        <div className="space-y-1.5 rounded-lg bg-surface-container-low p-3">
-                                            <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Density</Label>
-                                            <Select
-                                                value={activeTab.density ?? "comfortable"}
-                                                onValueChange={(value) => updateTab(activeTab.id, { density: value as SmartViewTab["density"] })}
-                                            >
-                                                <SelectTrigger className="h-10 bg-background text-sm"><SelectValue /></SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="compact">Compact</SelectItem>
-                                                    <SelectItem value="comfortable">Comfortable</SelectItem>
-                                                    <SelectItem value="spacious">Spacious</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                        <div className="space-y-1.5 rounded-lg bg-surface-container-low p-3">
-                                            <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Sort field</Label>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                {activeTab.filters?.conditions?.length ? null : <p className="text-sm text-muted-foreground">No filters yet, so every record you can see is shown.</p>}
+                                <FilterBuilder
+                                    key={activeTab.id}
+                                    fields={activeFields}
+                                    value={activeTab.filters}
+                                    onChange={(nextFilters) => updateTab(activeTab.id, { filters: nextFilters })}
+                                />
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+                                <Button type="button" variant="ghost" size="sm" className="-ml-2 h-auto min-h-8 whitespace-normal text-left" aria-expanded={moreOpen} aria-controls="save-view-more" onClick={() => setMoreOpen((current) => !current)}>
+                                    <ChevronDown className={cn("size-4 transition-transform", moreOpen && "rotate-180")} />
+                                    More for this tab
+                                    {!moreOpen && moreInUse.length ? <span className="font-normal text-muted-foreground">In use: {moreInUse.join(", ")}</span> : null}
+                                </Button>
+                                <div className="flex flex-wrap items-center gap-1">
+                                    {tabs.length > 1 ? (
+                                        <>
+                                            <Button type="button" variant="ghost" size="icon-sm" aria-label="Move tab left" title="Move tab left" disabled={activeIndex === 0} onClick={() => moveTab(-1)}><ArrowLeft className="size-4" /></Button>
+                                            <Button type="button" variant="ghost" size="icon-sm" aria-label="Move tab right" title="Move tab right" disabled={activeIndex === tabs.length - 1} onClick={() => moveTab(1)}><ArrowRight className="size-4" /></Button>
+                                        </>
+                                    ) : null}
+                                    <Button type="button" variant="ghost" size="sm" onClick={duplicateTab}>Duplicate tab</Button>
+                                    {tabs.length > 1 ? <Button type="button" variant="ghost" size="sm" onClick={() => removeTab(activeTab.id)}>Remove tab</Button> : null}
+                                </div>
+                            </div>
+
+                            {moreOpen ? (
+                                <div id="save-view-more" className="space-y-4">
+                                    <div className="grid gap-3 sm:grid-cols-3">
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="save-view-sort">Sort by</Label>
                                             <Select
                                                 value={activeTab.sort?.field ?? "__none__"}
-                                                onValueChange={(value) => updateTab(activeTab.id, {
-                                                    sort: value === "__none__" ? null : { field: value, order: activeTab.sort?.order ?? "desc" },
-                                                })}
+                                                onValueChange={(value) => updateTab(activeTab.id, { sort: value === "__none__" ? null : { field: value, order: activeTab.sort?.order ?? "desc" } })}
                                             >
-                                                <SelectTrigger className="h-10 bg-background text-sm"><SelectValue /></SelectTrigger>
+                                                <SelectTrigger id="save-view-sort" className="w-full"><SelectValue /></SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="__none__">No sort</SelectItem>
+                                                    <SelectItem value="__none__">Usual order</SelectItem>
                                                     {activeFields.map((field) => <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>)}
                                                 </SelectContent>
                                             </Select>
                                         </div>
-                                        <div className="space-y-1.5 rounded-lg bg-surface-container-low p-3">
-                                            <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Sort order</Label>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="save-view-order">Order</Label>
                                             <Select
                                                 value={activeTab.sort?.order ?? "desc"}
-                                                onValueChange={(value) => updateTab(activeTab.id, {
-                                                    sort: { field: activeTab.sort?.field ?? activeFields[0]?.key ?? "createdAt", order: value as "asc" | "desc" },
-                                                })}
+                                                disabled={!activeTab.sort?.field}
+                                                onValueChange={(value) => updateTab(activeTab.id, { sort: activeTab.sort?.field ? { field: activeTab.sort.field, order: value as "asc" | "desc" } : null })}
                                             >
-                                                <SelectTrigger className="h-10 bg-background text-sm"><SelectValue /></SelectTrigger>
+                                                <SelectTrigger id="save-view-order" className="w-full"><SelectValue /></SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="asc">Ascending</SelectItem>
-                                                    <SelectItem value="desc">Descending</SelectItem>
+                                                    <SelectItem value="asc">Lowest or oldest first</SelectItem>
+                                                    <SelectItem value="desc">Highest or newest first</SelectItem>
                                                 </SelectContent>
                                             </Select>
                                         </div>
-                                        <div className="space-y-1.5 rounded-lg bg-surface-container-low p-3">
-                                            <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Group by</Label>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="save-view-density">Row height</Label>
                                             <Select
-                                                value={activeTab.groupBy ?? "__none__"}
-                                                onValueChange={(value) => updateTab(activeTab.id, { groupBy: value === "__none__" ? null : value })}
+                                                value={activeTab.density === "compact" ? "compact" : "comfortable"}
+                                                onValueChange={(value) => updateTab(activeTab.id, { density: value as SmartViewTab["density"] })}
                                             >
-                                                <SelectTrigger className="h-10 bg-background text-sm"><SelectValue /></SelectTrigger>
+                                                <SelectTrigger id="save-view-density" className="w-full"><SelectValue /></SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="__none__">No grouping</SelectItem>
-                                                    {activeFields.map((field) => <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>)}
+                                                    <SelectItem value="comfortable">Comfortable</SelectItem>
+                                                    <SelectItem value="compact">Compact</SelectItem>
                                                 </SelectContent>
                                             </Select>
                                         </div>
                                     </div>
-                                </div>
-                            ) : null}
-                            {builderStep === "insights" ? (
-                                <div className="grid gap-3 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-                                <div className="rounded-lg border bg-card p-4">
-                                    <div className="mb-4 flex items-center gap-2">
-                                        <BarChart3 className="size-4" />
-                                        <p className="text-sm font-semibold">Chart / Count Summary</p>
-                                    </div>
-                                    <div className="grid gap-3 sm:grid-cols-2">
-                                        <div className="space-y-1.5 rounded-lg bg-surface-container-low p-3">
-                                            <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Chart</Label>
-                                            <Select
-                                                value={activeTab.chart?.type ?? "none"}
-                                                onValueChange={(value) => updateChart({ type: value as SmartViewChart["type"] })}
-                                            >
-                                                <SelectTrigger className="h-10 bg-background text-sm"><SelectValue /></SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="none">No chart</SelectItem>
-                                                    <SelectItem value="count">Count chip</SelectItem>
-                                                    <SelectItem value="bar">Bar chart</SelectItem>
-                                                    <SelectItem value="donut">Donut chart</SelectItem>
-                                                </SelectContent>
-                                            </Select>
+
+                                    <div className="space-y-2">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <p className="text-sm font-medium">Counts above the list</p>
+                                                <p className="text-sm text-muted-foreground">For example: Hot leads, 12.</p>
+                                            </div>
+                                            <Button type="button" variant="outline" size="sm" onClick={addCountChip}>
+                                                <Plus className="size-4" />
+                                                Add count
+                                            </Button>
                                         </div>
-                                        <div className="space-y-1.5 rounded-lg bg-surface-container-low p-3">
-                                            <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Metric</Label>
-                                            <Select
-                                                value={activeTab.chart?.metric ?? "count"}
-                                                onValueChange={(value) => updateChart({ metric: value as SmartViewChart["metric"] })}
-                                            >
-                                                <SelectTrigger className="h-10 bg-background text-sm"><SelectValue /></SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="count">Record count</SelectItem>
-                                                    <SelectItem value="sum">Sum field</SelectItem>
-                                                    <SelectItem value="average">Average field</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                        <div className="space-y-1.5 rounded-lg bg-surface-container-low p-3 sm:col-span-2">
-                                            <Label className="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">Chart field</Label>
-                                            <Select
-                                                value={activeTab.chart?.field ?? "__none__"}
-                                                onValueChange={(value) => updateChart({ field: value === "__none__" ? null : value })}
-                                            >
-                                                <SelectTrigger className="h-10 bg-background text-sm"><SelectValue /></SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="__none__">Use overall records</SelectItem>
-                                                    {activeFields.map((field) => <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>)}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div className="rounded-lg border bg-card p-4">
-                                    <div className="mb-4 flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2">
-                                            <Tags className="size-4" />
-                                            <p className="text-sm font-semibold">Count Chips</p>
-                                        </div>
-                                        <Button type="button" variant="outline" size="sm" className="bg-background" onClick={addCountChip}>
-                                            <Plus className="size-4" />
-                                            Add Chip
-                                        </Button>
-                                    </div>
-                                    {(activeTab.countChips ?? []).length === 0 ? (
-                                        <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">No count chips configured.</p>
-                                    ) : (
-                                        <div className="space-y-2">
-                                            {(activeTab.countChips ?? []).map((chip) => (
-                                                <div key={chip.id} className="grid gap-2 rounded-lg bg-surface-container-low p-2 sm:grid-cols-[minmax(90px,0.8fr)_minmax(130px,1fr)_110px_minmax(90px,0.8fr)_auto] sm:items-center">
-                                                    <Input
-                                                        className="h-9 bg-background text-sm"
-                                                        value={chip.label}
-                                                        placeholder="Chip label"
-                                                        onChange={(event) => updateCountChip(chip.id, { label: event.target.value })}
-                                                    />
+                                        {(activeTab.countChips ?? []).map((chip) => {
+                                            const options = activeFields.find((field) => field.key === chip.field)?.options ?? [];
+                                            return (
+                                                <div key={chip.id} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem_minmax(0,1fr)_auto] sm:items-center">
+                                                    <Input aria-label="Count name" value={chip.label} placeholder="Name" onChange={(event) => updateCountChip(chip.id, { label: event.target.value })} />
                                                     <Select value={chip.field} onValueChange={(value) => updateCountChip(chip.id, { field: value, label: chip.label || fieldLabel(activeFields, value) })}>
-                                                        <SelectTrigger className="h-9 bg-background text-sm"><SelectValue /></SelectTrigger>
+                                                        <SelectTrigger aria-label="Field to count by" className="w-full"><SelectValue /></SelectTrigger>
                                                         <SelectContent>
                                                             {activeFields.map((field) => <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>)}
                                                         </SelectContent>
                                                     </Select>
                                                     <Select value={chip.operator} onValueChange={(value) => updateCountChip(chip.id, { operator: value as SmartViewCountChip["operator"] })}>
-                                                        <SelectTrigger className="h-9 bg-background text-sm"><SelectValue /></SelectTrigger>
+                                                        <SelectTrigger aria-label="How to compare" className="w-full"><SelectValue /></SelectTrigger>
                                                         <SelectContent>
                                                             <SelectItem value="equals">Is</SelectItem>
                                                             <SelectItem value="not_equals">Is not</SelectItem>
                                                             <SelectItem value="contains">Contains</SelectItem>
-                                                            <SelectItem value="greater_than">Greater than</SelectItem>
+                                                            <SelectItem value="greater_than">More than</SelectItem>
                                                             <SelectItem value="less_than">Less than</SelectItem>
                                                         </SelectContent>
                                                     </Select>
-                                                    {(activeFields.find((field) => field.key === chip.field)?.options ?? []).length > 0 ? (
+                                                    {options.length > 0 ? (
                                                         <Select value={chip.value || "__none__"} onValueChange={(value) => updateCountChip(chip.id, { value: value === "__none__" ? "" : value })}>
-                                                            <SelectTrigger className="h-9 bg-background text-sm"><SelectValue /></SelectTrigger>
+                                                            <SelectTrigger aria-label="Value" className="w-full"><SelectValue /></SelectTrigger>
                                                             <SelectContent>
-                                                                <SelectItem value="__none__">Select value</SelectItem>
-                                                                {(activeFields.find((field) => field.key === chip.field)?.options ?? []).map((option) => (
-                                                                    <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-                                                                ))}
+                                                                <SelectItem value="__none__">Choose a value</SelectItem>
+                                                                {options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                                                             </SelectContent>
                                                         </Select>
                                                     ) : (
-                                                        <Input
-                                                            className="h-9 bg-background text-sm"
-                                                            value={chip.value}
-                                                            placeholder="Value"
-                                                            onChange={(event) => updateCountChip(chip.id, { value: event.target.value })}
-                                                        />
+                                                        <Input aria-label="Value" value={chip.value} placeholder="Value" onChange={(event) => updateCountChip(chip.id, { value: event.target.value })} />
                                                     )}
-                                                    <Button type="button" variant="ghost" size="icon-sm" onClick={() => removeCountChip(chip.id)} aria-label="Remove count chip">
+                                                    <Button type="button" variant="ghost" size="icon-sm" onClick={() => removeCountChip(chip.id)} aria-label={`Remove count ${chip.label}`}>
                                                         <Trash2 className="size-4" />
                                                     </Button>
                                                 </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                                </div>
-                            ) : null}
-                            {builderStep === "actions" ? (
-                                <div className="rounded-lg border bg-card p-4">
-                                    <div className="mb-4 flex items-center gap-2">
-                                        <Sparkles className="size-4" />
-                                        <p className="text-sm font-semibold">Quick Actions</p>
+                                            );
+                                        })}
                                     </div>
-                                    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                                        {activeQuickActions.map((action) => (
-                                            <label key={action.value} className="flex min-h-10 items-center gap-2 rounded-lg bg-surface-container-low px-3 py-2 text-sm font-semibold transition-colors hover:bg-accent">
-                                                <Checkbox
-                                                    checked={(activeTab.quickActions ?? []).includes(action.value)}
-                                                    onCheckedChange={(checked) => updateActiveQuickActions(action.value, Boolean(checked))}
-                                                />
-                                                {action.label}
-                                            </label>
-                                        ))}
-                                    </div>
+
+                                    {activeQuickActions.length ? (
+                                        <fieldset className="space-y-2">
+                                            <legend className="text-sm font-medium">Actions in each row&apos;s menu</legend>
+                                            <div className="flex flex-wrap gap-x-5 gap-y-2">
+                                                {activeQuickActions.map((action) => (
+                                                    <label key={action.value} className="flex items-center gap-2 text-sm">
+                                                        <Checkbox checked={(activeTab.quickActions ?? []).includes(action.value)} onCheckedChange={(checked) => updateActiveQuickActions(action.value, Boolean(checked))} />
+                                                        {action.label}
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </fieldset>
+                                    ) : null}
                                 </div>
                             ) : null}
                         </div>
-                    ) : null}
+                        {firstTabNote ? <p className="mt-2 text-sm text-muted-foreground">{firstTabNote}</p> : null}
                     </div>
-                </main>
+                ) : null}
+
+                {canShare ? (
+                    <div className="space-y-3">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="save-view-scope">Who can see it</Label>
+                            <Select value={scope} onValueChange={(value) => setScope(value as typeof scope)}>
+                                <SelectTrigger id="save-view-scope" className="w-full"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="PRIVATE">Only me</SelectItem>
+                                    <SelectItem value="SHARED">People, teams or sales groups</SelectItem>
+                                    <SelectItem value="ROLE">People with certain roles</SelectItem>
+                                    <SelectItem value="TENANT_DEFAULT">Everyone in the workspace</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        {scope === "SHARED" ? (
+                            <>
+                                <div className="grid gap-3 sm:grid-cols-3">
+                                    {renderTargetMenu("People", users, sharedUserIds, setSharedUserIds)}
+                                    {renderTargetMenu("Teams", teams, sharedTeamIds, setSharedTeamIds)}
+                                    {renderTargetMenu("Sales groups", salesGroups, sharedSalesGroupIds, setSharedSalesGroupIds)}
+                                </div>
+                                {sharedUserIds.length + sharedTeamIds.length + sharedSalesGroupIds.length === 0 ? (
+                                    <p className="text-sm text-muted-foreground">Nobody is chosen, so everyone in the workspace will see it.</p>
+                                ) : null}
+                            </>
+                        ) : null}
+                        {scope === "ROLE" ? renderTargetMenu("Roles", roles, sharedRoleIds, setSharedRoleIds) : null}
+                        {scope === "SHARED" || scope === "ROLE" ? (
+                            <div className="space-y-2">
+                                <Button type="button" variant="outline" size="sm" disabled={previewLoading} onClick={previewShare}>
+                                    {previewLoading ? "Loading…" : "See who gets it"}
+                                </Button>
+                                {previewRecipients ? (
+                                    <p role="status" className="text-sm text-muted-foreground">
+                                        {previewRecipients.length === 0
+                                            ? "Nobody would get it with these choices."
+                                            : `${previewRecipients.length} ${previewRecipients.length === 1 ? "person" : "people"}: ${previewRecipients.map((recipient) => recipient.name || recipient.email || "Unnamed").join(", ")}`}
+                                    </p>
+                                ) : null}
+                            </div>
+                        ) : null}
+                    </div>
+                ) : (
+                    <p className="text-sm text-muted-foreground">Only you will see this view. Admins can share views with other people.</p>
+                )}
+
+                <div className="space-y-3">
+                    {canShare ? (
+                        <label className="flex items-center gap-2 text-sm">
+                            <Switch checked={isDefault} onCheckedChange={setIsDefault} />
+                            Open this view by default
+                        </label>
+                    ) : null}
+                    <label className="flex items-center gap-2 text-sm">
+                        <Switch checked={isPinned} onCheckedChange={setIsPinned} />
+                        Pin near the top of the list
+                    </label>
+                </div>
             </div>
         </StandardDialog>
     );
+
+    function columnMenu() {
+        if (!activeTab) return null;
+        return (
+            <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                    <Button variant="outline" aria-label={`Columns: ${columnCount === 0 ? "usual columns" : `${columnCount} chosen`}`} className="w-full justify-between font-normal">
+                        {columnCount === 0 ? "Usual columns" : `${columnCount} chosen`}
+                        <ChevronDown className="size-4 text-muted-foreground" />
+                    </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="max-h-64 w-72 overflow-y-auto">
+                    {activeFields.map((field) => (
+                        <DropdownMenuCheckboxItem
+                            key={field.key}
+                            checked={(activeTab.columns ?? []).includes(field.key)}
+                            onCheckedChange={(checked) => updateActiveTabColumns(field.key, Boolean(checked))}
+                            onSelect={(event) => event.preventDefault()}
+                        >
+                            {field.label}
+                        </DropdownMenuCheckboxItem>
+                    ))}
+                </DropdownMenuContent>
+            </DropdownMenu>
+        );
+    }
 }

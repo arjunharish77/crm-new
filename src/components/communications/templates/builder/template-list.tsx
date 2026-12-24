@@ -18,7 +18,7 @@ import { EDITOR_LABELS, PURPOSE_LABELS, TEMPLATES_PATH, type TemplatePurposeKind
 // archive or restore) and statuses in words.
 
 /** Plain-text templates keep their editor in Settings › Integrations › "Email, SMS & WhatsApp". */
-export const PLAIN_TEMPLATES_PATH = "/dashboard/settings/integrations?section=messaging";
+export const PLAIN_TEMPLATES_PATH = "/dashboard/settings/messaging/email?section=own-server";
 
 type PurposeFilter = "all" | TemplatePurposeKind;
 
@@ -53,6 +53,35 @@ export function TemplateList({ templates, actions = {}, busyId = null }: { templ
   const archivedCount = templates.filter((template) => template.isActive === false).length;
   const rows = useMemo(() => filterTemplates(templates, { search, purpose, showArchived }), [templates, search, purpose, showArchived]);
 
+  const rowMenu = (template: TemplateVersionView) => {
+    const plain = template.editorType === "plain";
+    const href = `${TEMPLATES_PATH}/${encodeURIComponent(template.id)}`;
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" size="icon-xs" variant="ghost" aria-label={`Actions for ${template.name}`} disabled={busyId === template.id}><MoreHorizontal /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem asChild>
+            <Link href={plain ? PLAIN_TEMPLATES_PATH : href}><Pencil /> {plain ? "Edit in Settings" : "Open"}</Link>
+          </DropdownMenuItem>
+          {!plain && actions.onRename ? <DropdownMenuItem onSelect={() => actions.onRename?.(template)}><PenLine /> Rename…</DropdownMenuItem> : null}
+          {!plain && actions.onDuplicate ? <DropdownMenuItem onSelect={() => actions.onDuplicate?.(template)}><Copy /> Duplicate…</DropdownMenuItem> : null}
+          {actions.onArchive ? (
+            <>
+              <DropdownMenuSeparator />
+              {template.isActive === false ? (
+                <DropdownMenuItem onSelect={() => actions.onArchive?.(template, false)}><ArchiveRestore /> Restore</DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem variant="destructive" onSelect={() => actions.onArchive?.(template, true)}><Archive /> Archive…</DropdownMenuItem>
+              )}
+            </>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
+
   if (!templates.length) return <EmptyState variant="inline" icon={<LayoutTemplate />} title="No email templates yet" description="Start from scratch or copy a starter template." />;
   return (
     <div className="space-y-3">
@@ -68,7 +97,29 @@ export function TemplateList({ templates, actions = {}, busyId = null }: { templ
         ) : null}
       />
       {rows.length ? (
-        <Table aria-label="Email templates">
+        <>
+        <ul aria-label="Email templates" className="divide-y rounded-xl border md:hidden">
+          {rows.map((template) => {
+            const plain = template.editorType === "plain";
+            const status = approvalStatusOf(template.approvalStatus);
+            return (
+              <li key={template.id} className="flex min-w-0 items-start gap-2 p-3">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <Link className="block truncate text-sm font-medium text-primary hover:underline" href={plain ? PLAIN_TEMPLATES_PATH : `${TEMPLATES_PATH}/${encodeURIComponent(template.id)}`}>{template.name}</Link>
+                  {template.subject ? <span className="block truncate text-xs text-muted-foreground">{template.subject}</span> : null}
+                  <span className="flex flex-wrap items-center gap-1">
+                    <StatusBadge tone={status.tone} label={status.label} />
+                    {template.isActive === false ? <StatusBadge tone="neutral" label="Archived" /> : null}
+                    <span className="text-xs text-muted-foreground">{[template.purpose ? PURPOSE_LABELS[template.purpose] : null, template.updatedAt ? formatWorkspaceDate(template.updatedAt) : null].filter(Boolean).join(" · ")}</span>
+                  </span>
+                </div>
+                {rowMenu(template)}
+              </li>
+            );
+          })}
+        </ul>
+        <div className="hidden md:block">
+        <Table exportName="Email templates" aria-label="Email templates">
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
@@ -111,34 +162,15 @@ export function TemplateList({ templates, actions = {}, busyId = null }: { templ
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{template.updatedAt ? formatWorkspaceDate(template.updatedAt) : "—"}</TableCell>
                   <TableCell className="text-right">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button type="button" size="icon-xs" variant="ghost" aria-label={`Actions for ${template.name}`} disabled={busyId === template.id}><MoreHorizontal /></Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem asChild>
-                          <Link href={plain ? PLAIN_TEMPLATES_PATH : href}><Pencil /> {plain ? "Edit in Settings" : "Open"}</Link>
-                        </DropdownMenuItem>
-                        {!plain && actions.onRename ? <DropdownMenuItem onSelect={() => actions.onRename?.(template)}><PenLine /> Rename…</DropdownMenuItem> : null}
-                        {!plain && actions.onDuplicate ? <DropdownMenuItem onSelect={() => actions.onDuplicate?.(template)}><Copy /> Duplicate…</DropdownMenuItem> : null}
-                        {actions.onArchive ? (
-                          <>
-                            <DropdownMenuSeparator />
-                            {template.isActive === false ? (
-                              <DropdownMenuItem onSelect={() => actions.onArchive?.(template, false)}><ArchiveRestore /> Restore</DropdownMenuItem>
-                            ) : (
-                              <DropdownMenuItem variant="destructive" onSelect={() => actions.onArchive?.(template, true)}><Archive /> Archive…</DropdownMenuItem>
-                            )}
-                          </>
-                        ) : null}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    {rowMenu(template)}
                   </TableCell>
                 </TableRow>
               );
             })}
           </TableBody>
         </Table>
+        </div>
+        </>
       ) : (
         <EmptyState variant="inline" icon={<LayoutTemplate />} title="No templates match" description="Try another search or purpose." />
       )}

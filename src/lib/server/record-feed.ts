@@ -1,9 +1,10 @@
+import { plainInterestLevel } from "@/lib/call-disposition-fields";
 import { query } from "@/lib/db/query";
 import { cleanSource, describeChangeSource, type ChangeActor } from "@/lib/change-source";
 import { statusDisplay } from "@/lib/display/status";
 import { canUseModule } from "@/lib/module-access";
 import { formatPhone } from "@/lib/phone";
-import { ACTIVITY_COLUMNS, buildWhere, listActivityTypesForTenant, maskActivityForUser } from "@/lib/repositories/activities-postgres";
+import { ACTIVITY_COLUMNS, buildWhere, listActivityTypesForTenant, loadDispositionOutcomes, maskActivityForUser } from "@/lib/repositories/activities-postgres";
 import { loadCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { NOTE_COLUMNS } from "@/lib/repositories/notes-postgres";
 import { assertRecordVisibleForUser } from "@/lib/server/crm";
@@ -11,7 +12,9 @@ import { CANT_OPEN_LEAD, CANT_OPEN_OPPORTUNITY, fieldValue, groupChangeEntries, 
 import { listMessageEvents } from "@/lib/server/comm-timeline";
 import { recordRealtimeRef } from "@/lib/server/realtime-record-refs";
 import { entryPointLabel, latestActivityWord, timelineReason } from "@/lib/communication-timeline/events";
-import type { ChangeEntry, FeedField, FeedItem, FeedPage } from "@/types/record-feed";
+import { callStatusLabel, callSummary, formatCallDuration } from "@/components/records/call-words";
+import type { FeedNoteItem, RecordFeedPage } from "@/components/records/feed-note";
+import type { ChangeEntry, FeedField, FeedItem } from "@/types/record-feed";
 
 // The Activity tab: activities, notes and tombstones of one lead or
 // opportunity, newest first, 25 at a time. Read-only. Everything is hydrated per page in a fixed
@@ -128,28 +131,16 @@ function historyFor(rows: AuditRowLike[], ctx: HistoryContext, entity: { type: "
   return groupChangeEntries(rows.map((row) => toChangeEntry(row, ctx, entity)).filter((entry): entry is ChangeEntry => !!entry));
 }
 
-// "8s", "3m 20s", "1h 5m": talk time in the call's one-line summary.
-export function formatCallDuration(seconds: unknown): string | null {
-  const total = Math.round(Number(seconds));
-  if (!Number.isFinite(total) || total <= 0) return null;
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const rest = total % 60;
-  if (hours) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
-  if (minutes) return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
-  return `${rest}s`;
+export { callStatusLabel, callSummary, formatCallDuration };
+
+// What a disposition's activity adds to its outcome: its notes without the "Outcome:" line.
+export function dispositionNotes(notes: string | null | undefined): string | null {
+  return plainInterestLevel(String(notes ?? "")).split("\n").filter((line) => !line.startsWith("Outcome: ")).join("\n").trim() || null;
 }
 
-// "Successful Inbound Call with Ravi Kumar for 3m 20s"; parts that aren't known are left out.
-export function callSummary(call: { direction?: string | null; agentId?: string | null; duration?: number | null; status?: string | null }, outcomeLabel: string | null, ctx: { users: Map<string, { name?: string | null }> }): string {
-  const direction = String(call.direction ?? "").toUpperCase();
-  const agent = call.agentId ? ctx.users.get(call.agentId)?.name ?? null : null;
-  const duration = formatCallDuration(call.duration);
-  const state = outcomeLabel ?? (call.status ? String(call.status).replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()) : null);
-  return [state, direction === "INBOUND" ? "Inbound" : direction === "OUTBOUND" ? "Outbound" : null, "Call", agent ? `with ${agent}` : null, duration ? `for ${duration}` : null].filter(Boolean).join(" ");
-}
+const PINNED_LIMIT = 10;
 
-export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntity, entityId: string, options: FeedOptions): Promise<FeedPage> {
+export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntity, entityId: string, options: FeedOptions): Promise<RecordFeedPage> {
   await assertRecordVisibleForUser(user as any, entityType, entityId);
   if (!user.tenantId) return { items: [], nextCursor: null };
   const tenantId = user.tenantId;
@@ -158,12 +149,19 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   // Activities are gated per module on /api/activities; this route has no prefix, so check here.
   // Notes were never part of that module, so a role without it still sees notes.
   const kind = canUseModule(user as any, "activities", "read") ? options.kind || "all" : "notes";
-  const page = buildFeedQuery(user, entityType, entityId, { kind, cursor: decodeFeedCursor(options.cursor), since, limit });
-  const found = await query<{ kind: "activity" | "note" | "deleted"; id: string; at: string | Date; atText?: string }>(page.sql, page.values);
+  const cursor = decodeFeedCursor(options.cursor);
+  const page = buildFeedQuery(user, entityType, entityId, { kind, cursor, since, limit });
+  const withPinned = !cursor && !since && (kind === "all" || kind === "notes");
+  const [found, pinnedNotes] = await Promise.all([
+    query<{ kind: "activity" | "note" | "deleted"; id: string; at: string | Date; atText?: string }>(page.sql, page.values),
+    withPinned
+      ? query<any>(`select ${NOTE_COLUMNS} from "Note" where "tenantId" = $1 and "entityType" = $2 and "entityId" = $3 and "isPinned" order by "createdAt" desc, id desc limit ${PINNED_LIMIT}`, [tenantId, entityType, entityId])
+      : [],
+  ]);
   const rows = found.slice(0, limit);
   const ids = (kind: string) => rows.filter((row) => row.kind === kind).map((row) => row.id);
   const activityIds = ids("activity");
-  const noteIds = ids("note");
+  const noteIds = [...new Set([...ids("note"), ...pinnedNotes.map((note) => note.id)])];
   const tombstoneIds = ids("deleted");
 
   const [activities, notes, tombstones, audits, calls, messages, customValues, types] = await Promise.all([
@@ -192,18 +190,20 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     query<{ id: string; name: string | null; address: string }>(`select id, name, address from "SenderIdentity" where "tenantId" = $1 and id = any($2::text[])`,
       [tenantId, [...new Set(commMessages.map((row) => row.senderIdentityId).filter(Boolean))]]),
   ]);
+  const typeById = new Map((types as any[]).map((type) => [type.id, type]));
+  const isDisposition = (activity: any) => typeById.get(activity.typeId)?.systemKey === "CALL_DISPOSITION";
+  const dispositionOutcomes = await loadDispositionOutcomes(tenantId, activities.filter(isDisposition));
   const senderById = new Map(senders.map((row) => [row.id, row]));
 
   const userIds = [
     ...activities.flatMap((row) => [row.createdBy, row.updatedBy]),
-    ...notes.flatMap((row) => [row.authorId, row.updatedBy]),
+    ...[...notes, ...pinnedNotes].flatMap((row) => [row.authorId, row.updatedBy]),
     ...tombstones.flatMap((row: any) => [row.before?.createdBy, row.before?.authorId]),
     ...calls.map((row) => row.agentId),
   ].filter(Boolean);
   const recordIds = activities.flatMap((row) => [row.leadId, row.opportunityId]).filter(Boolean);
   const ctx = await loadHistoryContext(user, [...audits, ...tombstones], { userIds, recordIds });
 
-  const typeById = new Map((types as any[]).map((type) => [type.id, type]));
   const callByActivity = new Map(calls.map((row) => [row.activityId, row]));
   const messageByActivity = new Map(messages.map((row) => [row.activityId, row]));
   const auditsByEntity = new Map<string, AuditRowLike[]>();
@@ -225,13 +225,23 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     ];
   };
 
+  // Messages and notes as this person may read them.
+  for (const row of messages) { row.subject = ctx.clean(row.subject); row.body = ctx.clean(row.body); row.error = ctx.clean(row.error); }
+  for (const row of notes.concat(pinnedNotes)) row.content = ctx.clean(row.content);
+
   const activityItem = (raw: any, sortAt: string | null): FeedItem => {
-    const activity = maskActivityForUser(user as any, { ...raw, customFields: customValues.get(raw.id) ?? {} });
+    const activity = maskActivityForUser(user as any, { ...raw, outcomeLabel: dispositionOutcomes.get(raw.id) ?? null, customFields: customValues.get(raw.id) ?? {} });
     const type = typeById.get(activity.typeId);
     const call = callByActivity.get(activity.id);
     const message = messageByActivity.get(activity.id);
     const comm = message?.dispatcher === "COMM_SERVICE" ? message : null;
-    const notes = userNotes(activity.notes, call ? "call" : message ? "message" : null, comm ? null : message);
+    const disposition = isDisposition(activity);
+    const written = userNotes(activity.notes, call ? "call" : message ? "message" : null, comm ? null : message);
+    const notes = disposition && activity.outcomeLabel ? dispositionNotes(written) : written;
+    const agent = call?.agentId ? ctx.users.get(call.agentId)?.name ?? null : null;
+    const outcome = activity.outcomeLabel ? { label: activity.outcomeLabel, tone: "neutral" }
+      : activity.outcome ? statusDisplay(message ? "delivery" : "outcome", activity.outcome)
+        : call ? (callStatusLabel(call.status) ? { label: callStatusLabel(call.status)!, tone: "neutral" } : null) : null;
     const added = actorOf(activity.createdSource, activity.createdBy, ctx);
     const modified = lastModified(activity, ctx);
     const custom = Object.entries(activity.customFields ?? {}).flatMap(([key, value]) => {
@@ -255,10 +265,10 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       at: iso(activity.createdAt)!,
       icon: type?.icon ?? null,
       color: type?.color ?? null,
-      // A call reads as one line (16 Dec 2026): "Successful Inbound Call with Ravi for 3m 20s".
-      title: call ? callSummary(call, activity.outcome ? statusDisplay("outcome", activity.outcome).label : null, ctx) : type?.name ?? "Activity",
-      outcome: call ? null : activity.outcome ? statusDisplay(message ? "delivery" : "outcome", activity.outcome) : null,
-      excerpt: comm ? null : message ? message.subject || firstLine(message.body) : firstLine(notes),
+      // A call reads "Outgoing call · 3 min 20 s", then its status in words (23 Dec 2026).
+      title: call ? callSummary(call) : disposition ? "Disposition" : type?.name ?? "Activity",
+      outcome,
+      excerpt: comm ? null : message ? message.subject || firstLine(message.body) : firstLine(notes) ?? (agent ? `With ${agent}` : null),
       addedBy: added,
       // Only when an event moved the card (the browser groups by it; the card keeps its own time).
       ...(sortAt && Math.floor(Date.parse(sortAt)) !== Date.parse(iso(activity.createdAt)!) ? { sortAt: new Date(Date.parse(sortAt)).toISOString() } : {}),
@@ -282,7 +292,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
         ...(call ? [
           ...field("Direction", "TEXT", call.direction ? String(call.direction).charAt(0) + String(call.direction).slice(1).toLowerCase() : null),
           ...(leadHidden.has("phone") ? [] : [...field("From", "TEXT", phone(call.fromNumber, ctx)), ...field("To", "TEXT", phone(call.toNumber, ctx))]),
-          ...field("Agent", "TEXT", call.agentId ? ctx.users.get(call.agentId)?.name ?? null : null),
+          ...field("Agent", "TEXT", agent),
           ...field("Duration", "DURATION", call.duration ?? null),
           ...(call.recordingUrl ? [{ label: "Recording", type: "TEXT" as const, value: "Play recording", href: `/api/telephony/call-recordings/${encodeURIComponent(call.id)}/media` }] : []),
         ] : []),
@@ -302,10 +312,16 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       history: call
         ? historyFor(auditsByEntity.get(activity.id) ?? [], ctx, { type: "ACTIVITY", typeId: activity.typeId }).filter((entry) => entry.by.isPerson)
         : historyFor(auditsByEntity.get(activity.id) ?? [], ctx, { type: "ACTIVITY", typeId: activity.typeId }),
+      ...(type && !type.isSystem && !call && !message ? {
+        edit: {
+          typeId: activity.typeId, leadId: activity.leadId ?? null, opportunityId: activity.opportunityId ?? null, outcome: activity.outcome ?? null,
+          notes: activity.notes ?? null, dueAt: iso(activity.dueAt) ?? null, customFields: activity.customFields ?? {},
+        },
+      } : {}),
     };
   };
 
-  const noteItem = (note: any): FeedItem => {
+  const noteItem = (note: any): FeedNoteItem => {
     const added = actorOf(null, note.authorId, ctx);
     const modified = lastModified(note, ctx);
     return {
@@ -317,6 +333,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       links: [],
       lastModified: modified,
       history: historyFor(auditsByEntity.get(note.id) ?? [], ctx, { type: "NOTE" }),
+      note: { content: note.content ?? "", isPinned: !!note.isPinned, canEdit: note.authorId === user.id },
     };
   };
 
@@ -343,7 +360,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const activityById = new Map(activities.map((row) => [row.id, row]));
   const noteById = new Map(notes.map((row) => [row.id, row]));
   const tombstoneById = new Map(tombstones.map((row) => [row.id, row]));
-  const items = rows.flatMap((row): FeedItem[] => {
+  const items = rows.flatMap((row): FeedNoteItem[] => {
     if (row.kind === "activity" && activityById.has(row.id)) return [activityItem(activityById.get(row.id), row.atText ?? iso(row.at))];
     if (row.kind === "note" && noteById.has(row.id)) return [noteItem(noteById.get(row.id))];
     if (row.kind === "deleted" && tombstoneById.has(row.id)) return [tombstoneItem(tombstoneById.get(row.id)!)];
@@ -352,6 +369,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const last = rows[rows.length - 1];
   return {
     items,
+    ...(withPinned ? { pinned: pinnedNotes.map(noteItem) } : {}),
     nextCursor: found.length > limit && last ? encodeFeedCursor({ at: last.atText ?? iso(last.at)!, id: last.id }) : null,
     realtime: { ref: recordRealtimeRef(tenantId, entityType, entityId) },
   };

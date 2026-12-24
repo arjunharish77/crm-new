@@ -13,11 +13,12 @@ import { validateProviderTemplate } from "@/lib/server/telephony-request";
 import { ensureCallUpdateToken } from "@/lib/server/telephony-call-update-token";
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
 import { normalizeCallUpdateFieldMap, normalizeStatusMappings, normalizeTeamTelephony, normalizeUserAgentMappings, telephonyProviderKind, telephonyRequestType } from "@/lib/telephony-config";
-import { maskFieldsForUser } from "@/lib/server/field-permissions";
+import { hidePhoneColumnsFor, maskFieldsForUser } from "@/lib/server/field-permissions";
 import { createAuditLog } from "@/lib/repositories/leads-postgres";
 import { listOpportunitiesForTenant } from "@/lib/repositories/opportunities-postgres";
 import { asUuidOrNull } from "@/lib/server/uuid";
 import type { TenantUser } from "@/lib/server/crm";
+import { hideContactsInValue } from "@/lib/server/record-privacy";
 
 // A merge token ({{lead.phone}} or @LeadId) is replaced with a harmless value so the rest can be parsed.
 const TOKEN_PATTERN = /\{\{[^{}]*\}\}|@[A-Za-z][A-Za-z0-9]*/g;
@@ -247,10 +248,25 @@ export async function saveTelephonySettingsForTenant(user: TenantUser, config: R
   return data;
 }
 
+/** Call logs as this person may see them. A provider's own details can repeat the numbers, so those go through too. */
 export async function listTelephonyCallLogsForTenant(user: TenantUser, limit = 100) {
   await assertTenantModule(user, "TELEPHONY");
-  const currentLimit = Math.min(500, Math.max(1, Number.isFinite(limit) ? limit : 100));
-  return query(
+  return visibleCallLogs(user, await readTelephonyCallLogs(user, limit));
+}
+
+/** The same list for a file, up to `most` calls. */
+export async function listTelephonyCallLogsForFile(user: TenantUser, most: number) {
+  await assertTenantModule(user, "TELEPHONY");
+  return visibleCallLogs(user, await readTelephonyCallLogs(user, most, most));
+}
+
+function visibleCallLogs(user: TenantUser, rows: any[]) {
+  return hidePhoneColumnsFor(user as any, rows).map((row) => ({ ...row, metadata: hideContactsInValue(user as any, row.metadata) }));
+}
+
+async function readTelephonyCallLogs(user: TenantUser, limit: number, most = 500) {
+  const currentLimit = Math.min(most, Math.max(1, Number.isFinite(limit) ? limit : 100));
+  return query<any>(
     `select id, provider, "callId", direction, "fromNumber", "toNumber", status, duration,
             "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
             "startedAt", "endedAt", "createdAt"
@@ -342,9 +358,9 @@ export async function getAgentPopupContextForTenant(user: TenantUser, input: Rec
     // Calls for this number that are unlinked or linked to the lead/opportunities above; a call on
     // a record the user can't open is left out.
     recentCalls: phone
-      ? (await listTelephonyCallLogsForTenant(user, 20)).filter((call: any) =>
+      ? visibleCallLogs(user, (await readTelephonyCallLogs(user, 20)).filter((call: any) =>
           (phoneKey(call.fromNumber) === phone || phoneKey(call.toNumber) === phone)
-          && ((!call.leadId && !call.opportunityId) || (lead?.id && call.leadId === lead.id) || (call.opportunityId && visibleOpportunityIds.has(call.opportunityId))))
+          && ((!call.leadId && !call.opportunityId) || (lead?.id && call.leadId === lead.id) || (call.opportunityId && visibleOpportunityIds.has(call.opportunityId)))))
       : [],
   };
 }

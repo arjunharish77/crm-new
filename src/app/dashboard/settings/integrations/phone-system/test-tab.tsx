@@ -2,6 +2,7 @@
 import { useEffect, useId, useState } from "react";
 import { CheckCircle2, Copy, Info, Phone, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
+import { Section as SettingsSection } from "@/components/common/section";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -50,16 +51,9 @@ function RequestBlock({ title, request }: { title: string; request: BuiltRequest
   );
 }
 
+// One tool of the tab: its name and what it does on the left, the tool on the right, no box.
 function Section({ id, title, intro, children }: { id: string; title: string; intro: string; children: React.ReactNode }) {
-  return (
-    <section aria-labelledby={id} className="min-w-0 space-y-3 rounded-lg border bg-card p-4">
-      <div>
-        <h3 id={id} className="text-base font-semibold">{title}</h3>
-        <p className="text-sm text-muted-foreground">{intro}</p>
-      </div>
-      {children}
-    </section>
-  );
+  return <SettingsSection layout="split" id={id.replace(/-heading$/, "")} title={title} description={intro}>{children}</SettingsSection>;
 }
 
 function PreviewCard({ draft, providerKind }: Pick<PhoneSystemTabProps, "draft" | "providerKind">) {
@@ -134,7 +128,7 @@ function TestCallCard({ hasUnsavedChanges }: Pick<PhoneSystemTabProps, "hasUnsav
           <Alert variant={outcome.tone === "error" ? "destructive" : "default"}>
             {outcome.tone === "success" ? <CheckCircle2 /> : <TriangleAlert />}
             <AlertTitle>{outcome.title}</AlertTitle>
-            <AlertDescription>{outcome.detail}{result?.callLogId ? <> Call log id: <span className="break-all font-mono">{result.callLogId}</span> (see Recent call logs below).</> : null}</AlertDescription>
+            <AlertDescription>{outcome.detail}{result?.callLogId ? <> Call log id: <span className="break-all font-mono">{result.callLogId}</span> (see the Recent call logs tab).</> : null}</AlertDescription>
           </Alert>
         ) : null}
         {answer ? <CodeBlock label="Provider answer" text={answer} onCopy={() => copyText(answer)} /> : null}
@@ -235,7 +229,7 @@ function SimulatorCard({ draft, onChange }: Pick<PhoneSystemTabProps, "draft" | 
 
 export function TestTab({ draft, onChange, providerKind, hasUnsavedChanges }: PhoneSystemTabProps) {
   return (
-    <div data-slot="phone-tab-test" className="min-w-0 space-y-6">
+    <div data-slot="phone-tab-test" className="min-w-0">
       {hasUnsavedChanges ? <Alert variant="info"><Info /><AlertDescription>You have unsaved changes. Preview and the call update check use them; Place a test call uses what is saved.</AlertDescription></Alert> : null}
       <PreviewCard draft={draft} providerKind={providerKind} />
       <TestCallCard hasUnsavedChanges={hasUnsavedChanges} />

@@ -113,9 +113,9 @@ describe("hidden phone numbers: wiring", () => {
 
   it("call logs, call center, call queues, the popup and activities hide the numbers", () => {
     expect(read("src/lib/server/call-log-access.ts")).toContain("viewFor(user, await loadAuthorizedCall(user, callLogId))");
-    expect(read("src/lib/server/call-center.ts")).toContain("myLiveCalls: calls(myLiveCalls)");
+    expect(read("src/lib/server/call-center.ts")).toContain("names(hidePhoneColumnsFor(user as any, rows))");
     expect(read("src/lib/server/call-center.ts")).toContain('myOpenLeads: hidePhoneColumnsFor(user as any, myOpenLeads, ["phone"])');
-    expect(read("src/lib/server/call-queues.ts")).toContain("return hidePhoneColumnsFor(user as any, rows)");
+    expect(read("src/lib/server/call-queues.ts")).toContain("hidePhoneColumnsFor(user as any, rows)");
     expect(read("src/lib/server/inbound-caller-context.ts")).toContain('phoneNumber: numberHidden ? "" : context.phoneNumber');
     expect(read("src/lib/server/telephony-webhook.ts")).toContain('visible.numberHidden ? "Hidden number" : phoneNumber');
     expect(read("src/lib/repositories/activities-postgres.ts")).toContain("stripCallNumberLines(masked.notes)");
@@ -149,6 +149,6 @@ describe("hidden phone numbers: editing call notes (review, 21 Dec 2026)", () =>
     const edited = `${seen}\nCustomer asked for a brochure`;
     expect(restoreCallNumberLines(stored, edited)).toBe([...stored.split("\n"), "Customer asked for a brochure"].join("\n"));
     expect(restoreCallNumberLines(null, "x")).toBe("x");
-    expect(readFileSync("src/lib/repositories/activities-postgres.ts", "utf8")).toContain("sanitized.notes = restoreCallNumberLines(existing.notes, sanitized.notes)");
+    expect(readFileSync("src/lib/repositories/activities-postgres.ts", "utf8")).toContain("sanitized.notes = phoneHidden ? restoreCallNumberLines(existing.notes, restored) : restored");
   });
 });

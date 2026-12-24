@@ -10,6 +10,8 @@ const queryMock = vi.fn();
 const queryOneMock = vi.fn();
 const executeMock = vi.fn();
 
+// The report engine reads its tables in one transaction; the tables themselves go through `query`.
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: (_context: unknown, run: (tx: unknown) => unknown) => run({ query: vi.fn(async () => ({ rows: [] })) }) }));
 vi.mock("@/lib/db/query", () => ({
   query: queryMock,
   queryOne: queryOneMock,
@@ -19,6 +21,9 @@ vi.mock("@/lib/db/query", () => ({
 vi.mock("@/lib/db/access-mode", () => ({
   isPostgresMode: () => true,
 }));
+
+// The first import takes seconds on a busy computer; it isn't part of any test's time.
+beforeAll(() => Promise.all([import("@/lib/repositories/reports-dashboards-postgres"), import("@/lib/server/reporting-query")]), 30_000);
 
 describe("direct Postgres reports and dashboards", () => {
   beforeEach(() => {
@@ -104,6 +109,14 @@ describe("direct Postgres reports and dashboards", () => {
       expect(insertParams).toContain("team-1");
     });
 
+    it("refuses a widget on a full dashboard", async () => {
+      queryOneMock.mockReset();
+      queryOneMock.mockResolvedValue(null); // the insert's own count found 30
+      const { createDashboardWidgetForTenant } = await import("@/lib/repositories/reports-dashboards-postgres");
+      await expect(createDashboardWidgetForTenant({ id: "user-1", tenantId: "tenant-1" }, { title: "One more", type: "STAT", config: {} })).rejects.toThrow("DASHBOARD_FULL");
+      expect(queryOneMock.mock.calls.at(-1)![0]).toContain("< 30");
+    });
+
     it("fetches a shared widget for a non-owner viewer (backing the widget-data route)", async () => {
       queryOneMock.mockReset();
       queryOneMock.mockResolvedValueOnce({
@@ -164,7 +177,7 @@ describe("direct Postgres reports and dashboards", () => {
   });
 
   it("filters and sorts Postgres Date values alongside serialized dates", async () => {
-    queryMock.mockResolvedValueOnce([
+    queryMock.mockResolvedValueOnce([]).mockResolvedValueOnce([ // first: nobody reports to them
       { id: "before", name: "Before", createdAt: new Date("2025-12-31T00:00:00Z") },
       { id: "early", name: "Early", createdAt: new Date("2026-01-02T00:00:00Z") },
       { id: "late", name: "Late", createdAt: "2026-02-01T00:00:00Z" },
@@ -181,6 +194,7 @@ describe("direct Postgres reports and dashboards", () => {
 
   it("executes structured report queries from direct Postgres datasets", async () => {
     queryMock
+      .mockResolvedValueOnce([]) // nobody reports to them
       .mockResolvedValueOnce([
         { id: "lead-1", name: "Alpha", email: "alpha@example.com", source: "Website", status: "NEW", ownerId: "user-1" },
       ])
@@ -199,11 +213,13 @@ describe("direct Postgres reports and dashboards", () => {
 
     expect(result.columns[0].label).toBe("Lead Name");
     expect(result.rows).toEqual([{ "lead.name": "Alpha" }]);
-    expect(queryMock.mock.calls[0][0]).toContain('from "Lead"');
-    // F03 fix (WP04): OWN and TEAM scope now share one code path (a resolved list of visible
-    // owner ids), so even a single-id OWN scope renders as "= any(...)" rather than bare "=".
-    expect(queryMock.mock.calls[0][0]).toContain('"ownerId" = any($2::text[])');
-    expect(queryMock.mock.calls[0][1]).toEqual(["tenant-1", ["user-1"], 1000]);
+    expect(queryMock.mock.calls[1][0]).toContain('from "Lead"');
+    // The lead list's own rule: their own leads, those of people below them, and leads shared with
+    // them; never a merged one.
+    expect(queryMock.mock.calls[1][0]).toContain('"mergedIntoId" is null');
+    expect(queryMock.mock.calls[1][0]).toContain('("ownerId" = $2 or ');
+    expect(queryMock.mock.calls[1][0]).toContain('"RecordShare"');
+    expect(queryMock.mock.calls[1][1]).toEqual(["tenant-1", "user-1", 20_001]);
   });
 
   // F03 fix (WP04): the report builder had its own separate OWN-vs-everything-else check --
@@ -223,11 +239,25 @@ describe("direct Postgres reports and dashboards", () => {
 
     const teamLookupCall = queryMock.mock.calls[0];
     expect(teamLookupCall[0]).toContain('from "User"');
-    expect(teamLookupCall[1]).toEqual(["tenant-1", "team-1"]);
+    expect(teamLookupCall[0]).toContain('"managerId"'); // and everyone below them
+    expect(teamLookupCall[1]).toEqual(["tenant-1", "user-1", "team-1"]);
 
     const leadCall = queryMock.mock.calls[1];
-    expect(leadCall[0]).toContain('"ownerId" = any($2::text[])');
-    expect(leadCall[1]).toEqual(["tenant-1", ["member-1", "member-2"], 1000]);
+    expect(leadCall[0]).toContain('"teamId"::text = $3');
+    expect(leadCall[1]).toEqual(["tenant-1", "user-1", "team-1", 20_001]);
+  });
+
+  it("keeps the newest 20,000 records and says the report covers only those", async () => {
+    queryMock.mockImplementation(async (sql: string) => (String(sql).includes('from "Lead"') ? Array.from({ length: 20_001 }, (_, n) => ({ id: `l${n}`, name: "Lead" })) : []));
+    const { executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
+    const report = await executeReportQueryForTenant({ id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } }, { root: "lead", fields: [{ object: "lead", field: "name" }] });
+    expect([report.meta.totalRows, report.meta.partial, report.links[0]]).toEqual([20_000, true, { type: "lead", id: "l0" }]);
+  });
+
+  it("reports a read the database cancelled as too slow, not as a failure", async () => {
+    queryMock.mockRejectedValue(Object.assign(new Error("canceling statement"), { code: "57014" }));
+    const { executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
+    await expect(executeReportQueryForTenant({ id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } }, { root: "lead", fields: [{ object: "lead", field: "name" }] })).rejects.toThrow("REPORT_QUERY_TIMEOUT");
   });
 
   it("rejects a structured report query that takes too long (gap checklist Module 17, item 24 -- query timeout limits)", async () => {
@@ -308,6 +338,34 @@ describe("direct Postgres reports and dashboards", () => {
       expect(queryMock.mock.calls[2][0]).toContain('"relatedLeadId" as "leadId"');
     });
 
+    // Owner decision Q1 (23 Dec 2026): a case is for its owner, its queue's members, people who can
+    // open the linked lead, and admins. Custom reports gave every case to roles that see all records.
+    it("reads only the cases the person can open, whatever their record access", async () => {
+      const { executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
+      const caseQuery = async (user: Record<string, unknown>) => {
+        queryMock.mockReset().mockResolvedValue([]);
+        await executeReportQueryForTenant({ id: "user-1", tenantId: "tenant-1", ...user }, {
+          root: "lead",
+          fields: [{ object: "lead", field: "name" }, { object: "case", field: "subject" }],
+        });
+        const call = queryMock.mock.calls.find(([sql]) => String(sql).includes('as "leadId", "relatedOpportunityId"'));
+        return { where: String(call?.[0]).split('from "Case"')[1], values: call?.[1] as unknown[] };
+      };
+
+      for (const recordAccess of ["OWN", "TEAM", "ALL"]) {
+        // This role sees all records but isn't an admin.
+        const { where, values } = await caseQuery({ teamId: "team-1", role: { permissions: { recordAccess, modules: { leads: "read", admin: "none" } } } });
+        expect(where).toContain('"ownerId" = $2');
+        expect(where).toContain('"CaseQueueMembership"');
+        expect(where).toContain('"relatedLeadId"');
+        expect(values.slice(0, 2)).toEqual(["tenant-1", "user-1"]);
+      }
+      const noLeads = await caseQuery({ role: { permissions: { recordAccess: "ALL", modules: { leads: "none", admin: "none" } } } });
+      expect(noLeads.where).not.toContain('"relatedLeadId"');
+      expect((await caseQuery({ isTenantAdmin: true })).where).not.toContain("CaseQueueMembership");
+      expect((await caseQuery({ id: "system" })).where).not.toContain("CaseQueueMembership");
+    });
+
     it("resolves taskOwner via the shared Users dataset, mirroring the activityCreator satellite pattern", async () => {
       queryMock
         .mockResolvedValueOnce([{ id: "lead-1", name: "Alpha", ownerId: "user-1" }]) // leads
@@ -329,6 +387,17 @@ describe("direct Postgres reports and dashboards", () => {
       expect(result.rows).toEqual([{ "task.title": "Follow up", "taskOwner.name": "Bob Owner" }]);
     });
 
+    it("refuses commission and payout fields, also as a filter or in a metric, without Payouts access", async () => {
+      const { executeMetricQueryForTenant, executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
+      const viewer = { id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } };
+      const title = { object: "opportunity" as const, field: "title" };
+      const amount = { object: "commissionLedger" as const, field: "commissionAmount" };
+      await expect(executeReportQueryForTenant(viewer, { root: "opportunity", fields: [title, amount] })).rejects.toThrow("REPORT_PAYOUT_FIELDS_DENIED");
+      await expect(executeReportQueryForTenant(viewer, { root: "opportunity", fields: [title], filters: [{ ...amount, operator: "greater_than", value: 1 }] })).rejects.toThrow("REPORT_PAYOUT_FIELDS_DENIED");
+      await expect(executeMetricQueryForTenant(viewer, { root: "opportunity", aggregation: "SUM", aggregateField: amount })).rejects.toThrow("REPORT_PAYOUT_FIELDS_DENIED");
+      expect(queryMock).not.toHaveBeenCalled();
+    });
+
     it("resolves partner and payout (Opportunity-only, via CommissionLedger) with payout matched by partner, not by record", async () => {
       queryMock
         .mockResolvedValueOnce([{ id: "opp-1", title: "Big Deal", ownerId: "user-1", leadId: null, stageId: null }]) // opportunities
@@ -338,7 +407,7 @@ describe("direct Postgres reports and dashboards", () => {
 
       const { executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
       const result = await executeReportQueryForTenant(
-        { id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } },
+        { id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL", modules: { payouts: "read" } } } },
         {
           root: "opportunity",
           fields: [

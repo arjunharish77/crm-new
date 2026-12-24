@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
-import { X, Users, UsersRound, Trash2, Plus, PlayCircle, Loader2 } from "lucide-react";
+import { X, Users, UsersRound, Plus, Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { RecordPicker } from "@/components/common/record-picker";
 import { pickerEntity, recordApiPath } from "@/lib/pick-record";
@@ -29,19 +29,38 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConditionBuilder, type CrmCondition, type ConditionFieldOption } from "@/components/common/condition-builder";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
+import { priorityForNewRule, type OrderedRule } from "./rule-order";
 
 interface RuleBuilderProps {
     open: boolean;
     setOpen: (open: boolean) => void;
     rule?: any;
+    /** Every rule, to place a new one first or last. */
+    rules: OrderedRule[];
     onSave: (rule: any) => Promise<void>;
 }
 
 const NO_FALLBACK = "__none__";
 const NO_FOLDER = "__none__";
+
+// The editor is split into tabs so nothing needs a long scroll (UI review 23 Dec 2026, W4).
+// "basics" holds the only field the server insists on (the name), so a failed save opens it.
+type BuilderTab = "basics" | "who" | "conditions" | "limits" | "test";
+// Above this many people the list gets a search box.
+const SEARCH_USERS_FROM = 9;
+
+const STRATEGY_HELP: Record<string, string> = {
+    ROUND_ROBIN: "Each new record goes to the next person in turn.",
+    LOAD_BASED: "Each new record goes to the person with the fewest open records.",
+    SKILL_BASED: "People take turns among those who have every skill listed under Limits.",
+    WEIGHTED: "People take turns, and a person with a bigger share gets more records.",
+    STICKY_TO_OWNER: "Goes to the person who already owns the related record: the lead's owner for an opportunity, or the owner of a lead with the same email for a new lead. If that person isn't among the people chosen here, people take turns instead.",
+    TERRITORY_BASED: "Uses the sales groups whose territories, states, countries or zip codes include the value of the field you name below, instead of people chosen here.",
+};
 
 const LEAD_BASE_FIELDS: ConditionFieldOption[] = [
     { key: "source", label: "Source", type: "select", options: ["Partner", "Google Ads", "Website", "Referral", "Direct", "Portal", "FORM"] },
@@ -55,13 +74,13 @@ const OPPORTUNITY_BASE_FIELDS: ConditionFieldOption[] = [
     { key: "priority", label: "Priority", type: "select", options: ["LOW", "MEDIUM", "HIGH"] },
 ];
 
-export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
+export function RuleBuilder({ open, setOpen, rule, rules, onSave }: RuleBuilderProps) {
     const [form, setForm] = useState<any>({
         name: "",
         description: "",
         entityType: "LEAD",
         type: "ROUND_ROBIN",
-        priority: 100,
+        place: "last",
         isActive: true,
         isDefault: false,
         ruleSetId: undefined,
@@ -89,6 +108,12 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
     const [newFolderName, setNewFolderName] = useState("");
     const [customFields, setCustomFields] = useState<ConditionFieldOption[]>([]);
     const [opportunityTypes, setOpportunityTypes] = useState<any[]>([]);
+
+    const [tab, setTab] = useState<BuilderTab>("basics");
+    const [userSearch, setUserSearch] = useState("");
+    const [nameMissing, setNameMissing] = useState(false);
+    const [saveError, setSaveError] = useState<string | null>(null);
+    const [saving, setSaving] = useState(false);
 
     useEffect(() => {
         if (open) {
@@ -119,20 +144,23 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
     const opportunityFields: ConditionFieldOption[] = form.entityType === "OPPORTUNITY"
         ? [
             { key: "stageId", label: "Stage", type: "select", options: opportunityTypes.flatMap((type) => (type.stages ?? []).map((stage: any) => ({ value: stage.id, label: `${type.name}: ${stage.name}` }))) },
-            { key: "opportunityTypeId", label: "Opportunity Type", type: "select", options: opportunityTypes.map((type) => ({ value: type.id, label: type.name })) },
+            { key: "opportunityTypeId", label: "Opportunity type", type: "select", options: opportunityTypes.map((type) => ({ value: type.id, label: type.name })) },
         ]
         : [];
     const conditionFields: ConditionFieldOption[] = [...baseFields, ...opportunityFields, ...customFields];
 
     // Initialize from existing rule
     useEffect(() => {
+        setTab("basics");
+        setUserSearch("");
+        setNameMissing(false);
+        setSaveError(null);
         if (rule) {
             setForm({
                 name: rule.name,
                 description: rule.description || "",
                 entityType: rule.entityType,
                 type: rule.type,
-                priority: rule.priority ?? 100,
                 isActive: rule.isActive,
                 isDefault: Boolean(rule.isDefault),
                 ruleSetId: rule.ruleSetId ?? undefined,
@@ -153,7 +181,7 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
                 description: "",
                 entityType: "LEAD",
                 type: "ROUND_ROBIN",
-                priority: 100,
+                place: "last",
                 isActive: true,
                 isDefault: false,
                 ruleSetId: undefined,
@@ -177,7 +205,20 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
     }, [rule, open]);
 
     const handleSave = async () => {
-        const payload = { ...form, config: { ...config } };
+        // The name is the one thing a rule can't be saved without. It sits on the first tab, so
+        // open that tab and say so instead of failing while another tab is showing.
+        if (!String(form.name ?? "").trim()) {
+            setTab("basics");
+            setNameMissing(true);
+            setSaveError("Give the rule a name before saving.");
+            window.setTimeout(() => document.getElementById("rule-name-input")?.focus(), 0);
+            return;
+        }
+
+        const { place, ...fields } = form;
+        const payload: any = { ...fields, config: { ...config } };
+        // The order is changed by dragging in the list; only a new rule gets a place here.
+        if (!rule) payload.priority = priorityForNewRule(rules, form.entityType, place === "first" ? "first" : "last");
 
         // Clean up config based on type
         if (targetType === "SALES_GROUP") {
@@ -186,11 +227,16 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
             delete payload.config.salesGroupId;
         }
 
+        setSaving(true);
+        setSaveError(null);
         try {
             await onSave(payload);
             setOpen(false);
         } catch (error) {
-            // Handled by parent
+            // The page shows a message too; this one stays in the editor whichever tab is open.
+            setSaveError("The rule could not be saved. Check each tab and try again.");
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -212,18 +258,24 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
         }
     };
 
+    const addSkill = () => {
+        if (!newSkillTag.trim()) return;
+        setConfig({ ...config, requiredSkills: [...new Set([...(config.requiredSkills ?? []), newSkillTag.trim()])] });
+        setNewSkillTag("");
+    };
+
     // In-builder simulation: run the exact production matching logic against a real sample
     // record using THIS unsaved form/config, without saving anything or touching any real
     // rule's round-robin cursor / weighted fairness credit. See distribution-engine.ts's
     // simulateDistribution(draftRule) for the read-only server side of this.
-    const [simulateOpen, setSimulateOpen] = useState(false);
     const [selectedRecordId, setSelectedRecordId] = useState("");
     const [simulating, setSimulating] = useState(false);
     const [simulationResult, setSimulationResult] = useState<any>(null);
 
-    const openSimulate = () => {
-        setSimulateOpen(true);
-        setSimulationResult(null);
+    const changeTab = (value: string) => {
+        // A result from before the rule was edited would mislead, so the test tab starts clean.
+        if (value === "test" && tab !== "test") setSimulationResult(null);
+        setTab(value as BuilderTab);
     };
 
     const buildDraftRule = () => {
@@ -276,6 +328,14 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
         }
     };
 
+    const recordWord = form.entityType === "OPPORTUNITY" ? "opportunities" : "leads";
+    const usedConditions = form.isDefault ? 0 : (config.conditions ?? []).filter((condition: CrmCondition) => condition.field).length;
+    const chosenUsers: string[] = config.userPool ?? [];
+    const userQuery = userSearch.trim().toLowerCase();
+    const visibleUsers = userQuery
+        ? users.filter((u) => `${u.name ?? ""} ${u.email ?? ""}`.toLowerCase().includes(userQuery))
+        : users;
+
     return (
         <Sheet open={open} onOpenChange={setOpen}>
             <SheetContent
@@ -283,13 +343,13 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
                 showCloseButton={false}
                 className="w-full min-w-0 gap-0 sm:max-w-[600px] md:max-w-[800px]"
             >
-                <SheetHeader className="flex-row items-center justify-between gap-3 border-b p-4">
-                    <div>
+                <SheetHeader className="flex-row items-center justify-between gap-3 border-b px-4 py-3">
+                    <div className="min-w-0">
                         <SheetTitle className="text-base">
-                            {rule ? "Edit Assignment Rule" : "Create Assignment Rule"}
+                            {rule ? "Edit assignment rule" : "Create assignment rule"}
                         </SheetTitle>
                         <SheetDescription>
-                            Define how leads should be routed to your team.
+                            Choose which {recordWord} this rule takes and who gets them.
                         </SheetDescription>
                     </div>
                     <Button variant="ghost" size="icon" aria-label="Close rule editor" onClick={handleClose}>
@@ -297,149 +357,124 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
                     </Button>
                 </SheetHeader>
 
-                <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">
-                    <div className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="rule-name-input">Rule Name</Label>
-                            <Input
-                                id="rule-name-input"
-                                placeholder="e.g. Inbound Leads - North America"
-                                value={form.name}
-                                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="rule-description-input">Description</Label>
-                            <Textarea
-                                id="rule-description-input"
-                                placeholder="When this rule should run and who should receive the record"
-                                rows={2}
-                                value={form.description}
-                                onChange={(e) => setForm({ ...form, description: e.target.value })}
-                            />
-                        </div>
+                <Tabs value={tab} onValueChange={changeTab} className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <div className="space-y-2 border-b px-4 py-2">
+                        {saveError && (
+                            <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-sm text-destructive">
+                                {saveError}
+                            </p>
+                        )}
+                        <TabsList aria-label="Parts of the rule">
+                            <TabsTrigger value="basics">Basics</TabsTrigger>
+                            <TabsTrigger value="who">Who gets it</TabsTrigger>
+                            <TabsTrigger value="conditions">
+                                Conditions
+                                {usedConditions > 0 && <span className="ml-1.5 rounded-full bg-primary/10 px-1.5 text-xs tabular-nums text-primary">{usedConditions}</span>}
+                            </TabsTrigger>
+                            <TabsTrigger value="limits">Limits</TabsTrigger>
+                            <TabsTrigger value="test">Try it</TabsTrigger>
+                        </TabsList>
+                    </div>
 
-                        <div className="grid gap-4 md:grid-cols-2">
-                            <div className="space-y-2">
-                                <Label>Folder</Label>
-                                <Select
-                                    value={form.ruleSetId ?? NO_FOLDER}
-                                    onValueChange={(value) => setForm({ ...form, ruleSetId: value === NO_FOLDER ? undefined : value })}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue placeholder="Ungrouped" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value={NO_FOLDER}><em>Ungrouped</em></SelectItem>
-                                        {ruleSets.map((ruleSet) => (
-                                            <SelectItem key={ruleSet.id} value={ruleSet.id}>{ruleSet.name}</SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                                <div className="flex gap-2">
+                    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">
+                        <TabsContent value="basics" className="mt-0 space-y-3">
+                            <div className="grid gap-3 sm:grid-cols-3">
+                                <div className="space-y-1.5 sm:col-span-2">
+                                    <Label htmlFor="rule-name-input">Rule name</Label>
                                     <Input
-                                        placeholder="New folder name"
-                                        className="h-8 text-xs"
-                                        value={newFolderName}
-                                        onChange={(e) => setNewFolderName(e.target.value)}
-                                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); createFolder(); } }}
+                                        id="rule-name-input"
+                                        placeholder="e.g. Website leads, north region"
+                                        value={form.name}
+                                        aria-invalid={nameMissing || undefined}
+                                        aria-describedby={nameMissing ? "rule-name-error" : undefined}
+                                        onChange={(e) => {
+                                            setForm({ ...form, name: e.target.value });
+                                            if (nameMissing) { setNameMissing(false); setSaveError(null); }
+                                        }}
                                     />
-                                    <Button type="button" size="sm" variant="outline" onClick={createFolder}>Add</Button>
+                                    {nameMissing && <p id="rule-name-error" className="text-xs text-destructive">A rule needs a name.</p>}
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="rule-record-type">Record type</Label>
+                                    <Select
+                                        value={form.entityType}
+                                        onValueChange={(value) => { setForm({ ...form, entityType: value, ruleSetId: undefined }); setSelectedRecordId(""); setSimulationResult(null); }}
+                                    >
+                                        <SelectTrigger id="rule-record-type" className="w-full">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="LEAD">Lead</SelectItem>
+                                            <SelectItem value="OPPORTUNITY">Opportunity</SelectItem>
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                             </div>
-                        </div>
 
-                        <div className="grid gap-4 md:grid-cols-3">
-                            <div className="space-y-2">
-                                <Label>Entity Type</Label>
-                                <Select
-                                    value={form.entityType}
-                                    onValueChange={(value) => { setForm({ ...form, entityType: value, ruleSetId: undefined }); setSelectedRecordId(""); setSimulationResult(null); }}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="LEAD">Lead</SelectItem>
-                                        <SelectItem value="OPPORTUNITY">Opportunity</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                            <div className="space-y-2">
-                                <Label>Assignment Strategy</Label>
-                                <Select
-                                    value={form.type}
-                                    onValueChange={(value) => setForm({ ...form, type: value })}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="ROUND_ROBIN">Round Robin</SelectItem>
-                                        <SelectItem value="LOAD_BASED">Load Based</SelectItem>
-                                        <SelectItem value="SKILL_BASED">Skill Based</SelectItem>
-                                        <SelectItem value="WEIGHTED">Weighted Round Robin</SelectItem>
-                                        <SelectItem value="STICKY_TO_OWNER">Account/Owner Affinity</SelectItem>
-                                        <SelectItem value="TERRITORY_BASED">Territory Based</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                                {form.type === "STICKY_TO_OWNER" && (
-                                    <p className="text-xs text-muted-foreground">
-                                        Routes to the same rep who already owns the related record — the parent Lead&apos;s owner for an Opportunity,
-                                        or an existing Lead with the same email for a new Lead — when that owner is in the eligible pool below.
-                                        Falls back to Round Robin among the eligible pool otherwise.
-                                    </p>
-                                )}
-                                {form.type === "TERRITORY_BASED" && (
-                                    <p className="text-xs text-muted-foreground">
-                                        Ignores the Routing Target below — instead, every Sales Group whose territories/states/countries/zip codes
-                                        list contains the field value you configure below supplies the eligible pool.
-                                    </p>
-                                )}
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="rule-priority-input">Priority</Label>
-                                <Input
-                                    id="rule-priority-input"
-                                    type="number"
-                                    value={form.priority}
-                                    onChange={(e) => setForm({ ...form, priority: Number(e.target.value) || 0 })}
-                                />
-                                <p className="text-xs text-muted-foreground">Higher priority runs first</p>
-                            </div>
-                        </div>
-
-                        {form.type === "TERRITORY_BASED" && (
-                            <div className="rounded-lg border p-4">
-                                <p className="mb-1 text-sm font-semibold">Territory Field</p>
-                                <p className="mb-3 text-xs text-muted-foreground">
-                                    The record field whose value is matched against each Sales Group&apos;s configured territories/states/countries/zip codes.
-                                </p>
-                                <Input
-                                    placeholder="e.g. state, or a custom field key"
-                                    value={config.territoryField ?? ""}
-                                    onChange={(e) => setConfig({ ...config, territoryField: e.target.value || undefined })}
+                            <div className="space-y-1.5">
+                                <Label htmlFor="rule-description-input">Description</Label>
+                                <Textarea
+                                    id="rule-description-input"
+                                    placeholder="When this rule should run and who should receive the record"
+                                    rows={2}
+                                    value={form.description}
+                                    onChange={(e) => setForm({ ...form, description: e.target.value })}
                                 />
                             </div>
-                        )}
 
-                        <div className="flex items-start gap-2 rounded-lg border p-4">
-                            <Switch checked={Boolean(form.isDefault)} onCheckedChange={(checked) => setForm({ ...form, isDefault: checked })} />
-                            <div>
-                                <Label>Default (catch-all) rule</Label>
-                                <p className="text-xs text-muted-foreground">
-                                    Always matches, regardless of Rule Criteria below. Only one default rule can exist per entity type -- marking this one default automatically un-defaults any other.
-                                </p>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="rule-folder">Folder</Label>
+                                    <Select
+                                        value={form.ruleSetId ?? NO_FOLDER}
+                                        onValueChange={(value) => setForm({ ...form, ruleSetId: value === NO_FOLDER ? undefined : value })}
+                                    >
+                                        <SelectTrigger id="rule-folder" className="w-full">
+                                            <SelectValue placeholder="Ungrouped" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value={NO_FOLDER}><em>Ungrouped</em></SelectItem>
+                                            {ruleSets.map((ruleSet) => (
+                                                <SelectItem key={ruleSet.id} value={ruleSet.id}>{ruleSet.name}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="rule-new-folder">Or add a folder</Label>
+                                    <div className="flex gap-2">
+                                        <Input
+                                            id="rule-new-folder"
+                                            placeholder="New folder name"
+                                            value={newFolderName}
+                                            onChange={(e) => setNewFolderName(e.target.value)}
+                                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); createFolder(); } }}
+                                        />
+                                        <Button type="button" variant="outline" disabled={!newFolderName.trim()} onClick={createFolder}>Add</Button>
+                                    </div>
+                                </div>
                             </div>
-                        </div>
 
-                        <div className="rounded-lg border p-4">
-                            <p className="mb-1 text-sm font-semibold">Activation Window</p>
-                            <p className="mb-3 text-xs text-muted-foreground">
-                                Optional. Leave either blank for no restriction on that side -- outside this window the rule is skipped entirely, as if it didn&apos;t match.
-                            </p>
-                            <div className="grid gap-4 md:grid-cols-2">
-                                <div className="space-y-2">
+                            <div className="grid gap-3 sm:grid-cols-3">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="rule-place">Place in the order</Label>
+                                    {form.isDefault ? (
+                                        <p id="rule-place" className="text-sm text-muted-foreground">Always last, because it is the default rule.</p>
+                                    ) : rule ? (
+                                        <p id="rule-place" className="text-sm text-muted-foreground">Drag the rule in the list to change when it is tried.</p>
+                                    ) : (
+                                        <Select value={form.place ?? "last"} onValueChange={(value) => setForm({ ...form, place: value })}>
+                                            <SelectTrigger id="rule-place" className="w-full">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="last">After the other rules</SelectItem>
+                                                <SelectItem value="first">Before the other rules</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    )}
+                                </div>
+                                <div className="space-y-1.5">
                                     <Label htmlFor="rule-active-from-input">Active from</Label>
                                     <Input
                                         id="rule-active-from-input"
@@ -448,7 +483,7 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
                                         onChange={(e) => setConfig({ ...config, activeFrom: e.target.value || undefined })}
                                     />
                                 </div>
-                                <div className="space-y-2">
+                                <div className="space-y-1.5">
                                     <Label htmlFor="rule-active-until-input">Active until</Label>
                                     <Input
                                         id="rule-active-until-input"
@@ -458,203 +493,178 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
                                     />
                                 </div>
                             </div>
-                        </div>
-
-                        {form.type !== "TERRITORY_BASED" && (
-                            <div className="rounded-lg border p-4">
-                                <p className="mb-3 text-sm font-semibold">Routing Target</p>
-
-                                <div className="mb-4 flex flex-wrap gap-2">
-                                    <Button
-                                        type="button"
-                                        variant={targetType === "USER_POOL" ? "default" : "outline"}
-                                        onClick={() => setTargetType("USER_POOL")}
-                                    >
-                                        <Users className="size-4" />
-                                        Specific Users
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant={targetType === "SALES_GROUP" ? "default" : "outline"}
-                                        onClick={() => setTargetType("SALES_GROUP")}
-                                    >
-                                        <UsersRound className="size-4" />
-                                        Sales Group
-                                    </Button>
-                                </div>
-
-                                {targetType === "USER_POOL" ? (
-                                    <div>
-                                        <p className="mb-2 text-sm">Select Users</p>
-                                        <div className="max-h-[240px] overflow-y-auto rounded-md border p-2">
-                                            <div className="grid grid-cols-2 gap-1">
-                                                {users.map((u) => (
-                                                    <div key={u.id} className="flex items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-accent">
-                                                        <label className="flex flex-1 items-center gap-2">
-                                                            <Checkbox
-                                                                checked={config.userPool?.includes(u.id)}
-                                                                onCheckedChange={(checked) => {
-                                                                    const pool = config.userPool || [];
-                                                                    if (checked) {
-                                                                        setConfig({ ...config, userPool: [...pool, u.id] });
-                                                                    } else {
-                                                                        const weights = { ...(config.userWeights || {}) };
-                                                                        delete weights[u.id];
-                                                                        setConfig({ ...config, userPool: pool.filter((id: string) => id !== u.id), userWeights: weights });
-                                                                    }
-                                                                }}
-                                                            />
-                                                            {u.name}
-                                                        </label>
-                                                        {form.type === "WEIGHTED" && config.userPool?.includes(u.id) && (
-                                                            <Input
-                                                                type="number"
-                                                                min={1}
-                                                                className="h-7 w-16 shrink-0"
-                                                                placeholder="1"
-                                                                value={config.userWeights?.[u.id] ?? ""}
-                                                                onChange={(e) => {
-                                                                    const weights = { ...(config.userWeights || {}) };
-                                                                    const parsed = Number(e.target.value);
-                                                                    if (e.target.value && parsed > 0) weights[u.id] = parsed;
-                                                                    else delete weights[u.id];
-                                                                    setConfig({ ...config, userWeights: weights });
-                                                                }}
-                                                            />
-                                                        )}
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                        {form.type === "WEIGHTED" && (
-                                            <p className="mt-2 text-xs text-muted-foreground">
-                                                Share of records each user receives, relative to the others. Defaults to 1 (equal share) when left blank.
-                                            </p>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="space-y-2">
-                                        <Label>Select Sales Group</Label>
-                                        <Select
-                                            value={config.salesGroupId || ""}
-                                            onValueChange={(value) => setConfig({ ...config, salesGroupId: value })}
-                                        >
-                                            <SelectTrigger className="w-full">
-                                                <SelectValue placeholder="Select Sales Group" />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {salesGroups.map((g) => (
-                                                    <SelectItem key={g.id} value={g.id}>
-                                                        {g.name} ({g._count?.members || 0} members)
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        <div className="rounded-lg border p-4">
-                            <p className="mb-1 text-sm font-semibold">Workload Limits &amp; Skills</p>
-                            <p className="mb-3 text-xs text-muted-foreground">
-                                Unavailable users (see their profile) are always skipped. These are additional, optional filters on top of that.
+                            <p className="text-xs text-muted-foreground">
+                                The dates are optional. Leave either one blank for no limit on that side; outside them the rule is skipped.
                             </p>
-                            <div className="grid gap-4 md:grid-cols-2">
-                                <div className="space-y-2">
-                                    <Label>Max open records per user</Label>
+
+                            <div className="flex items-start gap-2.5 rounded-lg border p-3">
+                                <Switch id="rule-default" className="mt-0.5" checked={Boolean(form.isDefault)} onCheckedChange={(checked) => setForm({ ...form, isDefault: checked })} />
+                                <div className="min-w-0">
+                                    <Label htmlFor="rule-default">Default rule</Label>
+                                    <p className="text-xs text-muted-foreground">
+                                        Takes everything the other rules didn&apos;t, so it is always tried last and has no conditions. There is one for leads and one for opportunities: if another rule is the default now, it becomes an ordinary rule just above this one, so pause it or give it conditions.
+                                    </p>
+                                </div>
+                            </div>
+                        </TabsContent>
+
+                        <TabsContent value="who" className="mt-0 space-y-3">
+                            <div className="space-y-1.5">
+                                <Label htmlFor="rule-strategy">Assignment strategy</Label>
+                                <Select
+                                    value={form.type}
+                                    onValueChange={(value) => setForm({ ...form, type: value })}
+                                >
+                                    <SelectTrigger id="rule-strategy" aria-describedby="rule-strategy-help" className="w-full sm:w-72">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="ROUND_ROBIN">Round robin</SelectItem>
+                                        <SelectItem value="LOAD_BASED">Load based</SelectItem>
+                                        <SelectItem value="SKILL_BASED">Skill based</SelectItem>
+                                        <SelectItem value="WEIGHTED">Weighted round robin</SelectItem>
+                                        <SelectItem value="STICKY_TO_OWNER">Account/owner affinity</SelectItem>
+                                        <SelectItem value="TERRITORY_BASED">Territory based</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                <p id="rule-strategy-help" className="text-xs text-muted-foreground">{STRATEGY_HELP[form.type] ?? ""}</p>
+                            </div>
+
+                            {form.type === "TERRITORY_BASED" ? (
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="rule-territory-field">Territory field</Label>
                                     <Input
-                                        type="number"
-                                        min={0}
-                                        placeholder="No limit"
-                                        value={config.maxAssignmentsPerUser ?? ""}
-                                        onChange={(e) => setConfig({ ...config, maxAssignmentsPerUser: e.target.value ? Number(e.target.value) : undefined })}
+                                        id="rule-territory-field"
+                                        className="sm:w-72"
+                                        placeholder="e.g. state, or a custom field key"
+                                        value={config.territoryField ?? ""}
+                                        onChange={(e) => setConfig({ ...config, territoryField: e.target.value || undefined })}
                                     />
                                     <p className="text-xs text-muted-foreground">
-                                        If every candidate is already at or over this, the limit is ignored for that pick rather than leaving the record unassigned.
+                                        The record field whose value is matched against each sales group&apos;s territories, states, countries and zip codes.
                                     </p>
                                 </div>
+                            ) : (
                                 <div className="space-y-2">
-                                    <Label>Max new assignments per period</Label>
-                                    <div className="flex gap-2">
-                                        <Input
-                                            type="number"
-                                            min={0}
-                                            placeholder="No limit"
-                                            value={config.maxAssignmentsPerWindow ?? ""}
-                                            onChange={(e) => setConfig({ ...config, maxAssignmentsPerWindow: e.target.value ? Number(e.target.value) : undefined })}
-                                        />
-                                        <Select
-                                            value={config.windowPeriod ?? "DAY"}
-                                            onValueChange={(value) => setConfig({ ...config, windowPeriod: value })}
-                                        >
-                                            <SelectTrigger className="w-32 shrink-0">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="DAY">per day</SelectItem>
-                                                <SelectItem value="WEEK">per week</SelectItem>
-                                            </SelectContent>
-                                        </Select>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div role="group" aria-label="Who can receive the record" className="flex flex-wrap gap-2">
+                                            <Button
+                                                type="button"
+                                                aria-pressed={targetType === "USER_POOL"}
+                                                variant={targetType === "USER_POOL" ? "default" : "outline"}
+                                                onClick={() => setTargetType("USER_POOL")}
+                                            >
+                                                <Users className="size-4" />
+                                                Specific users
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                aria-pressed={targetType === "SALES_GROUP"}
+                                                variant={targetType === "SALES_GROUP" ? "default" : "outline"}
+                                                onClick={() => setTargetType("SALES_GROUP")}
+                                            >
+                                                <UsersRound className="size-4" />
+                                                Sales group
+                                            </Button>
+                                        </div>
+                                        {targetType === "USER_POOL" && (
+                                            <span className="text-xs text-muted-foreground" aria-live="polite">{chosenUsers.length} selected</span>
+                                        )}
                                     </div>
-                                    <p className="text-xs text-muted-foreground">
-                                        Caps how many NEW records this rule routes to a user in a rolling 24h/7d window, separate from their open-record count above. Also ignored (not left unassigned) once every candidate is at the limit.
-                                    </p>
-                                </div>
-                                <div className="space-y-2">
-                                    <Label>Required skills</Label>
-                                    <div className="flex gap-2">
-                                        <Input
-                                            placeholder="e.g. spanish"
-                                            value={newSkillTag}
-                                            onChange={(e) => setNewSkillTag(e.target.value)}
-                                            onKeyDown={(e) => {
-                                                if (e.key !== "Enter" || !newSkillTag.trim()) return;
-                                                e.preventDefault();
-                                                setConfig({ ...config, requiredSkills: [...new Set([...(config.requiredSkills ?? []), newSkillTag.trim()])] });
-                                                setNewSkillTag("");
-                                            }}
-                                        />
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            onClick={() => {
-                                                if (!newSkillTag.trim()) return;
-                                                setConfig({ ...config, requiredSkills: [...new Set([...(config.requiredSkills ?? []), newSkillTag.trim()])] });
-                                                setNewSkillTag("");
-                                            }}
-                                        >
-                                            <Plus className="size-4" />
-                                        </Button>
-                                    </div>
-                                    {(config.requiredSkills ?? []).length > 0 && (
-                                        <div className="flex flex-wrap gap-1.5 pt-1">
-                                            {config.requiredSkills.map((skill: string) => (
-                                                <Badge key={skill} variant="secondary" className="gap-1 rounded-md">
-                                                    {skill}
-                                                    <button type="button" onClick={() => setConfig({ ...config, requiredSkills: config.requiredSkills.filter((s: string) => s !== skill) })}>
-                                                        <X className="size-3" />
-                                                    </button>
-                                                </Badge>
-                                            ))}
+
+                                    {targetType === "USER_POOL" ? (
+                                        <div className="space-y-2">
+                                            {users.length >= SEARCH_USERS_FROM && (
+                                                <Input
+                                                    type="search"
+                                                    aria-label="Search people"
+                                                    placeholder="Search people"
+                                                    value={userSearch}
+                                                    onChange={(e) => setUserSearch(e.target.value)}
+                                                />
+                                            )}
+                                            <div role="group" aria-label="Select users" className="max-h-[240px] overflow-y-auto rounded-md border p-2">
+                                                {visibleUsers.length === 0 ? (
+                                                    <p className="px-1.5 py-1 text-sm text-muted-foreground">{users.length === 0 ? "No users to choose from." : "No one matches that search."}</p>
+                                                ) : (
+                                                    <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                                                        {visibleUsers.map((u) => (
+                                                            <div key={u.id} className="flex items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-accent">
+                                                                <label className="flex min-w-0 flex-1 items-center gap-2">
+                                                                    <Checkbox
+                                                                        checked={chosenUsers.includes(u.id)}
+                                                                        onCheckedChange={(checked) => {
+                                                                            const pool = config.userPool || [];
+                                                                            if (checked) {
+                                                                                setConfig({ ...config, userPool: [...pool, u.id] });
+                                                                            } else {
+                                                                                const weights = { ...(config.userWeights || {}) };
+                                                                                delete weights[u.id];
+                                                                                setConfig({ ...config, userPool: pool.filter((id: string) => id !== u.id), userWeights: weights });
+                                                                            }
+                                                                        }}
+                                                                    />
+                                                                    <span className="truncate">{u.name || u.email}</span>
+                                                                </label>
+                                                                {form.type === "WEIGHTED" && chosenUsers.includes(u.id) && (
+                                                                    <Input aria-label={`Share for ${u.name || u.email}`}
+                                                                        type="number"
+                                                                        min={1}
+                                                                        className="h-7 w-16 shrink-0"
+                                                                        placeholder="1"
+                                                                        value={config.userWeights?.[u.id] ?? ""}
+                                                                        onChange={(e) => {
+                                                                            const weights = { ...(config.userWeights || {}) };
+                                                                            const parsed = Number(e.target.value);
+                                                                            if (e.target.value && parsed > 0) weights[u.id] = parsed;
+                                                                            else delete weights[u.id];
+                                                                            setConfig({ ...config, userWeights: weights });
+                                                                        }}
+                                                                    />
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                            {form.type === "WEIGHTED" && (
+                                                <p className="text-xs text-muted-foreground">
+                                                    The number is the share of records each person receives, compared with the others. Blank means 1, an equal share.
+                                                </p>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="rule-sales-group">Sales group</Label>
+                                            <Select
+                                                value={config.salesGroupId || ""}
+                                                onValueChange={(value) => setConfig({ ...config, salesGroupId: value })}
+                                            >
+                                                <SelectTrigger id="rule-sales-group" className="w-full sm:w-72">
+                                                    <SelectValue placeholder="Select sales group" />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {salesGroups.map((g) => (
+                                                        <SelectItem key={g.id} value={g.id}>
+                                                            {g.name} ({g._count?.members || 0} members)
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
                                         </div>
                                     )}
-                                    <p className="text-xs text-muted-foreground">Candidate must have every listed skill tag to be eligible.</p>
                                 </div>
-                            </div>
-                        </div>
+                            )}
 
-                        <div className="rounded-lg border p-4">
-                            <p className="mb-3 text-sm font-semibold">Fallback Owner</p>
-                            <div className="space-y-2">
-                                <Label>Fallback User</Label>
+                            <div className="space-y-1.5 border-t pt-3">
+                                <Label htmlFor="rule-fallback-user">Fallback user</Label>
                                 <Select
                                     value={config.fallbackUserId || NO_FALLBACK}
                                     onValueChange={(value) =>
                                         setConfig({ ...config, fallbackUserId: value === NO_FALLBACK ? undefined : value })
                                     }
                                 >
-                                    <SelectTrigger className="w-full">
+                                    <SelectTrigger id="rule-fallback-user" aria-describedby="rule-fallback-help" className="w-full sm:w-72">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -666,87 +676,162 @@ export function RuleBuilder({ open, setOpen, rule, onSave }: RuleBuilderProps) {
                                         ))}
                                     </SelectContent>
                                 </Select>
-                                <p className="text-xs text-muted-foreground">
-                                    Used when the rule matches but no target user is eligible.
+                                <p id="rule-fallback-help" className="text-xs text-muted-foreground">
+                                    Gets the record when the rule fits but nobody above can take it.
                                 </p>
                             </div>
-                        </div>
+                        </TabsContent>
 
-                        <div className={cn("rounded-lg border bg-muted/20 p-4", form.isDefault && "pointer-events-none opacity-50")}>
-                            <p className="mb-3 text-sm text-muted-foreground">
-                                {form.isDefault
-                                    ? "Ignored -- a default rule always matches, so any criteria here would never be checked."
-                                    : null}
+                        <TabsContent value="conditions" className="mt-0 space-y-3">
+                            {(form.isDefault || usedConditions === 0) && (
+                                <p className="text-sm text-muted-foreground">
+                                    {form.isDefault
+                                        ? "Not used: a default rule takes everything that reaches it."
+                                        : "Without conditions this rule takes everything that reaches it, so the rules below it are never used."}
+                                </p>
+                            )}
+                            <div className={cn(form.isDefault && "pointer-events-none opacity-50")} inert={form.isDefault || undefined}>
+                                <ConditionBuilder
+                                    title="Rule criteria"
+                                    description="Every condition must match before this rule is used. You can use this record type's own fields and its custom fields."
+                                    fields={conditionFields}
+                                    conditions={config.conditions ?? []}
+                                    onChange={(conditions) => setConfig({ ...config, conditions })}
+                                />
+                            </div>
+                        </TabsContent>
+
+                        <TabsContent value="limits" className="mt-0 space-y-3">
+                            <p className="text-xs text-muted-foreground">
+                                All optional. People marked unavailable in their profile are always skipped; these limits come on top of that.
                             </p>
-                            <ConditionBuilder
-                                title="Rule Criteria"
-                                description="All conditions must match before distribution runs. Field list includes this object's system fields plus any custom fields configured for it."
-                                fields={conditionFields}
-                                conditions={config.conditions ?? []}
-                                onChange={(conditions) => setConfig({ ...config, conditions })}
-                            />
-                        </div>
-
-                        <div className="rounded-lg border p-4">
-                            <div className="flex items-center justify-between gap-3">
-                                <div>
-                                    <p className="text-sm font-semibold">Simulate this draft</p>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="rule-max-open">Max open records per user</Label>
+                                    <Input
+                                        id="rule-max-open"
+                                        type="number"
+                                        min={0}
+                                        placeholder="No limit"
+                                        value={config.maxAssignmentsPerUser ?? ""}
+                                        onChange={(e) => setConfig({ ...config, maxAssignmentsPerUser: e.target.value ? Number(e.target.value) : undefined })}
+                                    />
                                     <p className="text-xs text-muted-foreground">
-                                        Run the real matching logic against a sample record using this unsaved rule -- nothing is written, no cursor/fairness state is touched.
+                                        If everyone is already at this number, the limit is ignored for that record so it is still assigned.
                                     </p>
                                 </div>
-                                <Button type="button" variant="outline" size="sm" onClick={simulateOpen ? () => setSimulateOpen(false) : openSimulate}>
-                                    <PlayCircle className="size-4" />
-                                    {simulateOpen ? "Hide" : "Simulate"}
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="rule-max-new">Max new assignments per period</Label>
+                                    <div className="flex gap-2">
+                                        <Input
+                                            id="rule-max-new"
+                                            type="number"
+                                            min={0}
+                                            placeholder="No limit"
+                                            value={config.maxAssignmentsPerWindow ?? ""}
+                                            onChange={(e) => setConfig({ ...config, maxAssignmentsPerWindow: e.target.value ? Number(e.target.value) : undefined })}
+                                        />
+                                        <Select
+                                            value={config.windowPeriod ?? "DAY"}
+                                            onValueChange={(value) => setConfig({ ...config, windowPeriod: value })}
+                                        >
+                                            <SelectTrigger aria-label="Period" className="w-32 shrink-0">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="DAY">per day</SelectItem>
+                                                <SelectItem value="WEEK">per week</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <p className="text-xs text-muted-foreground">
+                                        How many new records this rule gives one person in the last 24 hours or 7 days, whatever their open count. Also ignored once everyone has reached it.
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label htmlFor="rule-skill">Required skills</Label>
+                                <div className="flex gap-2 sm:w-1/2 sm:pr-1.5">
+                                    <Input
+                                        id="rule-skill"
+                                        placeholder="e.g. spanish"
+                                        value={newSkillTag}
+                                        onChange={(e) => setNewSkillTag(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key !== "Enter" || !newSkillTag.trim()) return;
+                                            e.preventDefault();
+                                            addSkill();
+                                        }}
+                                    />
+                                    <Button aria-label="Add skill" type="button" variant="outline" size="icon" className="shrink-0" onClick={addSkill}>
+                                        <Plus className="size-4" />
+                                    </Button>
+                                </div>
+                                {(config.requiredSkills ?? []).length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 pt-1">
+                                        {config.requiredSkills.map((skill: string) => (
+                                            <Badge key={skill} variant="secondary" className="gap-1 rounded-md">
+                                                {skill}
+                                                <button aria-label={`Remove ${skill}`} type="button" className="rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setConfig({ ...config, requiredSkills: config.requiredSkills.filter((s: string) => s !== skill) })}>
+                                                    <X className="size-3" />
+                                                </button>
+                                            </Badge>
+                                        ))}
+                                    </div>
+                                )}
+                                <p className="text-xs text-muted-foreground">A person must have every skill listed here to receive the record.</p>
+                            </div>
+                        </TabsContent>
+
+                        <TabsContent value="test" className="mt-0 space-y-3">
+                            <div>
+                                <p className="text-sm font-semibold">Simulate this draft</p>
+                                <p className="text-xs text-muted-foreground">
+                                    Try this unsaved rule on a sample record. Nothing is saved and nobody is assigned.
+                                </p>
+                            </div>
+                            <div className="flex gap-2">
+                                <div className="min-w-0 flex-1">
+                                    <Label htmlFor="rule-simulate-record" className="sr-only">Sample record</Label>
+                                    <RecordPicker key={form.entityType} id="rule-simulate-record" entity={pickerEntity(form.entityType === "OPPORTUNITY" ? "OPPORTUNITY" : "LEAD")} value={selectedRecordId || null} onChange={(id) => setSelectedRecordId(id ?? "")} placeholder="Search for a sample record" />
+                                </div>
+                                <Button type="button" disabled={!selectedRecordId || simulating} onClick={runSimulation}>
+                                    {simulating ? <Loader2 className="size-4 animate-spin" /> : "Run"}
                                 </Button>
                             </div>
 
-                            {simulateOpen && (
-                                <div className="mt-3 space-y-3">
-                                    <div className="flex gap-2">
-                                        <div className="min-w-0 flex-1">
-                                            <Label htmlFor="rule-simulate-record" className="sr-only">Sample record</Label>
-                                            <RecordPicker key={form.entityType} id="rule-simulate-record" entity={pickerEntity(form.entityType === "OPPORTUNITY" ? "OPPORTUNITY" : "LEAD")} value={selectedRecordId || null} onChange={(id) => setSelectedRecordId(id ?? "")} placeholder="Search for a sample record" />
-                                        </div>
-                                        <Button type="button" size="sm" disabled={!selectedRecordId || simulating} onClick={runSimulation}>
-                                            {simulating ? <Loader2 className="size-4 animate-spin" /> : "Run"}
-                                        </Button>
-                                    </div>
-
-                                    {simulationResult && (
-                                        <Alert variant={simulationResult.result?.assignedUserId ? "default" : "destructive"}>
-                                            <AlertDescription>
-                                                <p className="font-medium">{simulationResult.result?.reason}</p>
-                                                {simulationResult.result?.assignedUserId && (
-                                                    <p className="text-xs text-muted-foreground">
-                                                        Would assign to: {users.find((u) => u.id === simulationResult.result.assignedUserId)?.name ?? simulationResult.result.assignedUserId}
-                                                    </p>
-                                                )}
-                                                {Array.isArray(simulationResult.trace?.[0]?.candidates) && simulationResult.trace[0].candidates.length > 0 && (
-                                                    <ul className="mt-2 space-y-0.5 text-xs">
-                                                        {simulationResult.trace[0].candidates.map((candidate: any) => (
-                                                            <li key={candidate.id}>
-                                                                {candidate.name ?? candidate.id}
-                                                                {candidate.excludedReason ? ` — excluded: ${candidate.excludedReason}` : candidate.id === simulationResult.result.assignedUserId ? " — selected" : ""}
-                                                            </li>
-                                                        ))}
-                                                    </ul>
-                                                )}
-                                            </AlertDescription>
-                                        </Alert>
-                                    )}
-                                </div>
+                            {simulationResult && (
+                                <Alert variant={simulationResult.result?.assignedUserId ? "default" : "destructive"}>
+                                    <AlertDescription>
+                                        <p className="font-medium">{simulationResult.result?.reason}</p>
+                                        {simulationResult.result?.assignedUserId && (
+                                            <p className="text-xs text-muted-foreground">
+                                                Would assign to: {users.find((u) => u.id === simulationResult.result.assignedUserId)?.name ?? simulationResult.result.assignedUserId}
+                                            </p>
+                                        )}
+                                        {Array.isArray(simulationResult.trace?.[0]?.candidates) && simulationResult.trace[0].candidates.length > 0 && (
+                                            <ul className="mt-2 space-y-0.5 text-xs">
+                                                {simulationResult.trace[0].candidates.map((candidate: any) => (
+                                                    <li key={candidate.id}>
+                                                        {candidate.name ?? candidate.id}
+                                                        {candidate.excludedReason ? ` — excluded: ${candidate.excludedReason}` : candidate.id === simulationResult.result.assignedUserId ? " — selected" : ""}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        )}
+                                    </AlertDescription>
+                                </Alert>
                             )}
-                        </div>
+                        </TabsContent>
                     </div>
-                </div>
+                </Tabs>
 
-                <SheetFooter className="flex-row flex-wrap justify-end gap-2 border-t p-4">
+                <SheetFooter className="flex-row flex-wrap justify-end gap-2 border-t px-4 py-3">
                     <Button variant="outline" onClick={handleClose}>
                         Cancel
                     </Button>
-                    <Button onClick={handleSave}>
-                        Save Rule
+                    <Button disabled={saving} onClick={handleSave}>
+                        {saving ? "Saving…" : "Save rule"}
                     </Button>
                 </SheetFooter>
             </SheetContent>

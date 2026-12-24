@@ -20,6 +20,8 @@ export type UserPreferences = {
   // other on merge-patch.
   viewModes?: Record<string, string> | null;
   layoutModes?: Record<string, "split" | "full"> | null;
+  // Starred reports. Only server/report-favourites.ts changes them.
+  favouriteReports?: string[];
 };
 
 const EMPTY_PREFERENCES: UserPreferences = {};
@@ -53,8 +55,11 @@ export async function updateUserPreferencesForTenant(user: TenantUser, patch: Pa
   // There is no personal currency: it relabelled amounts without converting them. Ignore one
   // sent by an old client and drop one stored earlier.
   delete next.currencyOverride;
+  // Starred reports have their own endpoint. The update keeps what is stored now, so a star added
+  // while this was being worked out isn't lost.
+  delete next.favouriteReports;
   const updated = await queryOne<{ preferences: UserPreferences }>(
-    `update "User" set preferences = $1 where id = $2 and ${user.tenantId ? `"tenantId" = $3` : `"tenantId" is null`} returning preferences`,
+    `update "User" set preferences = $1::jsonb || case when preferences ? 'favouriteReports' then jsonb_build_object('favouriteReports', preferences -> 'favouriteReports') else '{}'::jsonb end where id = $2 and ${user.tenantId ? `"tenantId" = $3` : `"tenantId" is null`} returning preferences`,
     user.tenantId ? [next, user.id, user.tenantId] : [next, user.id],
   );
   if (!updated) throw new Error("USER_NOT_FOUND");

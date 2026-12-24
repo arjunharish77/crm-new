@@ -62,13 +62,13 @@ export function SalesGroupDialog({ onSuccess }: SalesGroupDialogProps) {
         <>
             <Button onClick={() => setOpen(true)}>
                 <Plus className="h-4 w-4" />
-                Create Group
+                Create group
             </Button>
 
             <StandardDialog
                 open={open}
                 onClose={() => setOpen(false)}
-                title="Create Sales Group"
+                title="Create sales group"
                 subtitle="Create a group to pool leads and manage assignments."
                 maxWidth="sm"
                 actions={
@@ -78,17 +78,17 @@ export function SalesGroupDialog({ onSuccess }: SalesGroupDialogProps) {
                         </Button>
                         <Button type="submit" form="create-group-form" disabled={loading}>
                             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                            {loading ? "Creating..." : "Create Group"}
+                            {loading ? "Creating…" : "Create group"}
                         </Button>
                     </>
                 }
             >
                 <form id="create-group-form" onSubmit={handleSubmit} className="space-y-4">
                     <div className="space-y-2">
-                        <Label htmlFor="sales-group-name">Group Name</Label>
+                        <Label htmlFor="sales-group-name">Group name</Label>
                         <Input
                             id="sales-group-name"
-                            placeholder="e.g. Enterprise Sales East"
+                            placeholder="e.g. Pune admissions"
                             required
                             value={form.name}
                             onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -105,14 +105,14 @@ export function SalesGroupDialog({ onSuccess }: SalesGroupDialogProps) {
                         />
                     </div>
                     <div className="space-y-2">
-                        <Label>Permission Template</Label>
+                        <Label>Permission template</Label>
                         <Select
                             value={form.permissionTemplateId || NO_TEMPLATE_VALUE}
                             onValueChange={(value) =>
                                 setForm({ ...form, permissionTemplateId: value === NO_TEMPLATE_VALUE ? "" : value })
                             }
                         >
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger aria-label="Permission template" className="w-full">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>

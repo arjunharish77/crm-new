@@ -16,7 +16,7 @@ import { isPlatformHostname, requestHostname } from "@/lib/server/tenant-brandin
 // inbound webhook receivers, SCIM (called by an external IdP), the public form submission
 // endpoint (submitted from a tenant's OWN external website via the iframe embed feature --
 // see EmbedCodeDialog.tsx -- which is unavoidably cross-site from this app's perspective), the
-// other public/*: endpoints (unsubscribe links, exports, report/invoice delivery -- all reached
+// other public/*: endpoints (unsubscribe links, exports, invoice delivery -- all reached
 // from outside a logged-in session by design), and the external developer API (/api/v1, API-key
 // authenticated, not cookie/session-based at all).
 const EXEMPT_PREFIXES = ["/api/communications/webhooks", "/api/scim/", "/api/public/", "/api/v1/"];

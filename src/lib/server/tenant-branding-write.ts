@@ -5,6 +5,7 @@ import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { withUserManagementContext } from "@/lib/server/user-management-context";
 import { assertNotImpersonating } from "@/lib/server/sessions";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
+import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { assertStorageAvailable } from "@/lib/server/usage-limits";
 import { writePrivateFile, deletePrivateFile, type PrivateFileWrite } from "@/lib/storage/file-storage";
@@ -14,13 +15,18 @@ import { BrandingError, canonicalCrmOrigin, dnsInstructions, normalizeTenantSubd
 import { workspaceBranding, type BrandingRow } from "./tenant-branding-read";
 import { checkBrandingDns } from "./tenant-branding-dns";
 
-export type BrandingActor = { id: string; tenantId: string | null; isPlatformAdmin?: boolean; isImpersonating?: boolean };
+export type BrandingActor = { id: string; tenantId: string | null; isPlatformAdmin?: boolean; isImpersonating?: boolean; /** A Super Admin working on this workspace from the platform pages; set only by platformBrandingHandler. */ forPlatform?: boolean };
 
 async function adminTransaction<T>(user: BrandingActor, work: (tx: TransactionClient, name: string) => Promise<T>) {
   if (!user.id || !user.tenantId) throw new BrandingError("FORBIDDEN", "A workspace administrator is required.", 403);
   assertNotImpersonating(user, "change workspace branding");
   return withUserManagementContext(user.tenantId, user, context => withTransaction(context, async tx => {
     const tenant = await queryOne<{ name: string; status: string }>(`select name,status from "Tenant" where id=$1 for update`, [user.tenantId], tx);
+    if (user.forPlatform) {
+      await requireSavedPlatformAdmin(user, process.env.ENFORCE_TENANT_RLS !== "true" ? tx : undefined);
+      if (!tenant) throw new BrandingError("TENANT_NOT_FOUND", "This workspace doesn't exist.", 404);
+      return work(tx, tenant.name);
+    }
     const actor = await queryOne<{ permissions: unknown }>(`select r.permissions from "User" u join "Role" r on r.id=u."roleId" and (r."tenantId"=u."tenantId" or r."tenantId" is null) where u.id=$1 and u."tenantId"=$2 and u."deletedAt" is null and coalesce(u.status,'ACTIVE')='ACTIVE'`, [user.id, user.tenantId], tx);
     if (!tenant || tenant.status !== "ACTIVE" || !actor || !isTenantAdminPermissions(actor.permissions)) throw new BrandingError("FORBIDDEN", "Only an active workspace administrator can change branding.", 403);
     return work(tx, tenant.name);

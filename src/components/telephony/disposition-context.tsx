@@ -38,13 +38,13 @@ export function DispositionContext({ open, leadId, opportunityId }: { open: bool
         <section aria-label="About this record" className="space-y-2 rounded-lg border bg-muted/40 px-3 py-2">
             {opportunity ? (
                 <div>
-                    <h3 className="pt-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Opportunity · {opportunity.title}</h3>
+                    <h3 className="pt-1 text-xs font-medium text-muted-foreground">Opportunity · {opportunity.title}</h3>
                     <RecordDetailsList objectType="OPPORTUNITY" keys={layout.dispositionOpportunity} customValues={opportunity.customFields} typeId={opportunity.opportunityTypeId} values={opportunityDetailValues(opportunity)} />
                 </div>
             ) : null}
             {lead && wantLead ? (
                 <div>
-                    <h3 className="pt-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Lead · {lead.name}</h3>
+                    <h3 className="pt-1 text-xs font-medium text-muted-foreground">Lead · {lead.name}</h3>
                     <RecordDetailsList objectType="LEAD" keys={layout.dispositionLead} customValues={lead.customFields} values={leadDetailValues(lead, { statusLabel: (status) => display(status).label })} />
                 </div>
             ) : null}

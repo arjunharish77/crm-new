@@ -1,5 +1,6 @@
 "use client";
 
+import { Table } from "@/components/ui/table";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import { CircleCheck, RefreshCw } from "lucide-react";
@@ -7,12 +8,17 @@ import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { DataTable } from "@/components/ui/data-table";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
+import { humanizeEnum } from "@/lib/display/status";
 import { StatusBadge } from "@/components/common/status-badge";
+import { HEALTH_QUEUES, healthPart, overallHealth, type SystemHealth } from "@/lib/display/system-health";
+import { errorWords, jobLabel } from "./words";
 
 // GET /api/platform-admin/jobs/dead-letter: background jobs that failed on their last retry
 // (see job-dead-letter.ts). The endpoint is read-only, so there is no retry or discard here --
@@ -31,61 +37,61 @@ type DeadLetterRow = {
 
 type TenantSummary = { id: string; name: string };
 
-type SystemHealth = {
-    status: "ok" | "degraded" | "down";
-    database: string;
-    redis: string;
-    worker: "ok" | "stale" | "unknown";
-    version: string | null;
-    heartbeats: Record<string, string | null>;
-    queues: Record<string, { waiting?: number; active?: number; delayed?: number; failed?: number } | null>;
-    failedLastDay: number | null;
-};
-
-const HEALTH_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> = { ok: "success", degraded: "warning", stale: "warning", down: "danger", error: "danger", unknown: "neutral", "not configured": "neutral" };
-
 // Round-2 plan O5: database, Redis, worker heartbeats and queue backlog at a glance.
-function SystemHealthPanel({ health }: { health: SystemHealth }) {
-    const classes = ["realtime", "operational", "heavy", "ml"];
+// Without `health` the same card is drawn, so the table under it doesn't jump when the answer comes
+// (UI review 23 Dec 2026, S2): with placeholders of the same size while the first answer is on its
+// way, and with "Not known" in every place when it couldn't be read (`failed`).
+function SystemHealthPanel({ health, failed = false }: { health?: SystemHealth; failed?: boolean }) {
+    const overall = health ? overallHealth(health) : null;
+    const loading = !health && !failed;
+    // As tall and about as wide as a status pill.
+    const pill = failed ? <StatusBadge tone="neutral">Not known</StatusBadge> : <Skeleton className="h-[22px] w-16 rounded-full" />;
+    const part = (value: string | undefined) => { if (value === undefined) return pill; const shown = healthPart(value); return <StatusBadge tone={shown.tone}>{shown.label}</StatusBadge>; };
     const age = (iso: string | null | undefined) => {
-        if (!iso) return "never";
+        if (!iso) return "Never";
         const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
         return seconds < 90 ? `${seconds} s ago` : `${Math.round(seconds / 60)} min ago`;
     };
     return (
-        <section aria-labelledby="system-health-title" className="mb-4 rounded-xl border bg-card p-4">
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-                <h2 id="system-health-title" className="text-sm font-semibold">System health</h2>
-                <StatusBadge tone={HEALTH_TONE[health.status] ?? "neutral"}>{health.status === "ok" ? "All good" : health.status === "degraded" ? "Degraded" : "Down"}</StatusBadge>
-                {health.version ? <span className="text-xs text-muted-foreground">Version {health.version}</span> : null}
-            </div>
-            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <div><dt className="text-xs text-muted-foreground">Database</dt><dd><StatusBadge tone={HEALTH_TONE[health.database] ?? "neutral"}>{health.database}</StatusBadge></dd></div>
-                <div><dt className="text-xs text-muted-foreground">Redis</dt><dd><StatusBadge tone={HEALTH_TONE[health.redis] ?? "neutral"}>{health.redis}</StatusBadge></dd></div>
-                <div><dt className="text-xs text-muted-foreground">Worker</dt><dd><StatusBadge tone={HEALTH_TONE[health.worker] ?? "neutral"}>{health.worker}</StatusBadge></dd></div>
-                <div><dt className="text-xs text-muted-foreground">Failed in the last 24 h</dt><dd className="tabular-nums">{health.failedLastDay ?? "—"}</dd></div>
-            </dl>
-            <div className="mt-3 overflow-x-auto">
-                <table className="w-full min-w-[480px] text-sm">
-                    <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 font-normal">Queue</th><th className="py-1 font-normal">Worker last seen</th><th className="py-1 text-right font-normal">Waiting</th><th className="py-1 text-right font-normal">Running</th><th className="py-1 text-right font-normal">Scheduled</th><th className="py-1 text-right font-normal">Failed (kept)</th></tr></thead>
-                    <tbody>
-                        {classes.map((name) => {
-                            const counts = health.queues?.[name];
-                            return (
-                                <tr key={name} className="border-t">
-                                    <td className="py-1.5">{queueLabel(`crm-jobs-${name}`)}</td>
-                                    <td className="py-1.5 text-muted-foreground">{age(health.heartbeats?.[name])}</td>
-                                    <td className="py-1.5 text-right tabular-nums">{counts?.waiting ?? "—"}</td>
-                                    <td className="py-1.5 text-right tabular-nums">{counts?.active ?? "—"}</td>
-                                    <td className="py-1.5 text-right tabular-nums">{counts?.delayed ?? "—"}</td>
-                                    <td className="py-1.5 text-right tabular-nums">{counts?.failed ?? "—"}</td>
-                                </tr>
-                            );
-                        })}
-                    </tbody>
-                </table>
-            </div>
-        </section>
+        <Card role="region" aria-labelledby="system-health-title" aria-busy={loading || undefined} className="mb-3 gap-0">
+            <CardContent className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    <h2 id="system-health-title" className="text-sm font-semibold">System health</h2>
+                    {overall ? <StatusBadge tone={overall.tone}>{overall.label}</StatusBadge> : failed ? pill : <>{pill}<span className="sr-only" role="status">Checking system health</span></>}
+                    {health?.version ? <span className="text-xs text-muted-foreground">Version {health.version}</span> : null}
+                </div>
+                {failed ? <p role="alert" className="text-sm">System health couldn&apos;t be read. Use Refresh to try again.</p> : null}
+                {overall && overall.reasons.length > 0 ? (
+                    <ul className="space-y-0.5 text-sm">{overall.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+                ) : null}
+                <dl className="flex flex-wrap gap-x-6 gap-y-1.5 text-sm">
+                    <div className="flex items-center gap-2"><dt className="text-muted-foreground">Database</dt><dd>{part(health?.database)}</dd></div>
+                    <div className="flex items-center gap-2"><dt className="text-muted-foreground">Redis</dt><dd>{part(health?.redis)}</dd></div>
+                    <div className="flex items-center gap-2"><dt className="text-muted-foreground">Background worker</dt><dd>{part(health?.worker)}</dd></div>
+                    <div className="flex items-center gap-2"><dt className="text-muted-foreground">Failed in the last 24 hours</dt><dd className="font-medium tabular-nums">{health ? health.failedLastDay ?? "Not known" : failed ? "Not known" : <Skeleton className="h-4 w-6" />}</dd></div>
+                </dl>
+                <div className="min-w-0 overflow-x-auto">
+                    <Table exportName="Queues" data-phone-cards>
+                        <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 font-normal">Queue</th><th className="py-1 font-normal">Worker last seen</th><th className="py-1 text-right font-normal">Waiting</th><th className="py-1 text-right font-normal">Running</th><th className="py-1 text-right font-normal">Scheduled</th><th className="py-1 text-right font-normal">Failed (kept)</th></tr></thead>
+                        <tbody>
+                            {HEALTH_QUEUES.map((name) => {
+                                const counts = health?.queues?.[name];
+                                return (
+                                    <tr key={name} className="border-t">
+                                        <td className="py-1">{queueLabel(`crm-jobs-${name}`)}</td>
+                                        <td className="py-1 text-muted-foreground">{health ? age(health.heartbeats?.[name]) : failed ? "—" : <Skeleton className="h-4 w-16" />}</td>
+                                        <td className="py-1 text-right tabular-nums">{counts?.waiting ?? "—"}</td>
+                                        <td className="py-1 text-right tabular-nums">{counts?.active ?? "—"}</td>
+                                        <td className="py-1 text-right tabular-nums">{counts?.delayed ?? "—"}</td>
+                                        <td className="py-1 text-right tabular-nums">{counts?.failed ?? "—"}</td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </Table>
+                </div>
+            </CardContent>
+        </Card>
     );
 }
 
@@ -101,7 +107,7 @@ const QUEUES: Array<{ value: string; label: string }> = [
 ];
 
 function queueLabel(name: string) {
-    return QUEUES.find((queue) => queue.value === name)?.label ?? name;
+    return QUEUES.find((queue) => queue.value === name)?.label ?? humanizeEnum(name.replace(/^crm-jobs-/, ""));
 }
 
 function formatPayload(value: unknown) {
@@ -121,7 +127,8 @@ export default function FailedJobsPage() {
     const [queueName, setQueueName] = useState<string>(ALL);
     const [tenantId, setTenantId] = useState<string>(ALL);
     const [selected, setSelected] = useState<DeadLetterRow | null>(null);
-    const [health, setHealth] = useState<SystemHealth | null>(null);
+    // undefined: the first answer hasn't arrived (a placeholder card holds its place); null: it couldn't be read (the card says so).
+    const [health, setHealth] = useState<SystemHealth | null | undefined>(undefined);
 
     const load = useCallback(() => {
         setLoading(true);
@@ -150,20 +157,33 @@ export default function FailedJobsPage() {
         return tenants.find((tenant) => tenant.id === id)?.name ?? id;
     }, [tenants]);
 
+    // The picker for which columns to show reads a column's id when its heading isn't plain text,
+    // so the right-aligned "Attempts" column carries a readable id (it used to say "attemptsMade").
     const columns = useMemo<ColumnDef<DeadLetterRow, any>[]>(() => [
         {
-            accessorKey: "jobName", header: "Job", size: 240,
+            accessorKey: "jobName", header: "Job", size: 260,
             cell: ({ row }) => (
                 <div className="min-w-0">
-                    <span className="block truncate font-medium">{row.original.jobName}</span>
-                    <span className="block truncate font-mono text-xs text-muted-foreground">{row.original.jobId}</span>
+                    <span className="block truncate font-medium">{jobLabel(row.original.jobName)}</span>
+                    <span className="block truncate font-mono text-xs text-muted-foreground" title={`Job id ${row.original.jobId}`}>{row.original.jobName}</span>
                 </div>
             ),
         },
         { accessorKey: "queueName", header: "Queue", size: 160, cell: ({ row }) => <span className="text-muted-foreground">{queueLabel(row.original.queueName)}</span> },
         { accessorKey: "tenantId", header: "Workspace", size: 180, cell: ({ row }) => <span className="block truncate">{tenantName(row.original.tenantId)}</span> },
-        { accessorKey: "errorMessage", header: "Error", size: 320, cell: ({ row }) => <span className="block truncate text-destructive">{row.original.errorMessage || "No error message"}</span> },
-        { accessorKey: "attemptsMade", header: () => <span className="block text-right">Attempts</span>, size: 90, cell: ({ row }) => <span className="block text-right tabular-nums">{row.original.attemptsMade}</span> },
+        {
+            accessorKey: "errorMessage", header: "What went wrong", size: 320,
+            cell: ({ row }) => {
+                const error = errorWords(row.original.errorMessage);
+                return (
+                    <div className="min-w-0" title={row.original.errorMessage ?? undefined}>
+                        <span className={error.code || row.original.errorMessage ? "block truncate" : "block truncate text-muted-foreground"}>{error.text}</span>
+                        {error.code ? <span className="block truncate font-mono text-xs text-muted-foreground">{error.code}</span> : null}
+                    </div>
+                );
+            },
+        },
+        { id: "Attempts", accessorFn: (row) => row.attemptsMade, header: () => <span className="block text-right">Attempts</span>, size: 90, cell: ({ row }) => <span className="block text-right tabular-nums">{row.original.attemptsMade}</span> },
         { accessorKey: "failedAt", header: "Failed", size: 170, cell: ({ row }) => <span className="text-muted-foreground">{formatWorkspaceDateTime(row.original.failedAt)}</span> },
     ], [tenantName]);
 
@@ -178,7 +198,7 @@ export default function FailedJobsPage() {
                 meta={loading || loadError ? undefined : <span className="tabular-nums">{rows.length >= LIMIT ? `Latest ${formatCount(LIMIT)}` : `${formatCount(rows.length)} failed`}</span>}
                 secondaryActions={<Button variant="outline" onClick={load} disabled={loading}><RefreshCw className="size-4" />Refresh</Button>}
             />
-            {health ? <SystemHealthPanel health={health} /> : null}
+            <SystemHealthPanel health={health ?? undefined} failed={health === null} />
             {loadError ? <ErrorState description={loadError} onRetry={load} /> : (
                 <DataTable
                     storageKey="platform-admin-failed-jobs-table"
@@ -209,8 +229,8 @@ export default function FailedJobsPage() {
                     }
                     mobileCard={(row) => (
                         <div className="space-y-1">
-                            <div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{row.jobName}</span><span className="shrink-0 text-xs text-muted-foreground">{formatWorkspaceDateTime(row.failedAt)}</span></div>
-                            <div className="truncate text-xs text-destructive">{row.errorMessage || "No error message"}</div>
+                            <div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{jobLabel(row.jobName)}</span><span className="shrink-0 text-xs text-muted-foreground">{formatWorkspaceDateTime(row.failedAt)}</span></div>
+                            <div className="truncate text-xs">{errorWords(row.errorMessage).text}</div>
                             <div className="text-xs text-muted-foreground">{queueLabel(row.queueName)} · {tenantName(row.tenantId)}</div>
                         </div>
                     )}
@@ -223,26 +243,28 @@ export default function FailedJobsPage() {
             <StandardDialog
                 open={!!selected}
                 onClose={() => setSelected(null)}
-                title={selected?.jobName ?? "Failed job"}
+                title={selected ? jobLabel(selected.jobName) : "Failed job"}
                 subtitle={selected ? `Failed ${formatWorkspaceDateTime(selected.failedAt)}` : undefined}
                 maxWidth="md"
                 actions={<Button variant="outline" onClick={() => setSelected(null)}>Close</Button>}
             >
                 {selected && (
-                    <div className="space-y-4 py-2">
-                        <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+                    <div className="space-y-3 py-2">
+                        <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
                             <div><dt className="text-xs text-muted-foreground">Queue</dt><dd>{queueLabel(selected.queueName)}</dd></div>
-                            <div><dt className="text-xs text-muted-foreground">Workspace</dt><dd className="break-all">{tenantName(selected.tenantId)}</dd></div>
-                            <div><dt className="text-xs text-muted-foreground">Job id</dt><dd className="break-all font-mono text-xs">{selected.jobId}</dd></div>
+                            <div><dt className="text-xs text-muted-foreground">Workspace</dt><dd className="break-words">{tenantName(selected.tenantId)}{selected.tenantId ? <span className="block break-all font-mono text-xs text-muted-foreground">{selected.tenantId}</span> : null}</dd></div>
                             <div><dt className="text-xs text-muted-foreground">Attempts</dt><dd className="tabular-nums">{selected.attemptsMade}</dd></div>
+                            <div><dt className="text-xs text-muted-foreground">Job name (for support)</dt><dd className="break-all font-mono text-xs">{selected.jobName}</dd></div>
+                            <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Job id (for support)</dt><dd className="break-all font-mono text-xs">{selected.jobId}</dd></div>
                         </dl>
                         <div className="space-y-1">
-                            <p className="text-xs text-muted-foreground">Error</p>
-                            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-muted p-2 text-xs">{selected.errorMessage || "No error message"}</pre>
+                            <p className="text-xs text-muted-foreground">What went wrong</p>
+                            <p className="text-sm">{errorWords(selected.errorMessage).text}</p>
+                            {selected.errorMessage ? <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-muted p-2 text-xs">{selected.errorMessage}</pre> : null}
                         </div>
                         {payload && (
                             <div className="space-y-1">
-                                <p className="text-xs text-muted-foreground">Payload</p>
+                                <p className="text-xs text-muted-foreground">Data the job was given</p>
                                 <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-muted p-2 text-xs">{payload}</pre>
                             </div>
                         )}

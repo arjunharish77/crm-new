@@ -63,7 +63,7 @@ export function InvoiceList({ invoices, canDownload, canShare }: {
                                 {invoice.supersedesInvoiceId ? <Badge tone="info">Replacement</Badge> : null}
                             </p>
                             <p className="text-xs text-muted-foreground">
-                                {formatWorkspaceDate(invoice.invoiceDate || invoice.createdAt)} · {formatMoney(invoice.totalAmount, { currency: "INR" })}
+                                {formatWorkspaceDate(invoice.invoiceDate || invoice.createdAt)} · {formatMoney(invoice.totalAmount)}
                             </p>
                             {cancelled && invoice.cancellationReason ? <p className="text-xs text-muted-foreground">Cancelled: {invoice.cancellationReason}</p> : null}
                         </div>

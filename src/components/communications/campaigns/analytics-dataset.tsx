@@ -7,11 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ErrorState } from "@/components/common/error-state";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-import { apiProblem, formatNumber, formatPercent } from "@/components/communications/campaigns/types";
+import { cn } from "@/lib/utils";
+import { formatReportDay, formatReportValue } from "@/lib/report-format";
+import { apiProblem, formatNumber, formatPercent, RUN_KIND_TEXT } from "@/components/communications/campaigns/types";
 
 // Communications P3 WP-3L datasets (GET /api/communications/analytics/<key>) as an accessible table with
-// the server's own caveats ("Attributed, not caused", "Opens are estimates", the cohort and N/A rules)
-// always shown under it, and an audited CSV download (the same endpoint with format=csv).
+// the server's own caveats ("Attributed, not caused", "Opens are estimates", what "Not measured" means)
+// always shown under it, and an audited CSV download (the same endpoint with format=csv). With `columns`
+// the table starts with those and offers the rest; the CSV always has every column.
 
 export type DatasetColumnView = { key: string; label: string; kind: "text" | "count" | "rate" | "credits" | "money" | "datetime" };
 export type DatasetResultView = {
@@ -31,8 +34,14 @@ export type DatasetResultView = {
   };
 };
 
-export function formatDatasetCell(value: unknown, kind: DatasetColumnView["kind"]): string {
-  if (value === null || value === undefined || value === "") return kind === "text" || kind === "datetime" ? "—" : "N/A";
+// Columns holding stored codes, shown in words. Record ids are left to the CSV.
+const CODE_COLUMNS = new Set(["runKind", "runStatus", "abStage", "winnerMethod"]);
+const isIdColumn = (key: string) => /Id$/.test(key);
+
+export function formatDatasetCell(value: unknown, kind: DatasetColumnView["kind"], key?: string): string {
+  if (value === null || value === undefined || value === "") return kind === "text" || kind === "datetime" ? "—" : "Not measured";
+  if (kind === "text" && /^\d{4}-\d{2}-\d{2}$/.test(String(value))) return formatReportDay(String(value));
+  if (key && CODE_COLUMNS.has(key)) return RUN_KIND_TEXT[String(value)] ?? formatReportValue(value, "code");
   if (kind === "rate") return formatPercent(typeof value === "number" ? value : Number(value));
   if (kind === "count" || kind === "credits") return formatNumber(typeof value === "number" ? value : Number(value));
   if (kind === "money") return String(value);
@@ -40,27 +49,43 @@ export function formatDatasetCell(value: unknown, kind: DatasetColumnView["kind"
   return String(value);
 }
 
+/** The columns on screen: the main ones when given, else every one that isn't a record id. */
+export function shownDatasetColumns(all: DatasetColumnView[], main: string[] | undefined, everyColumn: boolean) {
+  const readable = all.filter((column) => !isIdColumn(column.key));
+  return main && !everyColumn ? all.filter((column) => main.includes(column.key)) : readable;
+}
+
+// A wide report fits its box (it ran 326 px past it at 1440 px): long headings take two lines and
+// names and links wrap, so only a table with very many columns still scrolls sideways.
+const HEAD_CELL = "h-auto min-h-8 whitespace-normal py-1.5 align-bottom leading-tight";
+const TEXT_CELL = "min-w-36 max-w-80 whitespace-normal [overflow-wrap:anywhere]";
+
 export function DatasetTable({ result, columns, caption }: { result: DatasetResultView; columns?: string[]; caption?: string }) {
-  const shown = columns ? result.columns.filter((column) => columns.includes(column.key)) : result.columns;
+  const [everyColumn, setEveryColumn] = useState(false);
+  const shown = shownDatasetColumns(result.columns, columns, everyColumn);
+  const total = shownDatasetColumns(result.columns, undefined, true).length;
   return (
     <div className="space-y-2" data-analytics-dataset={result.key}>
       <div className="min-w-0 overflow-x-auto rounded-xl border bg-card">
         <Table>
           {caption ? <caption className="sr-only">{caption}</caption> : null}
           <TableHeader>
-            <TableRow>{shown.map((column) => <TableHead key={column.key} scope="col" className={column.kind === "text" ? undefined : "text-right"}>{column.label}</TableHead>)}</TableRow>
+            <TableRow>{shown.map((column) => <TableHead key={column.key} scope="col" className={cn(HEAD_CELL, column.kind !== "text" && "text-right")}>{column.label}</TableHead>)}</TableRow>
           </TableHeader>
           <TableBody>
             {result.rows.length === 0 ? (
               <TableRow><TableCell colSpan={shown.length} className="text-sm text-muted-foreground">Nothing in this period.</TableCell></TableRow>
             ) : result.rows.map((row, index) => (
               <TableRow key={index}>
-                {shown.map((column) => <TableCell key={column.key} className={column.kind === "text" ? "max-w-80 break-words" : "text-right tabular-nums"}>{formatDatasetCell(row[column.key], column.kind)}</TableCell>)}
+                {shown.map((column) => <TableCell key={column.key} className={column.kind === "text" ? TEXT_CELL : "text-right tabular-nums"}>{formatDatasetCell(row[column.key], column.kind, column.key)}</TableCell>)}
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </div>
+      {columns && total > shownDatasetColumns(result.columns, columns, false).length ? (
+        <Button type="button" variant="ghost" size="xs" aria-pressed={everyColumn} onClick={() => setEveryColumn((value) => !value)}>{everyColumn ? "Show the main columns" : `Show all ${total} columns`}</Button>
+      ) : null}
       <DatasetNotes result={result} />
     </div>
   );
@@ -69,7 +94,7 @@ export function DatasetTable({ result, columns, caption }: { result: DatasetResu
 export function DatasetNotes({ result }: { result: DatasetResultView }) {
   return (
     <div className="space-y-1 text-xs text-muted-foreground" data-dataset-notes>
-      <p>{result.meta.from} to {result.meta.to}, {result.meta.timeZone}. Counted by {result.meta.cohort}. {result.meta.notApplicable}</p>
+      <p>{formatReportDay(result.meta.from)} to {formatReportDay(result.meta.to)}. {result.meta.notApplicable}</p>
       <ul className="list-disc space-y-0.5 pl-5">
         {result.meta.caveats.map((caveat) => <li key={caveat}>{caveat}</li>)}
       </ul>

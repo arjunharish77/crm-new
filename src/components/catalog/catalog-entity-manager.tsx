@@ -9,10 +9,12 @@ import { ErrorState } from "@/components/common/error-state";
 // 10 near-duplicated bespoke components -- every entity's own fields differ, but the actual
 // list/dialog/save/delete shape is identical.
 import { useEffect, useState } from "react";
-import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -49,11 +51,20 @@ interface CatalogEntityManagerProps {
   // Campuses/Programs; selecting a Program shows its own Courses/Intakes/etc).
   onSelectItem?: (item: any) => void;
   selectedId?: string | null;
+  // A few facts shown in muted text after the name (city, level, dates); the description otherwise.
+  summary?: (item: any) => string | null | undefined;
+  // One line above the list, beside the Add button (what a click on a row opens).
+  hint?: string;
 }
 
-function singular(label: string) {
-  return label.endsWith("s") ? label.slice(0, -1) : label;
+/** "Universities" -> "university", "Campuses" -> "campus", "Fee plans" -> "fee plan". */
+export function singular(label: string) {
+  const text = label.toLowerCase();
+  if (text.endsWith("ies")) return `${text.slice(0, -3)}y`;
+  if (/(us|ss|x|ch|sh)es$/.test(text)) return text.slice(0, -2);
+  return text.endsWith("s") ? text.slice(0, -1) : text;
 }
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function CatalogEntityManager({
   entityKey,
@@ -64,6 +75,8 @@ export function CatalogEntityManager({
   emptyDescription,
   onSelectItem,
   selectedId,
+  summary,
+  hint,
 }: CatalogEntityManagerProps) {
   const confirmAction = useConfirm();
   const [items, setItems] = useState<any[]>([]);
@@ -131,10 +144,10 @@ export function CatalogEntityManager({
     try {
       if (editingItem) {
         await apiFetch(`/catalog/${entityKey}/${editingItem.id}`, { method: "PATCH", body: JSON.stringify(formData) });
-        toast.success(`${singular(title)} updated`);
+        toast.success(`${sentence(singular(title))} saved`);
       } else {
         await apiFetch(`/catalog/${entityKey}`, { method: "POST", body: JSON.stringify({ ...formData, parentId }) });
-        toast.success(`${singular(title)} created`);
+        toast.success(`${sentence(singular(title))} added`);
       }
       setDialogOpen(false);
       load();
@@ -146,10 +159,10 @@ export function CatalogEntityManager({
   };
 
   const handleDelete = async (item: any) => {
-    if (!(await confirmAction({ title: `Delete ${singular(title).toLowerCase()}?`, description: `"${item.name}" will be deleted. This can't be undone.`, confirmLabel: "Delete", destructive: true }))) return;
+    if (!(await confirmAction({ title: `Delete ${singular(title)}?`, description: `"${item.name}" will be deleted. This can't be undone.`, confirmLabel: "Delete", destructive: true }))) return;
     try {
       await apiFetch(`/catalog/${entityKey}/${item.id}`, { method: "DELETE" });
-      toast.success(`${singular(title)} deleted`);
+      toast.success(`${sentence(singular(title))} deleted`);
       load();
     } catch (error: any) {
       toast.error(error.message || "Failed to delete");
@@ -157,33 +170,40 @@ export function CatalogEntityManager({
   };
 
   if (!canLoad) {
-    return <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">Select a parent record above to manage {title.toLowerCase()}.</p>;
+    return <p className="text-sm text-muted-foreground">Choose a record first to see its {title.toLowerCase()}.</p>;
   }
 
+  const addButton = (
+    <Button size="sm" onClick={openCreate}>
+      <Plus className="size-4" />
+      Add {singular(title)}
+    </Button>
+  );
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-bold">{title}</h3>
-        <Button size="sm" onClick={openCreate}>
-          <Plus className="size-4" />
-          Add {singular(title)}
-        </Button>
+    <div className="min-w-0">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 text-sm text-muted-foreground">{hint ?? (loading || loadError ? "" : `${items.length.toLocaleString()} ${items.length === 1 ? singular(title) : title.toLowerCase()}`)}</p>
+        {addButton}
       </div>
 
       {loading ? (
-        <p className="text-sm text-muted-foreground">Loading...</p>
+        <Skeleton className="h-24 w-full" aria-label="Loading" />
       ) : loadError ? <ErrorState description={loadError} onRetry={load} /> : items.length === 0 ? (
-        <EmptyState title={`No ${title.toLowerCase()} yet`} description={emptyDescription} />
+        <EmptyState variant="inline" title={`No ${title.toLowerCase()} yet`} description={emptyDescription} />
       ) : (
-        <div className="space-y-2">
+        // Plain rows (settings standard, 24 Dec 2026): one line each, no box around a row.
+        <div className="divide-y rounded-lg border">
           {items.map((item) => {
             const selected = selectedId === item.id;
             const selectable = !!onSelectItem;
+            const facts = summary?.(item) ?? item.description;
             return (
               <div
                 key={item.id}
                 role={selectable ? "button" : undefined}
                 tabIndex={selectable ? 0 : undefined}
+                aria-label={selectable ? `Open ${item.name}` : undefined}
                 onClick={selectable ? () => onSelectItem!(item) : undefined}
                 onKeyDown={selectable ? (event) => {
                   if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
@@ -192,22 +212,22 @@ export function CatalogEntityManager({
                   }
                 } : undefined}
                 className={cn(
-                  "flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3",
-                  selectable && "cursor-pointer transition-colors hover:bg-accent",
-                  selected && "border-primary bg-primary/5",
+                  "flex min-h-8 min-w-0 items-center gap-2 py-0.5 pl-3 pr-1 first:rounded-t-lg last:rounded-b-lg",
+                  selectable && "cursor-pointer transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  selected && "bg-selected",
                 )}
               >
-                <div className="min-w-0 flex-1 basis-40">
-                  <p className="truncate text-sm font-semibold">{item.name}</p>
-                  {item.description ? <p className="truncate text-xs text-muted-foreground">{item.description}</p> : null}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button size="icon-sm" variant="ghost" onClick={(event) => { event.stopPropagation(); openEdit(item); }} aria-label={`Edit ${item.name}`}>
-                    <Pencil className="size-4" />
+                <span className="min-w-0 shrink truncate text-sm font-medium">{item.name}</span>
+                {facts ? <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{facts}</span> : <span className="flex-1" />}
+                {item.isActive === false ? <Badge tone="neutral">Inactive</Badge> : null}
+                <div className="flex shrink-0 items-center">
+                  <Button size="icon-xs" variant="ghost" onClick={(event) => { event.stopPropagation(); openEdit(item); }} aria-label={`Edit ${item.name}`}>
+                    <Pencil className="size-3.5" />
                   </Button>
-                  <Button size="icon-sm" variant="ghost" onClick={(event) => { event.stopPropagation(); handleDelete(item); }} aria-label={`Delete ${item.name}`}>
-                    <Trash2 className="size-4" />
+                  <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-destructive" onClick={(event) => { event.stopPropagation(); handleDelete(item); }} aria-label={`Delete ${item.name}`}>
+                    <Trash2 className="size-3.5" />
                   </Button>
+                  {selectable ? <ChevronRight className="mx-1 size-4 text-muted-foreground" aria-hidden /> : null}
                 </div>
               </div>
             );
@@ -225,16 +245,16 @@ export function CatalogEntityManager({
             <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={saving}>Cancel</Button>
             <Button onClick={handleSubmit} disabled={saving}>
               {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-              {saving ? "Saving..." : editingItem ? "Update" : "Create"}
+              {saving ? "Saving…" : editingItem ? "Save changes" : `Add ${singular(title)}`}
             </Button>
           </>
         }
       >
-        <div className="space-y-4">
+        <div className="grid items-start gap-3 sm:grid-cols-2">
           {fields.map((field) => {
             if (field.type === "boolean") {
               return (
-                <label key={field.key} className="flex items-center gap-2 text-sm">
+                <label key={field.key} className="flex items-center gap-2 text-sm sm:col-span-2">
                   <Checkbox
                     checked={!!formData[field.key]}
                     onCheckedChange={(checked) => setFormData({ ...formData, [field.key]: !!checked })}
@@ -244,12 +264,12 @@ export function CatalogEntityManager({
               );
             }
             return (
-              <div key={field.key} className="space-y-1.5">
+              <div key={field.key} className={cn("space-y-1", (field.type === "textarea" || field.key === "name") && "sm:col-span-2")}>
                 <Label htmlFor={`catalog-field-${field.key}`}>{field.label}</Label>
                 {field.type === "textarea" ? (
                   <Textarea
                     id={`catalog-field-${field.key}`}
-                    rows={3}
+                    rows={2}
                     value={String(formData[field.key] ?? "")}
                     onChange={(event) => setFormData({ ...formData, [field.key]: event.target.value })}
                   />

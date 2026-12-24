@@ -23,6 +23,11 @@ import { useFeature } from "@/components/auth/feature-gate";
 import { useAuth } from "@/providers/auth-provider";
 import { InvoicesPanel } from "./invoice-list";
 import { PAYOUT_STATUS } from "./payout-actions";
+import { formatMoney } from "@/lib/display/format";
+import { eventLabel, plainStatus } from "@/lib/display/labels";
+
+// Commission is recorded in rupees (the invoice list shows it the same way).
+const money = (amount: number | string) => formatMoney(amount);
 
 type Payout = {
     id: string;
@@ -279,7 +284,7 @@ export function PartnerPayouts() {
 
     if (!payoutsEnabled) {
         return (
-            <div className="mx-auto max-w-[1200px] p-4 md:p-6">
+            <div className="mx-auto min-w-0 max-w-[1680px]">
                 <EmptyState title="Payouts isn't enabled" description="This feature isn't enabled for your workspace. Contact your admin if you think this is a mistake." />
             </div>
         );
@@ -311,7 +316,7 @@ export function PartnerPayouts() {
             {profile && !(taxReadiness && !taxReady) && (
                 <div className="mt-4 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3">
                     <div className="min-w-0 flex-1 basis-40">
-                        <p className="text-sm font-medium">My Profile</p>
+                        <p className="text-sm font-medium">My profile</p>
                         <p className="break-words text-xs text-muted-foreground">{profile.legalBusinessName || "No business name on file"}</p>
                     </div>
                     <Button size="sm" variant="outline" onClick={openChangeRequest} disabled={!!pendingChangeRequest}>
@@ -362,7 +367,7 @@ export function PartnerPayouts() {
                     })}
                     {myChangeRequests.length > 0 && (
                         <div className="space-y-1.5 border-t pt-3">
-                            <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Your requests</p>
+                            <p className="text-xs font-medium text-muted-foreground">Your requests</p>
                             {myChangeRequests.slice(0, 5).map((request) => (
                                 <div key={request.id} className="flex min-w-0 flex-wrap items-center justify-between text-xs">
                                     <span className="text-muted-foreground">{formatWorkspaceDateTime(request.createdAt)}</span>
@@ -380,7 +385,7 @@ export function PartnerPayouts() {
                 <Accordion type="single" collapsible>
                     <AccordionItem value="invoice-template" className="border-b-0">
                         <AccordionTrigger className="px-4 py-3 text-sm font-bold hover:no-underline">
-                            Invoice Template
+                            Invoice template
                         </AccordionTrigger>
                         <AccordionContent className="px-4">
                             <p className="mb-4 text-xs text-muted-foreground">
@@ -410,7 +415,7 @@ export function PartnerPayouts() {
                                     />
                                 </div>
                                 <Button size="sm" onClick={handleSaveTemplate} disabled={savingTemplate}>
-                                    {savingTemplate ? "Saving..." : "Save Template"}
+                                    {savingTemplate ? "Saving…" : "Save Template"}
                                 </Button>
                             </div>
                         </AccordionContent>
@@ -422,7 +427,7 @@ export function PartnerPayouts() {
                 <TableSkeleton rows={4} columns={3} />
             ) : (
                 <>
-                    <h2 className="mt-6 mb-2 text-sm font-semibold">Payouts</h2>
+                    <h2 className="mt-4 mb-2 text-sm font-semibold">Payouts</h2>
                     {payouts.length === 0 ? (
                         <EmptyState title="No payouts yet" description="Payouts appear here once a cycle including your commission is generated." />
                     ) : (
@@ -435,7 +440,7 @@ export function PartnerPayouts() {
                                         </span>
                                         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                                             <span className="text-sm font-bold">
-                                                ₹{payout.totalCommissionAmount.toLocaleString()}
+                                                {money(payout.totalCommissionAmount)}
                                             </span>
                                             <Badge tone={PAYOUT_STATUS[payout.status]?.tone ?? "neutral"}>{PAYOUT_STATUS[payout.status]?.label ?? payout.status}</Badge>
                                             {payout.status === "APPROVED" && (
@@ -471,7 +476,7 @@ export function PartnerPayouts() {
                         </div>
                     )}
 
-                    <h2 className="mt-6 mb-2 text-sm font-semibold">Invoices</h2>
+                    <h2 className="mt-4 mb-2 text-sm font-semibold">Invoices</h2>
                     <InvoicesPanel
                         path="/partners/me/invoices"
                         emptyDescription="Invoices appear here once you generate one for an approved payout."
@@ -479,7 +484,7 @@ export function PartnerPayouts() {
                         canShare={(invoice) => invoice.partnerId === user?.id}
                     />
 
-                    <Separator className="my-6" />
+                    <Separator className="my-4" />
 
                     <h2 className="mb-2 text-sm font-semibold">Commission ledger</h2>
                     {ledger.length === 0 ? (
@@ -490,13 +495,13 @@ export function PartnerPayouts() {
                                 <div key={entry.id} className="rounded-xl border bg-card p-3">
                                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
                                         <div>
-                                            <p className="text-sm font-semibold">{entry.entryType}</p>
+                                            <p className="text-sm font-semibold">{plainStatus(entry.entryType)}</p>
                                             <p className="break-words text-xs text-muted-foreground">
-                                                {formatWorkspaceDateTime(entry.createdAt)} {entry.triggerEvent ? `· ${entry.triggerEvent}` : ""}
+                                                {formatWorkspaceDateTime(entry.createdAt)} {entry.triggerEvent ? `· ${eventLabel(entry.triggerEvent)}` : ""}
                                             </p>
                                         </div>
                                         <span className="text-sm font-bold">
-                                            {entry.entryType === "CORRECTION_DEBIT" ? "-" : "+"}₹{entry.commissionAmount.toLocaleString()}
+                                            {entry.entryType === "CORRECTION_DEBIT" ? "−" : "+"}{money(entry.commissionAmount)}
                                         </span>
                                     </div>
                                 </div>
@@ -509,7 +514,7 @@ export function PartnerPayouts() {
             <StandardDialog
                 open={!!breakdownTarget}
                 onClose={() => { setBreakdownTarget(null); setBreakdown(null); }}
-                title="Payout Breakdown"
+                title="Payout breakdown"
                 maxWidth="sm"
                 actions={
                     breakdownTarget ? (
@@ -517,7 +522,7 @@ export function PartnerPayouts() {
                             <Button variant="outline" asChild>
                                 <a href={`/api/payouts/${breakdownTarget.id}/statement`} target="_blank" rel="noreferrer">
                                     <Download className="size-4" />
-                                    Download Statement
+                                    Download statement
                                 </a>
                             </Button>
                             <Button
@@ -525,7 +530,7 @@ export function PartnerPayouts() {
                                 onClick={() => { setDisputeTarget(breakdownTarget); setDisputeReason(""); }}
                             >
                                 <FileWarning className="size-4" />
-                                Raise a Dispute
+                                Raise a dispute
                             </Button>
                         </>
                     ) : null
@@ -536,18 +541,18 @@ export function PartnerPayouts() {
                 ) : breakdownError ? <ErrorState description="Payout details could not be loaded." onRetry={() => breakdownTarget && openBreakdown(breakdownTarget)} /> : breakdown ? (
                     <div className="min-w-0 space-y-4 break-words">
                         <div>
-                            <p className="text-xs font-bold uppercase text-muted-foreground">Cycle</p>
+                            <p className="text-xs font-medium text-muted-foreground">Cycle</p>
                             <p className="text-sm">{breakdown.cycle.cycleLabel}</p>
                         </div>
 
                         {disputes.length > 0 && (
                             <div className="space-y-2">
-                                <p className="text-xs font-bold uppercase text-muted-foreground">Disputes</p>
+                                <p className="text-xs font-medium text-muted-foreground">Disputes</p>
                                 {disputes.map((dispute) => (
                                     <div key={dispute.id} className="rounded-lg border bg-surface-container-low p-2 text-xs">
                                         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                                             <span className="font-semibold">{dispute.reason}</span>
-                                            <Badge variant="outline" className="rounded-md text-xs">{dispute.status}</Badge>
+                                            <Badge variant="outline" className="rounded-md text-xs">{plainStatus(dispute.status)}</Badge>
                                         </div>
                                         {dispute.resolutionNotes && <p className="mt-1 text-muted-foreground">{dispute.resolutionNotes}</p>}
                                     </div>
@@ -556,7 +561,7 @@ export function PartnerPayouts() {
                         )}
 
                         <div>
-                            <p className="mb-1 text-xs font-bold uppercase text-muted-foreground">Included Conversions</p>
+                            <p className="mb-1 text-xs font-medium text-muted-foreground">Included conversions</p>
                             {breakdown.ledgerEntries.length === 0 ? (
                                 <p className="break-words text-xs text-muted-foreground">No ledger entries in this cycle.</p>
                             ) : (
@@ -564,13 +569,13 @@ export function PartnerPayouts() {
                                     {breakdown.ledgerEntries.map((entry) => (
                                         <div key={entry.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-2 text-xs">
                                             <span>
-                                                {entry.entryType}
-                                                {entry.triggerEvent ? ` · ${entry.triggerEvent}` : ""}
+                                                {plainStatus(entry.entryType)}
+                                                {entry.triggerEvent ? ` · ${eventLabel(entry.triggerEvent)}` : ""}
                                                 {" · "}
                                                 {formatWorkspaceDateTime(entry.createdAt)}
                                             </span>
                                             <span className="font-semibold">
-                                                {entry.entryType === "CORRECTION_DEBIT" ? "-" : "+"}₹{entry.commissionAmount.toLocaleString()}
+                                                {entry.entryType === "CORRECTION_DEBIT" ? "−" : "+"}{money(entry.commissionAmount)}
                                             </span>
                                         </div>
                                     ))}
@@ -579,7 +584,7 @@ export function PartnerPayouts() {
                         </div>
 
                         <div>
-                            <p className="mb-1 text-xs font-bold uppercase text-muted-foreground">History</p>
+                            <p className="mb-1 text-xs font-medium text-muted-foreground">History</p>
                             {breakdown.history.length === 0 ? (
                                 <p className="break-words text-xs text-muted-foreground">No status changes recorded yet.</p>
                             ) : (
@@ -589,8 +594,8 @@ export function PartnerPayouts() {
                                             <span className="text-muted-foreground">{formatWorkspaceDateTime(event.createdAt)} · </span>
                                             {event.metadata?.hold?.after === true && "Placed on hold"}
                                             {event.metadata?.hold?.after === false && "Hold released"}
-                                            {event.metadata?.status && `Status changed to ${event.metadata.status.after}`}
-                                            {event.metadata?.adjustment && `Adjustment: ${event.metadata.adjustment.direction} ₹${event.metadata.adjustment.amount} (${event.metadata.adjustment.reason})`}
+                                            {event.metadata?.status && `Status changed to ${plainStatus(event.metadata.status.after)}`}
+                                            {event.metadata?.adjustment && `Adjustment: ${plainStatus(event.metadata.adjustment.direction)} ${money(event.metadata.adjustment.amount)} (${event.metadata.adjustment.reason})`}
                                             {!event.metadata?.hold && !event.metadata?.status && !event.metadata?.adjustment && event.action}
                                         </div>
                                     ))}
@@ -610,7 +615,7 @@ export function PartnerPayouts() {
                     <>
                         <Button variant="ghost" onClick={() => setDisputeTarget(null)}>Cancel</Button>
                         <Button variant="destructive" onClick={handleRaiseDispute} disabled={!disputeReason.trim() || submittingDispute}>
-                            {submittingDispute ? "Submitting..." : "Submit Dispute"}
+                            {submittingDispute ? "Submitting…" : "Submit Dispute"}
                         </Button>
                     </>
                 }

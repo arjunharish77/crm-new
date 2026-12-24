@@ -29,13 +29,18 @@ describe("one call's access (C3)", () => {
     db.queryOne.mockResolvedValueOnce({ ...call, agentId: "rep" });
     expect((await getCallLogForUser(rep as any, "c1")).terminal).toBe(true);
   });
-  it("a user who got the incoming-call popup sees the unmatched call", async () => {
-    db.queryOne.mockResolvedValueOnce(call).mockResolvedValueOnce({ found: 1 });
+  it("a manager sees the calls of the people below them (hierarchy, 23 Dec 2026)", async () => {
+    db.queryOne.mockResolvedValueOnce(call).mockResolvedValueOnce({ id: "someone" });
     expect((await getCallLogForUser(rep as any, "c1")).id).toBe("c1");
-    expect(db.queryOne.mock.calls[1][0]).toContain(`data->>'callLogId'`);
+    expect(db.queryOne.mock.calls[1][1]).toEqual(["t1", "rep", "someone"]);
+  });
+  it("a user who got the incoming-call popup sees the unmatched call", async () => {
+    db.queryOne.mockResolvedValueOnce(call).mockResolvedValueOnce(null).mockResolvedValueOnce({ found: 1 });
+    expect((await getCallLogForUser(rep as any, "c1")).id).toBe("c1");
+    expect(db.queryOne.mock.calls[2][0]).toContain(`data->>'callLogId'`);
   });
   it("anyone else is refused, and another workspace's call is not found", async () => {
-    db.queryOne.mockResolvedValueOnce(call).mockResolvedValueOnce(null);
+    db.queryOne.mockResolvedValueOnce(call).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     await expect(getCallLogForUser(rep as any, "c1")).rejects.toThrow("FORBIDDEN");
     db.queryOne.mockResolvedValueOnce(null);
     await expect(getCallLogForUser(rep as any, "c1")).rejects.toThrow("CALL_LOG_NOT_FOUND");

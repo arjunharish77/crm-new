@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Monitor, Smartphone } from "lucide-react";
 import type { PreviewResponse } from "@/components/communications/templates/builder/types";
 import { linkDecisionText } from "@/components/communications/templates/builder/issue-copy";
+import { segmentedItemClass, segmentedListClass } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -29,6 +30,7 @@ export function EmailPreview({
   loadImages,
   onLoadImagesChange,
   error,
+  hint,
   variableLabel,
 }: {
   preview: PreviewResponse | null;
@@ -36,6 +38,8 @@ export function EmailPreview({
   loadImages: boolean;
   onLoadImagesChange: (value: boolean) => void;
   error?: string | null;
+  /** What the preview is waiting for, when nothing is wrong yet. */
+  hint?: string | null;
   /** Optional (TB-07): the label to show for a variable key in the masked / missing lists. */
   variableLabel?: (key: string) => string;
 }) {
@@ -58,16 +62,16 @@ export function EmailPreview({
   return (
     <div className="space-y-3" aria-busy={loading}>
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="Preview width" className="inline-flex rounded-xl border p-0.5">
+        <div role="group" aria-label="Preview width" className={segmentedListClass}>
           {(["desktop", "mobile"] as const).map((key) => (
             <button
               key={key}
               type="button"
               aria-pressed={device === key}
               onClick={() => setDevice(key)}
-              className={cn("inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", device === key && "bg-muted font-medium")}
+              className={segmentedItemClass(device === key)}
             >
-              {key === "desktop" ? <Monitor className="size-3.5" aria-hidden /> : <Smartphone className="size-3.5" aria-hidden />}
+              {key === "desktop" ? <Monitor aria-hidden /> : <Smartphone aria-hidden />}
               {key === "desktop" ? "Desktop" : "Mobile"}
             </button>
           ))}
@@ -83,6 +87,7 @@ export function EmailPreview({
         {loading ? <span className="text-xs text-muted-foreground" role="status">Updating preview…</span> : null}
       </div>
       {error ? <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-2 text-sm text-destructive" role="alert">{error}</p> : null}
+      {hint ? <p className="text-sm text-muted-foreground">{hint}</p> : null}
       {preview?.subject ? <p className="text-sm"><span className="text-muted-foreground">Subject: </span>{preview.subject}</p> : null}
       <div ref={frameBox} className="overflow-hidden rounded-xl border bg-muted/40 p-2">
         {preview?.html ? (
@@ -98,7 +103,7 @@ export function EmailPreview({
             />
           </div>
         ) : (
-          <p className="p-6 text-center text-sm text-muted-foreground">{loading ? "Rendering…" : "The preview appears here."}</p>
+          <p className="p-4 text-center text-sm text-muted-foreground">{loading ? "Rendering…" : "The preview appears here."}</p>
         )}
       </div>
       {preview?.html ? (

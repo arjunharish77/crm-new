@@ -7,17 +7,22 @@ import { ErrorState } from "@/components/common/error-state";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { AudioLines, Megaphone, Plus, Pencil, Trash2, Users, BarChart3 } from "lucide-react";
+import { AudioLines, Plus, Pencil, Trash2, Users, BarChart3 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { IconButton } from "@/components/ui/icon-button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EmptyState } from "@/components/common/empty-state";
+import { humanizeEnum } from "@/lib/display/status";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
+import { plainStatus } from "@/lib/display/labels";
 
 type CallCampaign = {
     id: string;
@@ -38,6 +43,9 @@ type CallCampaign = {
 };
 
 type Option = { id: string; name: string };
+
+// The shared Select can't hold an empty value, so "None" and "Any team" use this and are saved as empty.
+const NONE_VALUE = "__none__";
 
 function emptyCampaign(): Partial<CallCampaign> {
     return {
@@ -105,80 +113,79 @@ function CallCampaignsSettingsPageContent() {
     };
 
     return (
-        <div className="min-w-0 space-y-4">
-            <PageHeader title="Call campaigns" description="Configure outbound campaigns, retry rules and calling windows." actions={
+        <div className="min-w-0">
+            <PageHeader title="Call campaigns" description="Lists of people to call, who dials them and how often to retry." actions={
                 <Button onClick={() => setDialog({ open: true, campaign: emptyCampaign() })}>
                     <Plus className="size-4" />
-                    Add Campaign
+                    Add campaign
                 </Button>
             } />
 
             {loading ? (
-                <p className="text-sm text-muted-foreground">Loading...</p>
+                <p className="text-sm text-muted-foreground">Loading…</p>
             ) : loadError ? (
                 <ErrorState description={loadError} onRetry={load} />
             ) : campaigns.length === 0 ? (
-                <Card className="p-6 text-center text-sm text-muted-foreground">No call campaigns yet.</Card>
+                <div className="rounded-lg border bg-card">
+                    <EmptyState variant="inline" title="No call campaigns yet" description="A campaign is a list of people to call, worked by a team or dialled by a voice bot." action={<Button size="sm" variant="outline" onClick={() => setDialog({ open: true, campaign: emptyCampaign() })}><Plus className="size-4" />Add campaign</Button>} />
+                </div>
             ) : (
-                <div className="space-y-2">
-                    {campaigns.map((campaign) => {
-                        const total = totalMembers(campaign.memberCounts);
-                        const completed = campaign.memberCounts?.COMPLETED ?? 0;
-                        return (
-                            <Card key={campaign.id} className="p-3">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <Megaphone className="size-4 text-primary" />
-                                        <span className="font-bold">{campaign.name}</span>
-                                        <Badge variant={campaign.status === "ACTIVE" ? "default" : "outline"}>{campaign.status}</Badge>
-                                        {campaign.dialledBy === "BOT" ? <Badge variant="secondary" className="gap-1"><AudioLines className="size-3" aria-hidden />Voice bot</Badge> : null}
-                                        <span className="text-xs text-muted-foreground">
-                                            {completed}/{total} completed
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center gap-1">
-                                        {campaign.status !== "ACTIVE" ? (
-                                            <Button size="sm" variant="outline" onClick={() => setStatus(campaign, "ACTIVE")}>
-                                                Activate
-                                            </Button>
-                                        ) : (
-                                            <Button size="sm" variant="outline" onClick={() => setStatus(campaign, "PAUSED")}>
-                                                Pause
-                                            </Button>
-                                        )}
-                                        <Button size="sm" variant="outline" onClick={() => addAudience(campaign)}>
-                                            <Users className="size-3.5" />
-                                            Add Audience
-                                        </Button>
-                                        {campaign.status === "ACTIVE" && campaign.dialledBy !== "BOT" && (
-                                            <Link href={`/dashboard/call-center/campaigns/${campaign.id}`}>
-                                                <Button size="sm">Work Campaign</Button>
-                                            </Link>
-                                        )}
-                                        <Button variant="ghost" size="icon" onClick={() => setDialog({ open: true, campaign })}>
-                                            <Pencil className="size-4" />
-                                        </Button>
-                                        <Button variant="ghost" size="icon" onClick={() => remove(campaign)}>
-                                            <Trash2 className="size-4" />
-                                        </Button>
-                                    </div>
-                                </div>
-                                {total > 0 && (
-                                    <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
-                                        {Object.entries(campaign.memberCounts).map(([status, count]) => (
-                                            <Badge key={status} variant="outline">
-                                                {status}: {count}
-                                            </Badge>
-                                        ))}
-                                        <Link href={`/dashboard/settings/calling/campaigns/${campaign.id}/analytics`} className="inline-flex items-center gap-1 text-primary hover:underline">
-                                            <BarChart3 className="size-3.5" />
-                                            Analytics
-                                        </Link>
-                                    </div>
-                                )}
-                            </Card>
-                        );
-                    })}
+                <div className="overflow-hidden rounded-lg border bg-card">
+                    <Table exportName="Call campaigns">
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Campaign</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead>Dialled by</TableHead>
+                                <TableHead>Progress</TableHead>
+                                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {campaigns.map((campaign) => {
+                                const total = totalMembers(campaign.memberCounts);
+                                const completed = campaign.memberCounts?.COMPLETED ?? 0;
+                                // The counts per state stay available: as the tooltip of the progress figure.
+                                const breakdown = Object.entries(campaign.memberCounts ?? {}).map(([status, count]) => `${humanizeEnum(status)}: ${count}`).join(" · ");
+                                return (
+                                    <TableRow key={campaign.id}>
+                                        <TableCell className="max-w-0 w-full truncate font-medium" title={campaign.description || undefined}>{campaign.name}</TableCell>
+                                        <TableCell><Badge variant={campaign.status === "ACTIVE" ? "default" : "outline"}>{plainStatus(campaign.status)}</Badge></TableCell>
+                                        <TableCell>{campaign.dialledBy === "BOT" ? <span className="inline-flex items-center gap-1"><AudioLines className="size-3.5" aria-hidden />Voice bot</span> : "People"}</TableCell>
+                                        <TableCell>
+                                            {total > 0 ? (
+                                                <Link href={`/dashboard/settings/calling/campaigns/${campaign.id}/analytics`} title={breakdown} className="inline-flex items-center gap-1 text-primary hover:underline">
+                                                    <BarChart3 className="size-3.5" aria-hidden />{completed} of {total} completed
+                                                </Link>
+                                            ) : <span className="text-muted-foreground">Nobody added yet</span>}
+                                        </TableCell>
+                                        <TableCell>
+                                            <div className="flex items-center justify-end gap-1">
+                                                {campaign.status === "ACTIVE" && campaign.dialledBy !== "BOT" && (
+                                                    <Button size="sm" asChild><Link href={`/dashboard/call-center/campaigns/${campaign.id}`}>Work campaign</Link></Button>
+                                                )}
+                                                {campaign.status !== "ACTIVE" ? (
+                                                    <Button size="sm" variant="outline" onClick={() => setStatus(campaign, "ACTIVE")}>
+                                                        Activate
+                                                    </Button>
+                                                ) : (
+                                                    <Button size="sm" variant="outline" onClick={() => setStatus(campaign, "PAUSED")}>
+                                                        Pause
+                                                    </Button>
+                                                )}
+                                                <Button size="sm" variant="outline" onClick={() => addAudience(campaign)} aria-label={`Add audience to ${campaign.name}`}>
+                                                    <Users className="size-3.5" />
+                                                    Add audience
+                                                </Button>
+                                                <IconButton label={`Edit ${campaign.name}`} onClick={() => setDialog({ open: true, campaign })}><Pencil className="size-4" /></IconButton>
+                                                <IconButton label={`Delete ${campaign.name}`} onClick={() => remove(campaign)}><Trash2 className="size-4" /></IconButton>
+                                            </div>
+                                        </TableCell>
+                                    </TableRow>
+                                );
+                            })}
+                        </TableBody>
+                    </Table>
                 </div>
             )}
 
@@ -290,38 +297,52 @@ function CampaignDialog({
         <StandardDialog
             open
             onClose={onClose}
-            title={campaign.id ? "Edit Call Campaign" : "Add Call Campaign"}
-            maxWidth="lg"
+            title={campaign.id ? "Edit call campaign" : "Add call campaign"}
+            maxWidth="md"
             actions={
                 <>
                     <Button variant="outline" onClick={onClose}>
                         Cancel
                     </Button>
                     <Button disabled={saving} onClick={save}>
-                        {saving ? "Saving..." : "Save"}
+                        {saving ? "Saving…" : "Save"}
                     </Button>
                 </>
             }
         >
-            <div className="space-y-4">
-                <div className="space-y-1.5">
-                    <Label>Name</Label>
-                    <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="space-y-1.5 sm:col-span-2">
+                        <Label htmlFor="campaign-name">Name</Label>
+                        <Input id="campaign-name" value={name} onChange={(e) => setName(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="campaign-module">Module</Label>
+                        <Select value={module} onValueChange={(value) => setModule(value as CallCampaign["module"])}>
+                            <SelectTrigger id="campaign-module" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="LEAD">Lead</SelectItem>
+                                <SelectItem value="OPPORTUNITY">Opportunity</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
                 </div>
                 <div className="space-y-1.5">
-                    <Label>Description</Label>
-                    <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+                    <Label htmlFor="campaign-description">Description</Label>
+                    <Textarea id="campaign-description" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
                 </div>
 
                 {voiceBotCalling.canCall || botDialled ? (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div className="space-y-1.5">
                             <Label htmlFor="campaign-dialled-by">Dialled by</Label>
-                            <select id="campaign-dialled-by" className="w-full rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-60" value={dialledBy} disabled={dialledLocked}
-                                aria-describedby="campaign-dialled-by-help" onChange={(e) => setDialledBy(e.target.value as CallCampaign["dialledBy"])}>
-                                <option value="PEOPLE">People (from the Call center)</option>
-                                <option value="BOT">A voice bot</option>
-                            </select>
+                            <Select value={dialledBy} disabled={dialledLocked} onValueChange={(value) => setDialledBy(value as CallCampaign["dialledBy"])}>
+                                <SelectTrigger id="campaign-dialled-by" aria-describedby="campaign-dialled-by-help" className="w-full"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="PEOPLE">People (from the Call center)</SelectItem>
+                                    <SelectItem value="BOT">A voice bot</SelectItem>
+                                </SelectContent>
+                            </Select>
                             <p id="campaign-dialled-by-help" className="text-xs text-muted-foreground">
                                 {dialledLocked ? "Pause the campaign to change who dials it." : botDialled ? "The bot calls each member within its calling hours and daily limit, with its own retries. Its summary and answers go on each record." : "Agents take the next call from the campaign in the Call center."}
                             </p>
@@ -329,108 +350,97 @@ function CampaignDialog({
                         {botDialled ? (
                             <div className="space-y-1.5">
                                 <Label htmlFor="campaign-voice-bot">Bot</Label>
-                                <select id="campaign-voice-bot" className="w-full rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-60" value={voiceBotId} disabled={dialledLocked} onChange={(e) => setVoiceBotId(e.target.value)}>
-                                    <option value="">{voiceBots.length ? "Choose a bot" : "No live bots yet"}</option>
-                                    {voiceBots.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
-                                    {voiceBotId && !voiceBots.some((option) => option.id === voiceBotId) ? <option value={voiceBotId}>A bot that isn&apos;t live</option> : null}
-                                </select>
+                                <Select value={voiceBotId} disabled={dialledLocked} onValueChange={setVoiceBotId}>
+                                    <SelectTrigger id="campaign-voice-bot" className="w-full"><SelectValue placeholder={voiceBots.length ? "Choose a bot" : "No live bots yet"} /></SelectTrigger>
+                                    <SelectContent>
+                                        {voiceBots.map((option) => <SelectItem key={option.id} value={option.id}>{option.name}</SelectItem>)}
+                                        {voiceBotId && !voiceBots.some((option) => option.id === voiceBotId) ? <SelectItem value={voiceBotId}>A bot that isn&apos;t live</SelectItem> : null}
+                                    </SelectContent>
+                                </Select>
                             </div>
                         ) : null}
                     </div>
                 ) : null}
 
-                <div className="space-y-1.5">
-                    <Label>Module</Label>
-                    <select className="w-full rounded-md border bg-background px-3 py-2 text-sm" value={module} onChange={(e) => setModule(e.target.value as any)}>
-                        <option value="LEAD">Lead</option>
-                        <option value="OPPORTUNITY">Opportunity</option>
-                    </select>
-                </div>
-
-                <div className="space-y-1.5">
-                    <Label>Audience Source</Label>
-                    <select
-                        className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                        value={audienceType}
-                        onChange={(e) => setAudienceType(e.target.value as any)}
-                    >
-                        <option value="MANUAL">Manual selection</option>
-                        <option value="LEAD_LIST">List</option>
-                        <option value="SAVED_VIEW">Saved View</option>
-                    </select>
-                </div>
-
-                {audienceType === "LEAD_LIST" && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="space-y-1.5">
-                        <Label>List</Label>
-                        <select className="w-full rounded-md border bg-background px-3 py-2 text-sm" value={leadListId} onChange={(e) => setLeadListId(e.target.value)}>
-                            <option value="">Select a list</option>
-                            {leadLists.map((option) => (
-                                <option key={option.id} value={option.id}>
-                                    {option.name}
-                                </option>
-                            ))}
-                        </select>
+                        <Label htmlFor="campaign-audience-source">Audience source</Label>
+                        <Select value={audienceType} onValueChange={(value) => setAudienceType(value as CallCampaign["audienceType"])}>
+                            <SelectTrigger id="campaign-audience-source" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="MANUAL">Manual selection</SelectItem>
+                                <SelectItem value="LEAD_LIST">List</SelectItem>
+                                <SelectItem value="SAVED_VIEW">Saved view</SelectItem>
+                            </SelectContent>
+                        </Select>
                     </div>
-                )}
 
-                {audienceType === "SAVED_VIEW" && (
-                    <div className="space-y-1.5">
-                        <Label>Saved View</Label>
-                        <select className="w-full rounded-md border bg-background px-3 py-2 text-sm" value={savedViewId} onChange={(e) => setSavedViewId(e.target.value)}>
-                            <option value="">Select a view</option>
-                            {savedViews.map((option) => (
-                                <option key={option.id} value={option.id}>
-                                    {option.name}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                )}
+                    {audienceType === "LEAD_LIST" && (
+                        <div className="space-y-1.5">
+                            <Label htmlFor="campaign-list">List</Label>
+                            <Select value={leadListId} onValueChange={setLeadListId}>
+                                <SelectTrigger id="campaign-list" className="w-full"><SelectValue placeholder="Select a list" /></SelectTrigger>
+                                <SelectContent>
+                                    {leadLists.map((option) => <SelectItem key={option.id} value={option.id}>{option.name}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
+
+                    {audienceType === "SAVED_VIEW" && (
+                        <div className="space-y-1.5">
+                            <Label htmlFor="campaign-saved-view">Saved view</Label>
+                            <Select value={savedViewId} onValueChange={setSavedViewId}>
+                                <SelectTrigger id="campaign-saved-view" className="w-full"><SelectValue placeholder="Select a view" /></SelectTrigger>
+                                <SelectContent>
+                                    {savedViews.map((option) => <SelectItem key={option.id} value={option.id}>{option.name}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
+                </div>
 
                 {audienceType === "MANUAL" && (
                     <div className="space-y-1.5">
-                        <Label>Record Ids (one per line)</Label>
-                        <Textarea rows={4} value={manualIds} onChange={(e) => setManualIds(e.target.value)} placeholder="lead-id-1&#10;lead-id-2" />
+                        <Label htmlFor="campaign-record-ids">Record IDs (one per line)</Label>
+                        <Textarea id="campaign-record-ids" rows={3} value={manualIds} onChange={(e) => setManualIds(e.target.value)} placeholder="lead-id-1&#10;lead-id-2" />
                     </div>
                 )}
 
-                {!botDialled ? (<>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {!botDialled ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div className="space-y-1.5">
-                        <Label>Call Script</Label>
-                        <select className="w-full rounded-md border bg-background px-3 py-2 text-sm" value={callScriptId} onChange={(e) => setCallScriptId(e.target.value)}>
-                            <option value="">None</option>
-                            {scripts.map((option) => (
-                                <option key={option.id} value={option.id}>
-                                    {option.name}
-                                </option>
-                            ))}
-                        </select>
+                        <Label htmlFor="campaign-call-script">Call script</Label>
+                        <Select value={callScriptId || NONE_VALUE} onValueChange={(value) => setCallScriptId(value === NONE_VALUE ? "" : value)}>
+                            <SelectTrigger id="campaign-call-script" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={NONE_VALUE}>None</SelectItem>
+                                {scripts.map((option) => <SelectItem key={option.id} value={option.id}>{option.name}</SelectItem>)}
+                            </SelectContent>
+                        </Select>
                     </div>
                     <div className="space-y-1.5">
-                        <Label>Disposition Set</Label>
-                        <select className="w-full rounded-md border bg-background px-3 py-2 text-sm" value={dispositionGroupId} onChange={(e) => setDispositionGroupId(e.target.value)}>
-                            <option value="">None</option>
-                            {dispositionGroups.map((option) => (
-                                <option key={option.id} value={option.id}>
-                                    {option.name}
-                                </option>
-                            ))}
-                        </select>
+                        <Label htmlFor="campaign-outcome-group">Outcome group</Label>
+                        <Select value={dispositionGroupId || NONE_VALUE} onValueChange={(value) => setDispositionGroupId(value === NONE_VALUE ? "" : value)}>
+                            <SelectTrigger id="campaign-outcome-group" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={NONE_VALUE}>None</SelectItem>
+                                {dispositionGroups.map((option) => <SelectItem key={option.id} value={option.id}>{option.name}</SelectItem>)}
+                            </SelectContent>
+                        </Select>
                     </div>
                     <div className="space-y-1.5">
-                        <Label>Assigned Team</Label>
-                        <select className="w-full rounded-md border bg-background px-3 py-2 text-sm" value={assignedTeamId} onChange={(e) => setAssignedTeamId(e.target.value)}>
-                            <option value="">Any team</option>
-                            {teams.map((option) => (
-                                <option key={option.id} value={option.id}>
-                                    {option.name}
-                                </option>
-                            ))}
-                        </select>
+                        <Label htmlFor="campaign-assigned-team">Assigned team</Label>
+                        <Select value={assignedTeamId || NONE_VALUE} onValueChange={(value) => setAssignedTeamId(value === NONE_VALUE ? "" : value)}>
+                            <SelectTrigger id="campaign-assigned-team" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={NONE_VALUE}>Any team</SelectItem>
+                                {teams.map((option) => <SelectItem key={option.id} value={option.id}>{option.name}</SelectItem>)}
+                            </SelectContent>
+                        </Select>
                     </div>
                 </div>
+                ) : null}
 
                 {botDialled ? (
                     // Decision 37 (22 Dec 2026): a bot-dialled campaign retries with the bot's own rules
@@ -440,18 +450,17 @@ function CampaignDialog({
                         {voiceBotId ? <Link href={`/dashboard/voice-bots/${voiceBotId}?tab=calling`} className="font-medium text-primary hover:underline">Change them in the bot</Link> : null}
                     </p>
                 ) : (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="flex flex-wrap gap-3">
                     <div className="space-y-1.5">
-                        <Label>Max Attempts</Label>
-                        <Input type="number" min={1} value={maxAttempts} onChange={(e) => setMaxAttempts(e.target.value)} />
+                        <Label>Max attempts</Label>
+                        <Input aria-label="Max attempts" type="number" min={1} className="w-32" value={maxAttempts} onChange={(e) => setMaxAttempts(e.target.value)} />
                     </div>
                     <div className="space-y-1.5">
-                        <Label>Retry Delay (minutes)</Label>
-                        <Input type="number" min={1} value={retryDelayMinutes} onChange={(e) => setRetryDelayMinutes(e.target.value)} />
+                        <Label>Retry delay (minutes)</Label>
+                        <Input aria-label="Retry delay (minutes)" type="number" min={1} className="w-32" value={retryDelayMinutes} onChange={(e) => setRetryDelayMinutes(e.target.value)} />
                     </div>
                 </div>
                 )}
-                </>) : null}
             </div>
         </StandardDialog>
     );

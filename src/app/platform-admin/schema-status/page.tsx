@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Database, RefreshCw, XCircle } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { AlertTriangle, CheckCircle2, Clock, RefreshCw, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { Section } from '@/components/common/section';
+import { StatusBadge } from '@/components/common/status-badge';
+import { StatCard } from '@/components/dashboard/stat-card';
+import type { StatusTone } from '@/lib/display/status';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
     Table,
@@ -18,7 +20,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { ErrorState } from '@/components/common/error-state';
 import { apiFetch } from '@/lib/api';
 import { formatWorkspaceDateTime } from '@/lib/date-format';
-import { cn } from '@/lib/utils';
+import { countOf, plainStatus } from '@/lib/display/labels';
 
 interface MigrationStatusEntry {
     id: string;
@@ -35,11 +37,7 @@ interface MigrationStatusReport {
     newestMigrationFile: string | null;
 }
 
-const STATUS_CLASSNAMES: Record<string, string> = {
-    APPLIED: 'border-status-success bg-status-success text-status-success-foreground',
-    PENDING: 'border-status-warning bg-status-warning text-status-warning-foreground',
-    FAILED: 'border-destructive/30 bg-destructive/10 text-destructive',
-};
+const STATUS_TONE: Record<string, StatusTone> = { APPLIED: 'success', PENDING: 'warning', FAILED: 'danger' };
 
 export default function SchemaStatusPage() {
     const [report, setReport] = useState<MigrationStatusReport | null>(null);
@@ -64,85 +62,79 @@ export default function SchemaStatusPage() {
 
     return (
         <div className="@container/schema min-w-0">
-            <PageHeader title="Schema Status" description="Applied, pending and failed database migrations." actions={<Button variant="outline" onClick={fetchStatus} disabled={loading}><RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />Refresh</Button>} />
-            {loading && <p role="status">Loading schema status...</p>}
-            {!loading && !report && <ErrorState description="Schema status could not be loaded." onRetry={fetchStatus} />}
+            <PageHeader title="Schema" description="Which database updates are applied, waiting or failed." secondaryActions={<Button variant="outline" onClick={fetchStatus} disabled={loading}><RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />Refresh</Button>} />
+            {loading && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
+            {!loading && !report && <ErrorState description="The database updates couldn't be loaded." onRetry={fetchStatus} />}
 
             {report && (
-                <div className="space-y-4">
+                <div className="space-y-3">
                     {!report.schemaMigrationTableExists && (
                         <Alert variant="destructive">
                             <XCircle />
                             <AlertDescription>
-                                The SchemaMigration tracking table doesn&apos;t exist in this database yet -- run the migration script at least once.
+                                This database has no record of its updates yet. Run the database update script once.
                             </AlertDescription>
                         </Alert>
                     )}
                     {report.totals.failed > 0 && (
                         <Alert variant="destructive">
                             <XCircle />
-                            <AlertDescription>{report.totals.failed} migration(s) failed on last apply -- see details below.</AlertDescription>
+                            <AlertDescription>{countOf(report.totals.failed, "database update")} failed. The list below shows why.</AlertDescription>
                         </Alert>
                     )}
                     {report.totals.pending > 0 && (
                         <Alert>
                             <AlertTriangle className="text-status-warning-foreground" />
-                            <AlertDescription>{report.totals.pending} migration(s) have not been applied to this database.</AlertDescription>
+                            <AlertDescription>{countOf(report.totals.pending, "database update")} still {report.totals.pending === 1 ? "has" : "have"} to be applied.</AlertDescription>
                         </Alert>
                     )}
                     {report.schemaMdStale && (
                         <Alert>
                             <AlertTriangle className="text-status-warning-foreground" />
                             <AlertDescription>
-                                SCHEMA.md looks stale -- {report.newestMigrationFile} was added after SCHEMA.md was last regenerated. Re-export it (see 01_SCHEMA_EXPORT_INSTRUCTIONS.md).
+                                The developers&apos; description of the database is older than the newest update ({report.newestMigrationFile}). This doesn&apos;t affect the CRM; a developer can export it again.
                             </AlertDescription>
                         </Alert>
                     )}
                     {report.totals.failed === 0 && report.totals.pending === 0 && !report.schemaMdStale && report.schemaMigrationTableExists && (
                         <Alert variant="info">
                             <CheckCircle2 className="text-status-success-foreground" />
-                            <AlertDescription>All migrations applied and SCHEMA.md is up to date.</AlertDescription>
+                            <AlertDescription>Every database update is applied.</AlertDescription>
                         </Alert>
                     )}
 
-                    <div className="grid gap-4 @min-[550px]/schema:grid-cols-3">
-                        <Card><CardContent className="pt-6"><div className="text-2xl font-bold">{report.totals.applied}</div><div className="text-xs text-muted-foreground">Applied</div></CardContent></Card>
-                        <Card><CardContent className="pt-6"><div className="text-2xl font-bold text-status-warning-foreground">{report.totals.pending}</div><div className="text-xs text-muted-foreground">Pending</div></CardContent></Card>
-                        <Card><CardContent className="pt-6"><div className="text-2xl font-bold text-destructive">{report.totals.failed}</div><div className="text-xs text-muted-foreground">Failed</div></CardContent></Card>
+                    <div className="grid gap-3 @min-[550px]/schema:grid-cols-3">
+                        <StatCard title="Applied" value={report.totals.applied} icon={<CheckCircle2 />} />
+                        <StatCard title="Waiting to be applied" value={report.totals.pending} icon={<Clock />} />
+                        <StatCard title="Failed" value={report.totals.failed} icon={<XCircle />} />
                     </div>
 
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-base">Migration Files</CardTitle>
-                            <CardDescription>{report.entries.length} tracked migration(s), newest first.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="p-0">
-                            <Table>
+                    <Section title="Database updates" description={`${countOf(report.entries.length, "update")}, newest first.`}>
+                        <div className="min-w-0 overflow-x-auto">
+                            <Table exportName="Database changes" data-phone-cards>
                                 <TableHeader>
                                     <TableRow>
-                                        <TableHead>File</TableHead>
+                                        <TableHead>Update file</TableHead>
                                         <TableHead>Status</TableHead>
-                                        <TableHead>Applied At</TableHead>
-                                        <TableHead>Error</TableHead>
+                                        <TableHead>Applied on</TableHead>
+                                        <TableHead>Why it failed</TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
                                     {[...report.entries].reverse().map((entry) => (
                                         <TableRow key={entry.id}>
                                             <TableCell className="font-mono text-xs">{entry.id}</TableCell>
-                                            <TableCell>
-                                                <Badge variant="outline" className={cn('border', STATUS_CLASSNAMES[entry.status])}>{entry.status}</Badge>
-                                            </TableCell>
+                                            <TableCell><StatusBadge tone={STATUS_TONE[entry.status] ?? 'neutral'} label={plainStatus(entry.status)} /></TableCell>
                                             <TableCell className="text-xs text-muted-foreground">
-                                                {entry.appliedAt ? formatWorkspaceDateTime(entry.appliedAt, { seconds: true }) : '-'}
+                                                {entry.appliedAt ? formatWorkspaceDateTime(entry.appliedAt, { seconds: true }) : '—'}
                                             </TableCell>
-                                            <TableCell className="whitespace-normal text-xs text-destructive">{entry.error || '-'}</TableCell>
+                                            <TableCell className={entry.error ? 'whitespace-normal text-xs text-destructive' : 'text-xs text-muted-foreground'}>{entry.error || '—'}</TableCell>
                                         </TableRow>
                                     ))}
                                 </TableBody>
                             </Table>
-                        </CardContent>
-                    </Card>
+                        </div>
+                    </Section>
                 </div>
             )}
         </div>

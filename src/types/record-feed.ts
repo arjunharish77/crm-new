@@ -59,6 +59,9 @@ export type FeedItem = {
   links: Array<{ label: string; href: string | null }>; // null: a linked record the viewer can't open
   lastModified: { by: ChangeActor; at: string } | null;
   history: ChangeEntry[];
+  // An activity a person logged by hand: what the edit form starts from. Calls, messages and
+  // dispositions have none.
+  edit?: { typeId: string; leadId: string | null; opportunityId: string | null; outcome: string | null; notes: string | null; dueAt: string | null; customFields: Record<string, unknown> };
 };
 
 // `realtime.ref`: this record's opaque ref for record-scoped invalidations over the notification stream.

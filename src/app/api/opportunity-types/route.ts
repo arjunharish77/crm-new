@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser, requireTenantAdmin } from "@/lib/server/auth";
 import {
   createOpportunityTypeConfigForTenant,
+  describeOpportunityTypeUsage,
+  getOpportunityTypeUsageForTenant,
+  opportunityTypeInUseMessage,
 } from "@/lib/server/admin-modules";
 import { listOpportunityTypesForTenant } from "@/lib/server/crm";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
@@ -11,7 +14,14 @@ export async function GET(request: Request) {
     const user = await requireCurrentUser(request);
     // Use crm.ts version which handles null tenantId for platform admins
     const types = await listOpportunityTypesForTenant(user);
-    return NextResponse.json(types);
+    // How much each type holds, for the settings cards. Workspace-wide totals, so admins only.
+    if (!user.tenantId || !(user.isTenantAdmin || user.isPlatformAdmin)) return NextResponse.json(types);
+    const usage = await getOpportunityTypeUsageForTenant(user);
+    return NextResponse.json(types.map((type: { id: string }) => {
+      const count = usage.get(type.id);
+      // Why it can't be deleted, or null when it can.
+      return { ...type, _count: count, deleteBlocked: count && describeOpportunityTypeUsage(count) ? opportunityTypeInUseMessage(count) : null };
+    }));
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {
       return unauthorized();

@@ -6,6 +6,8 @@ const { queryMock, queryOneMock, executeMock } = vi.hoisted(() => ({
   executeMock: vi.fn(),
 }));
 
+// A changed calculation is saved in one transaction with the version it replaces.
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: (_context: unknown, run: (tx: unknown) => unknown) => run({ query: vi.fn(async () => ({ rows: [] })) }) }));
 vi.mock("@/lib/db/query", () => ({
   // The real helper: lists for jsonb columns are sent as JSON text.
   jsonbParam: (value: unknown) => JSON.stringify(value ?? null),

@@ -14,9 +14,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useSearchParams } from "next/navigation";
 import { type LogicRule } from "@/lib/forms/visibility";
 import { checkFormValues, formFieldKind, formFieldOptions, formVisibility, type FormLayout } from "@/lib/forms/form-schema";
+import { formAutofillHint } from "@/lib/forms/form-autofill";
 import { safeFormRedirectUrl } from "@/lib/forms/redirect-url";
 import { safeFormCss } from "@/lib/forms/custom-css";
 import { storageGet, storageSet, storageRemove } from "@/lib/storage";
+import { sectionHeading } from "@/lib/forms/section-names";
+import { cn } from "@/lib/utils";
 
 type FormField = { id: string; label: string; type?: string; tabId?: string; helpText?: string; [key: string]: any };
 
@@ -156,6 +159,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
             payload._metadata = {
                 url: window.location.href,
                 referrer: document.referrer,
+                touch: navigator.maxTouchPoints > 1,
                 timestamp: new Date().toISOString()
             };
 
@@ -280,10 +284,10 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                     if (sectionFields.length === 0) return null;
                     return (
                         <div key={section.id} className="space-y-3">
-                            {config.showSectionNames !== false && <h3 className="text-sm font-bold text-foreground">{section.label}</h3>}
+                            {config.showSectionNames !== false && sectionHeading(section.label) ? <h3 className="text-sm font-semibold text-foreground">{sectionHeading(section.label)}</h3> : null}
                             <div className={config.layoutColumns === 1 ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 @min-[440px]/public-form:grid-cols-2 gap-4"}>
                 {sectionFields.map((field) => { const kind = formFieldKind(field); return (
-                    <div key={field.id} className="min-w-0 break-words space-y-2 animate-in fade-in slide-in-from-top-2 duration-200">
+                    <div key={field.id} className={cn("min-w-0 break-words space-y-2 animate-in fade-in slide-in-from-top-2 duration-200", kind === "phone" && config.layoutColumns !== 1 && "@min-[440px]/public-form:col-span-2")}>
                         {kind !== 'hidden' && (
                             <Label htmlFor={field.id} className="text-sm font-semibold text-foreground">
                                 {field.label}
@@ -306,7 +310,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                             ) : kind === 'select' ? (
                                 <Select onValueChange={val => handleChange(field.id, val)} value={formData[field.id] || ''}>
                                     <SelectTrigger id={field.id} className="w-full" {...fieldA11y(field)}>
-                                        <SelectValue placeholder={field.placeholder || "Select option..."} />
+                                        <SelectValue placeholder={field.placeholder || "Select option…"} />
                                     </SelectTrigger>
                                     <SelectContent>
                                         {formFieldOptions(field).map((opt) => (
@@ -389,6 +393,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                                 <Input
                                     id={field.id}
                                     {...fieldA11y(field)}
+                                    autoComplete={formAutofillHint(field, kind)}
                                     type={kind === 'number' ? 'number' : kind === 'email' ? 'email' : kind === 'date' ? 'date' : kind === 'url' ? 'url' : 'text'}
                                     placeholder={field.placeholder}
                                     value={formData[field.id] || ''}
@@ -421,7 +426,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                     {submitting ? (
                         <div className="flex items-center gap-2">
                             <span className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                            Submitting...
+                            Submitting…
                         </div>
                     ) : (config.submitButtonText || "Submit")}
                 </Button>

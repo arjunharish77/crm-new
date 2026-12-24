@@ -115,13 +115,13 @@ export const MODULE_HEALTH_CHECKS: Record<string, Check[]> = {
       sql: exists(`select 1 from "MarketingJourney" where "tenantId" = $1 and status = 'ACTIVE'`) },
   ],
   PREDICTIVE_SCORING: [
-    { kind: "SETUP_INCOMPLETE", message: "Predictive scoring is off or has no promoted model.", action: { label: "Set up scoring", href: "/dashboard/settings/automation/lead-scoring" },
+    { kind: "SETUP_INCOMPLETE", message: "Predictive scoring is off or has no promoted model.", action: { label: "Set up scoring", href: "/dashboard/settings/automation/lead-scoring?section=self-learning" },
       sql: exists(`select 1 from "ScoringSettings" where "tenantId" = $1 and "isEnabled" and ("promotedLeadModelVersionId" is not null or "promotedOpportunityModelVersionId" is not null)`) },
     // Mirrors scoring.processScheduledRetraining's due condition (a lock older than 2h is retaken).
     { kind: "WORKER_BACKLOG", noun: ["scheduled model retraining", "scheduled model retrainings"], job: "scoring.processScheduledRetraining",
       sql: `select count(*)::int as count from "ScoringSettings" where "tenantId" = $1 and "isEnabled" and "retrainCadence" <> 'MANUAL'
             and "nextRetrainAt" <= now() - ${GRACE} and ("retrainLockAt" is null or "retrainLockAt" < now() - interval '2 hours')` },
-    { kind: "FAILING_COUNT", message: () => "The most recent model training failed.", action: { label: "Review scoring", href: "/dashboard/settings/automation/lead-scoring" },
+    { kind: "FAILING_COUNT", message: () => "The most recent model training failed.", action: { label: "Review scoring", href: "/dashboard/settings/automation/lead-scoring?section=models" },
       sql: `select (status = 'FAILED')::int as count from "ScoringTrainingRun" where "tenantId" = $1 and "createdAt" > now() - interval '7 days' order by "createdAt" desc limit 1` },
     // Twice the retraining cadence (weekly 7d, monthly 30d) without a recompute.
     { kind: "STALE_DATA", message: () => "Scores have not been recomputed on schedule.",

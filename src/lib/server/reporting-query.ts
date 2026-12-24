@@ -1,12 +1,23 @@
 import { canUseModule } from "@/lib/module-access";
 import { deniedTypeIds } from "@/lib/template-actions";
-import { query } from "@/lib/db/query";
+import { query, type Queryable } from "@/lib/db/query";
+import { withTransaction } from "@/lib/db/transaction";
+import { datasetName, datasetStatus } from "@/lib/report-datasets";
+import { buildWhere as buildActivityWhere } from "@/lib/repositories/activities-postgres";
+import { buildLeadWhere } from "@/lib/repositories/leads-postgres";
+import { buildWhere as buildOpportunityWhere } from "@/lib/repositories/opportunities-postgres";
 import { normalizePhoneConditionValues } from "@/lib/phone-filters";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { maskFieldsForUser } from "@/lib/server/field-permissions";
-import { recordAccessLevel } from "@/lib/server/record-scope";
+import { buildCaseWhere } from "@/lib/server/case-access";
+import { AccessDeniedError } from "@/lib/server/module-access-error";
+import { canSeePayoutFigures, isSystemReportCaller } from "@/lib/server/reports/access";
+import { visiblePeople } from "@/lib/server/reports/people";
+import { reportFilterWhere, type ReportFilters } from "@/lib/server/report-scope";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
+import { hideContactsInText, hideContactsInValue, isFieldHidden, maskCaseForUser, maskLinkedActivity, visibleAddress } from "@/lib/server/record-privacy";
+import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 
 export type ReportObject =
   | "lead"
@@ -67,6 +78,9 @@ export type ReportQueryDefinition = {
     direction?: "asc" | "desc";
   };
   limit?: number;
+  // A lead with three calls is three rows ("ALL", as always), or one row with the newest call that
+  // matches the filters ("LATEST").
+  relatedRows?: "ALL" | "LATEST";
 };
 
 type TenantUser = {
@@ -75,17 +89,23 @@ type TenantUser = {
   teamId?: string | null;
   role?: { permissions?: any } | string | null;
   permissionTemplates?: any[];
+  recordScopeActorId?: string | null;
   isPlatformAdmin?: boolean;
 };
 
 type ReportExecutionResult = {
   columns: Array<{ key: string; label: string; object: ReportObject; field: string }>;
   rows: Array<Record<string, unknown>>;
+  // The record to open for each row, in the same order (an activity opens its lead or opportunity).
+  links: Array<{ type: "lead" | "opportunity"; id: string } | null>;
   meta: {
     root: ReportQueryDefinition["root"];
     totalRows: number;
     returnedRows: number;
     limit: number;
+    generatedAt: string;
+    // There were more records than one report reads, so it covers the newest ones only.
+    partial: boolean;
   };
 };
 
@@ -116,12 +136,14 @@ type JoinContext = Partial<Record<ReportObject, any>>;
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 1000;
 
-// Gap checklist Module 17, item 24 (analytics performance layer: "query timeout limits"). This
-// is the one genuinely ad hoc, user-authored query surface in the reporting stack -- a user can
-// pick several joined objects, fields, and filters, unlike the 19 fixed inbuilt reports. An
-// application-level race, not a real Postgres `statement_timeout`/query cancellation: the
-// underlying `fetchDataSets` calls keep running server-side after this rejects, but it bounds
-// how long the caller actually waits, which is the practical goal here.
+// The most rows read from one table, newest first, and the most rows a report joins them into. It was
+// 1,000 in no particular order, without a word, so a bigger workspace's metrics were wrong. A report
+// that reaches either says so (meta.partial).
+export const REPORT_ROW_CAP = 20_000;
+const MAX_JOINED_ROWS = 100_000;
+
+// How long a report may take (#291). The person stops waiting after this, no further table is read,
+// and the database cancels the read in progress (statement_timeout in loadContexts).
 const REPORT_QUERY_TIMEOUT_MS = 15_000;
 
 function withQueryTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -236,7 +258,9 @@ const TABLE_BY_DATASET = {
   customFieldValues: "CustomFieldValue",
 } as const;
 
-export function getReportQueryCatalog() {
+// With a viewer, only what they can use: not the records of a switched-off module (#174) or of one
+// their role can't open, nor commission and payouts without Payouts access.
+export function getReportQueryCatalog(user?: TenantUser | null) {
   // "customField" deliberately excluded -- its selectable fields are per-tenant dynamic
   // (FieldDefinition ids), discovered via the existing `GET /custom-fields` endpoint instead of
   // this static, compile-time-known catalog.
@@ -244,21 +268,24 @@ export function getReportQueryCatalog() {
     Object.entries(FIELD_CATALOG)
       .filter(([object]) => object !== "customField")
       .filter(([object]) => object !== "recordScore" || isModelScoringEnabled())
+      .filter(([object]) => !user || (datasetStatus(user as any, object) === "open" && (!MONEY_OBJECTS.has(object) || canUseMoneyFields(user))))
       .map(([object, fields]) => [object, [...fields]])
   );
 }
 
 export async function executeReportQueryForTenant(
   user: TenantUser,
-  definition: ReportQueryDefinition
+  definition: ReportQueryDefinition,
+  // A file has every row the report read, not just the ones a screen shows.
+  options: { everyRow?: boolean } = {},
 ): Promise<ReportExecutionResult> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   const normalized = normalizeDefinition(await applySavedViewSource(user, definition));
-  const neededObjects = collectNeededObjects(normalized);
-  const dataSets = await withQueryTimeout(fetchDataSets(user, normalized.root, neededObjects), REPORT_QUERY_TIMEOUT_MS);
+  if (options.everyRow) normalized.limit = Number.MAX_SAFE_INTEGER;
+  assertMoneyFieldsAllowed(user, [...normalized.fields, ...normalized.filters, normalized.orderBy].map((item) => item?.object));
   const reportFilters = await phoneAwareFilters(user, normalized.filters ?? []);
-  const contexts = buildJoinContexts(normalized.root, dataSets)
-    .filter((context) => matchesFilters(context, reportFilters));
+  const { contexts: matching, partial } = await loadContexts(user, normalized.root, collectNeededObjects(normalized), reportFilters);
+  const contexts = normalized.relatedRows === "LATEST" ? firstPerRecord(matching, normalized.root) : matching;
 
   const sortedContexts = sortContexts(contexts, normalized.orderBy);
   const limitedContexts = sortedContexts.slice(0, normalized.limit);
@@ -280,11 +307,14 @@ export async function executeReportQueryForTenant(
   return {
     columns,
     rows,
+    links: limitedContexts.map((context) => recordLink(context, normalized.root)),
     meta: {
       root: normalized.root,
       totalRows: contexts.length,
       returnedRows: rows.length,
       limit: normalized.limit,
+      generatedAt: new Date().toISOString(),
+      partial,
     },
   };
 }
@@ -301,15 +331,15 @@ export type MetricAggregation = "SUM" | "COUNT" | "AVG" | "MIN" | "MAX";
 export type MetricQueryDefinition = {
   root: "lead" | "opportunity" | "activity";
   aggregation: MetricAggregation;
-  // Required unless aggregation is COUNT, which counts matching join contexts, not a field.
+  // Required unless aggregation is COUNT, which counts matching records, not a field.
   aggregateField?: { object: ReportObject; field: string } | null;
   filters?: ReportQueryDefinition["filters"];
   groupBy?: { object: ReportObject; field: string } | null;
 };
 
 export type MetricQueryResult =
-  | { value: number; groups?: undefined }
-  | { value?: undefined; groups: Array<{ key: string; label: string; value: number }> };
+  | { value: number; groups?: undefined; partial?: boolean }
+  | { value?: undefined; groups: Array<{ key: string; label: string; value: number }>; partial?: boolean };
 
 type ValidatedMetricQueryDefinition = {
   root: MetricQueryDefinition["root"];
@@ -356,42 +386,21 @@ export async function executeMetricQueryForTenant(user: TenantUser, definition: 
   if (aggregateField) neededObjects.add(aggregateField.object);
   for (const filter of filters) neededObjects.add(filter.object);
   if (groupBy) neededObjects.add(groupBy.object);
+  assertMoneyFieldsAllowed(user, [...neededObjects]);
   for (const object of [...neededObjects]) {
     for (const required of dependenciesForObject(object)) neededObjects.add(required);
   }
 
-  const dataSets = await withQueryTimeout(fetchDataSets(user, root, neededObjects), REPORT_QUERY_TIMEOUT_MS);
-  const metricFilters = await phoneAwareFilters(user, filters);
-  const contexts = buildJoinContexts(root, dataSets).filter((context) => matchesFilters(context, metricFilters));
-
-  const valueOf = (context: JoinContext) =>
-    aggregateField ? Number(context[aggregateField.object]?.[aggregateField.field]) : null;
+  const { contexts, partial } = await loadContexts(user, root, neededObjects, await phoneAwareFilters(user, filters));
+  const note = partial ? { partial } : {};
 
   if (!groupBy) {
-    const values = contexts.map(valueOf).filter((value) => aggregateField ? Number.isFinite(value) : true);
-    return { value: aggregateValues(aggregation, contexts.length, values as number[]) };
+    const total = collectFigures(contexts, root, aggregateField, () => "").get("");
+    return { value: aggregateValues(aggregation, total?.count ?? 0, total?.values ?? []), ...note };
   }
-
-  const groupedCounts = new Map<string, number>();
-  const groupedValues = new Map<string, number[]>();
-  for (const context of contexts) {
-    const rawKey = context[groupBy.object]?.[groupBy.field];
-    const key = rawKey === null || rawKey === undefined || rawKey === "" ? "(none)" : String(rawKey);
-    groupedCounts.set(key, (groupedCounts.get(key) ?? 0) + 1);
-    if (!aggregateField) continue;
-    const value = valueOf(context);
-    if (!Number.isFinite(value)) continue;
-    const bucket = groupedValues.get(key) ?? [];
-    bucket.push(value as number);
-    groupedValues.set(key, bucket);
-  }
-
-  const groups = [...groupedCounts.entries()].map(([key, count]) => ({
-    key,
-    label: key,
-    value: aggregateValues(aggregation, count, groupedValues.get(key) ?? []),
-  }));
-  return { groups };
+  const groups = [...collectFigures(contexts, root, aggregateField, (context) => groupLabelOf(context, groupBy))]
+    .map(([key, figures]) => ({ key, label: key, value: aggregateValues(aggregation, figures.count, figures.values) }));
+  return { groups, ...note };
 }
 
 // Gap checklist Module 17's chart-library expansion, "pivot table" sub-item. Deliberately reuses
@@ -411,9 +420,10 @@ export type PivotQueryDefinition = {
   columnGroupBy: { object: ReportObject; field: string };
 };
 
-export type PivotQueryResult = { rowLabels: string[]; columnLabels: string[]; cells: Record<string, Record<string, number>> };
+export type PivotQueryResult = { rowLabels: string[]; columnLabels: string[]; cells: Record<string, Record<string, number>>; partial?: boolean };
 
-export async function executePivotQueryForTenant(user: TenantUser, definition: PivotQueryDefinition): Promise<PivotQueryResult> {
+// `scope` is the dashboard's own dates, owner and team, applied to the counted records.
+export async function executePivotQueryForTenant(user: TenantUser, definition: PivotQueryDefinition, scope?: ReportFilters | null): Promise<PivotQueryResult> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
 
   if (!["lead", "opportunity", "activity"].includes(definition.root)) throw new Error("Unsupported metric root");
@@ -437,56 +447,67 @@ export async function executePivotQueryForTenant(user: TenantUser, definition: P
   const neededObjects = new Set<ReportObject>([definition.root, rowGroupBy.object, columnGroupBy.object]);
   if (aggregateField) neededObjects.add(aggregateField.object);
   for (const filter of filters) neededObjects.add(filter.object);
+  assertMoneyFieldsAllowed(user, [...neededObjects]);
   for (const object of [...neededObjects]) {
     for (const required of dependenciesForObject(object)) neededObjects.add(required);
   }
 
-  const dataSets = await withQueryTimeout(fetchDataSets(user, definition.root, neededObjects), REPORT_QUERY_TIMEOUT_MS);
-  const pivotFilters = await phoneAwareFilters(user, filters);
-  const contexts = buildJoinContexts(definition.root, dataSets).filter((context) => matchesFilters(context, pivotFilters));
-
-  const valueOf = (context: JoinContext) =>
-    aggregateField ? Number(context[aggregateField.object]?.[aggregateField.field]) : null;
-  const labelOf = (context: JoinContext, ref: { object: ReportObject; field: string }) => {
-    const raw = context[ref.object]?.[ref.field];
-    return raw === null || raw === undefined || raw === "" ? "(none)" : String(raw);
-  };
-
-  const cellCounts = new Map<string, Map<string, number>>();
-  const cellValues = new Map<string, Map<string, number[]>>();
-  const rowLabels: string[] = [];
-  const columnLabels: string[] = [];
-  for (const context of contexts) {
-    const rowKey = labelOf(context, rowGroupBy);
-    const columnKey = labelOf(context, columnGroupBy);
-    if (!rowLabels.includes(rowKey)) rowLabels.push(rowKey);
-    if (!columnLabels.includes(columnKey)) columnLabels.push(columnKey);
-
-    if (!cellCounts.has(rowKey)) cellCounts.set(rowKey, new Map());
-    const rowCounts = cellCounts.get(rowKey)!;
-    rowCounts.set(columnKey, (rowCounts.get(columnKey) ?? 0) + 1);
-
-    if (!aggregateField) continue;
-    const value = valueOf(context);
-    if (!Number.isFinite(value)) continue;
-    if (!cellValues.has(rowKey)) cellValues.set(rowKey, new Map());
-    const rowValues = cellValues.get(rowKey)!;
-    const bucket = rowValues.get(columnKey) ?? [];
-    bucket.push(value as number);
-    rowValues.set(columnKey, bucket);
-  }
+  const { contexts, partial } = await loadContexts(user, definition.root, neededObjects, await phoneAwareFilters(user, filters), scope);
+  const cellKey = (row: string, column: string) => JSON.stringify([row, column]);
+  const rowLabels = [...new Set(contexts.map((context) => groupLabelOf(context, rowGroupBy)))];
+  const columnLabels = [...new Set(contexts.map((context) => groupLabelOf(context, columnGroupBy)))];
+  const figures = collectFigures(contexts, definition.root, aggregateField, (context) => cellKey(groupLabelOf(context, rowGroupBy), groupLabelOf(context, columnGroupBy)));
 
   const cells: Record<string, Record<string, number>> = {};
-  for (const rowKey of rowLabels) {
-    cells[rowKey] = {};
-    for (const columnKey of columnLabels) {
-      const count = cellCounts.get(rowKey)?.get(columnKey) ?? 0;
-      const values = cellValues.get(rowKey)?.get(columnKey) ?? [];
-      cells[rowKey][columnKey] = aggregateValues(definition.aggregation, count, values);
+  for (const row of rowLabels) {
+    cells[row] = {};
+    for (const column of columnLabels) {
+      const cell = figures.get(cellKey(row, column));
+      cells[row][column] = aggregateValues(definition.aggregation, cell?.count ?? 0, cell?.values ?? []);
     }
   }
 
-  return { rowLabels, columnLabels, cells };
+  return { rowLabels, columnLabels, cells, ...(partial ? { partial } : {}) };
+}
+
+export const NO_GROUP_VALUE = "(none)";
+
+function groupLabelOf(context: JoinContext, ref: { object: ReportObject; field: string }) {
+  const raw = context[ref.object]?.[ref.field];
+  return raw === null || raw === undefined || raw === "" ? NO_GROUP_VALUE : String(raw);
+}
+
+// The records and numbers behind each group. A lead with three calls is three joined rows, but it is
+// one lead and its deal is one deal: each record counts once in a group, however many related
+// records it was joined to. (Joined rows were counted before, so such figures came out too high.)
+function collectFigures(
+  contexts: JoinContext[],
+  root: ReportQueryDefinition["root"],
+  aggregateField: { object: ReportObject; field: string } | null,
+  groupOf: (context: JoinContext) => string,
+) {
+  // A looked-up field (a stage's position, a case priority's level) belongs to the record that has it.
+  const owner = !aggregateField || aggregateField.object === "customField" ? root
+    : aggregateField.object === "payout" ? "payout" : dependenciesForObject(aggregateField.object)[0] ?? aggregateField.object;
+  const groups = new Map<string, { count: number; values: number[]; records: Set<unknown>; owners: Set<unknown> }>();
+  for (const context of contexts) {
+    const key = groupOf(context);
+    let group = groups.get(key);
+    if (!group) groups.set(key, group = { count: 0, values: [], records: new Set(), owners: new Set() });
+    const id = context[root]?.id;
+    if (id === undefined || !group.records.has(id)) {
+      group.records.add(id);
+      group.count += 1;
+    }
+    if (!aggregateField) continue;
+    const ownerId = context[owner]?.id;
+    if (ownerId !== undefined && group.owners.has(ownerId)) continue;
+    group.owners.add(ownerId);
+    const raw = context[aggregateField.object]?.[aggregateField.field];
+    const value = raw === null || raw === undefined || raw === "" ? NaN : Number(raw); // empty isn't 0
+    if (Number.isFinite(value)) group.values.push(value);
+  }
+  return groups;
 }
 
 function aggregateValues(aggregation: MetricAggregation, contextCount: number, values: number[]): number {
@@ -494,8 +515,7 @@ function aggregateValues(aggregation: MetricAggregation, contextCount: number, v
   if (!values.length) return 0;
   if (aggregation === "SUM") return values.reduce((total, value) => total + value, 0);
   if (aggregation === "AVG") return values.reduce((total, value) => total + value, 0) / values.length;
-  if (aggregation === "MIN") return Math.min(...values);
-  return Math.max(...values);
+  return values.reduce((best, value) => (aggregation === "MIN" ? Math.min(best, value) : Math.max(best, value)));
 }
 
 async function applySavedViewSource(user: TenantUser, definition: ReportQueryDefinition): Promise<ReportQueryDefinition> {
@@ -577,7 +597,8 @@ function normalizeDefinition(definition: ReportQueryDefinition): Required<Report
     fields,
     filters,
     orderBy,
-    limit: Math.min(Math.max(Number(definition.limit ?? DEFAULT_LIMIT), 1), MAX_LIMIT),
+    limit: Math.min(Math.max(Number(definition.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT, 1), MAX_LIMIT),
+    relatedRows: definition.relatedRows === "LATEST" ? "LATEST" : "ALL",
   };
 }
 
@@ -598,6 +619,21 @@ function validateField(object: ReportObject, field: string, label?: string) {
 
 function isOperator(operator: string): operator is ReportOperator {
   return ["equals", "not_equals", "contains", "greater_than", "less_than", "gte", "lte", "is_empty", "is_not_empty"].includes(operator);
+}
+
+// Commission and payout fields need Payouts access, as in the built-in reports (owner decision Q4,
+// 23 Dec 2026). A partner login still reads its own rows (the owner scope below). A partner's name alone
+// isn't money, so this looks at the fields asked for, not at the tables a join needs.
+const MONEY_OBJECTS = new Set<string>(["commissionLedger", "payout"]);
+
+function canUseMoneyFields(user: TenantUser) {
+  const permissions = user.role && typeof user.role === "object" ? (user.role as any).permissions : null;
+  return Boolean(permissions?.isPartnerRole) || canSeePayoutFigures(user as any);
+}
+
+function assertMoneyFieldsAllowed(user: TenantUser, objects: Array<ReportObject | undefined>) {
+  if (!objects.some((object) => object && MONEY_OBJECTS.has(object)) || canUseMoneyFields(user)) return;
+  throw new AccessDeniedError("This report uses commission or payout figures. Ask an admin for Payouts access.", "REPORT_PAYOUT_FIELDS_DENIED");
 }
 
 function collectNeededObjects(definition: Required<ReportQueryDefinition>) {
@@ -630,166 +666,182 @@ function dependenciesForObject(object: ReportObject): ReportObject[] {
   return [];
 }
 
-// F03 fix (WP04): the report builder had its own third, separate OWN-vs-everything-else check
-// (isOwnScoped, removed below) -- "TEAM Records" fell through to unrestricted tenant-wide report
-// data, exactly the same bug already fixed in leads-postgres.ts/opportunities-postgres.ts/
-// exports.ts. Resolves to an ownerId equality filter (single id for OWN, or every team member's
-// id for TEAM) consumed by fetchTenantRowsPostgres's extraEquals -- that helper only expresses
-// equality/IN, not the fuller RecordShare-aware clause the other three surfaces use, so an
-// explicitly-shared-but-not-owned record is not surfaced here; this is a narrower guarantee than
-// those surfaces, called out explicitly rather than silently assumed equivalent.
+// The people whose own work the viewer may read: themselves, their team, and everyone below them
+// (reports/people.ts). Leads, opportunities and activities use the record lists' own rules instead,
+// which also cover records shared with the viewer and leave out merged ones.
 async function resolveOwnerIdScope(user: TenantUser): Promise<string[] | null> {
-  const level = recordAccessLevel(user);
-  if (level === "ALL") return null;
-  if (level === "OWN" || !user.teamId) return [user.id];
-  const members = await query<{ id: string }>(
-    'select id from "User" where "tenantId" = $1 and "teamId"::text = $2',
-    [user.tenantId, user.teamId],
-  );
-  return members.map((member) => member.id);
+  const people = await visiblePeople(user);
+  return people && [...people];
 }
 
-async function fetchDataSets(user: TenantUser, root: ReportQueryDefinition["root"], neededObjects: Set<ReportObject>): Promise<DataSets> {
-  const ownerIdScope = await resolveOwnerIdScope(user);
-  const needLeads = neededObjects.has("lead") || neededObjects.has("leadOwner") || root === "lead";
-  const needOpportunities = neededObjects.has("opportunity") || neededObjects.has("opportunityOwner") || neededObjects.has("stage") || root === "opportunity";
-  const needActivities = neededObjects.has("activity") || neededObjects.has("activityType") || neededObjects.has("activityCreator") || root === "activity";
-  const needAssignmentLogs = neededObjects.has("assignmentLog") || neededObjects.has("assignedTo");
-  const needTasks = neededObjects.has("task") || neededObjects.has("taskOwner");
-  const needTelephonyCalls = neededObjects.has("telephonyCall") || neededObjects.has("telephonyAgent");
-  const needCases = neededObjects.has("case") || neededObjects.has("caseType") || neededObjects.has("caseStatus") ||
-    neededObjects.has("casePriority") || neededObjects.has("caseOwner");
-  const needCommissionLedgers = neededObjects.has("commissionLedger") || neededObjects.has("partner") || neededObjects.has("payout");
-  const needPayouts = neededObjects.has("payout");
-  const needCommunications = neededObjects.has("communication");
-  const needJourneyEnrollments = neededObjects.has("journeyEnrollment");
-  const needRecordScores = neededObjects.has("recordScore") && isModelScoringEnabled();
-  const needCustomFieldValues = neededObjects.has("customField");
+// A switched-off module's records can't be used, also not by a report saved before it was switched
+// off (#174). For a module their role can't open, readDataSets reads nothing.
+function assertDatasetsOn(user: TenantUser, objects: Set<ReportObject>) {
+  for (const object of objects) {
+    if (datasetStatus(user as any, object) !== "off") continue;
+    const name = datasetName(object);
+    throw new AccessDeniedError(`This uses ${name}, and ${name} are switched off in this workspace.`, "REPORT_DATASET_OFF");
+  }
+}
 
-  const [
-    leadRows, opportunityRows, activityRows, stages, activityTypes, users, assignmentLogs,
-    tasks, telephonyCalls, cases, caseTypes, caseStatuses, casePriorities,
-    commissionLedgers, payouts, communications, journeyEnrollments, recordScores, customFieldValues,
-  ] = await Promise.all([
-    needLeads ? fetchTenantRowsPostgres(user, "leads", ownerIdScope ? { ownerId: ownerIdScope } : null) : [],
-    needOpportunities ? fetchTenantRowsPostgres(user, "opportunities", ownerIdScope ? { ownerId: ownerIdScope } : null) : [],
-    needActivities ? fetchTenantRowsPostgres(user, "activities", null) : [],
-    neededObjects.has("stage") ? fetchTenantRowsPostgres(user, "stages", null) : [],
-    neededObjects.has("activityType") ? fetchTenantRowsPostgres(user, "activityTypes", null) : [],
-    needsUsers(neededObjects) ? fetchTenantRowsPostgres(user, "users", null) : [],
-    needAssignmentLogs ? fetchTenantRowsPostgres(user, "assignmentLogs", null) : [],
-    needTasks ? fetchTenantRowsPostgres(user, "tasks", null) : [],
-    needTelephonyCalls ? fetchTenantRowsPostgres(user, "telephonyCalls", null) : [],
-    needCases ? fetchTenantRowsPostgres(user, "cases", null) : [],
-    neededObjects.has("caseType") ? fetchTenantRowsPostgres(user, "caseTypes", null) : [],
-    neededObjects.has("caseStatus") ? fetchTenantRowsPostgres(user, "caseStatuses", null) : [],
-    neededObjects.has("casePriority") ? fetchTenantRowsPostgres(user, "casePriorities", null) : [],
-    needCommissionLedgers ? fetchTenantRowsPostgres(user, "commissionLedgers", null) : [],
-    needPayouts ? fetchTenantRowsPostgres(user, "payouts", null) : [],
-    needCommunications ? fetchTenantRowsPostgres(user, "communications", null) : [],
-    needJourneyEnrollments ? fetchTenantRowsPostgres(user, "journeyEnrollments", null) : [],
-    needRecordScores ? fetchTenantRowsPostgres(user, "recordScores", null) : [],
-    needCustomFieldValues ? fetchTenantRowsPostgres(user, "customFieldValues", null) : [],
-  ]);
+// Reads the tables a report needs, joins them and applies its filters. One connection, one table
+// after another: a report used to take up to 19 connections at once, and its reads went on in the
+// database after the person had stopped waiting.
+async function loadContexts(
+  user: TenantUser,
+  root: ReportQueryDefinition["root"],
+  neededObjects: Set<ReportObject>,
+  filters: Required<ReportQueryDefinition>["filters"],
+  scope?: ReportFilters | null,
+): Promise<{ contexts: JoinContext[]; partial: boolean }> {
+  assertDatasetsOn(user, neededObjects);
+  const deadline = Date.now() + REPORT_QUERY_TIMEOUT_MS;
+  const read = async () => {
+    const people = await resolveOwnerIdScope(user);
+    const rootWhere = scope ? await reportFilterWhere(user as any, root, scope) : null;
+    return withTransaction({ id: user.id, tenantId: user.tenantId, roleId: (user as any).roleId ?? null }, async (tx) => {
+      await tx.query(`set local statement_timeout = ${REPORT_QUERY_TIMEOUT_MS}`);
+      return readDataSets(user, root, neededObjects, people, rootWhere, tx, deadline);
+    });
+  };
+  const { dataSets, partial } = await withQueryTimeout(read(), REPORT_QUERY_TIMEOUT_MS).catch((error) => {
+    throw (error as { code?: string })?.code === "57014" ? new Error("REPORT_QUERY_TIMEOUT") : error; // cancelled by the database
+  });
+  const { contexts, cut } = buildJoinContexts(root, dataSets);
+  return { contexts: contexts.filter((context) => matchesFilters(context, filters)), partial: partial || cut };
+}
+
+type Where = { sql: string; values: unknown[] };
+
+async function readDataSets(
+  user: TenantUser,
+  root: ReportQueryDefinition["root"],
+  neededObjects: Set<ReportObject>,
+  people: string[] | null,
+  rootWhere: Where | null,
+  tx: Queryable,
+  deadline: number,
+): Promise<{ dataSets: DataSets; partial: boolean }> {
+  let partial = false;
+  const needs = (...objects: ReportObject[]) => objects.some((object) => neededObjects.has(object));
+  const opens = (object: ReportObject) => datasetStatus(user as any, object) === "open";
+  const tenant: Where = user.tenantId ? { sql: 'where "tenantId" = $1', values: [user.tenantId] } : { sql: 'where "tenantId" is null', values: [] };
+  const select = async (dataset: keyof typeof TABLE_BY_DATASET, where: Where = tenant) => {
+    if (Date.now() > deadline) throw new Error("REPORT_QUERY_TIMEOUT");
+    const newest = NEWEST_BY[dataset];
+    const rows = await query<any>(
+      `select ${SQL_SELECT_BY_DATASET[dataset]} from "${TABLE_BY_DATASET[dataset]}" ${where.sql}${newest ? ` order by "${newest}" desc` : ""} limit $${where.values.length + 1}`,
+      [...where.values, REPORT_ROW_CAP + 1],
+      tx,
+    );
+    if (rows.length <= REPORT_ROW_CAP) return rows;
+    partial = true;
+    return rows.slice(0, REPORT_ROW_CAP);
+  };
+  // The dashboard's dates, owner and team narrow the counted records only.
+  const rootOnly = (kind: ReportQueryDefinition["root"], where: Where): Where => {
+    if (!rootWhere || kind !== root) return where;
+    const offset = where.values.length;
+    return { sql: `${where.sql} and ${rootWhere.sql.replace(/\$(\d+)/g, (_, index) => `$${Number(index) + offset}`)}`, values: [...where.values, ...rootWhere.values] };
+  };
 
   // Permission template actions (16 Dec 2026): no leads when the Leads module is closed to this user;
-  // no opportunities or activities of a type whose View isn't allowed.
-  const leads = canUseModule(user as any, "leads", "read") ? leadRows : [];
+  // no opportunities or activities of a type whose View isn't allowed. Same for the other modules.
+  const leads = needs("lead", "leadOwner") && opens("lead") ? await select("leads", rootOnly("lead", buildLeadWhere(user as any, null))) : [];
   const hiddenOpportunityTypes = new Set(deniedTypeIds(user as any, "opportunities", "view"));
+  const opportunities = (needs("opportunity", "opportunityOwner", "stage") && opens("opportunity") ? await select("opportunities", rootOnly("opportunity", buildOpportunityWhere(user as any, null, null))) : [])
+    .filter((row: any) => !hiddenOpportunityTypes.has(String(row.opportunityTypeId)));
   const hiddenActivityTypes = new Set(deniedTypeIds(user as any, "activities", "view"));
-  const opportunities = hiddenOpportunityTypes.size ? opportunityRows.filter((row: any) => !hiddenOpportunityTypes.has(String(row.opportunityTypeId))) : opportunityRows;
-  const activities = hiddenActivityTypes.size ? activityRows.filter((row: any) => !hiddenActivityTypes.has(String(row.typeId))) : activityRows;
-  const leadIds = new Set(leads.map((lead: any) => lead.id));
-  const opportunityIds = new Set(opportunities.map((opportunity: any) => opportunity.id));
-  // F03 fix: these all used to check "=== user.id" (OWN-only); now checked against the full
-  // resolved scope (self for OWN, every team member's id for TEAM) so TEAM scoping is consistent
-  // across every dataset here, not just leads/opportunities themselves.
-  const scopedActivities = ownerIdScope
-    ? activities.filter((activity: any) =>
-      ownerIdScope.includes(activity.createdBy) ||
-      (activity.leadId && leadIds.has(activity.leadId)) ||
-      (activity.opportunityId && opportunityIds.has(activity.opportunityId))
-    )
-    : activities;
-  const scopedAssignmentLogs = ownerIdScope
-    ? assignmentLogs.filter((log: any) =>
-      ownerIdScope.includes(log.assignedToId) ||
-      (log.entityType === "LEAD" && leadIds.has(log.entityId)) ||
-      (log.entityType === "OPPORTUNITY" && opportunityIds.has(log.entityId))
-    )
-    : assignmentLogs;
-  const scopedTasks = ownerIdScope
-    ? tasks.filter((task: any) =>
-      ownerIdScope.includes(task.ownerId) ||
-      (task.leadId && leadIds.has(task.leadId)) ||
-      (task.opportunityId && opportunityIds.has(task.opportunityId))
-    )
-    : tasks;
-  const scopedTelephonyCalls = ownerIdScope
-    ? telephonyCalls.filter((call: any) =>
-      ownerIdScope.includes(call.agentId) ||
-      (call.leadId && leadIds.has(call.leadId)) ||
-      (call.opportunityId && opportunityIds.has(call.opportunityId))
-    )
-    : telephonyCalls;
-  const scopedCases = ownerIdScope
-    ? cases.filter((caseRow: any) =>
-      ownerIdScope.includes(caseRow.ownerId) ||
-      (caseRow.leadId && leadIds.has(caseRow.leadId)) ||
-      (caseRow.opportunityId && opportunityIds.has(caseRow.opportunityId))
-    )
-    : cases;
-  const scopedCommissionLedgers = ownerIdScope
-    ? commissionLedgers.filter((entry: any) => ownerIdScope.includes(entry.partnerId) || (entry.opportunityId && opportunityIds.has(entry.opportunityId)))
-    : commissionLedgers;
-  // Payout has no lead/opportunity link at all (only partnerId) -- own-scoping is purely
-  // "is this my own payout," matching the object's own "matched by partner" join semantics.
-  const scopedPayouts = ownerIdScope ? payouts.filter((payout: any) => ownerIdScope.includes(payout.partnerId)) : payouts;
-  const scopedCommunications = ownerIdScope
-    ? communications.filter((row: any) =>
-      (row.entityType === "LEAD" && leadIds.has(row.entityId)) ||
-      (row.entityType === "OPPORTUNITY" && opportunityIds.has(row.entityId))
-    )
-    : communications;
-  const scopedJourneyEnrollments = ownerIdScope
-    ? journeyEnrollments.filter((row: any) =>
-      (row.recordType === "LEAD" && leadIds.has(row.recordId)) ||
-      (row.recordType === "OPPORTUNITY" && opportunityIds.has(row.recordId))
-    )
-    : journeyEnrollments;
-  const scopedRecordScores = ownerIdScope
-    ? recordScores.filter((row: any) =>
-      (row.recordType === "LEAD" && leadIds.has(row.recordId)) ||
-      (row.recordType === "OPPORTUNITY" && opportunityIds.has(row.recordId))
-    )
-    : recordScores;
-  // CustomFieldValue has no recordType of its own -- recordId is scoped by simply checking it
-  // against whichever of the (already tenant/owner-scoped) lead or opportunity id sets matches.
-  const scopedCustomFieldValues = ownerIdScope
-    ? customFieldValues.filter((row: any) => leadIds.has(row.recordId) || opportunityIds.has(row.recordId))
-    : customFieldValues;
+  const activities = (needs("activity", "activityType", "activityCreator") && opens("activity") ? await select("activities", rootOnly("activity", buildActivityWhere(user as any, null))) : [])
+    .filter((row: any) => !hiddenActivityTypes.has(String(row.typeId)));
+
+  // Everything linked to a record: the viewer's people's own, or on a record read above.
+  const leadIds = leads.map((lead: any) => String(lead.id));
+  const opportunityIds = opportunities.map((opportunity: any) => String(opportunity.id));
+  type Condition = [sql: (ids: string) => string, ids: string[]];
+  const linked = (conditions: Condition[]): Where => {
+    if (!people) return tenant;
+    const values = [...tenant.values];
+    const parts = conditions.map(([sql, ids]) => sql(`any($${values.push(ids)}::text[])`));
+    return { sql: `${tenant.sql} and (${parts.join(" or ")})`, values };
+  };
+  const byColumns = (own: string): Where => linked([
+    [(ids) => `"${own}" = ${ids}`, people ?? []],
+    [(ids) => `"leadId" = ${ids}`, leadIds],
+    [(ids) => `"opportunityId" = ${ids}`, opportunityIds],
+  ]);
+  const byRecord = (typeColumn: string, idColumn: string): Condition[] => [
+    [(ids) => `("${typeColumn}" = 'LEAD' and "${idColumn}" = ${ids})`, leadIds],
+    [(ids) => `("${typeColumn}" = 'OPPORTUNITY' and "${idColumn}" = ${ids})`, opportunityIds],
+  ];
+
+  const stages = needs("stage") ? await select("stages") : [];
+  const activityTypes = needs("activityType") ? await select("activityTypes") : [];
+  const users = needsUsers(neededObjects) ? await select("users") : [];
+  const assignmentLogs = needs("assignmentLog", "assignedTo")
+    ? await select("assignmentLogs", linked([[(ids) => `"assignedToId" = ${ids}`, people ?? []], ...byRecord("entityType", "entityId")])) : [];
+  const tasks = needs("task", "taskOwner") && opens("task") ? await select("tasks", byColumns("ownerId")) : [];
+  const telephonyCalls = needs("telephonyCall", "telephonyAgent") ? await select("telephonyCalls", byColumns("agentId")) : [];
+  // Only the cases this person can open (case-access.ts), as in the case list and the built-in case
+  // report. Not the record scope used for the other objects: a role that sees all records still sees
+  // only cases that are theirs, in their queue or on a lead they can open.
+  const cases = needs("case", "caseType", "caseStatus", "casePriority", "caseOwner")
+    ? await select("cases", isSystemReportCaller(user) ? tenant : buildCaseWhere(user)) : [];
+  const caseTypes = needs("caseType") ? await select("caseTypes") : [];
+  const caseStatuses = needs("caseStatus") ? await select("caseStatuses") : [];
+  const casePriorities = needs("casePriority") ? await select("casePriorities") : [];
+  const commissionLedgers = needs("commissionLedger", "partner", "payout")
+    ? await select("commissionLedgers", linked([[(ids) => `"partnerId" = ${ids}`, people ?? []], [(ids) => `"opportunityId" = ${ids}`, opportunityIds]])) : [];
+  // A payout has no lead or opportunity of its own, only its partner.
+  const payouts = needs("payout") ? await select("payouts", linked([[(ids) => `"partnerId" = ${ids}`, people ?? []]])) : [];
+  const communications = needs("communication") ? await select("communications", linked(byRecord("entityType", "entityId"))) : [];
+  const journeyEnrollments = needs("journeyEnrollment") ? await select("journeyEnrollments", linked(byRecord("recordType", "recordId"))) : [];
+  const recordScores = needs("recordScore") && isModelScoringEnabled() ? await select("recordScores", linked(byRecord("recordType", "recordId"))) : [];
+  // A custom field value names no record type, so its record id is looked for among both.
+  const customFieldValues = needs("customField") ? await select("customFieldValues", linked([[(ids) => `"recordId" = ${ids}`, [...leadIds, ...opportunityIds]]])) : [];
 
   return {
-    leads: leads.map((row: any) => maskRecordForUser(user, "leads", row)),
-    opportunities: opportunities.map((row: any) => maskRecordForUser(user, "opportunities", row)),
-    stages,
-    activities: scopedActivities.map((row: any) => maskRecordForUser(user, "activities", row)),
-    activityTypes,
-    users,
-    assignmentLogs: scopedAssignmentLogs,
-    tasks: scopedTasks,
-    telephonyCalls: scopedTelephonyCalls,
-    cases: scopedCases,
-    caseTypes,
-    caseStatuses,
-    casePriorities,
-    commissionLedgers: scopedCommissionLedgers,
-    payouts: scopedPayouts,
-    communications: scopedCommunications,
-    journeyEnrollments: scopedJourneyEnrollments,
-    recordScores: scopedRecordScores,
-    customFieldValues: scopedCustomFieldValues,
+    partial,
+    dataSets: {
+      leads: leads.map((row: any) => maskRecordForUser(user, "leads", row)),
+      opportunities: opportunities.map((row: any) => maskRecordForUser(user, "opportunities", row)),
+      stages,
+      activities: activities.map((row: any) => maskRecordForUser(user, "activities", row)),
+      activityTypes,
+      users,
+      assignmentLogs,
+      tasks: tasks.map((row: any) => ({ ...row, title: hideContactsInText(user as any, row.title), description: hideContactsInText(user as any, row.description) })),
+      telephonyCalls: hidePhoneColumnsFor(user as any, telephonyCalls),
+      cases: cases.map((row: any) => maskCaseForUser(user as any, row)),
+      caseTypes,
+      caseStatuses,
+      casePriorities,
+      commissionLedgers,
+      payouts,
+      communications: communications.map((row: any) => ({ ...row, recipient: visibleAddress(user as any, row.recipient), subject: hideContactsInText(user as any, row.subject) })),
+      journeyEnrollments,
+      recordScores,
+      customFieldValues: await visibleCustomFieldValues(user, customFieldValues, opportunities, tx),
+    },
   };
+}
+
+// A value names its field by id; the field rules name it by key (per opportunity type for opportunities).
+async function visibleCustomFieldValues(user: TenantUser, values: any[], opportunities: any[], tx: Queryable) {
+  if (!values.length || !(user as any).permissionTemplates?.length && !(user as any).role?.permissions?.fieldPermissions) return values;
+  const definitions = await query<{ id: string; key: string; object: string }>(
+    `select fd.id, fd.key, od.name as object from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" where fd.id = any($1::text[])`,
+    [[...new Set(values.map((row) => row.fieldDefinitionId))]], tx);
+  const byId = new Map(definitions.map((row) => [row.id, row]));
+  const typeById = new Map(opportunities.map((row) => [String(row.id), row.opportunityTypeId]));
+  return values.filter((row) => {
+    const field = byId.get(row.fieldDefinitionId);
+    if (!field) return false;
+    if (field.object === "lead") return !isFieldHidden(user as any, "leads", field.key);
+    if (field.object === "opportunity") return !isFieldHidden(user as any, "opportunities", field.key, typeById.get(String(row.recordId)));
+    if (field.object === "activity") return !isFieldHidden(user as any, "activities", field.key);
+    return true;
+  }).map((row) => ({ ...row, valueString: hideContactsInText(user as any, row.valueString), valueJson: hideContactsInValue(user as any, row.valueJson) }));
 }
 
 const SQL_SELECT_BY_DATASET = {
@@ -820,32 +872,22 @@ const SQL_SELECT_BY_DATASET = {
   customFieldValues: 'id, "tenantId", "fieldDefinitionId", "recordId", "valueString", "valueNumber", "valueBoolean", "valueDate", "valueJson"',
 } as const;
 
-async function fetchTenantRowsPostgres(
-  user: TenantUser,
-  dataset: keyof typeof TABLE_BY_DATASET,
-  // A value can be an array (F03 fix, WP04: TEAM scope needs "ownerId is one of these team
-  // members' ids", which a single-value equality can't express) -- rendered as "= any(...)"
-  // instead of "= $N" in that case.
-  extraEquals: Record<string, string | string[]> | null
-) {
-  const values: unknown[] = [];
-  const clauses: string[] = [];
-  if (user.tenantId) {
-    values.push(user.tenantId);
-    clauses.push(`"tenantId" = $${values.length}`);
-  } else {
-    clauses.push('"tenantId" is null');
-  }
-  for (const [field, value] of Object.entries(extraEquals ?? {})) {
-    values.push(value);
-    clauses.push(Array.isArray(value) ? `"${field}" = any($${values.length}::text[])` : `"${field}" = $${values.length}`);
-  }
-  values.push(MAX_LIMIT);
-  return query<any>(
-    `select ${SQL_SELECT_BY_DATASET[dataset]} from "${TABLE_BY_DATASET[dataset]}" where ${clauses.join(" and ")} limit $${values.length}`,
-    values,
-  );
-}
+// Newest first, so a table over the cap is read from its recent end. Lists people pick from
+// (stages, types, users) have no order that matters.
+const NEWEST_BY: Partial<Record<keyof typeof TABLE_BY_DATASET, string>> = {
+  leads: "createdAt",
+  opportunities: "createdAt",
+  activities: "createdAt",
+  tasks: "createdAt",
+  telephonyCalls: "createdAt",
+  cases: "createdAt",
+  commissionLedgers: "createdAt",
+  payouts: "createdAt",
+  communications: "createdAt",
+  assignmentLogs: "assignedAt",
+  journeyEnrollments: "enrolledAt",
+  recordScores: "calculatedAt",
+};
 
 function needsUsers(objects: Set<ReportObject>) {
   return objects.has("leadOwner") ||
@@ -864,6 +906,7 @@ function needsUsers(objects: Set<ReportObject>) {
 // this report-query path. This local wrapper preserves the by-record typeId resolution this
 // file's call sites relied on.
 function maskRecordForUser<T extends Record<string, any>>(user: TenantUser, module: "leads" | "opportunities" | "activities", record: T): T {
+  if (module === "activities") return maskLinkedActivity(user as any, record);
   return maskFieldsForUser(user, module, record, record.opportunityTypeId ?? record.typeId ?? null);
 }
 
@@ -892,7 +935,7 @@ function normalizedCustomFieldValue(row: any): unknown {
   return null;
 }
 
-function buildJoinContexts(root: ReportQueryDefinition["root"], dataSets: DataSets): JoinContext[] {
+function buildJoinContexts(root: ReportQueryDefinition["root"], dataSets: DataSets): { contexts: JoinContext[]; cut: boolean } {
   const leadById = mapById(dataSets.leads);
   const opportunityById = mapById(dataSets.opportunities);
   const stageById = mapById(dataSets.stages);
@@ -961,7 +1004,7 @@ function buildJoinContexts(root: ReportQueryDefinition["root"], dataSets: DataSe
   const maps: JoinMaps = { stageById, activityTypeById, userById, leadById, opportunityById, caseTypeById, caseStatusById, casePriorityById, payoutsByPartnerId, customFieldsByRecordId };
 
   if (root === "lead") {
-    return dataSets.leads.flatMap((lead) => expandContext({
+    return joinAll(dataSets.leads, (lead) => expandContext({
       lead,
       leadOwner: userById.get(lead.ownerId),
     }, {
@@ -978,7 +1021,7 @@ function buildJoinContexts(root: ReportQueryDefinition["root"], dataSets: DataSe
   }
 
   if (root === "opportunity") {
-    return dataSets.opportunities.flatMap((opportunity) => expandContext({
+    return joinAll(dataSets.opportunities, (opportunity) => expandContext({
       opportunity,
       opportunityOwner: userById.get(opportunity.ownerId),
       lead: leadById.get(opportunity.leadId),
@@ -996,13 +1039,25 @@ function buildJoinContexts(root: ReportQueryDefinition["root"], dataSets: DataSe
     }, maps));
   }
 
-  return dataSets.activities.flatMap((activity) => expandContext({
+  return joinAll(dataSets.activities, (activity) => expandContext({
     activity,
     activityType: activityTypeById.get(activity.typeId),
     activityCreator: userById.get(activity.createdBy),
     lead: leadById.get(activity.leadId),
     opportunity: opportunityById.get(activity.opportunityId),
   }, {}, maps));
+}
+
+// One record at a time, up to MAX_JOINED_ROWS joined rows.
+function joinAll(records: any[], expand: (record: any) => JoinContext[]) {
+  const contexts: JoinContext[] = [];
+  for (const record of records) {
+    for (const context of expand(record)) {
+      if (contexts.length >= MAX_JOINED_ROWS) return { contexts, cut: true };
+      contexts.push(context);
+    }
+  }
+  return { contexts, cut: false };
 }
 
 function expandContext(
@@ -1013,9 +1068,30 @@ function expandContext(
   let contexts: JoinContext[] = [base];
   for (const [object, values] of Object.entries(multi) as Array<[ReportObject, any[] | undefined]>) {
     const records = values?.length ? values : [null];
-    contexts = contexts.flatMap((context) => records.map((record) => enrichContext({ ...context, [object]: record }, maps)));
+    const next: JoinContext[] = [];
+    // One row over the limit is enough for joinAll to notice.
+    for (const context of contexts) for (const record of records) if (next.length <= MAX_JOINED_ROWS) next.push({ ...context, [object]: record });
+    contexts = next;
   }
   return contexts.map((context) => enrichContext(context, maps));
+}
+
+/** One row for each record: its first, which has the newest related records (they are read newest first). */
+function firstPerRecord(contexts: JoinContext[], root: ReportQueryDefinition["root"]) {
+  const seen = new Set<string>();
+  return contexts.filter((context) => {
+    const id = context[root]?.id;
+    if (!id) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+function recordLink(context: JoinContext, root: ReportQueryDefinition["root"]): ReportExecutionResult["links"][number] {
+  const type = root !== "activity" ? root : context.lead?.id ? "lead" : "opportunity";
+  const id = context[type]?.id;
+  return id ? { type, id: String(id) } : null;
 }
 
 function enrichContext(context: JoinContext, maps: JoinMaps) {

@@ -11,6 +11,13 @@ export type { FieldAccess, FieldPermissionModule };
 
 type TenantUserLike = FieldPermissionUser;
 
+// Values that only restate another field (the owner's name, the stage's details): hidden with it.
+const DERIVED_FIELDS: Record<FieldPermissionModule, Record<string, string[]>> = {
+  leads: { ownerId: ["ownerName", "owner", "assignedUserId", "assignedUser"], phone: ["phoneCountryCode", "phoneNational"] },
+  opportunities: { ownerId: ["ownerName", "owner"], stageId: ["stage", "stageName"] },
+  activities: { createdBy: ["user", "createdByName"], outcome: ["outcomeLabel"] },
+};
+
 // Applied to every record read from the server -- a "hidden" field's value is replaced with
 // null and flagged (`${field}Hidden`) so the UI can distinguish "genuinely empty" from
 // "not permitted to see," but the real value never leaves the server either way.
@@ -23,10 +30,12 @@ export function maskFieldsForUser<T extends Record<string, any>>(
   const permissions = fieldPermissionMap(user, module, typeId);
   const masked: Record<string, any> = { ...record };
   for (const [field, access] of Object.entries(permissions)) {
-    if (access === "hidden" && field in masked) {
+    if (access !== "hidden") continue;
+    if (field in masked) {
       masked[field] = null;
       masked[`${field}Hidden`] = true;
     }
+    for (const derived of DERIVED_FIELDS[module][field] ?? []) if (derived in masked) masked[derived] = null;
   }
   return masked as T;
 }

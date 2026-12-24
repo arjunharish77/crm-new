@@ -1,3 +1,6 @@
+import { formatMoney } from "@/lib/display/format";
+import { exportLabel } from "@/lib/export-labels";
+import { inbuiltReportOption } from "@/lib/report-catalog";
 import { query } from "@/lib/db/query";
 import { campaignRightsFor } from "@/lib/communication-campaigns/state-machine";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
@@ -54,7 +57,8 @@ export type ApprovalInboxItem = {
 async function listPendingPayouts(user: TenantUser): Promise<ApprovalInboxItem[]> {
   if (!(await isModuleEnabledForTenant(user.tenantId, "PAYOUTS"))) return [];
   const rows = await query<any>(
-    `select po.id, po."totalCommissionAmount", po."createdAt", u.name as "partnerName", u.email as "partnerEmail"
+    `select po.id, po."totalCommissionAmount", po."createdAt", u.name as "partnerName", u.email as "partnerEmail",
+            (select tc."featureFlags"->'generalSettings'->>'currency' from "TenantConfig" tc where tc."tenantId" = po."tenantId" limit 1) as currency
      from "Payout" po
      left join "User" u on u.id = po."partnerId"
      where po."tenantId" = $1 and po.status = 'DRAFT' and po."isHeld" = false
@@ -65,7 +69,7 @@ async function listPendingPayouts(user: TenantUser): Promise<ApprovalInboxItem[]
     entityType: "PAYOUT" as const,
     entityId: row.id,
     title: `Payout for ${row.partnerName || row.partnerEmail || "a partner"}`,
-    summary: `₹${Number(row.totalCommissionAmount ?? 0).toLocaleString()} commission awaiting approval`,
+    summary: `${formatMoney(row.totalCommissionAmount ?? 0, { currency: /^[A-Z]{3}$/.test(row.currency ?? "") ? row.currency : "INR" })} commission awaiting approval`,
     requestedByName: row.partnerName || row.partnerEmail || null,
     requestedAt: row.createdAt,
     canReject: false,
@@ -118,9 +122,12 @@ async function listPendingTemplates(user: TenantUser): Promise<ApprovalInboxItem
 
 async function listPendingExportRequests(user: TenantUser): Promise<ApprovalInboxItem[]> {
   const rows = await query<any>(
-    `select e.id, e."moduleName", e."exportType", e."queuedAt", u.name as "requestedByName", u.email as "requestedByEmail"
+    `select e.id, e."moduleName", e.filters, e."exportType", e."queuedAt", u.name as "requestedByName", u.email as "requestedByEmail",
+            s.frequency, s.recipients, s."reportKey", report.name as "savedReportName"
      from "ExportRequest" e
      left join "User" u on u.id = e."userId"
+     left join "ReportSchedule" s on s."tenantId" = e."tenantId" and s."fileApproval" -> 'waiting' ->> 'exportRequestId' = e.id
+     left join "CustomReport" report on report."tenantId" = s."tenantId" and s."reportKey" = 'custom:' || report.id
      where e."tenantId" = $1 and e.status = 'PENDING_APPROVAL'
      order by e."queuedAt" asc`,
     [user.tenantId],
@@ -128,8 +135,13 @@ async function listPendingExportRequests(user: TenantUser): Promise<ApprovalInbo
   return rows.map((row: any) => ({
     entityType: "EXPORT_REQUEST" as const,
     entityId: row.id,
-    title: `${row.moduleName} export (${row.exportType})`,
-    summary: "Contains sensitive columns -- requires approval before it can run",
+    title: row.frequency
+      ? `Scheduled report: ${row.savedReportName || inbuiltReportOption(row.reportKey)?.label || "a report"} (${row.exportType})`
+      : `${exportLabel(row.moduleName, typeof row.filters === "string" ? JSON.parse(row.filters) : row.filters)} export (${row.exportType})`,
+    // Approving a scheduled file approves its schedule (owner, 24 Dec 2026), so the admin is told so.
+    summary: row.frequency
+      ? `Has sensitive columns. Emailed ${({ DAILY: "every day", WEEKLY: "every week", MONTHLY: "every month" } as Record<string, string>)[row.frequency] ?? "on a schedule"} to ${(row.recipients ?? []).join(", ") || "its owner"}. Approving covers this file and later ones, until the report or its schedule changes.`
+      : "Contains sensitive columns -- requires approval before it can run",
     requestedByName: row.requestedByName || row.requestedByEmail || null,
     requestedAt: row.queuedAt,
     canReject: true,

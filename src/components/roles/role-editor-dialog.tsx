@@ -126,7 +126,7 @@ export function RoleEditorDialog({ open, onClose, onSuccess, role }: RoleEditorD
                 </>
             }
         >
-            <div className="space-y-6">
+            <div className="space-y-4">
                 <div className="space-y-4">
                     <div className="space-y-2">
                         <Label htmlFor="role-editor-name">Role Name</Label>

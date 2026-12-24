@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
-import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { MAX_DASHBOARD_WIDGETS } from "@/lib/report-widget";
+import { badRequest, serverError, unauthorized, userMessage } from "@/lib/server/http";
 import { seedDashboardPresetForTenant } from "@/lib/server/crm";
 
 export async function POST(request: Request) {
@@ -16,6 +17,7 @@ export async function POST(request: Request) {
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof Error && error.message === "DASHBOARD_FULL") return userMessage(`A dashboard can have up to ${MAX_DASHBOARD_WIDGETS} widgets. Remove one, or use another tab.`);
     return serverError("Failed to seed dashboard preset", error);
   }
 }

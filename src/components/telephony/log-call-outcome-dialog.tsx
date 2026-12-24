@@ -12,6 +12,7 @@ import {
     type OutcomeRules,
 } from "@/lib/call-disposition-fields";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
 import { DispositionContext } from "@/components/telephony/disposition-context";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -121,6 +122,10 @@ export function LogCallOutcomeDialog({
 
     const isBlank = (value: unknown) => value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
 
+    // Asks before a filled-in form is thrown away (Cancel, Escape or a click outside); not after saving.
+    const canDismiss = useEditorDismissGuard(open && Object.values(values).some((value) => !isBlank(value)), open && saving);
+    const requestClose = () => { if (canDismiss(requestClose)) handleClose(); };
+
     const save = async () => {
         if (!selectedOutcome) {
             toast.error("Choose an outcome");
@@ -173,13 +178,13 @@ export function LogCallOutcomeDialog({
     return (
         <StandardDialog
             open={open}
-            onClose={handleClose}
+            onClose={requestClose}
             title="Disposition"
             subtitle="Record the outcome of this call"
             maxWidth="sm"
             actions={
                 <>
-                    <Button variant="outline" onClick={handleClose}>Cancel</Button>
+                    <Button variant="outline" onClick={requestClose} disabled={saving}>Cancel</Button>
                     <Button disabled={saving || loading || !selectedOutcome} onClick={save}>{saving ? "Saving…" : "Save disposition"}</Button>
                 </>
             }

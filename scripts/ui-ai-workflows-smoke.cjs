@@ -12,7 +12,7 @@ async function main() {
   const records={};
   for(const [type,path] of [['LEAD','leads'],['OPPORTUNITY','opportunities']]) {const response=await context.request.get('http://localhost:3000/api/'+path+'?limit=1');assert.equal(response.status(),200);const data=await response.json();records[type]=(Array.isArray(data)?data:data.data||data[path]||[])[0]?.id;assert.ok(records[type]);}
   await page.goto('http://localhost:3000/dashboard/leads/'+records.LEAD);await page.waitForTimeout(1500);
-  await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('button',{name:'AI Assistant',exact:true}).click();
+  await page.locator('[data-record-menu]:visible').click();await page.getByRole('menuitem',{name:'AI assistant',exact:true}).click();
   const sheet=page.getByRole('dialog',{name:/AI Assistant/});
   for(const type of ['LEAD','OPPORTUNITY']) for(const [key,label] of workflows) {
    let response;

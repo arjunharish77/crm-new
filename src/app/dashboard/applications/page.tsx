@@ -1,14 +1,20 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/providers/auth-provider";
 import { canUseApplications } from "@/lib/application-access";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { useUrlState } from "@/hooks/use-url-state";
+import { useUrlPaging } from "@/hooks/use-url-paging";
+import { useListScrollRestore } from "@/components/records/use-list-url";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { QueueExportButton } from "@/components/exports/queue-export-button";
+import { tableExportRequest } from "@/lib/table-export-keys";
 import { DataTable } from "@/components/ui/data-table";
 import { ListToolbar } from "@/components/common/list-toolbar";
 import { ColumnDef } from "@tanstack/react-table";
@@ -21,16 +27,18 @@ export default function ApplicationsPage() {
     const enabled = useModuleEnabled("PRODUCT_CATALOG");
     const allowed = canUseApplications(user, "read") && enabled;
     const router = useRouter();
-    const [search, setSearch] = useState(""),
-        [page, setPage] = useState(1),
-        [rows, setRows] = useState<any[]>([]),
+    // In the address, so going back from an application shows the same search and page.
+    const [search, setSearch] = useUrlState<string>("q", "");
+    const { paging, ready, firstPage, changePaging } = useUrlPaging();
+    const page = paging.page + 1;
+    const [rows, setRows] = useState<any[]>([]),
         [total, setTotal] = useState(0),
         [loading, setLoading] = useState(true),
         [error, setError] = useState(""),
         [attempt, setAttempt] = useState(0),
         [open, setOpen] = useState(false);
     useEffect(() => {
-        if (!allowed) return;
+        if (!allowed || !ready) return;
         const controller = new AbortController();
         setLoading(true);
         setError("");
@@ -55,7 +63,8 @@ export default function ApplicationsPage() {
             clearTimeout(timer);
             controller.abort();
         };
-    }, [allowed, search, page, attempt]);
+    }, [allowed, ready, search, page, attempt]);
+    useListScrollRestore(!loading && rows.length > 0);
     const columns: ColumnDef<any, any>[] = [
         {
             accessorKey: "applicationNumber",
@@ -87,11 +96,9 @@ export default function ApplicationsPage() {
     if (!allowed)
         return (
             <ErrorState
-                description={
-                    enabled
-                        ? "Your role can\u2019t see applications. Ask an admin if you need access."
-                        : "Applications aren\u2019t turned on for your workspace (Product catalog module)."
-                }
+                kind={enabled ? "permission" : "module"}
+                title={enabled ? "You don\u2019t have access to applications" : undefined}
+                description={enabled ? "Ask an admin if you need access." : "Applications need the Product catalog module. An admin can turn it on in Settings › Modules."}
             />
         );
     return (
@@ -99,20 +106,15 @@ export default function ApplicationsPage() {
             <PageHeader
                 title="Applications"
                 description="Track applicants by university, program and intake."
-                actions={
-                    <>
-                        {canUseApplications(user, "manage") && (
-                            <Button className="h-auto min-h-10 max-w-full whitespace-normal break-words" variant="outline" asChild>
-                                <Link href="/dashboard/applications/numbering">Numbering rules</Link>
-                            </Button>
-                        )}
-                        {canUseApplications(user, "create") && (
-                            <Button className="h-auto min-h-10 max-w-full whitespace-normal break-words" onClick={() => setOpen(true)}>
-                                New application
-                            </Button>
-                        )}
-                    </>
-                }
+                secondaryActions={<>
+                    {canUseApplications(user, "manage") ? (
+                        <Button variant="outline" asChild>
+                            <Link href="/dashboard/applications/numbering">Numbering rules</Link>
+                        </Button>
+                    ) : null}
+                    <QueueExportButton moduleName="REPORTS" filters={tableExportRequest("APPLICATIONS", { search: search.trim() })} />
+                </>}
+                primaryAction={canUseApplications(user, "create") ? <Button onClick={() => setOpen(true)}><Plus className="size-4" />New application</Button> : undefined}
             />
             {/* A table with server paging instead of a card grid (UI/UX plan §5.16). */}
             <DataTable
@@ -129,14 +131,14 @@ export default function ApplicationsPage() {
                 pageIndex={page - 1}
                 pageSize={25}
                 pageSizeOptions={[25]}
-                onPaginationChange={({ pageIndex }) => setPage(pageIndex + 1)}
+                onPaginationChange={({ pageIndex }) => changePaging({ pageIndex, pageSize: 25 })}
                 toolbarActions={
                     <ListToolbar
                         search={{
                             value: search,
                             onChange: (value) => {
                                 setSearch(value);
-                                setPage(1);
+                                firstPage();
                             },
                             placeholder: "Application number, applicant or program",
                             label: "Search applications",

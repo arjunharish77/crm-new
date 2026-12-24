@@ -38,7 +38,9 @@ export async function getOnboardingReadinessForTenant(user: TenantUser): Promise
   const tenantId = requireTenantId(user);
 
   const [pipelineCount, userCount, leadCount, automationCount, savedViewCount, providerCount, config] = await Promise.all([
-    count('select count(*)::int as count from "OpportunityType" where "tenantId" = $1', tenantId),
+    // A pipeline counts once deals can go in it: an opportunity type that's on and has a stage.
+    count(`select count(*)::int as count from "OpportunityType" t where t."tenantId" = $1 and t."isActive"
+             and exists (select 1 from "StageDefinition" s where s."tenantId" = $1 and s."opportunityTypeId" = t.id)`, tenantId),
     count('select count(*)::int as count from "User" where "tenantId" = $1', tenantId),
     count('select count(*)::int as count from "Lead" where "tenantId" = $1', tenantId),
     count('select count(*)::int as count from "AutomationV2" where "tenantId" = $1', tenantId),

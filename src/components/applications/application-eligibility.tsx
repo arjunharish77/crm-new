@@ -33,7 +33,13 @@ export function ApplicationEligibility({ applicationId }: { applicationId: strin
         update({ values: null, dirty: false, error: "" }),
     );
     const close = () => {
-        if (canDismiss()) setOpen(false);
+        if (canDismiss(close)) setOpen(false);
+    };
+    const discardAndReload = () => {
+        if (!canDismiss(discardAndReload)) return;
+        update({ values: null, dirty: false, error: "" });
+        setOpen(false);
+        setAttempt((n) => n + 1);
     };
     useEffect(() => {
         const controller = new AbortController();
@@ -80,12 +86,17 @@ export function ApplicationEligibility({ applicationId }: { applicationId: strin
     };
     return (
         <Card className="min-w-0 gap-3 p-4">
-            <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-                <h2 className="font-semibold">Eligibility</h2>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <h2 className="font-semibold">Eligibility</h2>
+                    {/* The answer sits beside the heading, so it is seen without reading the card. */}
+                    {data && !error ? <p role="status" className="text-sm font-medium">{labels[data.evaluation.status]}</p> : null}
+                </div>
                 {data && canUseApplications(user, "update") && (
                     <Button
-                        className="h-auto min-h-10 max-w-full whitespace-normal"
+                        className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
                         variant="outline"
+                        size="sm"
                         onClick={() => {
                             if (!current().values)
                                 update({
@@ -102,7 +113,7 @@ export function ApplicationEligibility({ applicationId }: { applicationId: strin
                     </Button>
                 )}
             </div>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
                 Checks use saved applicant information and the current program/course rules. They support review; configured stages may
                 require them to be met. They do not constitute an admission decision or verify supporting documents.
             </p>
@@ -112,22 +123,21 @@ export function ApplicationEligibility({ applicationId }: { applicationId: strin
                 <p role="status">Loading eligibility…</p>
             ) : (
                 <>
-                    <p role="status" className="font-medium">
-                        {labels[data.evaluation.status]}
-                    </p>
                     {data.evaluation.checks.length > 0 && (
-                        <details className="min-w-0 space-y-3">
+                        <details className="min-w-0 space-y-2">
                             <summary className="cursor-pointer break-words text-sm font-medium">
                                 View check details ({data.evaluation.checks.length})
                             </summary>
-                            <ul className="grid min-w-0 gap-3 lg:grid-cols-2">
+                            <ul className="min-w-0 divide-y rounded-md border">
                                 {data.evaluation.checks.map((check: any, index: number) => (
-                                    <li key={check.ruleId + ":" + index} className="min-w-0 space-y-1 rounded-md border p-3">
-                                        <p className="break-words font-medium">
+                                    <li key={check.ruleId + ":" + index} className="min-w-0 space-y-0.5 px-3 py-2">
+                                        <p className="break-words text-sm font-medium">
                                             {check.ruleName} · {check.criterion}
                                         </p>
-                                        <p className="text-sm">{labels[check.status]}</p>
-                                        <p className="break-words text-sm text-muted-foreground">{check.detail}</p>
+                                        <p className="break-words text-xs">
+                                            {labels[check.status]}
+                                            {check.detail ? <span className="text-muted-foreground"> · {check.detail}</span> : null}
+                                        </p>
                                     </li>
                                 ))}
                             </ul>
@@ -145,13 +155,13 @@ export function ApplicationEligibility({ applicationId }: { applicationId: strin
                     <>
                         <Button
                             variant="outline"
-                            className="h-auto min-h-10 max-w-full whitespace-normal"
+                            className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
                             disabled={draft.pending}
                             onClick={close}
                         >
                             Cancel
                         </Button>
-                        <Button className="h-auto min-h-10 max-w-full whitespace-normal" disabled={draft.pending} onClick={save}>
+                        <Button className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal" disabled={draft.pending} onClick={save}>
                             {draft.pending ? "Saving…" : "Save information"}
                         </Button>
                     </>
@@ -217,15 +227,9 @@ export function ApplicationEligibility({ applicationId }: { applicationId: strin
                             </p>
                             <Button
                                 variant="outline"
-                                className="h-auto min-h-10 max-w-full whitespace-normal"
+                                className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
                                 disabled={draft.pending}
-                                onClick={() => {
-                                    if (canDismiss()) {
-                                        update({ values: null, dirty: false, error: "" });
-                                        setOpen(false);
-                                        setAttempt((n) => n + 1);
-                                    }
-                                }}
+                                onClick={discardAndReload}
                             >
                                 Discard and reload
                             </Button>

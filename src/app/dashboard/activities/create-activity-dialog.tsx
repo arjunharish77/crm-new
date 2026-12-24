@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from "react";
-import { History } from "lucide-react";
+import { History, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { ActivityForm } from "./activity-form";
@@ -69,5 +69,16 @@ export function CreateActivityDialog({
                 </div>
             </StandardDialog>
         </>
+    );
+}
+
+// Correcting an activity someone logged by hand, from a record's activity list.
+export function EditActivityDialog({ activity, onClose, onSaved }: { activity: { id: string } & Record<string, unknown>; onClose: () => void; onSaved: () => void }) {
+    // The form starts over when this changes, so it stays the same while the window is open.
+    const [initialData] = useState(activity);
+    return (
+        <StandardDialog open onClose={onClose} title="Edit activity" subtitle="The change is kept in the activity's history" icon={<Pencil className="size-4" />}>
+            <div className="py-2"><ActivityForm initialData={initialData} onSuccess={onSaved} onCancel={onClose} /></div>
+        </StandardDialog>
     );
 }

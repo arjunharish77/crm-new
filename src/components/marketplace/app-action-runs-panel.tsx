@@ -51,7 +51,7 @@ export function AppActionRunsPanel({ appId }: { appId: string }) {
 
     useEffect(() => { load(); }, [load]);
 
-    if (loading) return <p role="status" className="py-6 text-sm text-muted-foreground">Loading action history…</p>;
+    if (loading) return <p role="status" className="py-4 text-sm text-muted-foreground">Loading action history…</p>;
     if (loadError) return <ErrorState variant="inline" description={loadError} onRetry={load} />;
     if (runs.length === 0) {
         return (

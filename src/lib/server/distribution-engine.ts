@@ -1,3 +1,4 @@
+import { workingDayNumbers } from "@/lib/working-days";
 import { assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
@@ -318,7 +319,7 @@ function isWithinConfiguredWorkingHours(workingHours: unknown, timeZone: string,
   if (!start || !end) return true;
 
   const { dayOfWeek, hour, minute } = zonedWallClockParts(now, timeZone);
-  const days = Array.isArray(config.days) ? config.days.map(Number) : [];
+  const days = workingDayNumbers(config.days);
   if (days.length > 0 && !days.includes(dayOfWeek)) return false;
 
   const [startHour, startMinute] = start.split(":").map(Number);
@@ -667,6 +668,11 @@ function toDraftRuleAndBundle(input: DraftRuleInput): { rule: RuleRow; bundle: R
 
 // Shared by both the real distributeRecord and the read-only simulator -- one code path, so
 // "what the simulator predicts" can never drift from "what actually happens." An optional
+// The one order assignment rules are tried in, used by the engine (so by simulations and their
+// history too) and by the settings list. The default rule takes everything, so it is always tried
+// last whatever its priority; ties are broken the same way every time.
+export const ASSIGNMENT_RULE_ORDER_SQL = '"isDefault" asc, priority desc, "createdAt" asc, id asc';
+
 // draftOverride bypasses the DB rule fetch entirely and evaluates exactly one hypothetical rule
 // -- used by the rule builder's in-builder simulation of an unsaved draft.
 async function resolveDistribution(
@@ -688,7 +694,7 @@ async function resolveDistribution(
       `select id, name, "entityType", priority, "isActive", strategy, "targetGroupId", "isDefault", "roundRobinCursor", "territoryField"
        from "AssignmentRule"
        where "tenantId" = $1 and "entityType" = $2 and "isActive" = true and "deletedAt" is null
-       order by priority desc`,
+       order by ${ASSIGNMENT_RULE_ORDER_SQL}`,
       [tenantId, entityType],
       client,
     );

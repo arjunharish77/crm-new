@@ -29,6 +29,7 @@ export async function PATCH(
     if (error instanceof Error && error.message === "ROLE_NOT_FOUND_FOR_TENANT") return userMessage("Selected role was not found for this workspace");
     if (error instanceof Error && error.message === "TEAM_NOT_FOUND_FOR_TENANT") return userMessage("Selected team was not found for this workspace");
     if (error instanceof Error && error.message === "MANAGER_NOT_FOUND_FOR_TENANT") return userMessage("Selected manager was not found for this workspace");
+    if (error instanceof Error && error.message === "MANAGER_LOOP") return userMessage("This person can't report to someone who already reports to them, or to themselves.");
     if (error instanceof Error && error.message === "PERMISSION_TEMPLATE_NOT_FOUND_FOR_TENANT") return userMessage("Selected permission template was not found for this workspace");
     if (error instanceof Error && error.message === "USER_PHONE_INVALID") return userMessage("Enter a dialable phone number, such as +919876543210 or 9876543210");
     return serverError("Failed to update user", error);

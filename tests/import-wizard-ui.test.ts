@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -11,7 +12,7 @@ vi.mock("@/components/common/dialogs-provider", () => ({ useConfirm: () => async
 import { builtInImportFields, customImportFields, type ParsedCsvFile } from "@/components/imports/import-mapping";
 import { ImportStepper } from "@/components/imports/import-stepper";
 import { UploadStep } from "@/components/imports/step-upload";
-import { MapStep } from "@/components/imports/step-map";
+import { fieldChoice, MapStep } from "@/components/imports/step-map";
 import { DuplicatesStep } from "@/components/imports/step-duplicates";
 import { PreviewStep } from "@/components/imports/step-preview";
 import { ImportStep } from "@/components/imports/step-import";
@@ -93,20 +94,28 @@ describe("map step", () => {
         expect(html).toContain("e.g. +91 98765 43210");
         expect(html).toContain("e.g. Asha, Ravi");
         expect(html).toContain('data-required="name" data-mapped="yes"');
-        expect(html).toContain("Don’t import");
-        expect(html).toContain('label="Custom fields"');
+        // Each column's picker is the shared pick list, named by the column's label; the unmapped column reads "Don’t import".
+        expect(html).toMatch(/<button type="button" role="combobox"[^>]* id="[^"]+-column-3"[^>]*>.*?Don’t import/);
+        expect(html).toMatch(/id="[^"]+-column-0"[^>]*>.*?Lead name \(required\)/);
+        expect(html).not.toContain("<optgroup");
         expect(html).toContain('data-field-type="true">Phone</span>');
         expect(html).toContain("Custom</span>");
-        // The field another column uses is disabled in this column's list.
-        expect(html).toMatch(/<option value="name" disabled="">Lead Name \(required\) \(used by “Full Name”\)<\/option>/);
+        // The field another column uses is disabled in this column's list (the list itself is built when opened).
+        const name = fields.find((field) => field.key === "name")!;
+        expect(fieldChoice(name, "Full Name", "City")).toEqual({ label: "Lead name (required) (used by “Full Name”)", disabled: true });
+        expect(fieldChoice(name, "Full Name", "Full Name")).toEqual({ label: "Lead name (required)", disabled: false });
+        expect(fieldChoice(name, undefined, "City").disabled).toBe(false);
         expect(html).toContain("Load a saved mapping");
-        expect(html).toContain("Fair list");
+        expect(html).toContain("Choose a saved mapping");
+        const source = readFileSync("src/components/imports/step-map.tsx", "utf8");
+        expect(source).toContain("<SelectLabel>Custom fields</SelectLabel>");
+        expect(source).toContain("savedMappings.map((saved) => <SelectItem key={saved.id} value={saved.id}>{saved.name}</SelectItem>)");
         expect(html).toContain("Save this mapping for next time");
     });
     it("flags a required field that isn't mapped", () => {
         const html = render(createElement(MapStep, { ...props, mappings: { ...mappings, "Full Name": "" } }));
         expect(html).toContain('data-required="name" data-mapped="no"');
-        expect(html).toContain("Lead Name: not mapped");
+        expect(html).toContain("Lead name: not mapped");
     });
 });
 

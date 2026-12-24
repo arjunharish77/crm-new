@@ -23,22 +23,40 @@ import { useTheme } from 'next-themes';
 import { useAuth } from '@/providers/auth-provider';
 import { NotificationBell } from './notification-bell';
 import { AgentAvailabilityToggle } from './agent-availability-toggle';
-import { GlobalSearch } from '@/components/search/global-search';
-import { CreateLeadDialog } from '@/app/dashboard/leads/create-lead-dialog';
-import { CreateOpportunityDialog } from '@/app/dashboard/opportunities/create-opportunity-dialog';
-import { CreateActivityDialog } from '@/app/dashboard/activities/create-activity-dialog';
 import { useRecordContext } from '@/hooks/use-record-context';
-import { createMenuItems, taskCreateHref } from '@/lib/create-menu';
-import { CreateCaseButton } from '@/components/cases/create-case-button';
-import { CreateApplicationDialog } from '@/components/applications/create-application-dialog';
+import { createMenuItems } from '@/lib/create-menu';
+import { CreateTaskDialog } from '@/components/tasks/create-task-dialog';
+import { lazyWindow, useOpenedOnce } from '@/components/common/lazy-window';
+import { SearchOpening, SearchOpeningContext, whenIdle } from './search-opening';
 import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { canUseApplications } from '@/lib/application-access';
-import { useRegisterShortcut, useKeyboardShortcutsHelp } from '@/lib/keyboard-shortcuts';
+import { useRegisterShortcut, useKeyboardShortcutsHelp, useShortcutLabel } from '@/lib/keyboard-shortcuts';
 import { emitRecordsChanged } from '@/lib/records-events';
 import { useModuleAccess } from '@/hooks/use-module-access';
 import { useCanCreateAnyType, useRecordAccess } from '@/hooks/use-record-access';
 import Link from "next/link";
 import { WorkspaceBrand } from "@/components/brand/tenant-brand";
+
+// The header is on every page of the app, so what it opens is downloaded when it is first opened
+// (UI review 23 Dec 2026, S3): search, and the Create windows for a lead, opportunity, activity, case
+// and application. The task window stays in the header's own script: closed, it still reports a task
+// save that finished after its page was left (create-task-dialog).
+const loadGlobalSearch = () => import('@/components/search/global-search').then((loaded) => loaded.GlobalSearch);
+const loadCreateLead = () => import('@/app/dashboard/leads/create-lead-dialog').then((loaded) => loaded.CreateLeadDialog);
+const loadCreateOpportunity = () => import('@/app/dashboard/opportunities/create-opportunity-dialog').then((loaded) => loaded.CreateOpportunityDialog);
+const loadCreateActivity = () => import('@/app/dashboard/activities/create-activity-dialog').then((loaded) => loaded.CreateActivityDialog);
+const loadCreateCase = () => import('@/components/cases/create-case-button').then((loaded) => loaded.CreateCaseButton);
+const loadCreateApplication = () => import('@/components/applications/create-application-dialog').then((loaded) => loaded.CreateApplicationDialog);
+// While search is on its way its own field stands in (search-opening), so typing is never lost.
+const GlobalSearch = lazyWindow(loadGlobalSearch, { loading: SearchOpening });
+const CreateLeadDialog = lazyWindow(loadCreateLead);
+const CreateOpportunityDialog = lazyWindow(loadCreateOpportunity);
+const CreateActivityDialog = lazyWindow(loadCreateActivity);
+const CreateCaseButton = lazyWindow(loadCreateCase);
+const CreateApplicationDialog = lazyWindow(loadCreateApplication);
+// Downloads ahead of the click; a failure here is reported when the window is actually opened.
+const preload = (...loaders: Array<() => Promise<unknown>>) => { for (const load of loaders) void load().catch(() => undefined); };
+const CREATE_LOADERS = { lead: loadCreateLead, opportunity: loadCreateOpportunity, activity: loadCreateActivity, case: loadCreateCase, application: loadCreateApplication } as const;
 
 export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigation: () => void; navigationOpen: boolean }) {
     const { user, logout } = useAuth();
@@ -46,9 +64,11 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
     const router = useRouter();
     const pathname = usePathname();
     const { openHelp } = useKeyboardShortcutsHelp();
+    const searchShortcut = useShortcutLabel({ key: 'k', meta: true });
 
     // Dialog Control States
     const [createLeadOpen, setCreateLeadOpen] = React.useState(false);
+    const [createTaskOpen, setCreateTaskOpen] = React.useState(false);
     const [createOpportunityOpen, setCreateOpportunityOpen] = React.useState(false);
     const [createActivityOpen, setCreateActivityOpen] = React.useState(false);
     const [createCaseOpen, setCreateCaseOpen] = React.useState(false);
@@ -96,6 +116,26 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
         handler: () => setCreateMenuOpen(true),
     });
 
+    // Search is fetched as soon as the browser is idle after the page loads. Ctrl/Cmd+K is followed by
+    // typing straight away: until the code is there, SearchOpening holds the same field and keeps what
+    // is typed (`typedAhead`), which search then starts with. The Create windows are fetched when the
+    // Create menu opens, which is before one of them is picked.
+    React.useEffect(() => whenIdle(() => preload(loadGlobalSearch)), []);
+    const [typedAhead, setTypedAhead] = React.useState('');
+    const searchOpening = React.useMemo(() => ({ open: searchOpen, text: typedAhead, onText: setTypedAhead, onClose: () => setSearchOpen(false) }), [searchOpen, typedAhead]);
+    const menuKey = menuItems.join(',');
+    React.useEffect(() => {
+        if (!createMenuOpen) return;
+        const offered = menuKey.split(',');
+        preload(...Object.entries(CREATE_LOADERS).filter(([kind]) => offered.includes(kind)).map(([, load]) => load));
+    }, [createMenuOpen, menuKey]);
+    // Each is mounted the first time it is opened and stays mounted, as it was before.
+    const searchOpened = useOpenedOnce(searchOpen);
+    const createLeadOpened = useOpenedOnce(createLeadOpen);
+    const createOpportunityOpened = useOpenedOnce(createOpportunityOpen);
+    const createActivityOpened = useOpenedOnce(createActivityOpen);
+    const createCaseOpened = useOpenedOnce(createCaseOpen);
+
     // The person's name, not an email prefix (UI/UX plan §11.6 M).
     const displayName = user?.name?.trim() || user?.email?.split('@')[0] || 'Account';
     const initials = (user?.name?.trim()
@@ -104,7 +144,7 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
 
     return (
         <header className="border-b bg-card text-foreground">
-            <div className="flex min-h-14 min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2 md:px-6">
+            <div className="flex min-h-12 min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-1.5 md:px-5">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                     <Button id="mobile-navigation-trigger" variant="ghost" size="icon" className="shrink-0 md:hidden" aria-label="Open navigation" aria-expanded={navigationOpen} onClick={onToggleNavigation}>
                         <Menu className="size-5" />
@@ -120,15 +160,15 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                             type="button"
                             aria-label="Search or run a command"
                             onClick={() => setSearchOpen(true)}
-                            className="flex h-10 min-w-0 w-full max-w-[600px] items-center rounded-lg border border-transparent bg-muted px-4 py-2 text-left transition-colors hover:bg-surface-container-highest focus-visible:border-primary focus-visible:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
+                            onPointerEnter={() => preload(loadGlobalSearch)}
+                            onFocus={() => preload(loadGlobalSearch)}
+                            className="flex h-8 min-w-0 w-full max-w-[600px] items-center rounded-lg border border-transparent bg-muted px-3 py-1 max-md:h-10 text-left transition-colors hover:bg-surface-container-highest focus-visible:border-primary focus-visible:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
                         >
                             <Search className="size-5 shrink-0 text-muted-foreground sm:mr-2" />
                             <span className="hidden min-w-0 flex-1 truncate text-sm text-muted-foreground sm:block">
-                                Search or run a command...
+                                Search or run a command…
                             </span>
-                            <span className="hidden shrink-0 rounded-md border bg-background px-1.5 py-0.5 text-xs font-medium text-muted-foreground sm:inline-block">
-                                ⌘K
-                            </span>
+                            {searchShortcut ? <span className="hidden shrink-0 rounded-md border bg-background px-1.5 py-0.5 text-xs font-medium text-muted-foreground sm:inline-block">{searchShortcut}</span> : null}
                         </button>
                     </div>
                 </div>
@@ -147,7 +187,7 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                                 automations are created from their own pages. */}
                             {menuItems.includes('lead') && <DropdownMenuItem onSelect={() => setCreateLeadOpen(true)}>Lead</DropdownMenuItem>}
                             {menuItems.includes('opportunity') && <DropdownMenuItem onSelect={() => setCreateOpportunityOpen(true)}>Opportunity</DropdownMenuItem>}
-                            {menuItems.includes('task') && <DropdownMenuItem onSelect={() => router.push(taskCreateHref(contextDefaults))}>Task</DropdownMenuItem>}
+                            {menuItems.includes('task') && <DropdownMenuItem onSelect={() => setCreateTaskOpen(true)}>Task</DropdownMenuItem>}
                             {menuItems.includes('activity') && <DropdownMenuItem onSelect={() => setCreateActivityOpen(true)}>Activity</DropdownMenuItem>}
                             {menuItems.includes('case') && <DropdownMenuItem onSelect={() => setCreateCaseOpen(true)}>Case</DropdownMenuItem>}
                             {menuItems.includes('application') && <DropdownMenuItem onSelect={() => setCreateApplicationOpen(true)}>Application</DropdownMenuItem>}
@@ -229,36 +269,54 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                 </div>
 
                 {/* Global Dialogs */}
-                <GlobalSearch
-                    open={searchOpen}
-                    onOpenChange={setSearchOpen}
-                    onCreateLead={menuItems.includes('lead') ? () => setCreateLeadOpen(true) : undefined}
-                    onCreateOpportunity={menuItems.includes('opportunity') ? () => setCreateOpportunityOpen(true) : undefined}
-                    onCreateActivity={menuItems.includes('activity') ? () => setCreateActivityOpen(true) : undefined}
-                    recordDefaults={contextDefaults}
+                {searchOpened ? (
+                    <SearchOpeningContext.Provider value={searchOpening}>
+                    <GlobalSearch
+                        open={searchOpen}
+                        onOpenChange={setSearchOpen}
+                        initialQuery={typedAhead}
+                        onCreateLead={menuItems.includes('lead') ? () => setCreateLeadOpen(true) : undefined}
+                        onCreateOpportunity={menuItems.includes('opportunity') ? () => setCreateOpportunityOpen(true) : undefined}
+                        onCreateActivity={menuItems.includes('activity') ? () => setCreateActivityOpen(true) : undefined}
+                        onCreateTask={menuItems.includes('task') ? () => setCreateTaskOpen(true) : undefined}
+                    />
+                    </SearchOpeningContext.Provider>
+                ) : null}
+                <CreateTaskDialog
+                    open={createTaskOpen}
+                    onClose={() => setCreateTaskOpen(false)}
+                    onCreated={() => emitRecordsChanged('task')}
+                    leadId={contextDefaults.leadId}
+                    opportunityId={contextDefaults.opportunityId}
                 />
-                <CreateLeadDialog
-                    open={createLeadOpen}
-                    onOpenChange={setCreateLeadOpen}
-                    onSuccess={() => emitRecordsChanged('lead')}
-                    trigger={<span hidden />}
-                />
-                <CreateOpportunityDialog
-                    open={createOpportunityOpen}
-                    onOpenChange={setCreateOpportunityOpen}
-                    onSuccess={() => emitRecordsChanged('opportunity')}
-                    trigger={<span hidden />}
-                    defaultLeadId={contextDefaults.leadId}
-                />
-                <CreateActivityDialog
-                    open={createActivityOpen}
-                    onOpenChange={setCreateActivityOpen}
-                    onSuccess={() => emitRecordsChanged('activity')}
-                    trigger={<span hidden />}
-                    defaultLeadId={contextDefaults.leadId}
-                    defaultOpportunityId={contextDefaults.opportunityId}
-                />
-                {serviceDeskEnabled ? (
+                {createLeadOpened ? (
+                    <CreateLeadDialog
+                        open={createLeadOpen}
+                        onOpenChange={setCreateLeadOpen}
+                        onSuccess={() => emitRecordsChanged('lead')}
+                        trigger={<span hidden />}
+                    />
+                ) : null}
+                {createOpportunityOpened ? (
+                    <CreateOpportunityDialog
+                        open={createOpportunityOpen}
+                        onOpenChange={setCreateOpportunityOpen}
+                        onSuccess={() => emitRecordsChanged('opportunity')}
+                        trigger={<span hidden />}
+                        defaultLeadId={contextDefaults.leadId}
+                    />
+                ) : null}
+                {createActivityOpened ? (
+                    <CreateActivityDialog
+                        open={createActivityOpen}
+                        onOpenChange={setCreateActivityOpen}
+                        onSuccess={() => emitRecordsChanged('activity')}
+                        trigger={<span hidden />}
+                        defaultLeadId={contextDefaults.leadId}
+                        defaultOpportunityId={contextDefaults.opportunityId}
+                    />
+                ) : null}
+                {serviceDeskEnabled && createCaseOpened ? (
                     <CreateCaseButton open={createCaseOpen} onOpenChange={setCreateCaseOpen} relatedLeadId={contextDefaults.leadId} relatedOpportunityId={contextDefaults.opportunityId} requesterName={contextDefaults.requesterName} requesterEmail={contextDefaults.requesterEmail} requesterPhone={contextDefaults.requesterPhone} />
                 ) : null}
                 {createApplicationOpen ? <CreateApplicationDialog open onClose={() => setCreateApplicationOpen(false)} defaults={{ leadId: contextDefaults.leadId, opportunityId: contextDefaults.opportunityId }} /> : null}

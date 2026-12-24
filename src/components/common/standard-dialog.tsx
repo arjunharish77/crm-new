@@ -9,7 +9,8 @@ import {
     DialogTitle,
     DialogDescription,
 } from "@/components/ui/dialog";
-import { EditorDismissContext } from "@/hooks/use-editor-dismiss-guard";
+import { EditorDismissContext, type DismissGuard } from "@/hooks/use-editor-dismiss-guard";
+import { currentFocusReturnTargets, returnFocus } from "@/components/common/focus-return";
 import { cn } from "@/lib/utils";
 
 // No "xl" (1536px): anything that big becomes its own page (UI/UX plan §11.6 C).
@@ -46,14 +47,15 @@ export function StandardDialog({
     maxWidth = "sm",
     fullWidth = true,
 }: StandardDialogProps) {
-    const openerRef = React.useRef<HTMLElement | null>(null);
-    const guards = React.useRef(new Set<() => boolean>());
-    const register = React.useCallback((guard: () => boolean) => {
+    // What had the focus when the window opened (and, for a menu item, its menu's button): focus-return.
+    const openers = React.useRef<ReturnType<typeof currentFocusReturnTargets>>([]);
+    const guards = React.useRef(new Set<DismissGuard>());
+    const register = React.useCallback((guard: DismissGuard) => {
         guards.current.add(guard);
         return () => { guards.current.delete(guard); };
     }, []);
     const requestClose = () => {
-        for (const guard of guards.current) if (!guard()) return;
+        for (const guard of guards.current) if (!guard(requestClose)) return;
         onClose();
     };
     return (
@@ -62,13 +64,10 @@ export function StandardDialog({
             <DialogContent
                 showCloseButton={false}
                 onOpenAutoFocus={() => {
-                    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                    openers.current = currentFocusReturnTargets();
                 }}
                 onCloseAutoFocus={(event) => {
-                    if (openerRef.current?.isConnected) {
-                        event.preventDefault();
-                        openerRef.current.focus();
-                    }
+                    if (returnFocus(openers.current)) event.preventDefault();
                 }}
                 className={cn(MAX_WIDTH_CLASS[maxWidth], fullWidth ? "w-[calc(100dvw-2rem)]" : "w-fit", "min-w-0 grid-cols-[minmax(0,1fr)] max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] p-0 gap-0 overflow-hidden rounded-xl")}
             >

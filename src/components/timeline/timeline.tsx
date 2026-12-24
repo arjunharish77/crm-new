@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { Activity } from "@/types/activities";
-import * as LucideIcons from "lucide-react";
-import { ChevronDown, FileText } from "lucide-react";
+import { ChevronDown, FileText, StickyNote } from "lucide-react";
+import { NamedIcon } from "@/components/common/named-icon";
 import { formatWorkspaceDate, formatWorkspaceDateTime, formatWorkspaceRelativeTime, formatWorkspaceTime, parseWorkspaceDate } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { statusDisplay } from "@/lib/display/status";
@@ -121,7 +121,7 @@ export function Timeline({ activities, notes = [], context, emptyMessage = "Call
 
     if (items.length === 0) {
         return (
-            <div className="py-10 text-center">
+            <div className="py-6 text-center">
                 <FileText size={20} className="mx-auto mb-2 text-muted-foreground" aria-hidden />
                 <p className="text-sm font-medium">No activity yet</p>
                 <p className="text-sm text-muted-foreground">{emptyMessage}</p>
@@ -146,7 +146,7 @@ export function Timeline({ activities, notes = [], context, emptyMessage = "Call
                         {group.items.map((item) => item.kind === "note" ? (
                             <li key={item.id} className="flex gap-3 px-3 py-2.5">
                                 <span aria-hidden className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                                    <LucideIcons.StickyNote size={13} />
+                                    <StickyNote size={13} />
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -160,8 +160,6 @@ export function Timeline({ activities, notes = [], context, emptyMessage = "Call
                         ) : (() => {
                             const activity = item.activity;
                             const type = activity.type;
-                            const IconComponent = type?.icon ? (LucideIcons as any)[type.icon] : LucideIcons.FileText;
-                            const Icon = IconComponent || LucideIcons.FileText;
                             const isExpanded = expandedActivityIds.includes(activity.id);
                             const customFieldEntries = Object.entries(activity.customFields ?? {}).filter(
                                 ([, value]) => value !== null && value !== undefined && value !== ""
@@ -184,7 +182,7 @@ export function Timeline({ activities, notes = [], context, emptyMessage = "Call
                                 <li key={item.id} className="px-3 py-2.5">
                                     <div className="flex gap-3">
                                         <span aria-hidden className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted" style={{ color: type?.color || undefined }}>
-                                            <Icon size={13} />
+                                            <NamedIcon name={type?.icon} size={13} />
                                         </span>
                                         <div className="min-w-0 flex-1">
                                             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -215,7 +213,7 @@ export function Timeline({ activities, notes = [], context, emptyMessage = "Call
                                             {isExpanded ? (
                                                 <div className="mt-2 space-y-2 border-t pt-2">
                                                     {expandedFields.length ? (
-                                                        <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+                                                        <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
                                                             {expandedFields.map((field) => (
                                                                 <div key={field.label} className="flex gap-2">
                                                                     <dt className="shrink-0 text-muted-foreground">{field.label}</dt>

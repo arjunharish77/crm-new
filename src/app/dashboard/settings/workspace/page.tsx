@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { DEFAULT_WORKSPACE_TIME_ZONE, saveDisplaySettings } from "@/lib/date-format";
 import { PageHeader } from "@/components/layout/page-header";
+import { PAGE_NARROW } from "@/components/layout/page-width";
 import { Section } from "@/components/common/section";
 import { SaveBar } from "@/components/common/save-bar";
 import { ErrorState } from "@/components/common/error-state";
@@ -90,51 +91,53 @@ export default function WorkspaceProfilePage() {
     if (failed) return <><PageHeader title="Workspace profile" /><ErrorState description="The workspace settings couldn't be loaded." onRetry={load} /></>;
 
     return (
-        <div className="min-w-0 max-w-4xl">
+        <div className={PAGE_NARROW}>
             <PageHeader title="Workspace profile" description="Your company's name and the regional settings everyone sees by default." />
-            <Link href="/dashboard/settings/workspace/branding" className="inline-block text-sm text-primary hover:underline">Manage workspace logo, sign-in branding and custom domain</Link>
             {!saved ? (
-                <div className="space-y-3" aria-busy="true"><Skeleton className="h-24" /><Skeleton className="h-40" /></div>
+                <div className="space-y-3" aria-busy="true"><Skeleton className="h-16" /><Skeleton className="h-16" /><Skeleton className="h-20" /></div>
             ) : (
                 <>
                     <Section layout="split" id="company" title="Company" description="Shown in the header, emails and exported files.">
-                        <div className="max-w-md space-y-1.5">
+                        <div className="space-y-1">
                             <Label htmlFor="company-name">Company name</Label>
-                            <Input id="company-name" value={draft.companyName} onChange={(event) => set({ companyName: event.target.value })} aria-invalid={!!error || undefined} aria-describedby={error ? "company-name-error" : undefined} />
-                            {error ? <p id="company-name-error" className="text-sm text-destructive">{error}</p> : null}
+                            <Input id="company-name" className="max-w-sm" value={draft.companyName} onChange={(event) => set({ companyName: event.target.value })} aria-invalid={!!error || undefined} aria-describedby={error ? "company-name-error" : undefined} />
+                            {error ? <p id="company-name-error" className="text-xs text-destructive">{error}</p> : null}
                         </div>
+                        <p className="text-sm text-muted-foreground">The logo, sign-in page and custom domain are set in <Link href="/dashboard/settings/workspace/branding" className="text-primary hover:underline">Branding &amp; domain</Link>.</p>
                     </Section>
-                    <Section layout="split" id="regional" title="Regional settings" description={<>Everyone sees amounts in this currency. People can choose their own time zone in <Link href="/dashboard/account/preferences" className="text-primary hover:underline">My account</Link>. Dates use day/month/year, for example 21/12/2026.</>}>
-                        <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 [&>div]:min-w-0">
-                            <div className="space-y-1.5">
+                    <Section layout="split" id="regional" title="Time and money" description={<>Everyone sees amounts in this currency. People can choose their own time zone in <Link href="/dashboard/account/preferences" className="text-primary hover:underline">My account</Link>. Dates use day/month/year, for example 21/12/2026.</>}>
+                        <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-3">
+                            <div className="w-64 max-w-full space-y-1">
                                 <Label htmlFor="workspace-timezone">Time zone</Label>
                                 <Select value={draft.timezone} onValueChange={(value) => set({ timezone: value })}>
                                     <SelectTrigger id="workspace-timezone" className="w-full"><SelectValue /></SelectTrigger>
                                     <SelectContent>{!TIME_ZONES.some(([value]) => value === draft.timezone) ? <SelectItem value={draft.timezone}>{draft.timezone}</SelectItem> : null}{TIME_ZONES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
                                 </Select>
                             </div>
-                            <div className="space-y-1.5">
+                            <div className="w-64 max-w-full space-y-1">
                                 <Label htmlFor="workspace-currency">Currency</Label>
                                 <Select value={draft.currency} onValueChange={(value) => set({ currency: value })}>
                                     <SelectTrigger id="workspace-currency" className="w-full"><SelectValue /></SelectTrigger>
                                     <SelectContent>{!CURRENCIES.some(([value]) => value === draft.currency) ? <SelectItem value={draft.currency}>{draft.currency}</SelectItem> : null}{CURRENCIES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
                                 </Select>
                             </div>
-                            <div className="space-y-1.5">
-                                <Label htmlFor="workspace-phone-country">Default phone country</Label>
+                        </div>
+                    </Section>
+                    <Section layout="split" id="phone" title="Phone numbers" description="The country for a new number without a country code, and how numbers look on screen. Saved numbers, exports and integrations are not changed.">
+                        <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-3">
+                            <div className="flex flex-col items-start gap-1">
+                                <Label htmlFor="workspace-phone-country">Default country</Label>
                                 <PhoneCountrySelect id="workspace-phone-country" value={draft.defaultPhoneCountry} onChange={value => set({ defaultPhoneCountry: value })} />
-                                <p className="text-xs text-muted-foreground">Applied when a new phone number has no country code. Existing saved numbers keep their country.</p>
-                                <Link href="/dashboard/settings/workspace/phone-review" className="text-sm text-primary hover:underline">Review invalid existing numbers</Link>
                             </div>
-                            <div className="space-y-1.5">
-                                <Label htmlFor="workspace-phone-display">Phone display format</Label>
+                            <div className="w-80 max-w-full space-y-1">
+                                <Label htmlFor="workspace-phone-display">Shown as</Label>
                                 <Select value={draft.phoneDisplayFormat} onValueChange={(value) => set({ phoneDisplayFormat: value as PhoneDisplayFormat })}>
                                     <SelectTrigger id="workspace-phone-display" className="w-full"><SelectValue /></SelectTrigger>
                                     <SelectContent>{PHONE_DISPLAY_CHOICES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
                                 </Select>
-                                <p className="text-xs text-muted-foreground">How phone numbers look on screen. Saved numbers, exports and integrations are not affected.</p>
                             </div>
                         </div>
+                        <p className="text-sm text-muted-foreground">Older numbers that could not be checked are listed in <Link href="/dashboard/settings/workspace/phone-review" className="text-primary hover:underline">Phone numbers needing review</Link>.</p>
                     </Section>
                     <SaveBar dirty={dirty} saving={saving} onSave={save} onDiscard={() => { if (saved) setDraft(saved); setError(""); }} />
                 </>

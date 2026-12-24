@@ -88,6 +88,12 @@ export function comboLabel(combo: ShortcutCombo): string {
     return parts.join(mac ? '' : '+');
 }
 
+// The shortcut as this computer writes it (⌘K, or Ctrl+K on Windows); empty while the page is still
+// being built on the server, where the computer isn't known.
+export function useShortcutLabel(combo: ShortcutCombo): string {
+    return React.useSyncExternalStore(() => () => undefined, () => comboLabel(combo), () => '');
+}
+
 export function matchesCombo(event: KeyboardEvent, combo: ShortcutCombo): boolean {
     const hasModifier = event.metaKey || event.ctrlKey;
     if (!!combo.meta !== hasModifier) return false;

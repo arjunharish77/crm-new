@@ -7,6 +7,7 @@ import { createAuditLog } from "@/lib/server/crm";
 import { queueCommunicationForTenant, renderTemplate } from "@/lib/server/communications";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { maskFieldsForUser } from "@/lib/server/field-permissions";
+import { hideContactsInValue } from "@/lib/server/record-privacy";
 import { OutboundTimeoutError, safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { getRecordContactAddresses, recipientMatchesRecord } from "@/lib/server/record-contacts";
@@ -575,9 +576,9 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
     if (maskedLead) leadSummary = { name: maskedLead.name, email: maskedLead.email, company: maskedLead.company, source: maskedLead.source, status: maskedLead.status };
   }
 
-  const [activities, tasks, notes, emails, outbox, scores] = await Promise.all([
+  const [activityRows, tasks, notes, emails, outbox, scores] = await Promise.all([
     query<any>(
-      `select outcome, notes, "dueAt", "completedAt", "createdAt" from "Activity"
+      `select "typeId", outcome, notes, "dueAt", "completedAt", "createdAt" from "Activity"
        where "tenantId" = $1 and "${entityType === "OPPORTUNITY" ? "opportunityId" : "leadId"}" = $2 and "deletedAt" is null
        order by "createdAt" desc limit 5`,
       [tenantId, entityId],
@@ -609,6 +610,11 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
       [tenantId, entityType, entityId],
     ),
   ]);
+
+  const activities = activityRows.map(({ typeId, ...activity }) => {
+    const { outcome, notes: text, dueAt, completedAt, createdAt } = maskFieldsForUser(user, "activities", activity, typeId ?? null) as any;
+    return { outcome, notes: text, dueAt, completedAt, createdAt };
+  });
 
   const context =
     entityType === "OPPORTUNITY"
@@ -645,7 +651,8 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
           predictiveScore: scores[0] ?? null,
         };
 
-  return maskBlockedFields(context, blockedFields);
+  // Hidden numbers and addresses inside notes and messages stay out of the prompt as well as the answer.
+  return maskBlockedFields(hideContactsInValue(user, context) as Record<string, unknown>, blockedFields);
 }
 
 // ------------------------------------------------------------------------------------------

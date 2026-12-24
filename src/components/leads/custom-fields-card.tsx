@@ -45,7 +45,7 @@ export function CustomFieldsCard({ fields, onAdd, onEdit }: CustomFieldsCardProp
                         {fields.map((field, index) => (
                             <div key={field.id} className="group">
                                 <div className="mb-1 flex items-center justify-between">
-                                    <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                                    <span className="text-xs font-medium text-muted-foreground">
                                         {field.label}
                                     </span>
                                     <Button

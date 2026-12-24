@@ -1,5 +1,6 @@
 "use client";
 
+import { useShortcutLabel } from "@/lib/keyboard-shortcuts";
 import 'reactflow/dist/style.css';
 import { BuilderWorkspace } from "@/components/layout/builder-workspace";
 import Link from "next/link";
@@ -26,8 +27,12 @@ import { useAutomationBuilder } from "./use-automation-builder";
 import { BuilderSidebar } from "./builder-sidebar";
 import { StepSettingsDialog } from "./step-settings-dialog";
 import { AddStepDialog } from "./add-step-dialog";
+import { nodeColor } from "@/components/automation/node-colors";
 
 function AutomationBuilderContent() {
+    const saveKeys = useShortcutLabel({ key: "s", meta: true });
+    const undoKeys = useShortcutLabel({ key: "z", meta: true });
+    const redoKeys = useShortcutLabel({ key: "z", meta: true, shift: true });
     // State and handlers live in useAutomationBuilder; the side panel and the step dialogs are
     // their own components.
     const s = useAutomationBuilder();
@@ -73,6 +78,7 @@ function AutomationBuilderContent() {
                     <Link href="/dashboard/automations-v2" aria-label="Back to automations"><ArrowLeft className="size-4" /></Link>
                 </Button>
                 <div className="min-w-0 flex-1 basis-56">
+                    <h1 className="sr-only">{name.trim() || "New automation"}</h1>
                     <label htmlFor="automation-name" className="sr-only">Automation name</label>
                     <Input
                         id="automation-name"
@@ -90,14 +96,14 @@ function AutomationBuilderContent() {
                     <span className="text-xs text-muted-foreground" aria-live="polite">
                         {archivedAt ? null
                             : saveState === 'saving' ? 'Saving…'
-                            : saveState === 'error' && snapshot !== savedSnapshot ? "Couldn't save · ⌘S to retry"
+                            : saveState === 'error' && snapshot !== savedSnapshot ? `Couldn't save · ${saveKeys} to retry`
                             : snapshot !== savedSnapshot ? (name.trim() ? 'Unsaved changes' : 'Name it to save')
                             : publishedVersion === 0 ? 'Draft · not published yet'
                             : hasDraft ? `Draft saved · version ${publishedVersion} is live`
                             : `Version ${publishedVersion} is live`}
                     </span>
-                    <IconButton label="Undo (⌘Z)" variant="ghost" size="icon-sm" disabled={!historyCounts.past || !!archivedAt} onClick={undo}><Undo2 className="size-4" /></IconButton>
-                    <IconButton label="Redo (⇧⌘Z)" variant="ghost" size="icon-sm" disabled={!historyCounts.future || !!archivedAt} onClick={redo}><Redo2 className="size-4" /></IconButton>
+                    <IconButton label={`Undo (${undoKeys})`} variant="ghost" size="icon-sm" disabled={!historyCounts.past || !!archivedAt} onClick={undo}><Undo2 className="size-4" /></IconButton>
+                    <IconButton label={`Redo (${redoKeys})`} variant="ghost" size="icon-sm" disabled={!historyCounts.future || !!archivedAt} onClick={redo}><Redo2 className="size-4" /></IconButton>
                     {!isNew && (
                         <Button variant="ghost" size="sm" onClick={openVersions}>
                             <History className="size-4" />
@@ -208,6 +214,7 @@ function AutomationBuilderContent() {
                 {/* Canvas */}
                 <div className="builder-panel relative bg-background" data-active={activePanel === "canvas"}>
                     <ReactFlow
+                        className="[&_.react-flow\_\_attribution]:bg-transparent!"
                         nodes={flowNodes}
                         edges={edges}
                         onNodesChange={onNodesChangeWithoutKeyboardDelete}
@@ -225,8 +232,14 @@ function AutomationBuilderContent() {
                             style: { strokeWidth: 2, stroke: 'var(--primary)' }
                         }}
                     >
-                        <Controls className="bg-background border-muted rounded-xl shadow-lg" />
-                        <MiniMap className="bg-background border-muted rounded-xl shadow-lg" />
+                        {/* "!" because the canvas library's stylesheet sets white backgrounds outside the cascade layers. */}
+                        <Controls className="overflow-hidden rounded-xl border bg-card shadow-lg [&>button]:border-border! [&>button]:bg-card! [&>button]:fill-foreground! [&>button:hover]:bg-muted!" />
+                        <MiniMap
+                            className="overflow-hidden rounded-xl border bg-card! shadow-lg max-md:hidden in-data-[chat-button=on]:mr-20!"
+                            nodeColor={(node) => nodeColor(node.data?.type)}
+                            nodeStrokeColor="var(--border)"
+                            maskColor="color-mix(in srgb, var(--muted) 70%, transparent)"
+                        />
                         <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="color-mix(in srgb, var(--primary) 10%, transparent)" />
                     </ReactFlow>
                 </div>

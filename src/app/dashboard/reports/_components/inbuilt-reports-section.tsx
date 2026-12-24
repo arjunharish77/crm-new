@@ -1,521 +1,259 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { apiFetch } from "@/lib/api";
-import { formatWorkspaceDate, formatWorkspaceRelativeTime } from "@/lib/date-format";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { cn } from "@/lib/utils";
-import { useFeature } from "@/components/auth/feature-gate";
-import { TrendingUp, Play, Save, RefreshCw, AlertTriangle } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Mail, RefreshCw, Timer } from "lucide-react";
 import { toast } from "sonner";
+import { apiFetch } from "@/lib/api";
+import { isCallReportKey } from "@/lib/call-report-keys";
+import { CALL_REPORT_PATH, callReportLists, REPORT_HOURS_SETTING, usesClockHours } from "@/lib/call-report-presentation";
+import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
+import { reportExportRequest } from "@/lib/drilldown";
+import { canFilterByOwnerTeam } from "@/lib/owner-team-filter";
+import { canOpenInbuiltReport, reportStatus, type InbuiltReportOption } from "@/lib/report-catalog";
+import { formatReportDay, presentReport } from "@/lib/report-presentation";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/common/error-state";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { PageHeader, type PageHeaderMenuItem } from "@/components/layout/page-header";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
-import { INBUILT_REPORT_OPTIONS, formatReportCell, useVoiceBotReports } from "./report-shared";
-import { REPORT_FILTER_SUPPORT, ReportFilterBar, reportFilterParams, storedReportFilters, useReportFilters } from "./report-filter-bar";
-import { EmailReportGroupBySelect, EmailReportMeta, emailReportParams } from "@/components/communications/reports/email-report-panel";
+import { EmailReportGroupBySelect, emailReportParams } from "@/components/communications/reports/email-report-panel";
+import { useDrilldown } from "@/components/reports/drilldown";
+import { ReportView } from "@/components/reports/report-view";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { useRecordAccess } from "@/hooks/use-record-access";
+import { useVisibleInterval } from "@/hooks/use-visible-interval";
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
+import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
+import { canUseModule } from "@/lib/module-access";
+import { DailySummaryDialog } from "./daily-summary-dialog";
+import { REPORT_FILTER_SUPPORT, ReportFilterBar, reportFilterDates, reportFilterParams, useReportFilters } from "./report-filter-bar";
 
+// One page for every inbuilt report (UI review 23 Dec 2026, R13–R19). It loads the report for the
+// chosen dates and people, and src/lib/report-presentation.ts decides what to show from it.
 
-const ROLLUP_STATUS_STYLES: Record<string, string> = {
-    FRESH: "border-green-600/30 bg-green-600/10 text-status-success-foreground",
-    STALE: "border-amber-600/30 bg-amber-600/10 text-status-warning-foreground",
-    REFRESHING: "border-blue-600/30 bg-blue-600/10 text-status-info-foreground",
-    ERROR: "border-destructive/30 bg-destructive/10 text-destructive",
+type Choice = { param: string; label: string; initial: string; options: Array<[value: string, label: string]> };
+
+const CREDIT_RULES: Choice["options"] = [
+    ["FIRST_TOUCH", "All to the first touch"], ["LAST_TOUCH", "All to the last touch"], ["LINEAR", "Shared equally"], ["U_SHAPED", "Most to the first and last"],
+    ["W_SHAPED", "Most to the first, middle and last"], ["TIME_DECAY", "More to recent touches"], ["CAMPAIGN_SOURCE_OVERRIDE", "Shared equally, by campaign"],
+];
+
+/** The one extra choice some reports have, besides dates and people. */
+export const REPORT_CHOICES: Record<string, Choice> = {
+    marketing_attribution_summary: { param: "model", label: "Credit goes", initial: "FIRST_TOUCH", options: CREDIT_RULES },
+    attribution_explorer: { param: "model", label: "Credit goes", initial: "LINEAR", options: CREDIT_RULES },
+    period_comparison: { param: "preset", label: "Compare", initial: "THIS_MONTH_VS_LAST", options: [["THIS_WEEK_VS_LAST", "This week and last week"], ["THIS_MONTH_VS_LAST", "This month and last month"], ["THIS_QUARTER_VS_LAST", "This quarter and last quarter"]] },
+    cohort_funnel_progression: { param: "dimension", label: "Group leads by", initial: "CREATED_DATE", options: [["CREATED_DATE", "Month created"], ["SOURCE", "Source"], ["CAMPAIGN", "Campaign"], ["SCORE_BAND", "Score band"], ["OWNER", "Owner"], ["SALES_GROUP", "Sales group"], ["TEAM", "Team"]] },
+    funnel_explorer: { param: "segment", label: "Compare by", initial: "SOURCE", options: [["SOURCE", "Source"], ["OWNER", "Owner"], ["OPPORTUNITY_TYPE", "Opportunity type"], ["PARTNER", "Partner"]] },
+    activity_call_volume_trends: { param: "grain", label: "Show by", initial: "day", options: [["day", "Day"], ["week", "Week"], ["month", "Month"]] },
 };
 
+const ALL = "__all";
 
-function RollupFreshnessBadge({ state }: { state: any | null }) {
-    if (!state) {
-        return <span className="text-xs text-muted-foreground">No rollup has been generated for this report yet.</span>;
-    }
-    const style = ROLLUP_STATUS_STYLES[state.status] ?? "";
+type RefreshState = { reportKey: string; scopeType: string; scopeId: string | null; status: string; lastSuccessfulAt: string | null; error: string | null; refreshIntervalMinutes: number };
+
+export { reportExportRequest };
+
+export function StandardReport({ option, address }: { option: InbuiltReportOption; address?: string }) {
+    const { user } = useAuth();
+    const { can } = useRecordAccess();
+    const key = option.value;
+    const support = REPORT_FILTER_SUPPORT[key];
+    const [filters, setFilters] = useReportFilters(key, address);
+    const [choice, setChoice] = useState(REPORT_CHOICES[key]?.initial ?? "");
+    const [opportunityType, setOpportunityType] = useState(ALL);
+    const [emailGroupBy, setEmailGroupBy] = useState<string | null>(null);
+    const [report, setReport] = useState<any>(null);
+    const [problem, setProblem] = useState<{ status?: number; message: string } | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [attempt, setAttempt] = useState(0);
+    const [autoRefresh, setAutoRefresh] = useState(0);
+    const [refreshOpen, setRefreshOpen] = useState(false);
+    const [emailOpen, setEmailOpen] = useState(false);
+    const scoringOn = useModuleEnabled("PREDICTIVE_SCORING");
+    const account = user as any;
+    const isAdmin = !!(account?.isTenantAdmin || account?.isPlatformAdmin || isTenantAdminPermissions(account?.role?.permissions));
+
+    const filterParams = useMemo(() => reportFilterParams(filters, support), [filters, support]);
+    const query = useMemo(() => new URLSearchParams({
+        ...(REPORT_CHOICES[key] ? { [REPORT_CHOICES[key].param]: choice } : {}),
+        ...(key === "funnel_conversion_by_stage" && opportunityType !== ALL ? { opportunityType } : {}),
+        ...emailReportParams(key, emailGroupBy),
+        ...filterParams,
+    }).toString(), [key, choice, opportunityType, emailGroupBy, filterParams]);
+
+    // Runs on opening and again whenever a filter or choice changes; an answer to an older question
+    // is dropped. The figures on screen stay until the new ones arrive.
+    useEffect(() => {
+        let live = true;
+        setLoading(true);
+        apiFetch<any>(query ? `${option.endpoint}?${query}` : option.endpoint)
+            .then((data) => { if (live) { setReport(data); setProblem(null); } })
+            .catch((error: any) => { if (live) setProblem({ status: error?.status, message: (error?.status === 403 && error?.originalMessage) || error?.message || "Try again in a moment." }); })
+            .finally(() => { if (live) setLoading(false); });
+        return () => { live = false; };
+    }, [option.endpoint, query, attempt]);
+    const reload = useCallback(() => setAttempt((value) => value + 1), []);
+    useVisibleInterval(reload, autoRefresh ? autoRefresh * 60_000 : null);
+
+    const dates = reportFilterDates(filters);
+    const view = useMemo(() => (report ? presentReport(key, report, {
+        from: filterParams.from, to: filterParams.to, teamId: filterParams.team, teamLists: canFilterByOwnerTeam(account),
+        ownerId: filterParams.owner === "me" ? account?.id : filterParams.owner,
+    }) : null), [key, report, filterParams, account]);
+
+    // The records behind the figures open in a window, as they do from a figure or a row. An address that
+    // names them (a figure opened in a new tab) opens it straight away.
+    const drilldown = useDrilldown();
+    const openRecords = (list: string, show: string, label: string) => {
+        const { from, to } = filterParams;
+        drilldown?.open(`${CALL_REPORT_PATH}/${key}?${new URLSearchParams({ range: from || to ? "CUSTOM" : "ALL_TIME", ...filterParams, list, show })}`, label);
+    };
+    const asked = useRef(false);
+    useEffect(() => {
+        if (asked.current || !filters.list || !isCallReportKey(key)) return;
+        asked.current = true;
+        openRecords(filters.list, filters.show ?? "all", callReportLists(key).find((item) => item.list === filters.list)?.label ?? "Records");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the address the page was opened with
+    }, []);
+
+    const definition = REPORT_CHOICES[key];
+    const available: string[] | null = Array.isArray(report?.availableDimensions) ? report.availableDimensions : null;
+    const choices = definition?.options.filter(([value]) => (value !== "SCORE_BAND" || scoringOn) && (key !== "cohort_funnel_progression" || !available || available.includes(value)));
+    const types: Array<{ id: string; name: string }> = Array.isArray(report?.opportunityTypes) ? report.opportunityTypes : [];
+    const denied = problem?.status === 403;
+    const names = useMemo(() => Object.fromEntries((Array.isArray(report?.people) ? report.people : []).filter((row: any) => row?.personId).map((row: any) => [row.personId, String(row.person)])) as Record<string, string>, [report]);
+
+    const menuItems: PageHeaderMenuItem[] = [
+        { label: "Refresh", icon: <RefreshCw className="size-4" />, onSelect: reload, disabled: loading },
+        { label: "Automatic refresh", icon: <Timer className="size-4" />, onSelect: () => setRefreshOpen(true) },
+        ...(key === "counsellor_day_summary" && report?.manager && canUseModule(account as any, "reports", "write") ? [{ label: "Daily summary email", icon: <Mail className="size-4" />, onSelect: () => setEmailOpen(true) }] : []),
+    ];
+    const period = support?.dates ? (dates.from || dates.to ? `${dates.from ? formatReportDay(dates.from) : "The start"} to ${dates.to ? formatReportDay(dates.to) : "today"}` : "All dates") : null;
+
     return (
-        <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className={cn("rounded-md gap-1", style)}>
-                {state.status === "ERROR" ? <AlertTriangle className="size-3" /> : null}
-                Rollup {state.status}
-            </Badge>
-            {state.lastSuccessfulAt ? (
-                <span className="text-xs text-muted-foreground">
-                    Last refreshed {formatWorkspaceRelativeTime(state.lastSuccessfulAt)}
-                </span>
-            ) : (
-                <span className="text-xs text-muted-foreground">Never successfully refreshed</span>
+        <>
+            <PageHeader
+                title={option.label}
+                description={option.description}
+                backHref="/dashboard/reports"
+                backLabel="Reports"
+                meta={denied ? undefined : <span>{[period, report?.generatedAt ? `Updated ${formatWorkspaceDateTime(report.generatedAt)}` : null, autoRefresh ? `Refreshes every ${autoRefresh} min` : null].filter(Boolean).join(" · ")}</span>}
+                menuItems={denied ? undefined : menuItems}
+                primaryAction={denied || (["call_log", "disposition_log"].includes(key) && !can("leads", "export")) ? undefined : <QueueExportButton moduleName="REPORTS" filters={reportExportRequest(key, query)} disabled={!report} />}
+            />
+            {denied ? <ErrorState kind="permission" description={problem.message} action={<Button variant="outline" asChild><Link href="/dashboard/reports">All reports</Link></Button>} /> : (
+                <div className="space-y-4">
+                    {support || choices || emailReportParams(key, null).groupBy ? (
+                        <div className="flex min-w-0 flex-wrap items-end gap-3">
+                            {support ? <ReportFilterBar support={support} value={filters} onChange={setFilters} names={names} /> : null}
+                            {definition && choices ? <ChoiceSelect id="report-choice" label={definition.label} value={choice} onChange={setChoice} options={choices} /> : null}
+                            {key === "funnel_conversion_by_stage" && types.length > 1 ? <ChoiceSelect id="report-type" label="Opportunity type" value={opportunityType} onChange={setOpportunityType} options={[[ALL, "All types"], ...types.map((type): [string, string] => [type.id, type.name])]} /> : null}
+                            <EmailReportGroupBySelect reportKey={key} value={emailGroupBy} onChange={setEmailGroupBy} />
+                        </div>
+                    ) : null}
+                    {problem ? <ErrorState variant={view ? "inline" : "page"} title="This report couldn't be loaded" description={problem.message} onRetry={reload} /> : null}
+                    {view ? <div aria-busy={loading} className={cn("transition-opacity", loading && "opacity-60")}>
+                        <ReportView view={view} emptyHint={support?.dates ? `Try other dates or another ${support.more ? "person" : "owner"}.` : "Figures appear here once there is something to count."}>
+                            {isCallReportKey(key) ? (
+                                <section aria-label="Records" className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm text-muted-foreground">See the records:</span>
+                                    {callReportLists(key).map((item) => <Button key={item.list} type="button" variant="outline" size="sm" aria-haspopup="dialog" onClick={() => openRecords(item.list, "all", item.label)}>{item.label}</Button>)}
+                                </section>
+                            ) : null}
+                        </ReportView>
+                        {isAdmin && usesClockHours(report) ? <p className="mt-2 text-sm text-muted-foreground"><Link href={REPORT_HOURS_SETTING} className="font-medium text-primary underline-offset-4 hover:underline">Set working hours for reports</Link> so that nights and days off aren&apos;t counted.</p> : null}
+                    </div>
+                        : loading ? <ReportSkeleton /> : null}
+                </div>
             )}
-            {state.status === "ERROR" && state.error ? (
-                <span className="text-xs text-destructive">{state.error}</span>
-            ) : null}
+            {emailOpen ? <DailySummaryDialog reportKey={key} onClose={() => setEmailOpen(false)} /> : null}
+            <RefreshDialog open={refreshOpen} onClose={() => setRefreshOpen(false)} reportKey={key} isAdmin={isAdmin} minutes={autoRefresh} onMinutes={setAutoRefresh} />
+        </>
+    );
+}
+
+function ChoiceSelect({ id, label, value, onChange, options }: { id: string; label: string; value: string; onChange: (value: string) => void; options: Array<[value: string, label: string]> }) {
+    return (
+        <div className="grid min-w-0 gap-1">
+            <Label htmlFor={id} className="text-xs text-muted-foreground">{label}</Label>
+            <Select value={value} onValueChange={onChange}>
+                <SelectTrigger id={id} className="h-8 w-[220px] max-w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>{options.map(([option, text]) => <SelectItem key={option} value={option}>{text}</SelectItem>)}</SelectContent>
+            </Select>
         </div>
     );
 }
 
-
-// `reportKey` (the /reports/standard/<key> viewer) opens that report, runs it, and drops the
-// list of reports beside it: the Library is where you choose one.
-export function InbuiltReportsSection({ reportKey }: { reportKey?: string } = {}) {
-    const payoutsEnabled = useFeature("payoutsEnabled");
-    const voiceBotReports = useVoiceBotReports();
-    const reportOptions = useMemo(
-        () => INBUILT_REPORT_OPTIONS.filter((option) => (option.value !== "commission_payout_summary" || payoutsEnabled) && (option.value !== "voice_bot_performance" || voiceBotReports)),
-        [payoutsEnabled, voiceBotReports],
-    );
-    // ?report=<key> (scheduled-report emails) opens that report and runs it once.
-    const [linkedKey] = useState(() => {
-        if (reportKey) return reportOptions.some((option) => option.value === reportKey) ? reportKey : null;
-        if (typeof window === "undefined") return null;
-        const key = new URLSearchParams(window.location.search).get("report");
-        return key && reportOptions.some((option) => option.value === key) ? key : null;
-    });
-    const [selectedKey, setSelectedKey] = useState(linkedKey ?? reportOptions[0].value);
-    const [report, setReport] = useState<any>(null);
-    const [running, setRunning] = useState(false);
-    const [attributionModel, setAttributionModel] = useState("FIRST_TOUCH");
-    const [periodPreset, setPeriodPreset] = useState("THIS_MONTH_VS_LAST");
-    const [cohortDimension, setCohortDimension] = useState("CREATED_DATE");
-    const [funnelSegment, setFunnelSegment] = useState("SOURCE");
-    const [emailGroupBy, setEmailGroupBy] = useState<string | null>(null); // Communications P2 WP-M
-    const [refreshingRollup, setRefreshingRollup] = useState(false);
-    const [refreshStates, setRefreshStates] = useState<any[]>([]);
-    const [intervalDraft, setIntervalDraft] = useState("");
-    const [savingInterval, setSavingInterval] = useState(false);
-    const selected = reportOptions.find((option) => option.value === selectedKey) ?? reportOptions[0];
-    const previewRows = useMemo(() => inbuiltReportPreviewRows(report), [report]);
-    const previewColumns = useMemo(() => previewRows.length ? Object.keys(previewRows[0]).slice(0, 8) : [], [previewRows]);
-    const rollupState = refreshStates.find((state) => state.reportKey === selected.value && state.scopeType === "ORG" && !state.scopeId) ?? null;
-    // Round-2 plan wave 3 (C9): date / owner / team, remembered per report and kept in the link.
-    const filterSupport = REPORT_FILTER_SUPPORT[selected.value];
-    const [filterState, setFilterState] = useReportFilters(selected.value);
-    const filterParams = useMemo(() => reportFilterParams(filterState, filterSupport), [filterState, filterSupport]);
-    const lastRun = useRef("");
-
-    const loadRefreshStates = async () => {
-        try {
-            const data = await apiFetch("/reports/rollups/status");
-            setRefreshStates(data.states ?? []);
-        } catch {
-            // Non-admins can't read rollup status -- the freshness badge simply stays hidden.
-        }
-    };
-
-    useEffect(() => {
-        loadRefreshStates();
-    }, []);
-
-    useEffect(() => {
-        setIntervalDraft(String(rollupState?.refreshIntervalMinutes ?? 15));
-    }, [rollupState?.refreshIntervalMinutes, selectedKey]);
-
-    const runReport = async (option = selected) => {
-        setRunning(true);
-        try {
-            // Gap checklist Module 8, item 13: 8 attribution models total (up from 2) --
-            // the model is passed as a query param rather than a dedicated report entry per
-            // model, since the underlying report shape is identical across all of them.
-            const params = new URLSearchParams(
-                option.value === "marketing_attribution_summary" || option.value === "attribution_explorer"
-                    ? { model: attributionModel }
-                    : option.value === "period_comparison"
-                        ? { preset: periodPreset }
-                        : option.value === "cohort_funnel_progression"
-                            ? { dimension: cohortDimension }
-                            : option.value === "funnel_explorer"
-                                ? { segment: funnelSegment }
-                                : emailReportParams(option.value, emailGroupBy),
-            );
-            // The report on screen uses the filter bar; another report opens with its remembered filters.
-            const optionFilters = option.value === selected.value ? filterParams : reportFilterParams(storedReportFilters(option.value), REPORT_FILTER_SUPPORT[option.value]);
-            for (const [key, value] of Object.entries(optionFilters)) params.set(key, value);
-            lastRun.current = `${option.value}|${JSON.stringify(optionFilters)}`;
-            const query = params.toString();
-            const data = await apiFetch(query ? `${option.endpoint}?${query}` : option.endpoint);
-            setSelectedKey(option.value);
-            setReport(data);
-            toast.success(`${option.label} loaded`);
-        } catch (error: any) {
-            toast.error(error.message || "Failed to load inbuilt report");
-        } finally {
-            setRunning(false);
-        }
-    };
-
-    // A changed filter reruns the report on screen (not before it has been run once).
-    useEffect(() => {
-        if (!report || report.reportKey === undefined) return;
-        if (lastRun.current === `${selected.value}|${JSON.stringify(filterParams)}`) return;
-        runReport();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [filterParams]);
-
-    const linkedRunDone = useRef(false);
-    useEffect(() => {
-        if (!linkedKey || linkedRunDone.current) return;
-        linkedRunDone.current = true;
-        runReport();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [linkedKey]);
-
-    const refreshRollup = async () => {
-        setRefreshingRollup(true);
-        try {
-            await apiFetch("/reports/rollups/refresh", {
-                method: "POST",
-                body: JSON.stringify({ reportKey: selected.value, runNow: true }),
-            });
-            toast.success("Report rollup refreshed");
-            await loadRefreshStates();
-        } catch (error: any) {
-            toast.error(error.message || "Failed to refresh report rollup");
-            await loadRefreshStates();
-        } finally {
-            setRefreshingRollup(false);
-        }
-    };
-
-    const saveRefreshInterval = async () => {
-        const minutes = Number(intervalDraft);
-        if (!Number.isFinite(minutes) || minutes < 1) {
-            toast.error("Enter a refresh interval of at least 1 minute");
-            return;
-        }
-        setSavingInterval(true);
-        try {
-            await apiFetch("/reports/rollups/policy", {
-                method: "PATCH",
-                body: JSON.stringify({ reportKey: selected.value, refreshIntervalMinutes: Math.round(minutes) }),
-            });
-            toast.success("Refresh policy saved");
-            await loadRefreshStates();
-        } catch (error: any) {
-            toast.error(error.message || "Failed to save refresh policy");
-        } finally {
-            setSavingInterval(false);
-        }
-    };
-
+function ReportSkeleton() {
     return (
-        <Card className="mb-4 rounded-2xl">
-            <CardContent className="min-w-0 space-y-5 p-4 sm:p-6">
-                <div className="flex min-w-0 flex-wrap justify-between gap-3">
-                    {reportKey ? <p className="max-w-2xl text-sm text-muted-foreground">{selected.description}</p> : (
-                    <div>
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                            <TrendingUp className="size-5 text-primary" />
-                            <h2 className="text-lg font-bold">Inbuilt Reports</h2>
-                            <Badge variant="outline" className="rounded-md">{reportOptions.length} reports</Badge>
-                        </div>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                            Run the packaged CRM reports directly, preview the result, and export the current report.
-                        </p>
-                    </div>
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                        <Button variant="outline" onClick={() => runReport()} disabled={running}>
-                            <Play className="size-4" />
-                            {running ? "Running…" : reportKey ? "Run again" : "Run Selected"}
-                        </Button>
-                        <QueueExportButton
-                            moduleName="REPORTS"
-                            filters={{ reportKind: "INBUILT", reportKey: selected.value, reportFilters: filterParams }}
-                            disabled={!report}
-                        />
-                        <Button variant="outline" onClick={refreshRollup} disabled={refreshingRollup}>
-                            <RefreshCw className="size-4" />
-                            {refreshingRollup ? "Refreshing..." : "Refresh Rollup"}
-                        </Button>
-                    </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-muted/30 px-3 py-2">
-                    <RollupFreshnessBadge state={rollupState} />
-                    <div className="ml-auto flex items-center gap-2">
-                        <Label htmlFor="rollup-refresh-interval" className="text-xs text-muted-foreground">
-                            Auto-refresh every
-                        </Label>
-                        <Input
-                            id="rollup-refresh-interval"
-                            type="number"
-                            min={1}
-                            value={intervalDraft}
-                            onChange={(e) => setIntervalDraft(e.target.value)}
-                            className="h-8 w-20"
-                        />
-                        <span className="text-xs text-muted-foreground">min</span>
-                        <Button size="sm" variant="ghost" onClick={saveRefreshInterval} disabled={savingInterval}>
-                            <Save className="size-3.5" />
-                            Save
-                        </Button>
-                    </div>
-                </div>
-
-                {filterSupport ? <ReportFilterBar support={filterSupport} value={filterState} onChange={setFilterState} /> : null}
-
-                <div className={cn("grid gap-4", !reportKey && "@min-[1100px]/reports:grid-cols-[320px_minmax(0,1fr)]")}>
-                    {reportKey ? null : <div className="min-w-0 space-y-2">
-                        {reportOptions.map((option) => (
-                            <button
-                                key={option.value}
-                                type="button"
-                                onClick={() => runReport(option)}
-                                className={cn(
-                                    "w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                    selectedKey === option.value ? "border-primary bg-primary/[0.06]" : "border-border bg-card hover:bg-accent/50"
-                                )}
-                            >
-                                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                                    <span className="text-sm font-bold">{option.label}</span>
-                                    <Badge variant="outline" className="rounded-md text-xs font-semibold">
-                                        {option.category}
-                                    </Badge>
-                                </div>
-                                <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{option.description}</p>
-                            </button>
-                        ))}
-                    </div>}
-
-                    <div className="min-w-0 rounded-xl border bg-card">
-                        <div className="flex flex-col justify-between gap-2 border-b px-4 py-3 md:flex-row md:items-center">
-                            <div>
-                                <div className="text-sm font-bold">{selected.label}</div>
-                                <p className="text-xs text-muted-foreground">{selected.description}</p>
-                            </div>
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                {selected.value === "marketing_attribution_summary" || selected.value === "attribution_explorer" ? (
-                                    <Select value={attributionModel} onValueChange={setAttributionModel}>
-                                        <SelectTrigger className="h-8 w-[220px]">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="FIRST_TOUCH">First Touch</SelectItem>
-                                            <SelectItem value="LAST_TOUCH">Last Touch</SelectItem>
-                                            <SelectItem value="LINEAR">Linear</SelectItem>
-                                            <SelectItem value="U_SHAPED">U-Shaped</SelectItem>
-                                            <SelectItem value="W_SHAPED">W-Shaped</SelectItem>
-                                            <SelectItem value="TIME_DECAY">Time Decay</SelectItem>
-                                            <SelectItem value="CAMPAIGN_SOURCE_OVERRIDE">Campaign Source Override</SelectItem>
-                                            <SelectItem value="CUSTOM_WEIGHTED">Custom Weighted (equal)</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                ) : null}
-                                {selected.value === "period_comparison" ? (
-                                    <Select value={periodPreset} onValueChange={setPeriodPreset}>
-                                        <SelectTrigger className="h-8 w-[220px]">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="THIS_WEEK_VS_LAST">This week vs. last week</SelectItem>
-                                            <SelectItem value="THIS_MONTH_VS_LAST">This month vs. last month</SelectItem>
-                                            <SelectItem value="THIS_QUARTER_VS_LAST">This quarter vs. last quarter</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                ) : null}
-                                {selected.value === "cohort_funnel_progression" ? (
-                                    <Select value={cohortDimension} onValueChange={setCohortDimension}>
-                                        <SelectTrigger className="h-8 w-[220px]">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="CREATED_DATE">Created Date</SelectItem>
-                                            <SelectItem value="SOURCE">Source</SelectItem>
-                                            <SelectItem value="CAMPAIGN">Campaign</SelectItem>
-                                            <SelectItem value="SCORE_BAND">Score Band</SelectItem>
-                                            <SelectItem value="OWNER">Owner</SelectItem>
-                                            <SelectItem value="SALES_GROUP">Sales Group</SelectItem>
-                                            <SelectItem value="TEAM">Team</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                ) : null}
-                                {selected.value === "funnel_explorer" ? (
-                                    <Select value={funnelSegment} onValueChange={setFunnelSegment}>
-                                        <SelectTrigger className="h-8 w-[220px]">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="SOURCE">Source</SelectItem>
-                                            <SelectItem value="OWNER">Owner</SelectItem>
-                                            <SelectItem value="OPPORTUNITY_TYPE">Opportunity Type</SelectItem>
-                                            <SelectItem value="PARTNER">Partner</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                ) : null}
-                                <EmailReportGroupBySelect reportKey={selected.value} value={emailGroupBy} onChange={setEmailGroupBy} />
-                                {report?.generatedAt ? (
-                                    <Badge variant="outline" className="w-fit rounded-md">
-                                        Generated {formatWorkspaceDate(report.generatedAt)}
-                                    </Badge>
-                                ) : null}
-                            </div>
-                        </div>
-
-                        <EmailReportMeta report={report?.reportKey === selected.value ? report : null} />
-                        {!report ? (
-                            <div className="flex min-h-[260px] items-center justify-center p-8 text-center text-sm text-muted-foreground">
-                                {reportKey ? (running ? "Running the report…" : "Run the report to see its rows.") : "Select a report and run it to see preview rows here."}
-                            </div>
-                        ) : previewRows.length === 0 ? (
-                            <div className="flex min-h-[260px] items-center justify-center p-8 text-center text-sm text-muted-foreground">
-                                Report returned no preview rows.
-                            </div>
-                        ) : (
-                            <Table>
-                                <TableHeader>
-                                    <TableRow>
-                                        {previewColumns.map((column) => (
-                                            <TableHead key={column}>{humanizeReportKey(column)}</TableHead>
-                                        ))}
-                                        <TableHead />
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {previewRows.slice(0, 10).map((row, rowIndex) => (
-                                        <TableRow key={rowIndex}>
-                                            {previewColumns.map((column) => (
-                                                <TableCell key={column}>{formatReportCell(row[column])}</TableCell>
-                                            ))}
-                                            <TableCell>
-                                                {inbuiltDrilldownHref(selected.value, row) ? (
-                                                    <Button size="sm" variant="ghost" asChild>
-                                                        <a href={inbuiltDrilldownHref(selected.value, row) ?? "#"} target="_blank" rel="noreferrer">
-                                                            Open records
-                                                        </a>
-                                                    </Button>
-                                                ) : null}
-                                            </TableCell>
-                                        </TableRow>
-                                    ))}
-                                </TableBody>
-                            </Table>
-                        )}
-                    </div>
-                </div>
-            </CardContent>
-        </Card>
+        <div role="status" className="space-y-4">
+            <span className="sr-only">Loading the report</span>
+            <Skeleton className="h-24 rounded-xl" />
+            <Skeleton className="h-64 rounded-xl" />
+            <Skeleton className="h-64 rounded-xl" />
+        </div>
     );
 }
 
+const SCREEN_MINUTES = [0, 5, 15, 30, 60];
+const COPY_MINUTES = [15, 30, 60, 240, 720, 1440];
+const minutesLabel = (minutes: number) => (minutes === 0 ? "Off" : minutes < 60 ? `Every ${minutes} minutes` : minutes === 60 ? "Every hour" : minutes === 1440 ? "Once a day" : minutes % 60 === 0 ? `Every ${minutes / 60} hours` : `Every ${minutes} minutes`);
+const COPY_STATUS: Record<string, string> = { FRESH: "Up to date", STALE: "Due for an update", REFRESHING: "Updating now", ERROR: "The last update failed" };
 
-function inbuiltReportPreviewRows(report: any): Array<Record<string, unknown>> {
-    if (!report) return [];
-    if (Array.isArray(report.rows)) return report.rows as Array<Record<string, unknown>>;
-    if (Array.isArray(report.issues)) return report.issues as Array<Record<string, unknown>>;
-    if (Array.isArray(report.recentCycles)) return report.recentCycles as Array<Record<string, unknown>>;
-    // Attribution explorer (gap checklist Module 17, item 7): bySource is its primary,
-    // directly comparable breakdown -- byPartner/byJourney/touchPaths stay in the raw export,
-    // not the on-screen preview table, same "one primary table" convention every other report
-    // here follows.
-    if (Array.isArray(report.bySource) && Array.isArray(report.touchPaths)) return report.bySource as Array<Record<string, unknown>>;
-    // Anomaly detection (gap checklist Module 17, item 9): one summary row per domain --
-    // the full daily `series` array stays in the raw export, not this table, same "one primary
-    // table" convention as attribution explorer's bySource above.
-    if (Array.isArray(report.domains) && typeof report.windowDays === "number") {
-        return report.domains.map((domain: any) => ({
-            domain: domain.domain,
-            latestDate: domain.latestDate,
-            latestValue: domain.latestValue,
-            baselineMean: domain.baselineMean,
-            baselineStdDev: domain.baselineStdDev,
-            deviationInStdDevs: domain.deviationInStdDevs,
-            anomaly: domain.isAnomaly ? domain.direction : "none",
-        }));
-    }
-    // Forecast (gap checklist Module 17, item 10): one summary row per domain -- the day-by-day
-    // `history`/`forecast` arrays stay in the raw export, not this table.
-    if (Array.isArray(report.domains) && typeof report.horizonDays === "number") {
-        return report.domains.map((domain: any) => {
-            const last = domain.history?.[domain.history.length - 1];
-            const nextForecast = domain.forecast?.[0];
-            return {
-                domain: domain.domain,
-                latestActual: last?.value ?? null,
-                latestActualDate: last?.date ?? null,
-                nextForecastValue: nextForecast?.value ?? null,
-                nextForecastDate: nextForecast?.date ?? null,
-                trendPerDay: domain.slope,
-            };
-        });
-    }
-    // Executive scorecard (gap checklist Module 17, item 12): one row per (section, metric)
-    // pair -- a flat table is the simplest honest rendering of "8 sections, each with its own
-    // few key metrics," without inventing a bespoke multi-panel scorecard layout for this pass.
-    if (Array.isArray(report.sections) && report.sections.every((section: any) => Array.isArray(section?.metrics))) {
-        return report.sections.flatMap((section: any) =>
-            section.metrics.map((metric: any) => ({ section: section.label, metric: metric.label, value: metric.value }))
-        );
-    }
-    if (report.payoutStatusCounts && typeof report.payoutStatusCounts === "object") {
-        return Object.entries(report.payoutStatusCounts).map(([status, count]) => ({ status, count }));
-    }
-    if (report.totals && typeof report.totals === "object") {
-        return Object.entries(report.totals).map(([metric, value]) => ({ metric, value }));
-    }
-    return flattenObjectToRows(report);
+// The page's own refresh for everyone, and for admins the workspace's stored copy of the report.
+function RefreshDialog({ open, onClose, reportKey, isAdmin, minutes, onMinutes }: { open: boolean; onClose: () => void; reportKey: string; isAdmin: boolean; minutes: number; onMinutes: (minutes: number) => void }) {
+    const [states, setStates] = useState<RefreshState[] | null>(null);
+    const [busy, setBusy] = useState(false);
+    const load = useCallback(() => apiFetch<{ states?: RefreshState[] }>("/reports/rollups/status").then((data) => setStates(data.states ?? [])).catch(() => setStates(null)), []);
+    useEffect(() => { if (open && isAdmin) void load(); }, [open, isAdmin, load]);
+    const state = states?.find((item) => item.reportKey === reportKey && item.scopeType === "ORG" && !item.scopeId);
+    const interval = state?.refreshIntervalMinutes ?? 15;
+    const save = async (path: string, method: string, body: Record<string, unknown>, done: string) => {
+        setBusy(true);
+        try {
+            await apiFetch(path, { method, body: JSON.stringify({ reportKey, ...body }) });
+            toast.success(done);
+        } catch (error: any) {
+            toast.error(error?.message || "That couldn't be saved");
+        } finally {
+            await load();
+            setBusy(false);
+        }
+    };
+    return (
+        <StandardDialog open={open} onClose={onClose} title="Automatic refresh" maxWidth="xs" actions={<Button variant="outline" onClick={onClose}>Done</Button>}>
+            <div className="space-y-4 py-2">
+                <ChoiceSelect id="report-auto-refresh" label="Refresh this page while it is open" value={String(minutes)} onChange={(value) => onMinutes(Number(value))} options={SCREEN_MINUTES.map((value) => [String(value), minutesLabel(value)])} />
+                {isAdmin && states ? (
+                    <div className="space-y-3 border-t pt-4">
+                        <div className="text-sm">
+                            <p className="font-medium">Stored copy for the workspace</p>
+                            <p className="text-muted-foreground">
+                                {state ? `${COPY_STATUS[state.status] ?? "Not known"}${state.lastSuccessfulAt ? `, last updated ${formatWorkspaceRelativeTime(state.lastSuccessfulAt)}` : ""}.` : "Nothing stored yet."}
+                            </p>
+                        </div>
+                        <ChoiceSelect id="report-copy-interval" label="Update the stored copy" value={String(interval)} onChange={(value) => void save("/reports/rollups/policy", "PATCH", { refreshIntervalMinutes: Number(value) }, "Saved")} options={[...new Set([...COPY_MINUTES, interval])].sort((a, b) => a - b).map((value) => [String(value), minutesLabel(value)])} />
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void save("/reports/rollups/refresh", "POST", { runNow: true }, "Stored copy updated")}><RefreshCw className="size-4" />{busy ? "Updating…" : "Update now"}</Button>
+                    </div>
+                ) : null}
+            </div>
+        </StandardDialog>
+    );
 }
 
-
-function flattenObjectToRows(source: any, prefix = ""): Array<Record<string, unknown>> {
-    if (!source || typeof source !== "object") return [];
-    return Object.entries(source).flatMap(([key, value]) => {
-        const nextKey = prefix ? `${prefix}.${key}` : key;
-        if (value && typeof value === "object" && !Array.isArray(value)) return flattenObjectToRows(value, nextKey);
-        if (Array.isArray(value)) return [{ metric: nextKey, value: `${value.length} item(s)` }];
-        return [{ metric: nextKey, value }];
-    });
-}
-
-
-function humanizeReportKey(key: string) {
-    return key
-        .replace(/\./g, " ")
-        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-        .replace(/_/g, " ")
-        .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-
-function inbuiltDrilldownHref(reportKey: string, row: Record<string, unknown>) {
-    if (reportKey === "funnel_conversion_by_stage" && row.stageId) {
-        return filteredRecordsHref("/dashboard/opportunities", [{ field: "stageId", operator: "equals", value: row.stageId }]);
-    }
-    if ((reportKey === "funnel_conversion_by_source_campaign" || reportKey === "lead_source_roi") && row.source) {
-        return filteredRecordsHref("/dashboard/leads", [{ field: "source", operator: "equals", value: row.source }]);
-    }
-    if ((reportKey === "rep_performance" || reportKey === "sla_response_breaches") && (row.repId || row.ownerId)) {
-        return filteredRecordsHref("/dashboard/leads", [{ field: "ownerId", operator: "equals", value: row.repId ?? row.ownerId }]);
-    }
-    if (reportKey === "activity_call_volume_trends" && row.periodStart && row.periodEnd) {
-        return filteredActivityHref([
-            { field: "createdAt", operator: "gte", value: row.periodStart },
-            { field: "createdAt", operator: "lte", value: row.periodEnd },
-        ]);
-    }
-    if (reportKey === "commission_payout_summary" && row.partnerId) {
-        return filteredRecordsHref("/dashboard/settings/access/partners", [{ field: "userId", operator: "equals", value: row.partnerId }]);
-    }
-    if (reportKey === "cohort_funnel_progression" && row.cohortStart && row.cohortEnd) {
-        return filteredRecordsHref("/dashboard/leads", [
-            { field: "createdAt", operator: "gte", value: row.cohortStart },
-            { field: "createdAt", operator: "lte", value: row.cohortEnd },
-        ]);
-    }
-    if (reportKey === "data_quality" && Array.isArray(row.recordIds) && row.recordIds[0]) {
-        return filteredRecordsHref("/dashboard/leads", [{ field: "id", operator: "equals", value: row.recordIds[0] }]);
-    }
-    return null;
-}
-
-
-function filteredRecordsHref(pathname: string, conditions: Array<{ field: string; operator: string; value: unknown }>) {
-    const params = new URLSearchParams();
-    params.set("filters", JSON.stringify([{ logic: "AND", conditions }]));
-    return `${pathname}?${params.toString()}`;
-}
-
-
-function filteredActivityHref(conditions: Array<{ field: string; operator: string; value: unknown }>) {
-    const params = new URLSearchParams();
-    params.set("filters", JSON.stringify({ logic: "AND", conditions }));
-    return `/dashboard/activities?${params.toString()}`;
+// Opens a report by its key, or says plainly why it can't be opened.
+export function InbuiltReportsSection({ option, address }: { option: InbuiltReportOption; address?: string }) {
+    const { user } = useAuth();
+    if (!user) return <ReportSkeleton />;
+    const back = <Button variant="outline" asChild><Link href="/dashboard/reports">All reports</Link></Button>;
+    const status = reportStatus(user, option.value);
+    if (status === "denied" || !canOpenInbuiltReport(user, option.value)) return <ErrorState kind="permission" description={`Your role can't open ${option.label}. Ask an admin if you need it.`} action={back} />;
+    if (status === "off") return <ErrorState kind="module" description={`${option.label} needs a module that is switched off in this workspace.`} action={back} />;
+    return <StandardReport option={option} address={address} />;
 }

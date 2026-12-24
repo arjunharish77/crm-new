@@ -89,3 +89,15 @@ export function templateDeniedMessage(module: TemplateRecordModule, action: Temp
     const what = typeLabel ? `${typeLabel} ${module === "opportunities" ? "opportunities" : "activities"}` : module === "leads" ? NOUN.leads : `this type of ${module === "opportunities" ? "opportunity" : "activity"}`;
     return `Your access doesn't allow ${VERB[action]} ${what}. Ask an admin if you need it.`;
 }
+
+const EXPORTED_MODULE: Record<string, TemplateRecordModule> = { lead: "leads", opportunity: "opportunities", stage: "opportunities", activity: "activities" };
+
+/**
+ * Whether a file listing these kinds of records (a custom report, the records behind a metric) may be made:
+ * the Export action is needed for each kind in it. Such a file can't leave single types out, so a type
+ * whose Export is off stops it.
+ */
+export function mayExportRecords(user: UserLike, objects: Array<string | null | undefined>): boolean {
+    const modules = new Set(objects.flatMap((object) => (object && EXPORTED_MODULE[object] ? [EXPORTED_MODULE[object]] : [])));
+    return [...modules].every((module) => (module === "leads" ? templateAllows(user, "leads", "export") : deniedTypeIds(user, module, "export").length === 0));
+}

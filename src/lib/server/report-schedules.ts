@@ -1,5 +1,7 @@
 import * as pgReportSchedules from "@/lib/repositories/report-schedules-postgres";
+import { redactForLog } from "@/lib/log-redaction";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import * as owners from "@/lib/server/report-schedule-owners";
 
 type TenantUser = {
   id: string;
@@ -37,7 +39,33 @@ export async function deleteReportScheduleForTenant(user: TenantUser, id: string
   return pgReportSchedules.deleteReportScheduleForTenant(user, id);
 }
 
+// The file of one scheduled report, for the person it was made for.
+export async function getReportDeliveryInfo(user: TenantUser, deliveryId: string) {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  return pgReportSchedules.getReportDeliveryInfo(user, deliveryId);
+}
+
+export async function getReportDeliveryDownload(user: TenantUser, deliveryId: string) {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  return pgReportSchedules.getReportDeliveryDownload(user, deliveryId);
+}
+
+export async function listSchedulesWithoutOwner(user: TenantUser) {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  return owners.listSchedulesWithoutOwner(user);
+}
+
+export async function handOverSchedule(user: TenantUser, id: string, input: { ownerId?: unknown; recipients?: unknown }) {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  return owners.handOverSchedule(user, id, input);
+}
+
 export async function processDueReportSchedules(now = new Date()) {
+  // First, so a person who has left gets nothing sent in their name. A failure here must not stop
+  // everyone else's reports: the send itself also refuses an inactive owner.
+  await owners.pauseSchedulesWithoutOwner(now).catch((error) => console.error("[report-schedules] pausing failed", redactForLog(error)));
+  // Files an admin approved since the last run (report-schedule-approvals.ts).
+  await pgReportSchedules.sendApprovedReportFiles(now).catch((error) => console.error("[report-schedules] sending approved files failed", redactForLog(error)));
   return pgReportSchedules.processDueReportSchedules(now);
 }
 

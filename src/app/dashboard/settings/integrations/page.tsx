@@ -1,5 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
+import { useUrlState } from "@/hooks/use-url-state";
+import { ErrorState } from "@/components/common/error-state";
 import { PageHeader } from "@/components/layout/page-header";
 import { SettingsSections } from "@/components/layout/settings-sections";
 import { Upload, Download, Trash2, Info, AlertTriangle } from "lucide-react";
@@ -20,7 +23,7 @@ import { useIntegrationsSettings } from "./use-integrations-settings";
 import { WebhooksSection } from "./section-webhooks";
 import { LeadCaptureSection } from "./section-lead-capture";
 import { ImportsSection } from "./section-imports";
-import { PhoneSystemSection } from "./section-phone-system";
+import { PhoneSystemSaveButton, PhoneSystemSection } from "./section-phone-system";
 import { MessagingSection } from "./section-messaging";
 import { ExternalPushSection } from "./section-external-push";
 import { ConnectionHealthSection } from "./section-health";
@@ -28,23 +31,29 @@ import { ConnectionHealthSection } from "./section-health";
 export default function IntegrationsSettingsPage() {
     // State and handlers live in useIntegrationsSettings; each section is its own component.
     const s = useIntegrationsSettings();
-    const { templateArchiveToken, reloadImportTemplates, dataPlatformEnabled, telephonyEnabled, webhooks, imports, loadError, isAddingWebhook, setIsAddingWebhook, newWebhook, setNewWebhook, viewingDeliveriesForWebhook, setViewingDeliveriesForWebhook, webhookDeliveries, loadingDeliveries, isImportOpen, setIsImportOpen, importModule, setImportModule, duplicateMode, setDuplicateMode, csvHeaders, setCsvHeaders, csvRows, setCsvRows, mappings, setMappings, importing, importTemplates, selectedTemplateId, saveAsTemplateName, setSaveAsTemplateName, importPreview, previewing, connectorHealthCheckedAt, inboundSettings, fetchData, fetchConnectorHealth, fetchInboundWebhookData, handleAddWebhook, handleCsvFile, handlePreviewImport, handleRunImport, handleLoadImportTemplate, handleDeleteImportTemplate, downloadTemplate } = s;
+    const { templateArchiveToken, reloadImportTemplates, dataPlatformEnabled, telephonyEnabled, isAddingWebhook, setIsAddingWebhook, newWebhook, setNewWebhook, viewingDeliveriesForWebhook, setViewingDeliveriesForWebhook, webhookDeliveries, loadingDeliveries, isImportOpen, setIsImportOpen, importModule, setImportModule, duplicateMode, setDuplicateMode, csvHeaders, setCsvHeaders, csvRows, setCsvRows, mappings, setMappings, importing, importTemplates, selectedTemplateId, saveAsTemplateName, setSaveAsTemplateName, importPreview, previewing, fetchWebhooks, fetchImports, openSection, sectionState, handleAddWebhook, handleCsvFile, handlePreviewImport, handleRunImport, handleLoadImportTemplate, handleDeleteImportTemplate, downloadTemplate } = s;
+
+    // The same URL key SettingsSections uses, read the same way (no Suspense boundary needed).
+    const [openedSection] = useUrlState<string>("section", "");
+    const alone = openedSection === "phone-system" && telephonyEnabled
+        ? { title: "Phone system", description: "Your telephony provider, numbers, agents and call updates.", content: <PhoneSystemSection s={s} /> }
+        : openedSection === "messaging"
+            ? { title: "Email, SMS & WhatsApp", description: "The providers that send campaign, journey and workflow messages, and their plain-text templates.", content: <MessagingSection s={s} /> }
+            : null;
+    const aloneId = alone ? openedSection : null;
+    useEffect(() => { if (aloneId) openSection(aloneId); }, [aloneId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     return (
         <div className="min-w-0">
-            <PageHeader title="Integrations" description="Webhooks, lead capture, imports, the phone system, messaging channels, external push and connection health." />
+            {/* The phone system is one draft with one Save: it sits in the header, in view on every tab. */}
+            <PageHeader title={alone?.title ?? "Integrations"} description={alone?.description ?? "Webhooks, lead capture, imports, external push and connection health."} actions={aloneId === "phone-system" ? <PhoneSystemSaveButton s={s} /> : undefined} />
 
-            {loadError && <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load integrations. <Button variant="outline" size="sm" onClick={fetchData}>Retry</Button></div>}
-            <div hidden={loadError}>
-            <SettingsSections label="Integration section" onValueChange={(value) => {
-                if (value === 'health' && !connectorHealthCheckedAt) fetchConnectorHealth();
-                if (value === 'lead-capture' && !inboundSettings && dataPlatformEnabled) fetchInboundWebhookData();
-            }} sections={[
-                { id: "webhooks", label: "Webhooks", content: <WebhooksSection s={s} /> },
+            {/* Phone system and the message providers have their own places in the Settings menu
+                (Calling, Messaging & AI), so they open on their own, not as two more tabs here. */}
+            {alone ? alone.content : <SettingsSections label="Integration section" onValueChange={openSection} sections={[
+                { id: "webhooks", label: "Webhooks", content: sectionState.webhooks === "error" ? <ErrorState description="The webhooks couldn't be loaded." onRetry={fetchWebhooks} /> : <WebhooksSection s={s} /> },
                 { id: "lead-capture", label: "Lead capture", content: <LeadCaptureSection s={s} /> },
-                { id: "imports", label: "Imports", content: <ImportsSection s={s} /> },
-                { id: "phone-system", label: "Phone system", content: <PhoneSystemSection s={s} /> },
-                { id: "messaging", label: "Email, SMS & WhatsApp", content: <MessagingSection s={s} /> },
+                { id: "imports", label: "Imports", content: sectionState.imports === "error" ? <ErrorState description="The imports couldn't be loaded." onRetry={fetchImports} /> : <ImportsSection s={s} /> },
                 { id: "external-push", label: "External push", content: <ExternalPushSection s={s} /> },
                 { id: "health", label: "Connection health", content: <ConnectionHealthSection s={s} /> },
             ].filter((section) => {
@@ -52,10 +61,8 @@ export default function IntegrationsSettingsPage() {
                 // messaging and connector health stay available (see src/lib/module-dependencies.ts
                 // and 2026-09-29 scope decision in LEADSQUARED_GAP_CHECKLIST.md Module 21).
                 if (["webhooks", "lead-capture", "external-push"].includes(section.id)) return dataPlatformEnabled;
-                if (section.id === "phone-system") return telephonyEnabled;
                 return true;
-            })} />
-            </div>
+            })} />}
 
             {/* Add webhook dialog. UI audit 2026-12-16: IN-12 sentence case and "—", IN-10 event names in words. */}
             <StandardDialog
@@ -136,7 +143,7 @@ export default function IntegrationsSettingsPage() {
                 open={!!viewingDeliveriesForWebhook}
                 onClose={() => setViewingDeliveriesForWebhook(null)}
                 title={`Deliveries — ${viewingDeliveriesForWebhook?.name ?? ''}`}
-                maxWidth="lg"
+                maxWidth="md"
                 actions={<Button variant="outline" onClick={() => setViewingDeliveriesForWebhook(null)}>Close</Button>}
             >
                 {loadingDeliveries ? (
@@ -144,7 +151,7 @@ export default function IntegrationsSettingsPage() {
                 ) : webhookDeliveries.length === 0 ? (
                     <p className="py-4 text-sm text-muted-foreground">No deliveries yet.</p>
                 ) : (
-                    <Table>
+                    <Table exportName="Webhook deliveries">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>Time</TableHead>
@@ -178,7 +185,7 @@ export default function IntegrationsSettingsPage() {
                 open={isImportOpen}
                 onClose={() => setIsImportOpen(false)}
                 title="Import CSV"
-                maxWidth="lg"
+                maxWidth="sm"
                 actions={
                     <>
                         <Button variant="outline" onClick={() => setIsImportOpen(false)}>Cancel</Button>
@@ -216,7 +223,7 @@ export default function IntegrationsSettingsPage() {
                         </div>
                     )}
                     <ArchivedItemsSection kind="import-template" basePath="/integrations/csv/templates" noun="import template" title="Archived mappings" refreshToken={templateArchiveToken} onChange={reloadImportTemplates} />
-                    <div className="grid grid-cols-1 gap-3 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] 2xl:items-end">
+                    <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] xl:items-end">
                         <div className="space-y-1.5">
                             <Label htmlFor="integrations-module-1">Module</Label>
                             <Select
@@ -289,7 +296,7 @@ export default function IntegrationsSettingsPage() {
                                                     value={mappings[header] ? mappings[header] : NONE_VALUE}
                                                     onValueChange={(value) => setMappings({ ...mappings, [header]: value === NONE_VALUE ? '' : value })}
                                                 >
-                                                    <SelectTrigger className="w-full">
+                                                    <SelectTrigger aria-label={`CRM field for ${header}`} className="w-full">
                                                         <SelectValue />
                                                     </SelectTrigger>
                                                     <SelectContent>

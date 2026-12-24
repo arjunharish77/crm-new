@@ -117,6 +117,7 @@ export function DynamicFormRenderer({
 
     const baseline = useRef<Record<string, any>>(defaultValues);
     const canDismiss = useEditorDismissGuard(isDirty, isSaving, () => updateDraft({ values: null, dirty: false, error: "" }));
+    const requestCancel = () => { if (canDismiss(requestCancel)) onCancel?.(); };
 
     useEffect(() => {
         baseline.current = defaultValues;
@@ -186,7 +187,7 @@ export function DynamicFormRenderer({
             baseline.current = values;
             reset(values);
             updateDraft({ values: null, dirty: false, error: "" });
-            toast.success(`${name} saved successfully`);
+            toast.success(initialData?.id ? "Changes saved" : `${String(name).charAt(0).toUpperCase()}${String(name).slice(1)} created`);
             onSuccess?.(response);
         } catch (error: any) {
             setSaveError(error.message || `Failed to save ${objectName || metadata?.name}`);
@@ -212,7 +213,7 @@ export function DynamicFormRenderer({
 
     if (isMetadataLoading) {
         return (
-            <div className="flex justify-center p-8">
+            <div className="flex justify-center p-5">
                 <Loader2 className="h-6 w-6 animate-spin text-primary" />
             </div>
         );
@@ -229,7 +230,7 @@ export function DynamicFormRenderer({
         <form onSubmit={handleSubmit(onSubmit)} className="@container/record-form min-w-0" aria-busy={isSaving}>
             {draft.dirty && <p role="status" className="mb-3 text-xs text-muted-foreground">Unsaved changes are kept while you navigate in this app. Refreshing or signing out clears them.</p>}
             <fieldset disabled={isSaving} className="min-w-0">
-            <div className="flex flex-col gap-8">
+            <div className="flex flex-col gap-5">
                 {groups.map((group: any) => {
                     const groupFields = group.id === 'default'
                         ? (Array.isArray(group.fields) ? group.fields : fields)
@@ -273,13 +274,13 @@ export function DynamicFormRenderer({
                 {saveError && <p role="alert" className="break-words text-sm text-destructive">{saveError}</p>}
                 <div className="flex flex-wrap justify-end gap-2 pt-2">
                     {onCancel && (
-                        <Button type="button" variant="outline" onClick={() => { if (canDismiss()) onCancel(); }}>
+                        <Button type="button" variant="outline" onClick={requestCancel}>
                             Cancel
                         </Button>
                     )}
-                    <Button type="submit" disabled={isSaving} className="px-6">
+                    <Button type="submit" disabled={isSaving} className="px-4">
                         {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                        {isSaving ? 'Saving...' : initialData?.id ? 'Save changes' : `Save ${objectName || metadata?.name || 'record'}`}
+                        {isSaving ? 'Saving…' : initialData?.id ? 'Save changes' : `Create ${(objectName || metadata?.name || 'record').toLowerCase()}`}
                     </Button>
                 </div>
             </div>

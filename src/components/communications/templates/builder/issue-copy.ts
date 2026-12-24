@@ -203,6 +203,17 @@ export function describeIssue(issue: ContentIssue, context: IssueContext = {}): 
   return { sentence, where, blockId, area, text: where ? `${where}: ${sentence}` : sentence };
 }
 
+export type IssueArea = NonNullable<DescribedIssue["area"]>;
+
+/**
+ * The problems to show now (S1, UI review 23 Dec 2026). A new template has no subject and no content
+ * yet, which isn't a mistake: a problem shows once its field has been left, or after a save is tried.
+ */
+export function issuesToShow(described: readonly DescribedIssue[], { checkAll, left }: { checkAll: boolean; left: ReadonlySet<IssueArea> }): DescribedIssue[] {
+  if (checkAll) return [...described];
+  return described.filter((issue) => (issue.area ? left.has(issue.area) : left.size > 0));
+}
+
 /** Top-level block ids that have at least one issue (for the red marker on the canvas). */
 export function blockIdsWithIssues(issues: readonly ContentIssue[], doc: BlockDocument | null | undefined): Set<string> {
   const ids = new Set<string>();

@@ -139,3 +139,39 @@ describe("F03 fix: Activity field-permission enforcement (hidden/readonly)", () 
     expect(values).not.toContain("attacker notes");
   });
 });
+
+// B8 (23 Dec 2026): the Outcome column was empty for dispositions; it is read from the disposition itself,
+// so rows logged earlier show it too.
+describe("disposition outcomes in the activities list", () => {
+  const activity = (id: string, notes: string | null) => ({ id, typeId: "type-disp", createdBy: "user-1", outcome: null, notes });
+  const answer = (rows: unknown[]) => {
+    queryMock.mockReset().mockImplementation(async (sql: string) => {
+      if (sql.includes('from "CallDisposition"')) return rows;
+      if (sql.includes('from "ActivityType"')) return [{ id: "type-disp", name: "Call Disposition", systemKey: "CALL_DISPOSITION" }];
+      if (sql.includes('from "Activity"')) return [activity("a1", "Outcome: Follow up > Renamed since"), activity("a2", "Outcome: Not interested > Fees\nNotes: x"), activity("a3", null)];
+      return [];
+    });
+    queryOneMock.mockReset().mockResolvedValue({ count: 3 });
+  };
+  const list = async (user: object = {}) => {
+    const { listActivitiesForTenant } = await import("@/lib/repositories/activities-postgres");
+    return (await listActivitiesForTenant({ id: "user-1", tenantId: "tenant-1", ...user } as any, 50, null)).data;
+  };
+
+  it("shows outcome and sub-outcome, and falls back to the note when the outcome was deleted", async () => {
+    answer([{ activityId: "a1", name: "Call back later", parentName: "Follow up" }]);
+    const data = await list();
+    expect(data.map((row: any) => row.outcomeLabel)).toEqual(["Follow up › Call back later", "Not interested › Fees", undefined]);
+    // The activity's own outcome stays as stored: reports and filters use it.
+    expect(data.every((row: any) => row.outcome === null)).toBe(true);
+    const call = queryMock.mock.calls.find(([sql]) => String(sql).includes('from "CallDisposition"'))!;
+    expect(call[0]).toContain('cd."tenantId"');
+    expect(call[1]).toEqual([["a1", "a2", "a3"], "tenant-1"]);
+  });
+
+  it("hides it with the Outcome field", async () => {
+    answer([{ activityId: "a1", name: "Call back later", parentName: null }]);
+    const data = await list({ role: { permissions: { recordAccess: "ALL", fieldPermissions: { activities: { outcome: "hidden" } } } } });
+    expect(data.some((row: any) => "outcomeLabel" in row)).toBe(false);
+  });
+});

@@ -48,7 +48,7 @@ export function UploadStep({ module, file, error, reading, onFile, onClear, onDo
                 onDragLeave={() => setDragging(false)}
                 onDrop={onDrop}
                 className={cn(
-                    "flex min-w-0 flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-4 py-8 text-center transition-colors",
+                    "flex min-w-0 flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-4 py-5 text-center transition-colors",
                     dragging ? "border-primary bg-primary/5" : "border-border",
                 )}
             >

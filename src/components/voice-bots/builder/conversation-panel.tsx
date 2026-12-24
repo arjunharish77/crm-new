@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -38,58 +38,68 @@ export function ConversationPanel({ config, update, catalog, fields, teams, prov
     const claudeReady = !!providers?.claude.configured && providers.claude.spentThisMonthUsd < providers.claude.monthlyCapUsd;
     const textProps = { details };
     return (
-        <div>
-            <Section layout="split" id="conversation-opening" title="Opening" description="What the bot says first, in the start language. Keep it short; callers decide in seconds."
-                actions={<Button variant="outline" size="sm" onClick={() => setDraftOpen(true)} disabled={!claudeReady} title={claudeReady ? undefined : "Add a Claude key in Providers"}><Sparkles className="size-4" aria-hidden />Redraft with Claude</Button>}>
-                <PlaceholderTextarea id="bot-opening" label="Opening line" required rows={2} maxLength={600} value={config.openingLine} onChange={(openingLine) => update({ openingLine })}
-                    placeholder="Namaste {{lead.firstName|ji}}, main Unnati Vidya se bol rahi hoon. Aapne MBA ke baare mein poocha tha, kya abhi do minute baat ho sakti hai?"
-                    error={showErrors && !config.openingLine.trim() ? "Write the opening line." : null} {...textProps} />
-                <Preview config={config} />
-            </Section>
+        <div className="@container">
+            <div className="grid gap-x-6 @4xl:grid-cols-12">
+                <Section id="conversation-opening" className="@container first:pt-3 @4xl:col-span-12" title="Opening" description="What the bot says first, in the start language. Keep it short; callers decide in seconds."
+                    actions={<Button variant="outline" size="sm" onClick={() => setDraftOpen(true)} disabled={!claudeReady} title={claudeReady ? undefined : "Add a Claude key in Providers"}><Sparkles className="size-4" aria-hidden />Redraft with Claude</Button>}>
+                    <div className="grid items-start gap-3 @2xl:grid-cols-2">
+                        <PlaceholderTextarea id="bot-opening" label="Opening line" required rows={3} maxLength={600} value={config.openingLine} onChange={(openingLine) => update({ openingLine })}
+                            placeholder="Namaste {{lead.firstName|ji}}, main Unnati Vidya se bol rahi hoon. Aapne MBA ke baare mein poocha tha, kya abhi do minute baat ho sakti hai?"
+                            error={showErrors && !config.openingLine.trim() ? "Write the opening line." : null} {...textProps} />
+                        <Preview config={config} />
+                    </div>
+                </Section>
 
-            <Section layout="split" id="conversation-guidance" title="Persona, goal and rules" description="How the AI behaves. Write plainly; it follows these on every call.">
-                <PlaceholderTextarea id="bot-persona" label="Persona" rows={3} maxLength={4000} value={config.persona} onChange={(persona) => update({ persona })} placeholder="You are Asha, a warm admissions advisor…" {...textProps} />
-                <PlaceholderTextarea id="bot-goal" label="Goal" required rows={2} maxLength={2000} value={config.goal} onChange={(goal) => update({ goal })}
-                    placeholder="Find out the caller's preferred intake and budget, answer questions about the programme, and book a counselling call."
-                    error={showErrors && !config.goal.trim() ? "Describe the goal." : null} {...textProps} />
-                <PlaceholderTextarea id="bot-rules" label="Rules" rows={6} maxLength={6000} value={config.rules} onChange={(rules) => update({ rules })}
-                    help="One rule per line. The bot only states facts from its knowledge or the caller details; otherwise it offers to have someone confirm." {...textProps} />
-            </Section>
+                <Section id="conversation-guidance" className="@container @4xl:col-span-12" title="Persona, goal and rules" description="How the AI behaves. Write plainly; it follows these on every call.">
+                    <div className="grid items-start gap-3 @4xl:grid-cols-3">
+                        <PlaceholderTextarea id="bot-persona" label="Persona" rows={4} maxLength={4000} value={config.persona} onChange={(persona) => update({ persona })} placeholder="You are Asha, a warm admissions advisor…" {...textProps} />
+                        <PlaceholderTextarea id="bot-goal" label="Goal" required rows={4} maxLength={2000} value={config.goal} onChange={(goal) => update({ goal })}
+                            placeholder="Find out the caller's preferred intake and budget, answer questions about the programme, and book a counselling call."
+                            error={showErrors && !config.goal.trim() ? "Describe the goal." : null} {...textProps} />
+                        <PlaceholderTextarea id="bot-rules" label="Rules" rows={4} maxLength={6000} value={config.rules} onChange={(rules) => update({ rules })}
+                            help="One rule per line. The bot only states facts from its knowledge or the caller details; otherwise it offers to have someone confirm." {...textProps} />
+                    </div>
+                </Section>
 
-            <Section layout="split" id="conversation-steps" title="Fixed steps" description="Lines said or questions asked exactly as written, before or after the AI part, e.g. a consent question first or a fixed sign-off.">
-                <StepsEditor title="Before the AI part" steps={config.fixedSteps.before} fields={fields} details={details} onChange={(before) => update({ fixedSteps: { ...config.fixedSteps, before } })} />
-                <StepsEditor title="After the AI part" steps={config.fixedSteps.after} fields={fields} details={details} onChange={(after) => update({ fixedSteps: { ...config.fixedSteps, after } })} />
-            </Section>
+                <Section id="conversation-steps" className="@container @4xl:col-span-12" title="Fixed steps" description="Lines said or questions asked exactly as written, before or after the AI part, e.g. a consent question first or a fixed sign-off.">
+                    <div className="grid items-start gap-x-6 gap-y-3 @3xl:grid-cols-2">
+                        <StepsEditor title="Before the AI part" steps={config.fixedSteps.before} fields={fields} details={details} onChange={(before) => update({ fixedSteps: { ...config.fixedSteps, before } })} />
+                        <StepsEditor title="After the AI part" steps={config.fixedSteps.after} fields={fields} details={details} onChange={(after) => update({ fixedSteps: { ...config.fixedSteps, after } })} />
+                    </div>
+                </Section>
 
-            <Section layout="split" id="conversation-transfer" title="Live transfer" description="Hand interested callers to a person: the lead owner first, then the next available agent of the team. If nobody answers, the bot books a callback (decision 3).">
-                <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
-                    <Label htmlFor="bot-transfer">Transfer to a person when it fits</Label>
-                    <Switch id="bot-transfer" checked={config.transfer.enabled} onCheckedChange={(enabled) => update({ transfer: { ...config.transfer, enabled } })} />
-                </div>
-                {config.transfer.enabled ? (
-                    <>
-                        <PlaceholderTextarea id="bot-transfer-rule" label="When to transfer" rows={2} maxLength={1000} value={config.transfer.rule} onChange={(rule) => update({ transfer: { ...config.transfer, rule } })}
-                            help="The caller asking for a person always counts." placeholder="When the caller wants to apply, asks about scholarships, or has a question the bot can't answer." {...textProps} />
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <SelectField id="bot-transfer-team" label="Team after the owner" help="Its next available agent rings if the owner doesn't answer." value={config.transfer.teamId ?? "__none"} onValueChange={(teamId) => update({ transfer: { ...config.transfer, teamId: teamId === "__none" ? null : teamId } })}>
-                                        <SelectItem value="__none">No team (owner only)</SelectItem>
-                                        {teams.map((team) => <SelectItem key={team.id} value={team.id}>{team.name}</SelectItem>)}
-                                    </SelectField>
-                            <FormField id="bot-transfer-ring" label="Ring each person for (seconds)">
-                                <Input type="number" inputMode="numeric" min={10} max={120} value={config.transfer.ringSeconds}
-                                    onChange={(event) => update({ transfer: { ...config.transfer, ringSeconds: Math.min(120, Math.max(10, Number(event.target.value) || 10)) } })} className="max-w-32" />
-                            </FormField>
+                <Section id="conversation-transfer" className="@container @4xl:col-span-6 @4xl:border-b-0" title="Live transfer" description="Hand interested callers to a person: the lead owner first, then the next available agent of the team you choose. If nobody answers, the bot books a callback.">
+                    <div className="flex items-center justify-between gap-3">
+                        <Label htmlFor="bot-transfer">Transfer to a person when it fits</Label>
+                        <Switch id="bot-transfer" checked={config.transfer.enabled} onCheckedChange={(enabled) => update({ transfer: { ...config.transfer, enabled } })} />
+                    </div>
+                    {config.transfer.enabled ? (
+                        <div className="grid items-start gap-3 @md:grid-cols-2">
+                            <PlaceholderTextarea id="bot-transfer-rule" label="When to transfer" rows={3} maxLength={1000} value={config.transfer.rule} onChange={(rule) => update({ transfer: { ...config.transfer, rule } })}
+                                help="The caller asking for a person always counts." placeholder="When the caller wants to apply, asks about scholarships, or has a question the bot can't answer." {...textProps} />
+                            <div className="space-y-3">
+                                <SelectField id="bot-transfer-team" label="Team after the owner" value={config.transfer.teamId ?? "__none"} onValueChange={(teamId) => update({ transfer: { ...config.transfer, teamId: teamId === "__none" ? null : teamId } })}>
+                                    <SelectItem value="__none">No team (owner only)</SelectItem>
+                                    {teams.map((team) => <SelectItem key={team.id} value={team.id}>{team.name}</SelectItem>)}
+                                </SelectField>
+                                <FormField id="bot-transfer-ring" label="Ring each person for (seconds)">
+                                    <Input type="number" inputMode="numeric" min={10} max={120} value={config.transfer.ringSeconds}
+                                        onChange={(event) => update({ transfer: { ...config.transfer, ringSeconds: Math.min(120, Math.max(10, Number(event.target.value) || 10)) } })} className="max-w-32" />
+                                </FormField>
+                            </div>
                         </div>
-                    </>
-                ) : null}
-            </Section>
+                    ) : null}
+                </Section>
 
-            <Section layout="split" id="conversation-ending" title="Ending" description="When the bot wraps up, and what it says last.">
-                <PlaceholderTextarea id="bot-end-rule" label="When to end the call" rows={2} maxLength={1000} value={config.endRule} onChange={(endRule) => update({ endRule })}
-                    placeholder="When the questions are answered and a next step is agreed, or the caller isn't interested." {...textProps} />
-                <PlaceholderTextarea id="bot-closing" label="Closing line" rows={2} maxLength={600} value={config.closingLine} onChange={(closingLine) => update({ closingLine })}
-                    placeholder="Dhanyavaad {{lead.firstName|ji}}! Aapka din shubh ho." {...textProps} />
-            </Section>
+                <Section id="conversation-ending" className="@container @4xl:col-span-6" title="Ending" description="When the bot wraps up, and what it says last.">
+                    <div className="grid items-start gap-3 @lg:grid-cols-2">
+                        <PlaceholderTextarea id="bot-end-rule" label="When to end the call" rows={3} maxLength={1000} value={config.endRule} onChange={(endRule) => update({ endRule })}
+                            placeholder="When the questions are answered and a next step is agreed, or the caller isn't interested." {...textProps} />
+                        <PlaceholderTextarea id="bot-closing" label="Closing line" rows={3} maxLength={600} value={config.closingLine} onChange={(closingLine) => update({ closingLine })}
+                            placeholder="Dhanyavaad {{lead.firstName|ji}}! Aapka din shubh ho." {...textProps} />
+                    </div>
+                </Section>
+            </div>
 
             <RedraftDialog open={draftOpen} onClose={() => setDraftOpen(false)} config={config} update={update} />
         </div>
@@ -138,6 +148,7 @@ function StepsEditor({ title, steps, fields, details, onChange }: {
     details: Array<{ key: string; label: string }>;
     onChange: (steps: FixedStep[]) => void;
 }) {
+    const titleId = useId();
     const set = (index: number, patch: Partial<FixedStep>) => onChange(steps.map((step, i) => (i === index ? { ...step, ...patch } : step)));
     const move = (index: number, delta: number) => {
         const next = [...steps];
@@ -146,12 +157,15 @@ function StepsEditor({ title, steps, fields, details, onChange }: {
         onChange(next);
     };
     return (
-        <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">{title}</legend>
+        <div role="group" aria-labelledby={titleId} className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <p id={titleId} className="text-sm font-medium">{title}</p>
+                <Button variant="outline" size="sm" onClick={() => onChange([...steps, { id: newStepId(), kind: "say", text: "", fieldKey: null, onAnswer: [] }])} disabled={steps.length >= 20}><Plus className="size-4" />Add step</Button>
+            </div>
             {steps.length === 0 ? <p className="text-sm text-muted-foreground">No steps.</p> : null}
-            <ol className="space-y-2">
+            {steps.length ? <ol className="space-y-2">
                 {steps.map((step, index) => (
-                    <li key={step.id} className="space-y-3 rounded-lg border p-3">
+                    <li key={step.id} className="space-y-2 rounded-lg border p-3">
                         <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-medium text-muted-foreground tabular-nums">{index + 1}</span>
                             <Select value={step.kind} onValueChange={(kind) => set(index, { kind: kind as FixedStep["kind"], ...(kind === "say" ? { fieldKey: null, onAnswer: [] } : {}) })}>
@@ -169,7 +183,7 @@ function StepsEditor({ title, steps, fields, details, onChange }: {
                         </div>
                         <PlaceholderTextarea id={`${step.id}-text`} label={step.kind === "say" ? "Says" : "Asks"} rows={2} maxLength={1000} value={step.text} onChange={(text) => set(index, { text })} details={details} />
                         {step.kind === "ask" ? (
-                            <div className="space-y-3">
+                            <div className="space-y-2">
                                 <SelectField id={`${step.id}-field`} label="Save the answer to" value={step.fieldKey ?? "__none"} onValueChange={(fieldKey) => set(index, { fieldKey: fieldKey === "__none" ? null : fieldKey })} triggerClassName="max-w-80">
                                             <SelectItem value="__none">Don&apos;t save</SelectItem>
                                             {fields.map((field) => <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>)}
@@ -197,9 +211,8 @@ function StepsEditor({ title, steps, fields, details, onChange }: {
                         ) : null}
                     </li>
                 ))}
-            </ol>
-            <Button variant="outline" size="sm" onClick={() => onChange([...steps, { id: newStepId(), kind: "say", text: "", fieldKey: null, onAnswer: [] }])} disabled={steps.length >= 20}><Plus className="size-4" />Add step</Button>
-        </fieldset>
+            </ol> : null}
+        </div>
     );
 }
 

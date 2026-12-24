@@ -44,8 +44,8 @@ export function RevealedSecretValue({ id, label, shown, onceNote, onCopy, onHide
             {shown.once ? <Alert variant="info"><TriangleAlert /><AlertDescription>{onceNote}</AlertDescription></Alert> : null}
             <div className="flex min-w-0 items-center gap-2">
                 <Input id={id} readOnly type="text" value={shown.value} autoComplete="off" spellCheck={false} aria-label={label} className="font-mono text-xs" />
-                <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-9" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => onCopy(shown.value)}><Copy className="size-4" aria-hidden /></Button>
-                <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-9" aria-label={`Hide ${label.toLowerCase()}`} onClick={onHide}><EyeOff className="size-4" aria-hidden /></Button>
+                <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-8" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => onCopy(shown.value)}><Copy className="size-4" aria-hidden /></Button>
+                <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-8" aria-label={`Hide ${label.toLowerCase()}`} onClick={onHide}><EyeOff className="size-4" aria-hidden /></Button>
             </div>
         </>
     );

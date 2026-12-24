@@ -217,10 +217,3 @@ export function evaluateEmailSetupChecklist(facts: EmailSetupFacts): { items: Ch
   const readyToSend = required.every(item => item.status === "DONE" || (item.key === "postalAddress" && item.status === "NOT_AVAILABLE") || (item.key === "reputation" && item.status === "NOT_AVAILABLE"));
   return { items, progress: { done, required: required.length }, readyToSend };
 }
-
-export const CHECKLIST_FIXER_LABEL: Record<ChecklistFixer, string> = {
-  CLIENT_ADMIN: "You (workspace admin)",
-  PLATFORM: "Unnatify",
-  BOTH: "You and Unnatify",
-  NONE: "Nothing to do",
-};

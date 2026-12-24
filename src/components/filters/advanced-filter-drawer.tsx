@@ -31,6 +31,7 @@ import { RELATIVE_DATE_TOKENS } from '@/lib/query-filters';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useAskText } from "@/components/common/dialogs-provider";
 import { storageGet, storageSet, userScopedKey } from "@/lib/storage";
+import { PickOrType } from "@/components/records/pick-or-type";
 
 export interface FilterCondition {
     id: string;
@@ -95,9 +96,12 @@ interface AdvancedFilterDrawerProps {
     // lookup (typically its own list endpoint called with limit=1, reading back meta.total) so
     // this component stays data-source-agnostic.
     previewCount?: (groups: FilterGroup[]) => Promise<number>;
+    // Values already in use for a free-text field (by field key): it becomes a pick list that still
+    // takes a typed value, e.g. a lead's Source.
+    suggestions?: Record<string, readonly string[]>;
 }
 
-export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGroups, storageKey, previewCount }: AdvancedFilterDrawerProps) {
+export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGroups, storageKey, previewCount, suggestions }: AdvancedFilterDrawerProps) {
     const askText = useAskText();
     const [groups, setGroups] = useState<FilterGroup[]>(initialGroups?.length ? initialGroups : emptyGroups());
     const [presets, setPresets] = useState<SavedFilterPreset[]>([]);
@@ -158,7 +162,8 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
         const type = (fieldFor(fieldKey)?.type || 'text') as FilterFieldType;
         return OPERATORS_BY_TYPE[type] || OPERATORS_BY_TYPE.text;
     };
-    const resetForField = (fieldKey: string) => ({ field: fieldKey, operator: operatorsFor(fieldKey)[0]?.value || 'equals', value: '' });
+    // A field picked from known values starts as "is exactly"; other fields start with their first operator.
+    const resetForField = (fieldKey: string) => ({ field: fieldKey, operator: suggestions?.[fieldKey] ? 'equals' : operatorsFor(fieldKey)[0]?.value || 'equals', value: '' });
     const valueArray = (value: unknown) => Array.isArray(value) ? value.map(String) : value ? [String(value)] : [];
 
     const savePresetAsNew = async () => {
@@ -283,6 +288,19 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
             ) : renderOne(0);
         }
 
+        if (fieldType === 'text' && suggestions?.[condition.field] && (condition.operator === 'equals' || condition.operator === 'not_equals')) {
+            return (
+                <PickOrType
+                    size="sm"
+                    className="flex-1"
+                    ariaLabel={`${conditionLabel} value`}
+                    value={typeof condition.value === 'string' ? condition.value : ''}
+                    options={suggestions[condition.field]}
+                    onChange={(value) => handleUpdateCondition(groupId, condition.id, { value })}
+                />
+            );
+        }
+
         return (
             <Input aria-label={`${conditionLabel} value`}
                 type={fieldType === 'number' ? 'number' : 'text'}
@@ -301,18 +319,18 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
 
     const previewLabel = useMemo(() => {
         if (!previewCount) return null;
-        if (preview.status === 'loading') return <span className="inline-flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" />Counting matches...</span>;
-        if (preview.status === 'ready') return `≈${preview.count?.toLocaleString()} record${preview.count === 1 ? '' : 's'} match`;
-        if (preview.status === 'error') return 'Could not preview count';
-        return 'Add a condition to preview how many records match';
+        if (preview.status === 'loading') return <span className="inline-flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" />Counting…</span>;
+        if (preview.status === 'ready') return `${preview.count?.toLocaleString()} record${preview.count === 1 ? ' matches' : 's match'}`;
+        if (preview.status === 'error') return "The number of matches couldn't be counted";
+        return 'Add a condition to see how many records match';
     }, [preview, previewCount]);
 
     return (
         <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
             <SheetContent onOpenAutoFocus={() => { openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }} onCloseAutoFocus={(event) => { if (openerRef.current?.isConnected) { event.preventDefault(); openerRef.current.focus(); } }} className="flex w-full flex-col gap-0 sm:max-w-2xl [&_[data-slot=select-trigger]]:whitespace-normal [&_[data-slot=select-trigger]]:h-auto [&_[data-slot=select-trigger]]:min-h-8 [&_[data-slot=select-value]]:line-clamp-none [&_[data-slot=select-value]]:break-words">
                 <SheetHeader className="border-b pb-4">
-                    <SheetTitle>Advanced Filters</SheetTitle>
-                    <SheetDescription>Build complex queries with AND/OR logic across groups.</SheetDescription>
+                    <SheetTitle>Filters</SheetTitle>
+                    <SheetDescription>Show only the records that match what you choose here.</SheetDescription>
                 </SheetHeader>
 
                 <div className="@container/filter min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
@@ -336,12 +354,12 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
                     {groups.map((group, gIndex) => (
                         <div key={group.id} className="rounded-xl border bg-muted/30 p-4">
                             <div className="mb-4 flex flex-wrap items-center gap-3">
-                                <span className="text-sm font-bold">Group {gIndex + 1}</span>
+                                {groups.length > 1 ? <span className="text-sm font-semibold">Group {gIndex + 1}</span> : null}
                                 <Select value={group.logic} onValueChange={(value) => setGroups((prev) => prev.map((g) => g.id === group.id ? { ...g, logic: value as any } : g))}>
                                     <SelectTrigger aria-label={`Group ${gIndex + 1} matching logic`} size="sm" className="min-w-0 max-w-full"><SelectValue /></SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="AND">Match ALL (AND)</SelectItem>
-                                        <SelectItem value="OR">Match ANY (OR)</SelectItem>
+                                        <SelectItem value="AND">Match all of these</SelectItem>
+                                        <SelectItem value="OR">Match any of these</SelectItem>
                                     </SelectContent>
                                 </Select>
                                 {groups.length > 1 && (
@@ -377,14 +395,15 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
                                 ))}
                                 <Button variant="ghost" size="sm" className="w-fit" onClick={() => handleAddCondition(group.id)}>
                                     <Plus className="size-4" />
-                                    Add Condition
+                                    Add condition
                                 </Button>
                             </div>
                         </div>
                     ))}
+                    {groups.length > 1 ? <p className="text-xs text-muted-foreground">A record must match every group.</p> : null}
                     <Button variant="outline" size="sm" className="w-fit" onClick={handleAddGroup}>
                         <Plus className="size-4" />
-                        Add Group
+                        Add another group
                     </Button>
                 </div>
 
@@ -392,7 +411,7 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
                     <span className="text-xs text-muted-foreground">{previewLabel}</span>
                     <div className="flex flex-wrap gap-2">
                         <Button variant="outline" onClick={onClose}>Cancel</Button>
-                        <Button onClick={() => { onApply(groups); onClose(); }}>Apply Filters</Button>
+                        <Button onClick={() => { onApply(groups); onClose(); }}>Apply filters</Button>
                     </div>
                 </SheetFooter>
             </SheetContent>

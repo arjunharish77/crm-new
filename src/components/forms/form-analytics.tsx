@@ -24,6 +24,8 @@ interface FormStats {
     spamRate: number;
     duplicateRate: number;
     recentTrend: number;
+    /** This person sees only the submissions of leads they can open. */
+    limited?: boolean;
 }
 
 interface AnalyticsDashboardProps {
@@ -47,10 +49,10 @@ function MetricCard({
         <Card className="h-full rounded-2xl p-4">
             <div className="flex items-start justify-between gap-3">
                 <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    <p className="text-xs font-medium text-muted-foreground">
                         {title}
                     </p>
-                    <p className="mt-1.5 text-3xl font-semibold tracking-tight">
+                    <p className="mt-1.5 text-2xl font-semibold tracking-tight">
                         {value}
                     </p>
                     <p className="mt-1.5 text-sm text-muted-foreground">
@@ -113,7 +115,7 @@ export function AnalyticsDashboard({ formId }: AnalyticsDashboardProps) {
             <div className="flex min-h-[280px] flex-col items-center justify-center gap-1">
                 <Loader2 className="size-6 animate-spin text-primary" />
                 <p className="text-sm text-muted-foreground">
-                    Loading analytics...
+                    Loading analytics…
                 </p>
             </div>
         );
@@ -131,30 +133,30 @@ export function AnalyticsDashboard({ formId }: AnalyticsDashboardProps) {
         <div className="flex flex-col gap-4">
             <div>
                 <h2 className="text-lg font-semibold tracking-tight">
-                    Performance Snapshot
+                    Performance snapshot
                 </h2>
                 <p className="text-sm text-muted-foreground">
-                    Form capture health, lead conversion quality, and recent submission momentum.
+                    Form capture health, lead conversion quality, and recent submission momentum.{stats.limited ? " Counts only the submissions of leads you can open." : ""}
                 </p>
             </div>
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <MetricCard
-                    title="Total Submissions"
+                    title="Total submissions"
                     value={stats.total}
                     subtitle="All-time responses collected"
                     icon={<DescriptionOutlinedIcon className="size-4" />}
                     tintClassName="bg-primary/8"
                 />
                 <MetricCard
-                    title="Processed Leads"
+                    title="Processed leads"
                     value={stats.processed}
                     subtitle={`${conversionPercent}% converted successfully`}
                     icon={<GroupOutlinedIcon className="size-4" />}
                     tintClassName="bg-primary/8"
                 />
                 <MetricCard
-                    title="Spam Detected"
+                    title="Spam detected"
                     value={stats.spam}
                     subtitle={`${spamPercent}% blocked or flagged`}
                     icon={<ReportGmailerrorredOutlinedIcon className="size-4 text-destructive" />}
@@ -172,26 +174,26 @@ export function AnalyticsDashboard({ formId }: AnalyticsDashboardProps) {
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
                 <Card className="rounded-2xl p-4 lg:col-span-7">
                     <p className="mb-3 text-base font-semibold">
-                        Conversion Health
+                        Conversion health
                     </p>
                     <div className="flex flex-col gap-4">
                         <div>
                             <div className="mb-1.5 flex items-center justify-between">
-                                <span className="text-sm font-semibold">Lead Conversion</span>
+                                <span className="text-sm font-semibold">Lead conversion</span>
                                 <span className="text-sm text-muted-foreground">{conversionPercent}%</span>
                             </div>
                             <ProgressBar value={conversionPercent} />
                         </div>
                         <div>
                             <div className="mb-1.5 flex items-center justify-between">
-                                <span className="text-sm font-semibold">Spam Rate</span>
+                                <span className="text-sm font-semibold">Spam rate</span>
                                 <span className="text-sm text-muted-foreground">{spamPercent}%</span>
                             </div>
                             <ProgressBar value={spamPercent} className="bg-destructive" />
                         </div>
                         <div>
                             <div className="mb-1.5 flex items-center justify-between">
-                                <span className="text-sm font-semibold">Duplicate Rate</span>
+                                <span className="text-sm font-semibold">Duplicate rate</span>
                                 <span className="text-sm text-muted-foreground">{duplicatePercent}%</span>
                             </div>
                             <ProgressBar value={duplicatePercent} className="bg-tertiary" />
@@ -205,7 +207,7 @@ export function AnalyticsDashboard({ formId }: AnalyticsDashboardProps) {
                         </div>
                         <div>
                             <p className="text-base font-semibold">
-                                Recent Activity
+                                Recent activity
                             </p>
                             <p className="text-sm text-muted-foreground">
                                 Last 30 days of submissions

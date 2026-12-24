@@ -2,8 +2,8 @@
 
 import { useCallback, useState, type ReactNode } from "react";
 import Link from "next/link";
-import * as LucideIcons from "lucide-react";
 import { ChevronDown } from "lucide-react";
+import { NamedIcon } from "@/components/common/named-icon";
 import { formatWorkspaceDateTime, formatWorkspaceTime } from "@/lib/date-format";
 import { formatChangeValue } from "@/lib/display/change-value";
 import type { ChangeActor } from "@/lib/change-source";
@@ -101,7 +101,6 @@ export function ChangeList({ changes }: { changes: FieldChange[] }) {
 
 export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: boolean; onToggle: () => void }) {
   const panelId = `feed-row-${row.id}`;
-  const Icon = ((row.icon && (LucideIcons as any)[row.icon]) || LucideIcons.FileText) as typeof LucideIcons.FileText;
   const details = row.details ?? [];
   return (
     <li className={cn(row.muted && "text-muted-foreground")}>
@@ -113,7 +112,7 @@ export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: bool
         className="flex min-h-11 w-full items-start gap-3 px-3 py-2.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span aria-hidden className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted" style={{ color: row.color || undefined }}>
-          <Icon size={13} />
+          <NamedIcon name={row.icon} size={13} />
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline justify-between gap-3">
@@ -131,7 +130,7 @@ export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: bool
       {open ? (
         <div id={panelId} role="region" aria-label={`${row.title}, details`} className="space-y-3 border-t px-3 pb-3 pt-2 sm:pl-12">
           {details.length ? (
-            <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
+            <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
               {details.map((field, index) => (
                 <div key={`${index}:${field.label}`} className="contents">
                   <dt className="text-muted-foreground">{field.label}</dt>

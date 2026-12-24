@@ -160,11 +160,11 @@ export function SavedFiltersMenu({ module, activeFilter, onApply, onClear }: Sav
                                 )}
                             >
                                 <Filter className="size-4" />
-                                {activeView ? activeView.name : 'Saved Filters'}
+                                {activeView ? activeView.name : 'Saved filters'}
                             </button>
                         </DropdownMenuTrigger>
                     </TooltipTrigger>
-                    <TooltipContent>Saved Filters</TooltipContent>
+                    <TooltipContent>Saved filters</TooltipContent>
                 </Tooltip>
 
                 <DropdownMenuContent align="start" className="min-w-[260px] rounded-xl">

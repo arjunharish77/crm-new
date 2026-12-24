@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ColumnDef } from "@tanstack/react-table";
-import { CalendarClock, CalendarDays, CheckCircle2, Inbox, ListChecks, MoreHorizontal, Pencil, Plus, RotateCcw, SkipForward, Star, Trash2, UserCog } from "lucide-react";
+import { CalendarClock, CalendarDays, CheckCircle2, History, Inbox, ListChecks, MoreHorizontal, Pencil, Plus, RotateCcw, SkipForward, Star, Trash2, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
+import { PAGE_WIDE } from "@/components/layout/page-width";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -15,11 +16,12 @@ import { IconButton } from "@/components/ui/icon-button";
 import { DataTable } from "@/components/ui/data-table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useRetainedEditorDraft } from "@/providers/editor-draft-provider";
-import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
 import { useUrlState } from "@/hooks/use-url-state";
+import { useUrlPaging } from "@/hooks/use-url-paging";
+import { useListScrollRestore } from "@/components/records/use-list-url";
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useAuth } from "@/providers/auth-provider";
+import { isPartnerUser } from "@/lib/navigation-access";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
@@ -28,16 +30,17 @@ import { SelectionBar } from "@/components/common/selection-bar";
 import { SegmentedControl } from "@/components/common/page-tabs";
 import { RecordPicker } from "@/components/common/record-picker";
 import { useConfirm } from "@/components/common/dialogs-provider";
-import { formatWorkspaceDateParts, formatWorkspaceDateTime, formatWorkspaceDateTimeInput, formatWorkspaceTime, isPastDate, isWorkspaceToday, workspaceDateTimeInputToIso, workspaceDayStart } from "@/lib/date-format";
+import { formatWorkspaceDateParts, formatWorkspaceDateTime, formatWorkspaceTime, isWorkspaceToday, workspaceDateTimeInputToIso, workspaceDayStart } from "@/lib/date-format";
 import { statusDisplay } from "@/lib/display/status";
 import { formatCount } from "@/lib/display/format";
 import { plural } from "@/lib/bulk-selection";
 import { useRecordsChanged } from "@/lib/records-events";
 import { cn } from "@/lib/utils";
+import { RecordHistory } from "@/components/governance/record-history";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
-import { TaskChecklistDependenciesPanel } from "@/components/tasks/task-checklist-dependencies-panel";
-import { TaskRecurrenceEscalationFields, type RecurrenceRule } from "@/components/tasks/task-recurrence-escalation-fields";
-import { NextBestActionPanel } from "@/components/next-best-action/nba-panel";
+import { TaskDialog } from "@/components/tasks/create-task-dialog";
+import { TASK_PRIORITY_OPTIONS as PRIORITY_OPTIONS, type RecurrenceRule } from "@/components/tasks/task-form";
+import { taskTimingLabel } from "@/components/tasks/task-overdue";
 import { getFavoriteRecords, recordRecentView, toggleFavoriteRecord } from "@/lib/recent-records";
 import { getSavedViewMode, saveViewMode } from "@/lib/workspace-layout";
 import { RecordPreviewPopover } from "@/components/common/record-preview-popover";
@@ -79,49 +82,7 @@ type Task = {
 };
 
 type UserOption = { id: string; name?: string | null; email?: string | null };
-type ActivityOption = {
-    id: string;
-    leadId?: string | null;
-    opportunityId?: string | null;
-    outcome?: string | null;
-    notes?: string | null;
-    createdAt?: string | null;
-    type?: { name?: string | null } | null;
-    lead?: { name?: string | null; email?: string | null } | null;
-    opportunity?: { title?: string | null } | null;
-};
 type Paged<T> = { data: T[]; meta: { total: number; page: number; limit: number; last_page: number } };
-
-const EMPTY_FORM = {
-    title: "",
-    description: "",
-    status: "OPEN" as Task["status"],
-    priority: "MEDIUM" as Task["priority"],
-    ownerId: "",
-    leadId: "",
-    opportunityId: "",
-    activityId: "",
-    dueAt: "",
-    reminderAt: "",
-    comment: "",
-    recurrenceRule: null as RecurrenceRule | null,
-    escalateAfterMinutes: null as number | null,
-    escalateToUserId: null as string | null,
-};
-
-const STATUS_OPTIONS = [
-    { value: "OPEN", label: "Open" },
-    { value: "IN_PROGRESS", label: "In progress" },
-    { value: "COMPLETED", label: "Completed" },
-    { value: "CANCELLED", label: "Cancelled" },
-];
-
-const PRIORITY_OPTIONS = [
-    { value: "LOW", label: "Low" },
-    { value: "MEDIUM", label: "Medium" },
-    { value: "HIGH", label: "High" },
-    { value: "URGENT", label: "Urgent" },
-];
 
 // Quick views (UI/UX plan §10.4): open work first, then due-based views.
 const VIEWS = ["open", "overdue", "today", "upcoming", "completed", "all"] as const;
@@ -138,26 +99,25 @@ function viewParams(view: View, params: URLSearchParams) {
     else if (view !== "all") params.set("due", view);
 }
 
-// Due as people read it: "Overdue · date", "Today, time", or the date and time.
+// Due as people read it: the red "Overdue" label when it applies, then "Today, time" or the date and time.
 function DueText({ task }: { task: Task }) {
-    if (!task.dueAt) return <span className="text-muted-foreground">No due date</span>;
-    if (!isClosedTask(task) && isPastDate(task.dueAt) && !isWorkspaceToday(task.dueAt)) {
-        return <span className="text-destructive">Overdue · {formatWorkspaceDateTime(task.dueAt)}</span>;
-    }
-    if (isWorkspaceToday(task.dueAt)) {
-        return <span className={cn(!isClosedTask(task) && isPastDate(task.dueAt) ? "text-destructive" : "text-foreground")}>Today, {formatWorkspaceTime(task.dueAt)}</span>;
-    }
-    return <span className="text-muted-foreground">{formatWorkspaceDateTime(task.dueAt)}</span>;
+    const late = taskTimingLabel(task);
+    return (
+        <span className="inline-flex items-center gap-x-1.5 whitespace-nowrap">
+            {late ? <Badge tone="danger">{late}</Badge> : null}
+            {!task.dueAt ? <span className="text-muted-foreground">No due date</span>
+                : isWorkspaceToday(task.dueAt) ? <span>Today, {formatWorkspaceTime(task.dueAt)}</span>
+                    : <span className="text-muted-foreground">{formatWorkspaceDateTime(task.dueAt)}</span>}
+        </span>
+    );
 }
 
 // Small flags next to the title, only when they matter.
 function TaskFlags({ task }: { task: Task }) {
-    const breached = task.slaStatus === "BREACHED" || (!isClosedTask(task) && !!task.slaTarget && isPastDate(task.slaTarget));
     const done = task.checklist?.filter((item) => item.isDone).length ?? 0;
     return (
         <>
-            {task.isBlocked ? <Badge tone="danger">Blocked</Badge> : null}
-            {breached ? <Badge tone="danger">SLA breached</Badge> : null}
+            {task.isBlocked ? <Badge tone="warning">Blocked</Badge> : null}
             {task.checklist?.length ? <span className="text-xs tabular-nums text-muted-foreground">{done}/{task.checklist.length}</span> : null}
             {task.queueId && !task.claimedBy ? <Badge tone="neutral">Unclaimed</Badge> : null}
             {task.recurrenceRule ? <span className="text-xs text-muted-foreground">Repeats</span> : null}
@@ -177,7 +137,6 @@ export default function TasksPage() {
     const [totalItems, setTotalItems] = useState(0);
     const [counts, setCounts] = useState<Record<View, number | null>>({ open: null, overdue: null, today: null, upcoming: null, completed: null, all: null });
     const [users, setUsers] = useState<UserOption[]>([]);
-    const [teams, setTeams] = useState<Array<{ id: string; name: string }>>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
 
@@ -192,41 +151,35 @@ export default function TasksPage() {
     // "me" by default: the page opens on "My open tasks".
     const [owner, setOwner] = useUrlState<string>("owner", "me");
     const [priority, setPriority] = useUrlState<(typeof PRIORITIES)[number]>("priority", "all", { allowed: PRIORITIES });
-    const [paginationModel, setPaginationModel] = useState({ page: 0, pageSize: 25 });
+    const { paging, ready, firstPage, changePaging } = useUrlPaging();
     const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
     const [viewMode, setViewModeState] = useState<"list" | "calendar">(() => (getSavedViewMode("tasks") === "calendar" ? "calendar" : "list"));
     const setViewMode = (mode: "list" | "calendar") => { setViewModeState(mode); saveViewMode("tasks", mode); };
     const [calendarMode, setCalendarMode] = useState<"day" | "week" | "month">("week");
     const [favoriteTaskIds, setFavoriteTaskIds] = useState<string[]>([]);
 
+    // Adding and editing use the one task window (components/tasks/create-task-dialog). What it was
+    // opened with stays set while it closes, so its title doesn't flip on the way out.
     const [dialogOpen, setDialogOpen] = useState(false);
-    const [editingTask, setEditingTask] = useState<Task | null>(null);
-    const [initialForm, setInitialForm] = useState(EMPTY_FORM);
-    const draftKey = editingTask ? `task:edit:${editingTask.id}` : `task:new:${JSON.stringify([initialForm.leadId, initialForm.opportunityId])}`;
-    const { draft: taskDraft, current: currentTaskDraft, update: updateTaskDraft } = useRetainedEditorDraft(draftKey);
-    const form: typeof EMPTY_FORM = taskDraft.values?.form ?? initialForm;
-    const setForm = (action: React.SetStateAction<typeof EMPTY_FORM>) => {
-        const previous = currentTaskDraft().values?.form ?? initialForm;
-        const next = typeof action === "function" ? action(previous) : action;
-        const dirty = JSON.stringify(next) !== JSON.stringify(initialForm);
-        updateTaskDraft({ values: dirty ? { form: next } : null, dirty });
-    };
-    const taskVersion = useRef(0);
-    useEffect(() => { taskVersion.current += 1; return () => { taskVersion.current += 1; }; }, [draftKey]);
-    const canCloseEditor = useEditorDismissGuard(dialogOpen && taskDraft.dirty, dialogOpen && taskDraft.pending, () => updateTaskDraft({ values: null, dirty: false, error: "" }));
-    const closeEditor = () => { if (canCloseEditor()) setDialogOpen(false); };
+    const [editor, setEditor] = useState<{ task: Task | null; leadId?: string | null; opportunityId?: string | null }>({ task: null });
 
     const [assignOpen, setAssignOpen] = useState(false);
     const [assignUserId, setAssignUserId] = useState<string | null>(null);
     const [rescheduleOpen, setRescheduleOpen] = useState(false);
     const [rescheduleAt, setRescheduleAt] = useState("");
     const [bulkBusy, setBulkBusy] = useState(false);
+    const [historyTask, setHistoryTask] = useState<Task | null>(null);
 
     useEffect(() => {
         setFavoriteTaskIds(getFavoriteRecords().filter((record) => record.type === "task").map((record) => record.id));
-        apiFetch<UserOption[]>("/users").then((data) => setUsers(Array.isArray(data) ? data : [])).catch(() => undefined);
-        apiFetch<any>("/teams").then((data) => setTeams(Array.isArray(data) ? data : [])).catch(() => undefined);
     }, []);
+    // Partners can't list the workspace's people, so they aren't asked for (UI review 23 Dec 2026, B10).
+    const isPartner = isPartnerUser(user as any);
+    const signedIn = !!user;
+    useEffect(() => {
+        if (!signedIn || isPartner) return;
+        apiFetch<UserOption[]>("/users").then((data) => setUsers(Array.isArray(data) ? data : [])).catch(() => undefined);
+    }, [signedIn, isPartner]);
 
     const baseParams = useCallback(() => {
         const params = new URLSearchParams();
@@ -245,6 +198,7 @@ export default function TasksPage() {
     }, [baseParams, sort]);
 
     const fetchTasks = useCallback(async () => {
+        if (!ready) return;
         setLoading(true);
         setFetchError(null);
         const signal = nextListSignal();
@@ -257,8 +211,8 @@ export default function TasksPage() {
                 params.set("limit", "200");
             } else {
                 viewParams(view, params);
-                params.set("page", String(paginationModel.page + 1));
-                params.set("limit", String(paginationModel.pageSize));
+                params.set("page", String(paging.page + 1));
+                params.set("limit", String(paging.pageSize));
             }
             const response = await apiFetch<Paged<Task>>(`/tasks?${params.toString()}`, { signal });
             setTasks(Array.isArray(response?.data) ? response.data : []);
@@ -269,9 +223,10 @@ export default function TasksPage() {
         } finally {
             if (!signal.aborted) setLoading(false);
         }
-    }, [listParams, view, viewMode, paginationModel, nextListSignal]);
+    }, [listParams, view, viewMode, paging, nextListSignal, ready]);
 
     const fetchCounts = useCallback(async () => {
+        if (!ready) return;
         const signal = nextCountSignal();
         const entries = await Promise.all(VIEWS.map(async (value) => {
             try {
@@ -286,79 +241,35 @@ export default function TasksPage() {
             }
         }));
         if (!signal.aborted) setCounts(Object.fromEntries(entries) as Record<View, number | null>);
-    }, [baseParams, nextCountSignal]);
+    }, [baseParams, nextCountSignal, ready]);
 
     const refresh = useCallback(() => { fetchTasks(); fetchCounts(); }, [fetchTasks, fetchCounts]);
     useEffect(() => { fetchTasks(); }, [fetchTasks]);
+    useListScrollRestore(!loading && tasks.length > 0);
     useEffect(() => { fetchCounts(); }, [fetchCounts]);
     useRecordsChanged(["task"], refresh);
 
     const resetPaging = () => {
-        setPaginationModel((current) => ({ ...current, page: 0 }));
+        firstPage();
         setSelectedTaskIds([]);
     };
 
-    // Keep the open edit dialog's task snapshot in sync whenever the list refetches (e.g.
-    // after toggling a checklist item or saving dependencies from within the dialog itself).
+    // The row the task window was opened from follows the list when it reloads.
     useEffect(() => {
-        if (!editingTask) return;
-        const fresh = tasks.find((task) => task.id === editingTask.id);
-        if (fresh && fresh !== editingTask) setEditingTask(fresh);
-    }, [tasks, editingTask]);
+        const opened = editor.task;
+        if (!opened) return;
+        const fresh = tasks.find((task) => task.id === opened.id);
+        if (fresh && fresh !== opened) setEditor((current) => ({ ...current, task: fresh }));
+    }, [tasks, editor.task]);
 
-    // The editor's sibling tasks (for dependencies) and activity options come from the server
-    // for the linked record, not from whatever page of the list happens to be loaded.
-    const [siblingTasks, setSiblingTasks] = useState<Task[]>([]);
-    const [activityOptions, setActivityOptions] = useState<ActivityOption[]>([]);
-    useEffect(() => {
-        if (!dialogOpen) return;
-        const field = form.opportunityId ? "opportunityId" : form.leadId ? "leadId" : null;
-        const id = form.opportunityId || form.leadId;
-        if (!field || !id) { setActivityOptions([]); setSiblingTasks([]); return; }
-        let cancelled = false;
-        const filters = JSON.stringify([{ logic: "AND", conditions: [{ field, operator: "equals", value: id }] }]);
-        apiFetch<any>(`/activities?limit=50&filters=${encodeURIComponent(filters)}`)
-            .then((response) => { if (!cancelled) setActivityOptions(Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : []); })
-            .catch(() => { if (!cancelled) setActivityOptions([]); });
-        apiFetch<Task[]>(`/tasks?${field}=${encodeURIComponent(id)}`)
-            .then((rows) => { if (!cancelled) setSiblingTasks(Array.isArray(rows) ? rows : []); })
-            .catch(() => { if (!cancelled) setSiblingTasks([]); });
-        return () => { cancelled = true; };
-    }, [dialogOpen, form.leadId, form.opportunityId]);
-    const siblingTasksForEditingTask = useMemo(() => (editingTask ? siblingTasks.filter((task) => task.id !== editingTask.id) : []), [siblingTasks, editingTask]);
-
-    const formatActivityLabel = (activity: ActivityOption) => {
-        const type = activity.type?.name || "Activity";
-        const related = activity.opportunity?.title || activity.lead?.name || activity.lead?.email;
-        const date = activity.createdAt ? formatWorkspaceDateTime(activity.createdAt) : "";
-        return [type, related, date].filter(Boolean).join(" · ");
-    };
-
-    const openCreate = () => {
-        setEditingTask(null);
-        setInitialForm(EMPTY_FORM);
+    const openCreate = (links: { leadId?: string | null; opportunityId?: string | null } = {}) => {
+        setEditor({ task: null, ...links });
         setDialogOpen(true);
     };
 
     const openEdit = useCallback((task: Task) => {
         recordRecentView("task", task.id, task.title);
-        setEditingTask(task);
-        setInitialForm({
-            title: task.title,
-            description: task.description ?? "",
-            status: task.status,
-            priority: task.priority,
-            ownerId: task.ownerId,
-            leadId: task.leadId ?? "",
-            opportunityId: task.opportunityId ?? "",
-            activityId: task.activityId ?? "",
-            dueAt: formatWorkspaceDateTimeInput(task.dueAt),
-            reminderAt: formatWorkspaceDateTimeInput(task.reminderAt),
-            comment: "",
-            recurrenceRule: task.recurrenceRule ?? null,
-            escalateAfterMinutes: task.escalateAfterMinutes ?? null,
-            escalateToUserId: task.escalateToUserId ?? null,
-        });
+        setEditor({ task });
         setDialogOpen(true);
     }, []);
 
@@ -368,67 +279,13 @@ export default function TasksPage() {
     // app's convention, since this page isn't wrapped in a Suspense boundary.
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
-        if (params.get("create") === "1") {
-            openCreate();
-            const leadId = params.get("leadId");
-            const opportunityId = params.get("opportunityId");
-            if (leadId || opportunityId) {
-                setInitialForm((current) => ({ ...current, leadId: leadId ?? current.leadId, opportunityId: opportunityId ?? current.opportunityId }));
-            }
-        }
+        if (params.get("create") === "1") openCreate({ leadId: params.get("leadId"), opportunityId: params.get("opportunityId") });
         const taskId = params.get("taskId");
         if (taskId) {
             apiFetch<Task>(`/tasks/${taskId}`).then(openEdit).catch(() => toast.error("That task couldn't be opened"));
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
-
-    useEffect(() => {
-        if (!taskDraft.savedValues || taskDraft.pending) return;
-        updateTaskDraft({ savedValues: null, values: null, dirty: false, error: "" });
-        setDialogOpen(false);
-        toast.success("Your earlier task save finished");
-        refresh();
-    }, [taskDraft.savedValues, taskDraft.pending, updateTaskDraft, refresh]);
-
-    const saveTask = async () => {
-        if (currentTaskDraft().pending || !form.title.trim()) return;
-        const version = taskVersion.current;
-        updateTaskDraft({ pending: true, error: "" });
-        try {
-            const payload = {
-                ...form,
-                ownerId: form.ownerId || undefined,
-                leadId: form.leadId || null,
-                opportunityId: form.opportunityId || null,
-                activityId: form.activityId || null,
-                dueAt: workspaceDateTimeInputToIso(form.dueAt),
-                reminderAt: workspaceDateTimeInputToIso(form.reminderAt),
-                metadata: form.comment.trim()
-                    ? {
-                        ...(editingTask?.metadata ?? {}),
-                        comments: [
-                            ...(editingTask?.metadata?.comments ?? []),
-                            { body: form.comment.trim(), createdAt: new Date().toISOString() },
-                        ],
-                    }
-                    : editingTask?.metadata,
-            };
-            const saved = await apiFetch<Task>(editingTask ? `/tasks/${editingTask.id}` : "/tasks", {
-                method: editingTask ? "PATCH" : "POST",
-                body: JSON.stringify(payload),
-            });
-            updateTaskDraft({ values: null, dirty: false, error: "", savedValues: version === taskVersion.current ? null : saved });
-            if (version !== taskVersion.current) return;
-            toast.success(editingTask ? "Task saved" : "Task created");
-            setDialogOpen(false);
-            refresh();
-        } catch (error: any) {
-            updateTaskDraft({ error: error.message || "The task couldn't be saved. Your draft is still here." });
-        } finally {
-            updateTaskDraft({ pending: false });
-        }
-    };
 
     const skipTaskOccurrence = async (task: Task) => {
         try {
@@ -516,40 +373,9 @@ export default function TasksPage() {
         }
     };
 
-    const sendTaskToQueue = async (task: Task, queueId: string) => {
-        try {
-            await apiFetch(`/tasks/${task.id}/queue`, { method: "POST", body: JSON.stringify({ queueId }) });
-            toast.success("Task sent to the queue");
-            refresh();
-        } catch (error: any) {
-            toast.error(error.message || "Couldn't send the task to the queue");
-        }
-    };
-
-    const claimTask = async (task: Task, claim: boolean) => {
-        try {
-            await apiFetch(`/tasks/${task.id}/${claim ? "claim" : "unclaim"}`, { method: "POST" });
-            toast.success(claim ? "Task claimed" : "Task released");
-            refresh();
-        } catch (error: any) {
-            toast.error(error.message || (claim ? "Couldn't claim the task" : "Couldn't release the task"));
-        }
-    };
-
     const toggleFavoriteTask = (task: Task) => {
         const updated = toggleFavoriteRecord("task", task.id, task.title);
         setFavoriteTaskIds(updated.filter((record) => record.type === "task").map((record) => record.id));
-    };
-
-    const pickOpportunity = async (opportunityId: string | null) => {
-        setForm((current) => ({ ...current, opportunityId: opportunityId ?? "", activityId: "" }));
-        if (!opportunityId) return;
-        try {
-            const opportunity = await apiFetch<{ leadId?: string | null }>(`/opportunities/${opportunityId}`);
-            if (opportunity?.leadId) setForm((current) => ({ ...current, leadId: current.leadId || opportunity.leadId || "" }));
-        } catch {
-            // The link to the opportunity is enough; its lead can be chosen by hand.
-        }
     };
 
     // The columns are built once; their buttons call the latest handler through this ref, not
@@ -559,7 +385,7 @@ export default function TasksPage() {
 
     const columns = useMemo<ColumnDef<Task, any>[]>(() => [
         {
-            id: "done", header: () => <span className="sr-only">Complete</span>, size: 44,
+            id: "done", meta: { label: "Complete" }, header: () => <span className="sr-only">Complete</span>, size: 44,
             cell: ({ row }) => {
                 const task = row.original;
                 const closed = isClosedTask(task);
@@ -575,11 +401,11 @@ export default function TasksPage() {
             },
         },
         {
-            accessorKey: "title", id: "title", header: "Task", size: 320, enableSorting: true,
+            accessorKey: "title", id: "title", header: "Task", size: 280, enableSorting: true,
             cell: ({ row }) => {
                 const task = row.original;
                 return (
-                    <div className="min-w-0 max-w-[26rem]">
+                    <div className="min-w-0 max-w-[20rem]">
                         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                             <span className={cn("truncate font-medium", isClosedTask(task) && "text-muted-foreground line-through")}>{task.title}</span>
                             <TaskFlags task={task} />
@@ -590,7 +416,12 @@ export default function TasksPage() {
             },
         },
         {
-            id: "related", header: "Related to", size: 200,
+            accessorKey: "status", id: "status", header: "Status", size: 110, enableSorting: true,
+            cell: ({ row }) => { const shown = statusDisplay("taskStatus", row.original.status); return <Badge tone={shown.tone}>{shown.label}</Badge>; },
+        },
+        { accessorKey: "dueAt", id: "dueAt", header: "Due", size: 200, enableSorting: true, cell: ({ row }) => <DueText task={row.original} /> },
+        {
+            id: "related", header: "Related to", size: 180,
             cell: ({ row }) => {
                 const task = row.original;
                 if (task.opportunityId && task.opportunity) {
@@ -610,7 +441,6 @@ export default function TasksPage() {
                 return <span className="text-muted-foreground">—</span>;
             },
         },
-        { accessorKey: "dueAt", id: "dueAt", header: "Due", size: 190, enableSorting: true, cell: ({ row }) => <DueText task={row.original} /> },
         {
             accessorKey: "priority", id: "priority", header: "Priority", size: 100, enableSorting: true,
             cell: ({ row }) => {
@@ -619,7 +449,6 @@ export default function TasksPage() {
             },
         },
         { id: "owner", header: "Owner", size: 140, enableSorting: true, cell: ({ row }) => <span className="block max-w-32 truncate">{row.original.owner?.name || row.original.owner?.email || "—"}</span> },
-        { accessorKey: "status", id: "status", header: "Status", size: 110, enableSorting: true, cell: ({ row }) => <span className="text-muted-foreground">{statusDisplay("taskStatus", row.original.status).label}</span> },
     ], []);
 
     const ownerLabel = owner === "me" ? "Me" : owner === "all" ? "Anyone" : users.find((item) => item.id === owner)?.name || "Someone";
@@ -634,7 +463,7 @@ export default function TasksPage() {
             onQuickFilterChange={(value) => { setView(value as View); resetPaging(); }}
             actions={<>
                 <Select value={owner} onValueChange={(value) => { setOwner(value); resetPaging(); }}>
-                    <SelectTrigger size="sm" aria-label="Owner" className="w-40"><span className="truncate">Owner: {ownerLabel}</span></SelectTrigger>
+                    <SelectTrigger size="sm" aria-label="Owner" className="w-36"><span className="truncate">Owner: {ownerLabel}</span></SelectTrigger>
                     {/* popper: the trigger shows its own text, so the menu can't align to an item. */}
                     <SelectContent position="popper">
                         <SelectItem value="me">Me</SelectItem>
@@ -643,7 +472,7 @@ export default function TasksPage() {
                     </SelectContent>
                 </Select>
                 <Select value={priority} onValueChange={(value) => { setPriority(value as (typeof PRIORITIES)[number]); resetPaging(); }}>
-                    <SelectTrigger size="sm" aria-label="Priority" className="w-36"><span className="truncate">{priority === "all" ? "Any priority" : statusDisplay("priority", priority).label}</span></SelectTrigger>
+                    <SelectTrigger size="sm" aria-label="Priority" className="w-32"><span className="truncate">{priority === "all" ? "Any priority" : statusDisplay("priority", priority).label}</span></SelectTrigger>
                     <SelectContent position="popper">
                         <SelectItem value="all">Any priority</SelectItem>
                         {PRIORITY_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
@@ -654,11 +483,11 @@ export default function TasksPage() {
     );
 
     return (
-        <div className="mx-auto min-w-0 max-w-[1400px]">
+        <div className={PAGE_WIDE}>
             <PageHeader
                 title="Tasks"
                 meta={counts.open != null ? <span className="tabular-nums">{owner === "me" ? "You have " : ""}{plural(counts.open, "open task", "open tasks")}{counts.overdue ? <>, <span className="text-destructive">{formatCount(counts.overdue)} overdue</span></> : null}</span> : undefined}
-                primaryAction={<Button onClick={openCreate}><Plus className="size-4" />Create task</Button>}
+                primaryAction={<Button onClick={() => openCreate()}><Plus className="size-4" />Add task</Button>}
                 secondaryActions={<>
                     <SegmentedControl
                         label="View"
@@ -679,7 +508,7 @@ export default function TasksPage() {
                         currentPageIds={tasks.map((task) => task.id)}
                         totalItems={totalItems}
                     />
-                    <Button variant="outline" asChild><Link href="/dashboard/tasks/queues"><Inbox className="size-4" />Team queues</Link></Button>
+                    {isPartner ? null : <Button variant="outline" asChild><Link href="/dashboard/tasks/queues"><Inbox className="size-4" />Team queues</Link></Button>}
                 </>}
             />
 
@@ -691,7 +520,7 @@ export default function TasksPage() {
                     ) : fetchError ? (
                         <ErrorState description={fetchError} onRetry={fetchTasks} />
                     ) : tasks.length === 0 ? (
-                        <EmptyState icon={<CalendarClock />} title="No open tasks" description={hasNarrowing ? "Nothing open matches this owner, priority or search." : "Open tasks with a due date show here."} action={<Button onClick={openCreate}><Plus className="size-4" />Create task</Button>} />
+                        <EmptyState icon={<CalendarClock />} title="No open tasks" description={hasNarrowing ? "Nothing open matches this owner, priority or search." : "Open tasks with a due date show here."} action={<Button onClick={() => openCreate()}><Plus className="size-4" />Add task</Button>} />
                     ) : (
                         <>
                             {totalItems > tasks.length ? <p role="status" className="rounded-lg border border-status-warning-foreground/30 bg-status-warning px-3 py-2 text-sm text-status-warning-foreground">Showing the first {tasks.length.toLocaleString()} of {totalItems.toLocaleString()} open tasks. Narrow the owner or priority, or use the list for the rest.</p> : null}
@@ -714,11 +543,11 @@ export default function TasksPage() {
                     onRowSelectionIdsChange={setSelectedTaskIds}
                     totalItems={totalItems}
                     sort={sort}
-                    onSortChange={(next) => { setSortParam(next ? `${next.desc ? "-" : ""}${next.id}` : ""); setPaginationModel((current) => ({ ...current, page: 0 })); }}
-                    pageIndex={paginationModel.page}
-                    pageSize={paginationModel.pageSize}
+                    onSortChange={(next) => { setSortParam(next ? `${next.desc ? "-" : ""}${next.id}` : ""); firstPage(); }}
+                    pageIndex={paging.page}
+                    pageSize={paging.pageSize}
                     pageSizeOptions={[25, 50, 100]}
-                    onPaginationChange={({ pageIndex, pageSize }) => { setPaginationModel({ page: pageIndex, pageSize }); setSelectedTaskIds([]); }}
+                    onPaginationChange={(next) => { changePaging(next); setSelectedTaskIds([]); }}
                     toolbarActions={toolbar}
                     rowActions={(task) => (
                         <DropdownMenu>
@@ -733,8 +562,9 @@ export default function TasksPage() {
                                 {task.recurrenceRule && !isClosedTask(task) ? <DropdownMenuItem onSelect={() => skipTaskOccurrence(task)}><SkipForward className="size-4" />Skip this one</DropdownMenuItem> : null}
                                 <DropdownMenuItem onSelect={() => toggleFavoriteTask(task)}>
                                     <Star className={cn("size-4", favoriteTaskIds.includes(task.id) && "fill-amber-500 text-amber-500")} />
-                                    {favoriteTaskIds.includes(task.id) ? "Remove from favorites" : "Add to favorites"}
+                                    {favoriteTaskIds.includes(task.id) ? "Remove from favourites" : "Add to favourites"}
                                 </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => setHistoryTask(task)}><History className="size-4" />Change history</DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem variant="destructive" onSelect={() => deleteTasks([task.id], "this task")}><Trash2 className="size-4" />Delete</DropdownMenuItem>
                             </DropdownMenuContent>
@@ -748,7 +578,7 @@ export default function TasksPage() {
                             </div>
                             <div className="text-sm"><DueText task={task} /></div>
                             <div className="truncate text-xs text-muted-foreground">
-                                {[task.opportunity?.title || task.lead?.name, statusDisplay("priority", task.priority).label, task.owner?.name].filter(Boolean).join(" · ")}
+                                {[statusDisplay("taskStatus", task.status).label, task.opportunity?.title || task.lead?.name, statusDisplay("priority", task.priority).label, task.owner?.name].filter(Boolean).join(" · ")}
                             </div>
                         </div>
                     )}
@@ -756,8 +586,8 @@ export default function TasksPage() {
                         title: "No tasks match", description: "Try another view, owner, priority or search.", kind: "no-match",
                         action: <Button variant="outline" onClick={() => { setSearch(""); setView("open"); setOwner("me"); setPriority("all"); resetPaging(); }}>Back to my open tasks</Button>,
                     } : view === "open" && owner === "me" && !search.trim() ? {
-                        title: "You're all caught up", description: "No open tasks. Create one, or add a task from a lead or opportunity.",
-                        action: <Button onClick={openCreate}><Plus className="size-4" />Create task</Button>,
+                        title: "You're all caught up", description: "No open tasks. Add one here, or from a lead or opportunity.",
+                        action: <Button onClick={() => openCreate()}><Plus className="size-4" />Add task</Button>,
                     } : {
                         title: "No open tasks match", description: "Try another owner, priority or search.", kind: "no-match",
                     }}
@@ -769,11 +599,15 @@ export default function TasksPage() {
                 onClear={() => setSelectedTaskIds([])}
                 actions={[
                     { label: "Complete", icon: <CheckCircle2 className="size-4" />, onClick: () => bulkUpdateTasks({ status: "COMPLETED" }), disabled: bulkBusy },
-                    { label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setAssignUserId(null); setAssignOpen(true); } },
+                    ...(isPartner ? [] : [{ label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setAssignUserId(null); setAssignOpen(true); } }]),
                     { label: "Reschedule", icon: <CalendarClock className="size-4" />, onClick: () => { setRescheduleAt(""); setRescheduleOpen(true); } },
                     { label: "Delete", icon: <Trash2 className="size-4" />, onClick: () => deleteTasks(selectedTaskIds, plural(selectedCount, "task", "tasks")), destructive: true },
                 ]}
             />
+
+            <StandardDialog open={!!historyTask} onClose={() => setHistoryTask(null)} title="Change history" subtitle={historyTask?.title} icon={<History className="size-4" />}>
+                {historyTask ? <RecordHistory entityType="TASK" entityId={historyTask.id} /> : null}
+            </StandardDialog>
 
             <StandardDialog
                 open={assignOpen}
@@ -807,146 +641,16 @@ export default function TasksPage() {
                 </div>
             </StandardDialog>
 
-            <StandardDialog
+            <TaskDialog
                 open={dialogOpen}
-                onClose={closeEditor}
-                title={editingTask ? "Edit task" : "Create task"}
-                maxWidth="sm"
-                actions={
-                    <>
-                        <Button variant="outline" disabled={taskDraft.pending} onClick={closeEditor}>Cancel</Button>
-                        <Button onClick={saveTask} disabled={!form.title.trim()} isLoading={taskDraft.pending}>{editingTask ? "Save changes" : "Create task"}</Button>
-                    </>
-                }
-            >
-                {taskDraft.dirty && <p role="status" className="mb-3 text-xs text-muted-foreground">This draft is kept while you move around the app. Refreshing or signing out clears it.</p>}
-                {taskDraft.error && <p role="alert" className="mb-3 break-words text-sm text-destructive">{taskDraft.error}</p>}
-                <fieldset disabled={taskDraft.pending} className="min-w-0">
-                    <div className="space-y-4">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="task-edit-title">Title <span aria-hidden className="text-destructive">*</span></Label>
-                            <Input id="task-edit-title" aria-required value={form.title} onChange={(e) => setForm((current) => ({ ...current, title: e.target.value }))} />
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="task-edit-description">Description</Label>
-                            <Input id="task-edit-description" value={form.description} onChange={(e) => setForm((current) => ({ ...current, description: e.target.value }))} />
-                        </div>
-                        <div className="grid gap-4 sm:grid-cols-3">
-                            <div className="space-y-1.5">
-                                <Label htmlFor="task-edit-status">Status</Label>
-                                <Select value={form.status} onValueChange={(value) => setForm((current) => ({ ...current, status: value as Task["status"] }))}>
-                                    <SelectTrigger id="task-edit-status" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>{STATUS_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-                                </Select>
-                            </div>
-                            <div className="space-y-1.5">
-                                <Label htmlFor="task-edit-priority">Priority</Label>
-                                <Select value={form.priority} onValueChange={(value) => setForm((current) => ({ ...current, priority: value as Task["priority"] }))}>
-                                    <SelectTrigger id="task-edit-priority" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>{PRIORITY_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-                                </Select>
-                            </div>
-                            <div className="space-y-1.5">
-                                <Label htmlFor="task-edit-owner">Owner</Label>
-                                <Select value={form.ownerId || "__me__"} onValueChange={(value) => setForm((current) => ({ ...current, ownerId: value === "__me__" ? "" : value }))}>
-                                    <SelectTrigger id="task-edit-owner" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="__me__">Me</SelectItem>
-                                        {users.filter((item) => item.id !== user?.id).map((item) => <SelectItem key={item.id} value={item.id}>{item.name || item.email || "User"}</SelectItem>)}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                        </div>
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-1.5">
-                                <Label htmlFor="task-edit-due">Due</Label>
-                                <Input id="task-edit-due" type="datetime-local" value={form.dueAt} onChange={(e) => setForm((current) => ({ ...current, dueAt: e.target.value }))} />
-                            </div>
-                            <div className="space-y-1.5">
-                                <Label htmlFor="task-edit-reminder">Reminder</Label>
-                                <Input id="task-edit-reminder" type="datetime-local" value={form.reminderAt} onChange={(e) => setForm((current) => ({ ...current, reminderAt: e.target.value }))} />
-                            </div>
-                        </div>
-                        <TaskRecurrenceEscalationFields
-                            value={{ recurrenceRule: form.recurrenceRule, escalateAfterMinutes: form.escalateAfterMinutes, escalateToUserId: form.escalateToUserId }}
-                            onChange={(next) => setForm((current) => ({ ...current, ...next }))}
-                            users={users}
-                        />
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-1.5">
-                                <Label htmlFor="task-edit-lead">Lead</Label>
-                                <RecordPicker id="task-edit-lead" entity="lead" value={form.leadId || null} onChange={(id) => setForm((current) => ({ ...current, leadId: id ?? "", activityId: "" }))} placeholder="No lead" />
-                            </div>
-                            <div className="space-y-1.5">
-                                <Label htmlFor="task-edit-opportunity">Opportunity</Label>
-                                <RecordPicker id="task-edit-opportunity" entity="opportunity" value={form.opportunityId || null} onChange={(id) => { pickOpportunity(id); }} placeholder="No opportunity" />
-                            </div>
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="task-edit-activity">Related activity</Label>
-                            <Select
-                                value={form.activityId || "__none__"}
-                                disabled={!form.leadId && !form.opportunityId}
-                                onValueChange={(value) => setForm((current) => ({ ...current, activityId: value === "__none__" ? "" : value }))}
-                            >
-                                <SelectTrigger id="task-edit-activity" className="w-full"><SelectValue placeholder={form.leadId || form.opportunityId ? "No activity" : "Choose a lead or opportunity first"} /></SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="__none__">No activity</SelectItem>
-                                    {activityOptions.map((activity) => <SelectItem key={activity.id} value={activity.id}>{formatActivityLabel(activity)}</SelectItem>)}
-                                    {form.activityId && !activityOptions.some((activity) => activity.id === form.activityId) ? <SelectItem value={form.activityId}>{editingTask?.activity?.notes || editingTask?.activity?.outcome || "Linked activity"}</SelectItem> : null}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        {editingTask?.completedAt ? <p className="text-xs text-muted-foreground">Completed {formatWorkspaceDateTime(editingTask.completedAt)}</p> : null}
-                        {editingTask?.metadata?.comments?.length ? (
-                            <section aria-labelledby="task-comments-heading" className="space-y-1">
-                                <h3 id="task-comments-heading" className="text-sm font-semibold">Recent comments</h3>
-                                <ul className="divide-y rounded-lg border text-sm">
-                                    {editingTask.metadata.comments.slice(-3).map((comment, index) => (
-                                        <li key={`${comment.createdAt}-${index}`} className="px-3 py-2">
-                                            <p className="break-words">{comment.body}</p>
-                                            <p className="text-xs text-muted-foreground">{formatWorkspaceDateTime(comment.createdAt)}</p>
-                                        </li>
-                                    ))}
-                                </ul>
-                            </section>
-                        ) : null}
-                        <div className="space-y-1.5">
-                            <Label htmlFor="task-edit-comment">{editingTask ? "Add a comment" : "Comment"}</Label>
-                            <Input id="task-edit-comment" value={form.comment} onChange={(e) => setForm((current) => ({ ...current, comment: e.target.value }))} />
-                        </div>
-                        {editingTask && (editingTask.opportunityId || editingTask.leadId) ? (
-                            // Prefer the opportunity's recommendations when the task is linked to
-                            // both -- more specific than the parent lead's.
-                            <NextBestActionPanel
-                                recordType={editingTask.opportunityId ? "OPPORTUNITY" : "LEAD"}
-                                recordId={(editingTask.opportunityId || editingTask.leadId) as string}
-                                title="Recommended next actions"
-                            />
-                        ) : null}
-                        {editingTask && <TaskChecklistDependenciesPanel task={editingTask} siblingTasks={siblingTasksForEditingTask} onRefresh={refresh} />}
-                        {editingTask && (
-                            <section aria-labelledby="task-queue-heading" className="rounded-lg border p-3">
-                                <h3 id="task-queue-heading" className="text-sm font-semibold">Team queue</h3>
-                                {editingTask.queueId ? (
-                                    <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                                        <span>{teams.find((team) => team.id === editingTask.queueId)?.name || "Queue"} · {editingTask.claimedBy ? "claimed" : "unclaimed"}</span>
-                                        <Button size="sm" variant="outline" onClick={() => claimTask(editingTask, !editingTask.claimedBy)}>{editingTask.claimedBy ? "Release" : "Claim"}</Button>
-                                    </div>
-                                ) : (
-                                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                                        <p className="text-sm text-muted-foreground">Not in a queue.</p>
-                                        <Select onValueChange={(queueId) => sendTaskToQueue(editingTask, queueId)}>
-                                            <SelectTrigger aria-label="Send task to queue" className="w-48" size="sm"><SelectValue placeholder="Send to a queue…" /></SelectTrigger>
-                                            <SelectContent>{teams.map((team) => <SelectItem key={team.id} value={team.id}>{team.name}</SelectItem>)}</SelectContent>
-                                        </Select>
-                                    </div>
-                                )}
-                            </section>
-                        )}
-                    </div>
-                </fieldset>
-            </StandardDialog>
+                onClose={() => setDialogOpen(false)}
+                task={editor.task}
+                leadId={editor.leadId}
+                opportunityId={editor.opportunityId}
+                onCreated={refresh}
+                onSaved={refresh}
+                onChanged={refresh}
+            />
         </div>
     );
 }

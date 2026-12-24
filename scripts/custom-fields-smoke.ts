@@ -23,7 +23,7 @@ import { processImportJob } from "../src/lib/server/crm";
 import { fetchExportRows } from "../src/lib/server/exports";
 import { submitPublicForm } from "../src/lib/repositories/forms-postgres";
 import { apiLeadCreate } from "../src/lib/server/create-records";
-import { mergeRecordsForTenant, unmergeForTenant } from "../src/lib/repositories/dedupe-postgres";
+import { compareDedupeMatchForTenant, mergeRecordsForTenant, unmergeForTenant } from "../src/lib/repositories/dedupe-postgres";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -141,7 +141,12 @@ async function main() {
     const loser: any = await createLeadForTenant(user, { name: "Loser", customFields: { course_interest: "BBA", budget: 120000 } });
     const matchId = randomUUID();
     await q(`insert into "DedupeMatch" (id, "tenantId", "entityType", "recordIds", "matchedRuleType", status) values ($1, $2, 'LEAD', $3, 'EMAIL', 'PENDING')`, [matchId, tenantId, [survivor.id, loser.id]]);
-    const merged: any = await mergeRecordsForTenant(user, { matchId, survivorId: survivor.id });
+    await q(`insert into "Task" (id, "tenantId", title, "ownerId", "createdBy", "leadId", "updatedAt") values ($1, $2, 'Call back', $3, $3, $4, now())`, [randomUUID(), tenantId, user.id, loser.id]);
+    const compared = await compareDedupeMatchForTenant(user, { matchId, survivorId: survivor.id, loserId: loser.id });
+    equal(compared.fields.find((field) => field.key === "name")?.values, { [survivor.id]: "Survivor", [loser.id]: "Loser" }, "the two records are shown side by side before a merge");
+    equal(compared.moves, ["1 task"], "with what moves to the record that stays");
+    const merged: any = await mergeRecordsForTenant(user, { matchId, survivorId: survivor.id, loserId: loser.id, keepFrom: { name: survivor.id } });
+    equal((await getLeadForTenant(user, survivor.id) as any).name, "Survivor", "the chosen value is kept, though the other record is newer");
     equal((await getLeadForTenant(user, survivor.id) as any).customFields, { course_interest: "MBA", budget: 120000 }, "merging keeps the survivor's values and carries over the ones it didn't have");
     await unmergeForTenant(user, merged.mergeAuditId);
     const loserValues = (await q(`select fd.key from "CustomFieldValue" v join "FieldDefinition" fd on fd.id = v."fieldDefinitionId" where v."recordId" = $1 order by fd.key`, [loser.id])).rows.map((r) => r.key);

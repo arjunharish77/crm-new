@@ -69,7 +69,7 @@ export function EditOpportunityDialog({
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Edit Opportunity"
+            title="Edit opportunity"
             subtitle="Update deal details."
             icon={<Pencil className="size-4" />}
         >

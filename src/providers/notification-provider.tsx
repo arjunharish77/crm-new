@@ -4,6 +4,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useAuth } from './auth-provider';
 import { toast } from "sonner";
+import { isChatNotification, isChatOnScreen, openChatFromNotification } from "@/lib/whatsapp/open-chat";
 import { REALTIME_RESYNC_EVENT, RECORD_INVALIDATED_EVENT } from "@/lib/realtime-events";
 
 interface Notification {
@@ -43,6 +44,7 @@ function patchRead(ids: string[], read: boolean) {
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 
 const API_URL = '/api';
+const SLOW_FIRST_CONNECT_MS = 3000;
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
     const { isAuthenticated } = useAuth();
@@ -58,6 +60,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         // server/proxy logs and browser history) -- EventSource sends the HttpOnly session
         // cookie automatically for this same-origin request, the same way a normal fetch does.
         const eventSource = new EventSource(`${API_URL}/notifications/sse`);
+        const openedAt = Date.now();
+        let connectedBefore = false;
 
         eventSource.onmessage = (event) => {
             let payload: any;
@@ -78,8 +82,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             }
 
             if (payload?.type === "snapshot") {
-                // Sent on every (re)connect: anything missed while disconnected is refetched.
-                window.dispatchEvent(new CustomEvent(REALTIME_RESYNC_EVENT));
+                // Sent on every (re)connect: anything missed while disconnected is refetched. The first
+                // connect of a page needs none, unless it took so long that something could have changed.
+                if (connectedBefore || Date.now() - openedAt > SLOW_FIRST_CONNECT_MS) window.dispatchEvent(new CustomEvent(REALTIME_RESYNC_EVENT));
+                connectedBefore = true;
                 const items = Array.isArray(payload.notifications) ? payload.notifications : [];
                 const normalized: Notification[] = items.map((item: NotificationSnapshotItem) => ({
                     id: item.id,
@@ -110,9 +116,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
             // Inbound calls get their own rich popup (InboundCallPopupProvider), driven off
             // this same `notifications` array -- the default toast is redundant for that type.
-            if (newNotification.data?.type !== "INBOUND_CALL") {
+            if (newNotification.data?.type !== "INBOUND_CALL" && !isChatOnScreen(newNotification.data)) {
                 toast(newNotification.title, {
                     description: newNotification.message,
+                    ...(isChatNotification(newNotification.data) ? { action: { label: "Open chat", onClick: () => { openChatFromNotification(newNotification.data); } } } : {}),
                 });
             }
         };

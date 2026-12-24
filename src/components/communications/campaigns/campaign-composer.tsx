@@ -18,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { AudiencePicker, audienceTargetsEveryone } from "@/components/communications/campaigns/audience-picker";
+import { AUDIENCE_HELP, AudiencePicker, audienceTargetsEveryone } from "@/components/communications/campaigns/audience-picker";
 import { OptionSelect } from "@/components/communications/shared/option-select";
 import { codesText } from "@/lib/communication-copy/codes";
 import { ScheduleEditor, scheduleDraftFrom, schedulePayload, type ScheduleDraft } from "@/components/communications/campaigns/schedule-editor";
@@ -186,15 +186,21 @@ export function subjectAfterTemplateChange(currentSubject: string, previousTempl
   return null;
 }
 
-/** CA-15: an optional part of the form, collapsed until opened (or while it holds values or errors). */
-function OptionalSection({ id, title, description, open, onToggle, summary, children }: { id: string; title: string; description: string; open: boolean; onToggle: () => void; summary: string; children: React.ReactNode }) {
+/**
+ * CA-15: an optional part of the form, collapsed until opened (or while it holds values or errors).
+ * Collapsed, it is one line: the title, what is set now, and "Show" (UI review 23 Dec 2026, L14).
+ */
+function OptionalSection({ id, title, description, open, onToggle, summary, className, children }: { id: string; title: string; description: string; open: boolean; onToggle: () => void; summary: string; className?: string; children: React.ReactNode }) {
   return (
-    <Section id={id} title={title} layout="split" description={description}
-      actions={<Button type="button" size="xs" variant="ghost" aria-expanded={open} aria-controls={`${id}-body`} onClick={onToggle}>{open ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}{open ? "Hide" : "Show"}</Button>}>
-      <div id={`${id}-body`}>{open ? children : <p className="text-sm text-muted-foreground">{summary}</p>}</div>
+    <Section id={id} title={title} description={open ? description : summary} className={className}
+      actions={<Button type="button" size="xs" variant="ghost" aria-expanded={open} aria-controls={open ? `${id}-body` : undefined} aria-label={`${open ? "Hide" : "Show"} ${title}`} onClick={onToggle}>{open ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}{open ? "Hide" : "Show"}</Button>}>
+      {open ? <div id={`${id}-body`} className="space-y-3">{children}</div> : null}
     </Section>
   );
 }
+
+// Where a checklist link lands: below the app header, not under it.
+const ANCHOR = "scroll-mt-[calc(var(--app-header-offset)+1rem)]";
 
 const FIELD_LABELS: Partial<Record<ComposerFieldId, string>> = { "campaign-name": "Name", "campaign-subject": "Subject", "campaign-audience": "Audience", "campaign-schedule": "Schedule", "campaign-ab": "A/B test" };
 
@@ -401,83 +407,100 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
         </div>
       ) : null}
 
-      <div className="min-w-0 xl:grid xl:grid-cols-[minmax(0,1fr)_220px] xl:gap-6">
-      <div className="min-w-0">
-      <Section id="composer-content" title="Campaign" layout="split" description="A name for your team; recipients never see it.">
-        <FormField id="campaign-name" label="Name" required error={errors["campaign-name"]}>
-          <Input value={draft.name} maxLength={200} disabled={disabled} onChange={(event) => update({ name: event.target.value })} />
-        </FormField>
-        <FormField id="campaign-description" label="Notes (optional)">
-          <Textarea value={draft.description} maxLength={2000} rows={2} disabled={disabled} onChange={(event) => update({ description: event.target.value })} />
-        </FormField>
-      </Section>
-
-      <Section title="Content and sender" layout="split" description="Pick a template version, or write a plain email. The sender must be allowed for marketing email.">
-        <FormField id="campaign-subject" label="Subject" required error={errors["campaign-subject"]} help={selectedTemplate?.subject ? (draft.subject.trim() === selectedTemplate.subject.trim() ? "Filled in from the template. Change it if you like." : `The template's subject is "${selectedTemplate.subject}".`) : undefined}>
-          <Input value={draft.subject} maxLength={998} disabled={disabled} onChange={(event) => update({ subject: event.target.value })} />
-        </FormField>
-        <FormField id="campaign-template" label="Template version" error={errors["campaign-template"]}
-          help={templatesForbidden
-            ? "You need the \"Email campaigns: Manage\" right to list templates. Write the email below."
-            : selectedUnlisted
-              ? "This campaign uses a version that isn't approved, or whose template was archived. Pick an approved version, or write the email below."
-              : selectedTemplate?.sendBlockers?.length
-                ? `Not ready to send: ${templateBlockerSummary(selectedTemplate.sendBlockers, selectedTemplate.approvalStatus).toLowerCase()}. Ask a workspace admin to fix it in Templates.`
-                : "Approved versions of active email templates. A new version appears here once an admin approves it."}>
-          <OptionSelect id="campaign-template" value={draft.templateId ?? ""} disabled={disabled || templates === null} onValueChange={(next) => {
-              const chosen = templates?.find((template) => template.id === next) ?? null;
-              const subject = subjectAfterTemplateChange(draft.subject, selectedTemplate?.subject, chosen?.subject);
-              update({ templateId: next || null, ...(subject !== null ? { subject } : {}) });
-            }}
-            emptyLabel={templates === null ? "Loading…" : "No template: write the email below"}
-            options={templateOptions.map((option) => ({ value: option.id, label: option.label }))} />
-        </FormField>
-        {!draft.templateId ? (
-          <FormField id="campaign-body" label="Email text" help="Plain text. Variables must be declared in a template; use a template for personalised email.">
-            <Textarea value={draft.body} rows={6} maxLength={100000} disabled={disabled} onChange={(event) => update({ body: event.target.value })} />
+      {/* UI review 23 Dec 2026, L14: the form uses the full width with short fields side by side, and the
+          checklist stays in view: a column that follows the scroll on wide screens, one line above the
+          form on narrower ones. */}
+      <div className="min-w-0 xl:grid xl:grid-cols-[minmax(0,1fr)_220px] xl:items-start xl:gap-4">
+      <aside aria-label="Ready to submit" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border bg-card px-3 py-2 text-sm xl:sticky xl:top-[calc(var(--app-header-offset)+1rem)] xl:col-start-2 xl:row-start-1 xl:mb-0 xl:block xl:space-y-2 xl:p-3">
+        <p className="font-medium">Ready to submit</p>
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 xl:block xl:space-y-2">
+          {checklist.map((item) => (
+            <li key={item.key}>
+              <a href={item.href} title={item.detail} className="flex items-start gap-1.5 rounded-md hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring xl:gap-2">
+                {item.done ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-status-success-foreground" aria-hidden /> : <Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}
+                <span className="min-w-0"><span className="block">{item.label}<span className="sr-only">{item.done ? ": done" : ": not done"}</span></span><span className="hidden text-xs text-muted-foreground xl:block">{item.detail}</span></span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </aside>
+      <div className="@container min-w-0 xl:col-start-1 xl:row-start-1">
+      <Section id="composer-content" className={ANCHOR} title="Campaign" description="Pick a template version, or write a plain email. The sender must be allowed for marketing email. The name and notes are only for your team.">
+        <div className="grid items-start gap-3 @2xl:grid-cols-2">
+          <FormField id="campaign-name" label="Name" required error={errors["campaign-name"]}>
+            <Input value={draft.name} maxLength={200} disabled={disabled} onChange={(event) => update({ name: event.target.value })} />
           </FormField>
-        ) : (
-          <div className="space-y-2">
-            <p className="flex flex-wrap gap-3 text-xs">
-              {selectedTemplate ? (
-                <button type="button" className="underline underline-offset-2" aria-expanded={showPreview} onClick={() => setShowPreview((value) => !value)}>
-                  {showPreview ? "Hide the preview" : "Preview this version"}
-                </button>
-              ) : null}
-              <Link className="underline underline-offset-2" href={`/dashboard/communications/templates/${encodeURIComponent(draft.templateId)}`}>View template</Link>
-            </p>
-            {showPreview && selectedTemplate ? <ApprovedTemplatePreview templateId={selectedTemplate.id} /> : null}
-          </div>
-        )}
-        <FormField id="campaign-sender" label="Sender" error={errors["campaign-sender"]}
-          help={<>No pick: the workspace&apos;s routing rules, then the default marketing sender, choose it when the campaign sends. <Link className="underline underline-offset-2" href="/dashboard/settings/messaging/email-routing">Email routing rules</Link></>}>
-          <OptionSelect id="campaign-sender" value={draft.senderIdentityId ?? ""} disabled={disabled || senders === null} onValueChange={(next) => update({ senderIdentityId: next || null })}
-            emptyLabel={senders === null ? "Loading…" : "Automatic (routing rules, then the default sender)"}
-            options={(senders ?? []).map((sender) => ({ value: sender.id, label: sender.label }))} />
-        </FormField>
+          <FormField id="campaign-subject" label="Subject" required error={errors["campaign-subject"]} help={selectedTemplate?.subject ? (draft.subject.trim() === selectedTemplate.subject.trim() ? "Filled in from the template. Change it if you like." : `The template's subject is "${selectedTemplate.subject}".`) : undefined}>
+            <Input value={draft.subject} maxLength={998} disabled={disabled} onChange={(event) => update({ subject: event.target.value })} />
+          </FormField>
+          <FormField id="campaign-template" label="Template version" error={errors["campaign-template"]}
+            help={templatesForbidden
+              ? "You need the \"Email campaigns: Manage\" right to list templates. Write the email below."
+              : selectedUnlisted
+                ? "This campaign uses a version that isn't approved, or whose template was archived. Pick an approved version, or write the email below."
+                : selectedTemplate?.sendBlockers?.length
+                  ? `Not ready to send: ${templateBlockerSummary(selectedTemplate.sendBlockers, selectedTemplate.approvalStatus).toLowerCase()}. Ask a workspace admin to fix it in Templates.`
+                  : "Approved versions of active email templates. A new version appears here once an admin approves it."}>
+            <OptionSelect id="campaign-template" value={draft.templateId ?? ""} disabled={disabled || templates === null} onValueChange={(next) => {
+                const chosen = templates?.find((template) => template.id === next) ?? null;
+                const subject = subjectAfterTemplateChange(draft.subject, selectedTemplate?.subject, chosen?.subject);
+                update({ templateId: next || null, ...(subject !== null ? { subject } : {}) });
+              }}
+              emptyLabel={templates === null ? "Loading…" : "No template: write the email below"}
+              options={templateOptions.map((option) => ({ value: option.id, label: option.label }))} />
+          </FormField>
+          <FormField id="campaign-sender" label="Sender" error={errors["campaign-sender"]}
+            help={<>Automatic: the workspace&apos;s <Link className="underline underline-offset-2" href="/dashboard/settings/messaging/email-routing">email routing rules</Link>, then the default marketing sender, choose it when the campaign sends.</>}>
+            <OptionSelect id="campaign-sender" value={draft.senderIdentityId ?? ""} disabled={disabled || senders === null} onValueChange={(next) => update({ senderIdentityId: next || null })}
+              emptyLabel={senders === null ? "Loading…" : "Automatic (routing rules, then the default sender)"}
+              options={(senders ?? []).map((sender) => ({ value: sender.id, label: sender.label }))} />
+          </FormField>
+        </div>
+        <div className="grid items-start gap-3 @2xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          {!draft.templateId ? (
+            <FormField id="campaign-body" label="Email text" help="Plain text. Variables must be declared in a template; use a template for personalised email.">
+              <Textarea value={draft.body} rows={3} maxLength={100000} disabled={disabled} className="max-h-80" onChange={(event) => update({ body: event.target.value })} />
+            </FormField>
+          ) : (
+            <div className="min-w-0 space-y-2">
+              <p className="flex flex-wrap gap-3 text-xs">
+                {selectedTemplate ? (
+                  <button type="button" className="underline underline-offset-2" aria-expanded={showPreview} onClick={() => setShowPreview((value) => !value)}>
+                    {showPreview ? "Hide the preview" : "Preview this version"}
+                  </button>
+                ) : null}
+                <Link className="underline underline-offset-2" href={`/dashboard/communications/templates/${encodeURIComponent(draft.templateId)}`}>View template</Link>
+              </p>
+              {showPreview && selectedTemplate ? <ApprovedTemplatePreview templateId={selectedTemplate.id} /> : null}
+            </div>
+          )}
+          <FormField id="campaign-description" label="Notes (optional)">
+            <Textarea value={draft.description} maxLength={2000} rows={2} disabled={disabled} className="max-h-40" onChange={(event) => update({ description: event.target.value })} />
+          </FormField>
+        </div>
       </Section>
 
-      <Section id="composer-audience" title="Audience" layout="split" description="Who receives it, how it is counted, and the caps.">
-        <AudiencePicker id="campaign-audience" value={draft.audience} onChange={(audience) => update({ audience })} error={errors["campaign-audience"]} disabled={disabled}
+      <Section id="composer-audience" className={ANCHOR} title="Audience" description={AUDIENCE_HELP}>
+        <AudiencePicker id="campaign-audience" helpHidden value={draft.audience} onChange={(audience) => update({ audience })} error={errors["campaign-audience"]} disabled={disabled}
           previewContext={{ templateIds: [draft.templateId, ...(draft.abTest?.variants ?? []).map((variant) => variant.templateId)].filter((value): value is string => !!value), subject: draft.subject, body: draft.templateId ? "" : draft.body }} />
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">Audience at send time</legend>
-          {draft.schedule.mode === "RECURRING" ? (
-            <p className="text-xs text-muted-foreground">A repeating campaign always uses the live audience at each send, within the recipient cap.</p>
-          ) : (
-            <RadioGroup aria-label="Audience at send time" className="gap-1 text-sm" value={draft.audiencePolicy} disabled={disabled} onValueChange={(next) => update({ audiencePolicy: next === "DYNAMIC" ? "DYNAMIC" : "SNAPSHOT" })}>
-              <div className="flex items-start gap-2"><RadioGroupItem id="campaign-audience-policy-snapshot" value="SNAPSHOT" className="mt-0.5" /><Label htmlFor="campaign-audience-policy-snapshot" className="font-normal">Fixed: the people in the audience when it&apos;s approved</Label></div>
-              <div className="flex items-start gap-2"><RadioGroupItem id="campaign-audience-policy-dynamic" value="DYNAMIC" className="mt-0.5" /><Label htmlFor="campaign-audience-policy-dynamic" className="font-normal">Live: whoever matches when it sends (needs a recipient cap)</Label></div>
-            </RadioGroup>
-          )}
-        </fieldset>
-        <div>
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+          <fieldset className="space-y-1.5">
+            <legend className="text-sm font-medium">Audience at send time</legend>
+            {draft.schedule.mode === "RECURRING" ? (
+              <p className="text-xs text-muted-foreground">A repeating campaign always uses the live audience at each send, within the recipient cap.</p>
+            ) : (
+              <RadioGroup aria-label="Audience at send time" className="flex flex-wrap gap-x-6 gap-y-1.5 text-sm" value={draft.audiencePolicy} disabled={disabled} onValueChange={(next) => update({ audiencePolicy: next === "DYNAMIC" ? "DYNAMIC" : "SNAPSHOT" })}>
+                <div className="flex items-start gap-2"><RadioGroupItem id="campaign-audience-policy-snapshot" value="SNAPSHOT" className="mt-0.5" /><Label htmlFor="campaign-audience-policy-snapshot" className="font-normal leading-5">Fixed: the people in the audience when it&apos;s approved</Label></div>
+                <div className="flex items-start gap-2"><RadioGroupItem id="campaign-audience-policy-dynamic" value="DYNAMIC" className="mt-0.5" /><Label htmlFor="campaign-audience-policy-dynamic" className="font-normal leading-5">Live: whoever matches when it sends (needs a recipient cap)</Label></div>
+              </RadioGroup>
+            )}
+          </fieldset>
           <Button type="button" size="xs" variant="ghost" aria-expanded={open.caps || draft.audiencePolicy === "DYNAMIC"} aria-controls="campaign-caps" onClick={() => setOpen((value) => ({ ...value, caps: !value.caps }))}>
             {open.caps || draft.audiencePolicy === "DYNAMIC" ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}Recipient cap and budget{draft.audiencePolicy === "DYNAMIC" ? " (a live audience needs a cap)" : " (optional)"}
           </Button>
         </div>
         {open.caps || draft.audiencePolicy === "DYNAMIC" ? (
-        <div className="grid gap-3 sm:grid-cols-2" id="campaign-caps">
+        <div className="grid items-start gap-3 @2xl:grid-cols-2" id="campaign-caps">
           <FormField id="campaign-max-recipients" label="Recipient cap" error={errors["campaign-max-recipients"]} help="Above it, the send is held for a new approval; it's never cut short.">
             <Input inputMode="numeric" value={draft.maxRecipients} disabled={disabled} onChange={(event) => update({ maxRecipients: event.target.value })} />
           </FormField>
@@ -488,12 +511,14 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
         ) : null}
       </Section>
 
-      <Section id="composer-schedule" title="Schedule" layout="split" description="Send once, or repeat. A campaign can also be sent by hand after approval.">
+      <Section id="composer-schedule" className={ANCHOR} title="Schedule">
         <ScheduleEditor id="campaign-schedule" draft={draft.schedule} onChange={(schedule) => update({ schedule })} workspaceTimeZone={workspaceTimeZone} disabled={disabled}
           error={errors["campaign-schedule"] ?? errors["campaign-timezone"] ?? errors["campaign-late-send"] ?? errors["campaign-quiet-hours"]} />
       </Section>
 
-      <OptionalSection id="composer-tracking" title="Tracking" description="Open and click tracking for this campaign. Opens are estimates; unsubscribe links are never tracked."
+      {/* Both optional parts collapsed: side by side on a wide form, so they take one line. */}
+      <div className={open.tracking || open.ab ? undefined : "@3xl:grid @3xl:grid-cols-2 @3xl:gap-x-6"}>
+      <OptionalSection id="composer-tracking" className="first:pt-3" title="Tracking" description="Open and click tracking for this campaign. Opens are estimates; unsubscribe links are never tracked."
         open={open.tracking} onToggle={() => setOpen((value) => ({ ...value, tracking: !value.tracking }))}
         summary={`${trackingOn ? "Opens and clicks are tracked" : "Tracking is off"}${Object.values(draft.utm).some((value) => !!value?.trim()) ? ", UTM tags set" : ", no UTM tags"}.`}>
         <div className="space-y-1.5" id="campaign-tracking">
@@ -507,7 +532,7 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
         <fieldset className="space-y-2" id="campaign-utm" aria-describedby="campaign-utm-help">
           <legend className="text-sm font-medium">UTM tags (optional)</legend>
           <p id="campaign-utm-help" className="text-xs text-muted-foreground">Added to the links in the email so your web analytics can tell where visits came from.</p>
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid gap-2 @md:grid-cols-2 @3xl:grid-cols-5">
             {UTM_KEYS.map((key) => (
               <div key={key} className="space-y-1">
                 <label htmlFor={`campaign-${key}`} className="text-xs">{UTM_LABELS[key]} <span className="font-mono text-muted-foreground">({key})</span></label>
@@ -519,34 +544,20 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
         </fieldset>
       </OptionalSection>
 
-      <OptionalSection id="composer-ab" title="A/B test" description="Optional. You choose which version the rest get, after looking at the results."
+      <OptionalSection id="composer-ab" className="last:border-b" title="A/B test" description="Optional. You choose which version the rest get, after looking at the results."
         open={open.ab} onToggle={() => setOpen((value) => ({ ...value, ab: !value.ab }))} summary={draft.abTest ? `${draft.abTest.variants.length + 1} versions set up.` : "No A/B test."}>
         <AbTestEditor id="campaign-ab" value={draft.abTest} onChange={(abTest) => update({ abTest: abTest && !draft.abTest ? { ...abTest, variants: abTest.variants.map((variant) => ({ ...variant, subject: variant.subject || draft.subject })) } : abTest })}
           templates={templateOptions} senders={senders ?? []} trackingOn={trackingOn} recurring={draft.schedule.mode === "RECURRING"} error={errors["campaign-ab"]} disabled={disabled} />
       </OptionalSection>
+      </div>
 
-      <Section id="composer-cost" title="Recipients and cost" layout="split" description="Eligible recipients, credits and whether your balance covers them.">
+      <Section id="composer-cost" className={ANCHOR} title="Recipients and cost">
         <EstimatePanel campaignId={current?.id ?? null} dirty={dirty} ensureSaved={editable ? ensureSaved : undefined} disabled={busy !== null} onEstimated={() => setCostChecked(true)} />
       </Section>
       </div>
-      <aside className="hidden xl:block" aria-label="Ready to submit">
-        <div className="sticky top-4 space-y-2 rounded-xl border bg-card p-3 text-sm">
-          <p className="font-medium">Ready to submit</p>
-          <ul className="space-y-2">
-            {checklist.map((item) => (
-              <li key={item.key}>
-                <a href={item.href} className="flex items-start gap-2 rounded-md hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  {item.done ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-status-success-foreground" aria-hidden /> : <Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}
-                  <span className="min-w-0"><span className="block">{item.label}<span className="sr-only">{item.done ? ": done" : ": not done"}</span></span><span className="block text-xs text-muted-foreground">{item.detail}</span></span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </aside>
       </div>
 
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t bg-background/95 py-3 backdrop-blur">
+      <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t bg-background/95 py-3 backdrop-blur in-data-[chat-button=on]:pr-20">
         {editable ? (
           <label className="mr-auto inline-flex items-center gap-2 text-sm">
             <Checkbox checked={requestReview} onCheckedChange={(checked) => setRequestReview(checked === true)} disabled={busy !== null} />

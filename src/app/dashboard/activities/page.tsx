@@ -22,16 +22,18 @@ import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useUrlState } from "@/hooks/use-url-state";
-import { useCanCreateAnyType, useRecordAccess } from "@/hooks/use-record-access";
+import { useUrlPaging } from "@/hooks/use-url-paging";
+import { useListScrollRestore } from "@/components/records/use-list-url";
+import { useCanAnyType, useCanCreateAnyType, useRecordAccess } from "@/hooks/use-record-access";
 import { fetchMatchingIds, plural, runForEach } from "@/lib/bulk-selection";
-import { chipsFromGroups, parseGroups } from "@/lib/filter-groups";
+import { chipsFromGroups, groupsToQuery, parseGroups } from "@/lib/filter-groups";
 import { useRecordsChanged } from "@/lib/records-events";
 import { useAuth } from "@/providers/auth-provider";
 import { formatWorkspaceDateTime, workspaceDayStart } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
 import { statusDisplay } from "@/lib/display/status";
 import { CreateActivityDialog } from "./create-activity-dialog";
-import { ActivityRelated, activityWhen, buildActivityColumns } from "./columns";
+import { ActivityRelated, activityNotes, activityWhen, buildActivityColumns, dispositionOutcome } from "./columns";
 
 const OUTCOMES = ["SUCCESS", "FOLLOW_UP_NEEDED", "NO_ANSWER", "VOICEMAIL", "NOT_INTERESTED"];
 const RANGES = ["all", "today", "7d", "30d"] as const;
@@ -57,29 +59,33 @@ export default function ActivitiesPage() {
     const [range, setRange] = useUrlState<Range>("range", "all", { allowed: RANGES });
     const [typeId, setTypeId] = useUrlState<string>("type", "all");
     const [who, setWho] = useUrlState<"anyone" | "me">("by", "anyone", { allowed: ["anyone", "me"] as const });
-    const [filters, setFilters] = useState<FilterGroup[]>([]);
+    // A ?filters= link (Smart Views, reports) arrives as chips, and going back from a record keeps them.
+    const [urlFilters, setUrlFilters] = useUrlState<string>("filters", "");
+    const filters = useMemo<FilterGroup[]>(() => parseGroups(urlFilters), [urlFilters]);
     const [filterOpen, setFilterOpen] = useState(false);
     const [activityTypes, setActivityTypes] = useState<Array<{ label: string; value: string }>>([]);
     // Buttons the person can't use are hidden (role module level + permission template actions; the type filter narrows them).
     const scopeTypeId = typeId !== "all" ? typeId : null;
     const canCreate = useCanCreateAnyType("activities");
-    const canExport = can("activities", "export", scopeTypeId);
+    const canExportAny = useCanAnyType("activities", "export");
+    const canExport = scopeTypeId ? can("activities", "export", scopeTypeId) : canExportAny;
     const canEditScope = can("activities", "edit", scopeTypeId);
     const [data, setData] = useState<Activity[]>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
-    const [paginationModel, setPaginationModel] = useState({ page: 0, pageSize: 25 });
+    const { paging, ready, firstPage, changePaging } = useUrlPaging();
     const [totalItems, setTotalItems] = useState(0);
     const [selectedRows, setSelectedRows] = useState<string[]>([]);
     const [isAllSelected, setIsAllSelected] = useState(false);
 
     useEffect(() => {
-        // A ?filters= link (Smart Views, reports) arrives as chips.
-        setFilters(parseGroups(new URLSearchParams(window.location.search).get("filters") ?? ""));
         apiFetch<any[]>("/activity-types")
             .then((rows) => setActivityTypes((Array.isArray(rows) ? rows : []).filter((type) => type.isActive).map((type) => ({ label: type.name, value: type.id }))))
             .catch(() => setActivityTypes([]));
     }, []);
+
+    // Only the "me" choice needs the person's id, so learning it doesn't reload every other view.
+    const createdBy = who === "me" ? user?.id : undefined;
 
     // The drawer's groups plus the toolbar's own conditions, each its own ANDed group.
     const groupsForQuery = useCallback((): FilterGroup[] => {
@@ -89,13 +95,13 @@ export default function ActivitiesPage() {
         const extra: any[] = [];
         if (typeId !== "all") extra.push({ id: "type", field: "typeId", operator: "equals", value: typeId });
         // The user's own id, not the "@me" token: the export filter doesn't resolve tokens.
-        if (who === "me" && user?.id) extra.push({ id: "by", field: "createdBy", operator: "equals", value: user.id });
+        if (createdBy) extra.push({ id: "by", field: "createdBy", operator: "equals", value: createdBy });
         const start = rangeStart(range);
         if (start) extra.push({ id: "range", field: "createdAt", operator: "gte", value: start });
         if (search.trim()) extra.push({ id: "q", field: "notes", operator: "contains", value: search.trim() });
         if (extra.length) groups.push({ id: "toolbar", logic: "AND", conditions: extra });
         return groups;
-    }, [filters, typeId, who, range, search, user?.id]);
+    }, [filters, typeId, createdBy, range, search]);
 
     const queryParams = useCallback(() => {
         const params = new URLSearchParams();
@@ -105,13 +111,14 @@ export default function ActivitiesPage() {
     }, [groupsForQuery]);
 
     const fetchData = useCallback(async () => {
+        if (!ready) return;
         setLoading(true);
         setFetchError(null);
         const signal = nextFetchSignal();
         try {
             const params = queryParams();
-            params.set("page", String(paginationModel.page + 1));
-            params.set("limit", String(paginationModel.pageSize));
+            params.set("page", String(paging.page + 1));
+            params.set("limit", String(paging.pageSize));
             const response = await apiFetch<PaginatedResponse<Activity>>(`/activities?${params.toString()}`, { signal });
             setData(Array.isArray(response?.data) ? response.data : []);
             setTotalItems(Number(response?.meta?.total ?? 0));
@@ -121,17 +128,18 @@ export default function ActivitiesPage() {
         } finally {
             if (!signal.aborted) setLoading(false);
         }
-    }, [queryParams, paginationModel, nextFetchSignal]);
+    }, [queryParams, paging, nextFetchSignal, ready]);
     useEffect(() => { fetchData(); }, [fetchData]);
+    useListScrollRestore(!loading && data.length > 0);
     // Refetch when the header's Create menu adds something here (no full reload).
     useRecordsChanged(["activity"], fetchData);
 
     const resetPaging = () => {
-        setPaginationModel((current) => ({ ...current, page: 0 }));
+        firstPage();
         setSelectedRows([]);
         setIsAllSelected(false);
     };
-    const applyFilterGroups = (groups: FilterGroup[]) => { setFilters(groups); resetPaging(); };
+    const applyFilterGroups = (groups: FilterGroup[]) => { setUrlFilters(groupsToQuery(groups)); resetPaging(); };
 
     const previewFilterCount = useCallback(async (groups: FilterGroup[]) => {
         const nonEmpty = groups
@@ -199,7 +207,7 @@ export default function ActivitiesPage() {
     const clearAll = () => { setSearch(""); setRange("all"); setTypeId("all"); setWho("anyone"); applyFilterGroups([]); };
 
     return (
-        <div className="mx-auto min-w-0 max-w-[1520px]">
+        <div className="mx-auto min-w-0 max-w-[1680px]">
             <PageHeader
                 title="Activities"
                 meta={<span className="tabular-nums">{loading ? " " : `${formatCount(totalItems)} ${hasNarrowing ? "matching" : "activities"}`}</span>}
@@ -232,10 +240,10 @@ export default function ActivitiesPage() {
                 isAllSelected={isAllSelected}
                 onSelectAllFiltered={() => { setSelectedRows(data.map((activity) => activity.id)); setIsAllSelected(true); }}
                 onClearSelection={clearSelection}
-                pageIndex={paginationModel.page}
-                pageSize={paginationModel.pageSize}
+                pageIndex={paging.page}
+                pageSize={paging.pageSize}
                 pageSizeOptions={[25, 50, 100]}
-                onPaginationChange={({ pageIndex, pageSize }) => setPaginationModel({ page: pageIndex, pageSize })}
+                onPaginationChange={changePaging}
                 toolbarActions={
                     <ListToolbar
                         search={{ value: search, onChange: (value) => { setSearch(value); resetPaging(); }, placeholder: "Search notes", label: "Search activity notes", inputId: "activities-search" }}
@@ -297,7 +305,8 @@ export default function ActivitiesPage() {
                             </span>
                             <span className="shrink-0 text-xs text-muted-foreground">{formatWorkspaceDateTime(activityWhen(activity))}</span>
                         </div>
-                        {activity.notes ? <p className="line-clamp-2 text-sm">{activity.notes}</p> : null}
+                        {dispositionOutcome(activity) ? <p className="text-sm font-medium">{dispositionOutcome(activity)}</p> : null}
+                        {activityNotes(activity) ? <p className="line-clamp-2 text-sm">{activityNotes(activity)}</p> : null}
                         <div className="text-sm"><ActivityRelated activity={activity} /></div>
                     </div>
                 )}

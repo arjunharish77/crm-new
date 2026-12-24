@@ -4,12 +4,18 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { PhoneCall, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { LogCallOutcomeDialog } from "@/components/telephony/log-call-outcome-dialog";
+import { lazyWindow } from "@/components/common/lazy-window";
 import { emitRecordsChanged } from "@/lib/records-events";
 import { nextPollDelayMs, shouldPromptOutcome, type TrackedCall } from "@/lib/active-call";
 
 type OutcomeInput = { callLogId?: string | null; leadId?: string | null; opportunityId?: string | null; callStatus?: string | null };
 type ActiveCallApi = { trackCall: (call: Omit<TrackedCall, "startedAt">) => void; openOutcome: (input: OutcomeInput) => void };
+
+// This provider is on every page, sign-in and public forms included. "Log outcome" (its form, the
+// follow-up task fields and their checks) is downloaded when a call first needs it.
+// It starts downloading as soon as a call is being watched, so it's there when the call ends.
+const loadLogCallOutcome = () => import("@/components/telephony/log-call-outcome-dialog").then((loaded) => loaded.LogCallOutcomeDialog);
+const LogCallOutcomeDialog = lazyWindow(loadLogCallOutcome);
 
 const ActiveCallContext = createContext<ActiveCallApi>({ trackCall: () => undefined, openOutcome: () => undefined });
 export const useActiveCall = () => useContext(ActiveCallContext);
@@ -29,6 +35,7 @@ export function ActiveCallProvider({ children }: { children: React.ReactNode }) 
 
     useEffect(() => {
         if (!call) return;
+        void loadLogCallOutcome().catch(() => undefined);
         let timer: number | undefined;
         let cancelled = false;
         const poll = async () => {

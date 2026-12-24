@@ -84,7 +84,8 @@ async function main() {
         "lead.name": `Applicant ${n}`,
         "lead.email": `applicant${n}.${tenantId.slice(0, 6)}@smoke.invalid`,
         "task.title": `Form follow-up ${n}`,
-      });
+        _metadata: { url: "https://crm.example/f/form", referrer: "https://www.college.example/mba?email=someone@smoke.invalid" },
+      }, { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Mobile/15E148" });
       return { result, ms: Date.now() - started };
     };
     const ownerOf = async (leadId: string) => (await q(`select "ownerId" from "Lead" where id = $1`, [leadId])).rows[0]?.ownerId ?? null;
@@ -105,6 +106,11 @@ async function main() {
     check(runs.length === 1 && runs[0].status === "COMPLETED", "the automation run is recorded as COMPLETED, not FAILED");
     const formTask = (await q(`select "ownerId" from "Task" where "tenantId" = $1 and "leadId" = $2 and title = 'Form follow-up 1'`, [tenantId, first.result.leadId])).rows;
     check(formTask.length === 1 && formTask[0].ownerId === owner1, "the form's own task is owned by the rep assigned in the same transaction");
+
+    // The visit: the kind of device and the page, nothing that identifies the person (owner, 23 Dec 2026).
+    const kept = (await q(`select "userAgent", referrer, "ipAddress", data::text as data from "FormSubmission" where "leadId" = $1`, [first.result.leadId])).rows;
+    check(kept.length === 1 && kept[0].userAgent === "phone" && kept[0].referrer === "college.example/mba" && kept[0].ipAddress === null, "the submission keeps the kind of device and the page without its search part");
+    check(!/_metadata|someone@smoke/.test(kept[0].data), "and the page's own details aren't kept with the answers");
 
     const second = await submit(2);
     check(second.ms < 10_000, `the second submission finished in ${second.ms} ms`);

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ChevronDown, ChevronRight, Eye, TextQuote } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ChevronDown, ChevronRight, Eye, TextQuote } from "lucide-react";
 import { toast } from "sonner";
 import { SettingsSections } from "@/components/layout/settings-sections";
 import { ErrorState } from "@/components/common/error-state";
@@ -22,13 +23,16 @@ import { NbaCountChip } from "@/components/next-best-action/nba-count-chip";
 import { useAuth } from "@/providers/auth-provider";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { apiFetch } from "@/lib/api";
+import { CampaignStatusBadge } from "@/components/communications/campaigns/campaign-list";
 import { recordRecentView } from "@/lib/recent-records";
-import { CHANNELS, emptyCampaign, statusClassName, type AudienceType, type Campaign, type Channel } from "@/components/marketing/campaign-shared";
+import { CHANNELS, emptyCampaign, type AudienceType, type Campaign, type Channel } from "@/components/marketing/campaign-shared";
 
-// The campaign composer on its own page (UI/UX plan deferred item): /dashboard/marketing/campaigns/new
-// and /dashboard/marketing/campaigns/<id>. Approval, test sends and launch stay on the Marketing
-// page's campaign list.
-export function CampaignComposer({ campaignId }: { campaignId: string | null }) {
+// Writing a message campaign: /dashboard/marketing/campaigns/new?channel=… and
+// /dashboard/marketing/campaigns/<id>/edit. Approval, test sends and launch are on the campaign's page.
+export function CampaignComposer({ campaignId, channel = null, onSaved }: { campaignId: string | null; channel?: Channel | null; onSaved?: (id: string) => void }) {
+    const router = useRouter();
+    // The channel was chosen before the form opened; choosing the same form's defaults keeps "unsaved" honest.
+    const [startDraft] = useState(() => (channel ? { ...emptyCampaign, channel } : emptyCampaign));
     const { user } = useAuth();
     const isAdmin = Boolean(user?.isTenantAdmin || user?.isPlatformAdmin);
     const nbaEnabled = useModuleEnabled("NEXT_BEST_ACTION");
@@ -41,7 +45,7 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
     const [senders, setSenders] = useState<any[]>([]);
     const [lists, setLists] = useState<any[]>([]);
     const [views, setViews] = useState<any[]>([]);
-    const [draft, setDraft] = useState<any>(emptyCampaign);
+    const [draft, setDraft] = useState<any>(startDraft);
     // JSON of the campaign as last loaded or saved (null for a new, unsaved one).
     const [savedKey, setSavedKey] = useState<string | null>(null);
     const [manualRecipients, setManualRecipients] = useState("");
@@ -119,11 +123,16 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                 setSavedKey(JSON.stringify(loaded));
             }
         } catch (error: any) {
+            // A newer email campaign is edited on its own page (B7).
+            if (campaignId && error?.body?.errorCode === "CAMPAIGN_ENGINE_MISMATCH") {
+                router.replace(`/dashboard/communications/campaigns/${encodeURIComponent(campaignId)}`);
+                return;
+            }
             setLoadError(error?.status === 404 ? "This campaign doesn't exist, or you can't see it." : "The campaign couldn't be loaded.");
         } finally {
             setLoading(false);
         }
-    }, [campaignId]);
+    }, [campaignId, router]);
 
     useEffect(() => {
         load();
@@ -163,9 +172,12 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
             }
             // A new campaign gets its own address once it's saved -- without reloading the page, so
             // the composer stays on the section you're working in.
-            if (created) window.history.replaceState(null, "", `/dashboard/marketing/campaigns/${saved.id}`);
+            if (created) {
+                window.history.replaceState(null, "", `/dashboard/marketing/campaigns/${saved.id}/edit`);
+                onSaved?.(saved.id);
+            }
         } catch (error: any) {
-            if (!quiet) toast.error(error?.message || "Failed to save campaign");
+            if (!quiet) toast.error(error?.message || "The campaign couldn't be saved");
         } finally {
             setSaving(false);
         }
@@ -193,13 +205,13 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
             });
             setAudiencePreview(preview);
         } catch {
-            toast.error("Failed to preview audience");
+            toast.error("The audience couldn't be counted");
         }
     };
 
 
     // Leaving with changes that haven't saved yet asks first.
-    useUnsavedChangesGuard(dirty || (!selectedId && JSON.stringify(draft) !== JSON.stringify(emptyCampaign)));
+    useUnsavedChangesGuard(dirty || (!selectedId && JSON.stringify(draft) !== JSON.stringify(startDraft)));
 
     if (loadError) return <ErrorState title="Can't open this campaign" description={loadError} onRetry={load} />;
     if (loading) return <Skeleton className="h-[480px] rounded-xl" />;
@@ -207,20 +219,11 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
     return (
         <div className="min-w-0 space-y-3">
             {confirmDialog}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <Button asChild variant="ghost" size="sm" className="-ml-2">
-                    <Link href={selectedId ? `/dashboard/marketing?campaignId=${selectedId}` : "/dashboard/marketing"}><ArrowLeft className="size-4" />Campaigns</Link>
-                </Button>
-                <div className="flex flex-wrap items-center gap-2">
-                    {selected ? <Badge variant="outline" className={statusClassName(selected.status)}>{selected.status.replaceAll("_", " ")}</Badge> : <Badge variant="outline">New</Badge>}
-                    {selectedId ? (
-                        <Button asChild size="sm" variant="outline">
-                            <Link href={`/dashboard/marketing?campaignId=${selectedId}`}>Approval, test and launch</Link>
-                        </Button>
-                    ) : null}
-                </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+                {selected ? <CampaignStatusBadge status={selected.status} /> : <Badge variant="outline">New</Badge>}
+                {selectedId ? <Button asChild size="sm" variant="outline"><Link href={`/dashboard/marketing/campaigns/${selectedId}`}>Test, approve and launch</Link></Button> : null}
             </div>
-<Card className="rounded-xl">
+            <Card className="rounded-xl">
                         <CardHeader>
                             <CardTitle className="text-base">{selected ? selected.name : "New campaign"}</CardTitle>
                         </CardHeader>
@@ -236,7 +239,7 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                                     <Label htmlFor="campaign-field-3">Channel</Label>
                                     <Select value={draft.channel} onValueChange={(value) => setDraft({ ...draft, channel: value as Channel, templateId: null, providerConfigId: null, senderIdentityId: null })}>
                                         <SelectTrigger className="w-full" id="campaign-field-3"><SelectValue /></SelectTrigger>
-                                        <SelectContent>{CHANNELS.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+                                        <SelectContent>{CHANNELS.filter((item) => item.value !== "EMAIL" || draft.channel === "EMAIL").map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
                                     </Select>
                                 </div>
                                 <div className="min-w-0 space-y-1">
@@ -244,8 +247,8 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                                     <Select value={draft.campaignType} onValueChange={(value) => setDraft({ ...draft, campaignType: value })}>
                                         <SelectTrigger className="w-full" id="campaign-field-4"><SelectValue /></SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="BROADCAST">One-time broadcast</SelectItem>
-                                            <SelectItem value="DRIP">Drip / nurture journey</SelectItem>
+                                            <SelectItem value="BROADCAST">One message to everyone</SelectItem>
+                                            <SelectItem value="DRIP">Several messages over time (drip)</SelectItem>
                                         </SelectContent>
                                     </Select>
                                 </div>
@@ -256,7 +259,7 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                                         <SelectContent>
                                             <SelectItem value="LEAD_LIST">Lead list</SelectItem>
                                             <SelectItem value="SAVED_VIEW">View</SelectItem>
-                                            <SelectItem value="MANUAL">Manual recipients</SelectItem>
+                                            <SelectItem value="MANUAL">Type in recipients</SelectItem>
                                         </SelectContent>
                                     </Select>
                                 </div>
@@ -305,7 +308,7 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                                         <Select value={draft.providerConfigId || "AUTO"} onValueChange={(value) => setDraft({ ...draft, providerConfigId: value === "AUTO" ? null : value })}>
                                             <SelectTrigger className="w-full" id="campaign-field-7"><SelectValue /></SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="AUTO">Auto select active provider</SelectItem>
+                                                <SelectItem value="AUTO">Choose automatically</SelectItem>
                                                 {channelProviders.map((provider) => <SelectItem key={provider.id} value={provider.id}>{provider.name}</SelectItem>)}
                                             </SelectContent>
                                         </Select>
@@ -358,24 +361,24 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                                         ) : null}
                                     </div>
                                     <Textarea ref={messageRef} id="campaign-field-10" className="min-h-[220px]" value={draft.body} onSelect={(event) => { messageSelection.current = [event.currentTarget.selectionStart, event.currentTarget.selectionEnd]; }} onChange={(event) => setDraft({ ...draft, body: event.target.value })} />
-                                    <p className="mt-1 text-xs text-muted-foreground">Available tokens: {"{{name}}, {{email}}, {{phone}}, {{source}}, {{status}}, {{score}}"}</p>
+                                    <p className="mt-1 text-xs text-muted-foreground">You can use: {"{{name}}, {{email}}, {{phone}}, {{source}}, {{status}}, {{score}}"}</p>
                                 </div>
                                 <div className="grid gap-3 md:grid-cols-3">
                                     <div className="min-w-0 space-y-1">
-                                        <Label htmlFor="campaign-field-11">Throttle / minute</Label>
+                                        <Label htmlFor="campaign-field-11">Messages per minute</Label>
                                         <Input id="campaign-field-11" type="number" value={draft.throttlePerMinute ?? 60} onChange={(event) => setDraft({ ...draft, throttlePerMinute: Number(event.target.value || 0) })} />
                                     </div>
                                     <div className="min-w-0 space-y-1">
-                                        <Label htmlFor="campaign-field-12">Quiet start</Label>
+                                        <Label htmlFor="campaign-field-12">Quiet hours start</Label>
                                         <Input id="campaign-field-12" value={draft.quietHours?.start ?? "21:00"} onChange={(event) => setDraft({ ...draft, quietHours: { ...draft.quietHours, start: event.target.value } })} />
                                     </div>
                                     <div className="min-w-0 space-y-1">
-                                        <Label htmlFor="campaign-field-13">Quiet end</Label>
+                                        <Label htmlFor="campaign-field-13">Quiet hours end</Label>
                                         <Input id="campaign-field-13" value={draft.quietHours?.end ?? "09:00"} onChange={(event) => setDraft({ ...draft, quietHours: { ...draft.quietHours, end: event.target.value } })} />
                                     </div>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-3">
-                                    <Button disabled={saving || loading || !!loadError || isLocked || (!!selectedId && !dirty)} onClick={() => saveCampaign(false)}>{saving ? "Saving..." : selectedId ? "Save changes" : "Save as draft"}</Button>
+                                    <Button disabled={saving || loading || !!loadError || isLocked || (!!selectedId && !dirty)} onClick={() => saveCampaign(false)}>{saving ? "Saving…" : selectedId ? "Save changes" : "Save as draft"}</Button>
                                     <p role="status" aria-live="polite" className="text-xs text-muted-foreground">{saveStatus}</p>
                                 </div>
                             </div>
@@ -385,12 +388,12 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                             <div className="min-w-0 space-y-3">
                                 <div className="rounded-lg border p-3">
                                     <div className="mb-2 flex items-center justify-between">
-                                        <div className="font-semibold">Audience Preview</div>
-                                        <Badge variant="outline">{audiencePreview?.count ?? 0} records</Badge>
+                                        <div className="font-semibold">Audience</div>
+                                        {audiencePreview ? <Badge variant="outline">{audiencePreview.count.toLocaleString()} people</Badge> : null}
                                     </div>
                                     {nbaEnabled && audiencePreview && (audiencePreview.sampledLeadCount ?? 0) > 0 && (
                                         <p className="mb-2 text-xs text-muted-foreground">
-                                            {audiencePreview.recipientsWithPendingNba ?? 0} of {audiencePreview.sampledLeadCount} sampled recipients have a pending next-best-action recommendation.
+                                            {audiencePreview.recipientsWithPendingNba ?? 0} of {audiencePreview.sampledLeadCount} sampled recipients have a recommended action waiting.
                                         </p>
                                     )}
                                     <div className="space-y-2">
@@ -409,7 +412,7 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                                                         {isLead ? (isExpanded ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />) : <span className="size-3.5 shrink-0" />}
                                                         <div className="min-w-0 flex-1">
                                                             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                                                                <span className="min-w-0 break-words font-bold">{item.record?.name ?? item.recipient}</span>
+                                                                <span className="min-w-0 break-words font-medium">{item.record?.name ?? item.recipient}</span>
                                                                 {nbaEnabled && isLead && <NbaCountChip count={item.pendingNbaCount} />}
                                                             </div>
                                                             <div className="break-words text-xs text-muted-foreground">{item.recipient}</div>
@@ -420,7 +423,7 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                                                         persistent detail view to host it in permanently. */}
                                                     {isExpanded && isLead && (
                                                         <div className="border-t px-2 pb-2 pt-1">
-                                                            <NextBestActionPanel recordType="LEAD" recordId={String(item.entityId)} title="Recommended Next Actions" />
+                                                            <NextBestActionPanel recordType="LEAD" recordId={String(item.entityId)} title="Recommended next actions" />
                                                         </div>
                                                     )}
                                                 </div>
@@ -430,9 +433,9 @@ export function CampaignComposer({ campaignId }: { campaignId: string | null }) 
                                     </div>
                                 </div>
                                 <div className="rounded-lg border p-3">
-                                    <div className="mb-2 font-semibold">Rendered Preview</div>
+                                    <div className="mb-2 font-semibold">Message</div>
                                     <div className="rounded-md bg-muted/50 p-3 text-sm">
-                                        {draft.channel === "EMAIL" ? <div className="mb-2 font-bold">{draft.subject || "No subject"}</div> : null}
+                                        {draft.channel === "EMAIL" ? <div className="mb-2 font-medium">{draft.subject || "No subject"}</div> : null}
                                         <pre className="whitespace-pre-wrap break-words font-sans">{draft.body || "No message body"}</pre>
                                     </div>
                                 </div>

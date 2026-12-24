@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { StandardDialog } from "@/components/common/standard-dialog";
+import { StatusBadge } from "@/components/common/status-badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { UserPlus, UsersRound } from "lucide-react";
@@ -22,6 +23,7 @@ import { AddPartnerLoginDialog } from "./add-partner-login-dialog";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { plainStatus } from "@/lib/display/labels";
 
 type PartnerProfile = {
     id: string;
@@ -38,12 +40,12 @@ type PartnerProfile = {
 
 export default function PartnersPage() {
     const confirm = useConfirm();
-    const router = useRouter();
     const partnersEnabled = useModuleEnabled("PARTNERS");
     const [partners, setPartners] = useState<PartnerProfile[]>([]);
     const [loading, setLoading] = useState(true);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [loginDialogPartner, setLoginDialogPartner] = useState<PartnerProfile | null>(null);
+    const [loginsPartnerId, setLoginsPartnerId] = useState<string | null>(null);
     const [updatingProfileId, setUpdatingProfileId] = useState<string | null>(null);
     const [selectedPartnerIds, setSelectedPartnerIds] = useState<string[]>([]);
 
@@ -111,165 +113,168 @@ export default function PartnersPage() {
         fetchPartners();
     };
 
+    const loginsPartner = loginsPartnerId ? partners.find((partner) => partner.id === loginsPartnerId) ?? null : null;
+    const windowLogins = loginsPartner ? loginsFor(loginsPartner) : [];
+
     return (
-        <div className="@container/partners min-w-0">
-            <PageHeader title="Partners" description="Manage partner organizations, logins and access to their assigned records." actions={<>
-                <QueueExportButton moduleName="PARTNERS" />
-                {partnersEnabled && <Button onClick={() => setDialogOpen(true)}><UserPlus className="size-4" />Add Partner</Button>}
-            </>} />
+        <div className="min-w-0">
+            <PageHeader title="Partners" description="Partner organisations, their sign-ins and what each can see."
+                secondaryActions={<QueueExportButton moduleName="PARTNERS" />}
+                primaryAction={partnersEnabled ? <Button onClick={() => setDialogOpen(true)}><UserPlus className="size-4" />Add partner</Button> : undefined}
+            />
 
             {!partnersEnabled && (
-                <p className="mb-3 text-sm text-muted-foreground">
-                    The Partners module is disabled for this tenant -- existing partners are still visible below, but new partners/logins can&apos;t be created and existing profiles can&apos;t be edited until it&apos;s re-enabled.
-                </p>
+                <p className="mb-3 text-sm text-muted-foreground">Partners is turned off for this workspace. You can still see partners here; adding and changing them waits until it is turned on again.</p>
             )}
 
             {loading ? (
-                <TableSkeleton rows={6} columns={4} />
+                <TableSkeleton rows={6} columns={5} hasToolbar={false} />
             ) : fetchError ? (
                 <ErrorState description={fetchError} onRetry={fetchPartners} />
             ) : partners.length === 0 ? (
                 <EmptyState
                     title="No partners yet"
-                    description="Add a channel partner to give them portal access scoped to their own records."
-                    action={
-                        partnersEnabled ? (
-                            <Button variant="outline" onClick={() => setDialogOpen(true)}>
-                                <UserPlus className="size-4" />
-                                Add Partner
-                            </Button>
-                        ) : undefined
-                    }
+                    description="A partner signs in to their own portal and sees only their own records."
+                    action={partnersEnabled ? <Button variant="outline" onClick={() => setDialogOpen(true)}><UserPlus className="size-4" />Add partner</Button> : undefined}
                 />
             ) : (
-                <div className="space-y-3">
-                    {primaryPartners.map((partner) => {
-                        const logins = loginsFor(partner);
-                        return (
-                        <div
-                            key={partner.id}
-                            className="min-w-0 rounded-xl border bg-card p-4"
-                        >
-                            <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
-                                <div className="flex min-w-0 flex-wrap items-center gap-3">
-                                    <Checkbox
-                                        checked={selectedPartnerIds.includes(partner.id)}
-                                        onCheckedChange={(checked) => {
-                                            setSelectedPartnerIds((prev) =>
-                                                checked ? [...prev, partner.id] : prev.filter((id) => id !== partner.id)
-                                            );
-                                        }}
-                                        aria-label={`Select ${partner.legalBusinessName}`}
-                                    />
-                                    <Avatar className="bg-primary/10 font-bold text-primary">
-                                        <AvatarFallback>
-                                            {(partner.user?.name || partner.legalBusinessName || "?").charAt(0).toUpperCase()}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                    <div className="min-w-0 flex-1 basis-40 break-words">
-                                        <div className="text-sm font-bold">
-                                            {partner.legalBusinessName}
-                                        </div>
-                                        <div className="text-xs text-muted-foreground">
-                                            {partner.user?.name} · {partner.user?.email}
-                                        </div>
-                                    </div>
-                                </div>
-                                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                    <Button variant="outline" size="sm" onClick={() => router.push(`/dashboard/settings/access/partners/${partner.id}`)}>
-                                        View Dashboard
-                                    </Button>
-                                    {partnersEnabled && (
-                                        <Button variant="outline" size="sm" onClick={() => setLoginDialogPartner(partner)}>
-                                            <UserPlus className="size-4" />
-                                            Add Login
-                                        </Button>
-                                    )}
-                                    <Badge variant="outline" className="rounded-md text-xs font-semibold">
-                                        {partner.gstin ? "GST Registered" : "Unregistered"}
-                                    </Badge>
-                                    <Badge
-                                        variant="outline"
-                                        className={
-                                            partner.status === "ACTIVE"
-                                                ? "rounded-md border-primary/20 bg-primary/10 text-xs font-semibold text-primary"
-                                                : "rounded-md border-border bg-muted text-xs font-semibold text-muted-foreground"
-                                        }
-                                    >
-                                        {partner.status}
-                                    </Badge>
-                                </div>
-                            </div>
-                            <details className="mt-4 rounded-xl border bg-surface-container-low p-3">
-                                <summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
-                                    <UsersRound className="size-4" />
-                                    Partner Logins ({logins.length})
-                                </summary>
-                                <div className="mt-3 space-y-2">
-                                    {logins.map((login) => (
-                                        <div key={login.id} className="grid min-w-0 gap-3 @min-[600px]/partners:grid-cols-2 rounded-lg bg-card p-3 @min-[950px]/partners:grid-cols-[minmax(0,1.4fr)_130px_150px_130px_110px] @min-[950px]/partners:items-end">
-                                            <div className="min-w-0 @min-[600px]/partners:col-span-2 @min-[950px]/partners:col-span-1">
-                                                <div className="break-words text-sm font-semibold">{login.user?.name || login.legalBusinessName}</div>
-                                                <div className="break-words text-xs text-muted-foreground">{login.user?.email}</div>
-                                            </div>
-                                            <div className="min-w-0 space-y-2"><Label htmlFor={`partner-login-partnerLoginRole-${login.id}`}> Login role</Label>
-                                            <Select
-                                                value={login.partnerLoginRole}
-                                                disabled={updatingProfileId === login.id || !partnersEnabled}
-                                                onValueChange={(value) => updatePartner(login, { partnerLoginRole: value as PartnerProfile["partnerLoginRole"] })}
-                                            >
-                                                <SelectTrigger id={`partner-login-partnerLoginRole-${login.id}`} className="w-full"><SelectValue /></SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="PRIMARY">Primary</SelectItem>
-                                                    <SelectItem value="MANAGER">Manager</SelectItem>
-                                                    <SelectItem value="MEMBER">Member</SelectItem>
-                                                    <SelectItem value="FINANCE">Finance</SelectItem>
-                                                </SelectContent>
-                                            </Select></div>
-                                            <div className="min-w-0 space-y-2"><Label htmlFor={`partner-login-parentPartnerProfileId-${login.id}`}> Reports to</Label>
-                                            <Select
-                                                value={login.parentPartnerProfileId || "__none__"}
-                                                disabled={updatingProfileId === login.id || login.id === partner.id || !partnersEnabled}
-                                                onValueChange={(value) => updatePartner(login, { parentPartnerProfileId: value === "__none__" ? null : value })}
-                                            >
-                                                <SelectTrigger id={`partner-login-parentPartnerProfileId-${login.id}`} className="w-full"><SelectValue /></SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="__none__">No parent</SelectItem>
-                                                    {logins.filter((candidate) => candidate.id !== login.id).map((candidate) => (
-                                                        <SelectItem key={candidate.id} value={candidate.id}>
-                                                            {candidate.user?.name || candidate.user?.email || candidate.id}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select></div>
-                                            <div className="min-w-0 space-y-2"><Label htmlFor={`partner-login-status-${login.id}`}> Status</Label>
-                                            <Select
-                                                value={login.status}
-                                                disabled={updatingProfileId === login.id || !partnersEnabled}
-                                                onValueChange={(value) => updatePartner(login, { status: value as PartnerProfile["status"] })}
-                                            >
-                                                <SelectTrigger id={`partner-login-status-${login.id}`} className="w-full"><SelectValue /></SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="ACTIVE">Active</SelectItem>
-                                                    <SelectItem value="SUSPENDED">Suspended</SelectItem>
-                                                </SelectContent>
-                                            </Select></div>
-                                            <label className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border bg-surface-container-low px-3 py-2 text-xs font-semibold">
-                                                Payouts
-                                                <Checkbox
-                                                    checked={login.canAccessPayouts}
-                                                    disabled={updatingProfileId === login.id || !partnersEnabled}
-                                                    onCheckedChange={(checked) => updatePartner(login, { canAccessPayouts: checked === true })}
-                                                />
-                                            </label>
-                                        </div>
-                                    ))}
-                                </div>
-                            </details>
-                        </div>
-                    )})}
+                <div className="overflow-hidden rounded-xl border bg-card">
+                    <Table data-phone-cards>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead className="w-9"><span className="sr-only">Select</span></TableHead>
+                                <TableHead>Partner</TableHead>
+                                <TableHead>Main contact</TableHead>
+                                <TableHead>Tax</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead>Sign-ins</TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {primaryPartners.map((partner) => {
+                                const logins = loginsFor(partner);
+                                return (
+                                    <TableRow key={partner.id} data-state={selectedPartnerIds.includes(partner.id) ? "selected" : undefined}>
+                                        <TableCell>
+                                            <Checkbox
+                                                checked={selectedPartnerIds.includes(partner.id)}
+                                                onCheckedChange={(checked) => setSelectedPartnerIds((prev) => checked ? [...prev, partner.id] : prev.filter((id) => id !== partner.id))}
+                                                aria-label={`Select ${partner.legalBusinessName}`}
+                                            />
+                                        </TableCell>
+                                        <TableCell className="max-w-[20rem] whitespace-normal">
+                                            <Link href={`/dashboard/settings/access/partners/${partner.id}`} className="break-words font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{partner.legalBusinessName}</Link>
+                                        </TableCell>
+                                        <TableCell data-label="Main contact" className="max-w-[20rem] whitespace-normal">
+                                            <span className="break-words">{partner.user?.name || "—"}</span>
+                                            {partner.user?.email ? <span className="block break-all text-xs text-muted-foreground">{partner.user.email}</span> : null}
+                                        </TableCell>
+                                        <TableCell data-label="Tax">{partner.gstin ? "GST registered" : "Not registered"}</TableCell>
+                                        <TableCell data-label="Status"><StatusBadge tone={partner.status === "ACTIVE" ? "success" : "neutral"} label={plainStatus(partner.status)} /></TableCell>
+                                        <TableCell data-label="Sign-ins">
+                                            <Button variant="ghost" size="sm" className="-ml-2" onClick={() => setLoginsPartnerId(partner.id)}>
+                                                <UsersRound className="size-4" />{logins.length} {logins.length === 1 ? "sign-in" : "sign-ins"}
+                                            </Button>
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                            {partnersEnabled ? <Button variant="ghost" size="sm" onClick={() => setLoginDialogPartner(partner)}><UserPlus className="size-4" />Add login</Button> : null}
+                                        </TableCell>
+                                    </TableRow>
+                                );
+                            })}
+                        </TableBody>
+                    </Table>
                 </div>
             )}
+
+            {/* A partner's sign-ins open in a window; each choice saves as soon as it is changed. */}
+            <StandardDialog
+                open={!!loginsPartner}
+                onClose={() => setLoginsPartnerId(null)}
+                title={loginsPartner ? `Sign-ins of ${loginsPartner.legalBusinessName}` : ""}
+                subtitle="A change saves as soon as you make it."
+                maxWidth="md"
+                actions={
+                    <>
+                        {partnersEnabled && loginsPartner ? <Button variant="outline" onClick={() => setLoginDialogPartner(loginsPartner)}><UserPlus className="size-4" />Add login</Button> : null}
+                        <Button onClick={() => setLoginsPartnerId(null)}>Done</Button>
+                    </>
+                }
+            >
+                <Table data-phone-cards>
+                    <TableHeader>
+                        <TableRow>
+                            <TableHead>Person</TableHead>
+                            <TableHead>Login role</TableHead>
+                            <TableHead>Reports to</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>Sees payouts</TableHead>
+                        </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                        {windowLogins.map((login) => (
+                            <TableRow key={login.id}>
+                                <TableCell className="max-w-[13rem] whitespace-normal">
+                                    <span className="break-words font-medium">{login.user?.name || login.legalBusinessName}</span>
+                                    <span className="block break-all text-xs text-muted-foreground">{login.user?.email}</span>
+                                </TableCell>
+                                <TableCell data-label="Login role">
+                                    <Select
+                                        value={login.partnerLoginRole}
+                                        disabled={updatingProfileId === login.id || !partnersEnabled}
+                                        onValueChange={(value) => updatePartner(login, { partnerLoginRole: value as PartnerProfile["partnerLoginRole"] })}
+                                    >
+                                        <SelectTrigger size="sm" aria-label={`Login role of ${login.user?.name || login.legalBusinessName}`} className="w-32"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="PRIMARY">Primary</SelectItem>
+                                            <SelectItem value="MANAGER">Manager</SelectItem>
+                                            <SelectItem value="MEMBER">Member</SelectItem>
+                                            <SelectItem value="FINANCE">Finance</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </TableCell>
+                                <TableCell data-label="Reports to">
+                                    <Select
+                                        value={login.parentPartnerProfileId || "__none__"}
+                                        disabled={updatingProfileId === login.id || login.id === loginsPartner?.id || !partnersEnabled}
+                                        onValueChange={(value) => updatePartner(login, { parentPartnerProfileId: value === "__none__" ? null : value })}
+                                    >
+                                        <SelectTrigger size="sm" aria-label={`Who ${login.user?.name || login.legalBusinessName} reports to`} className="w-40"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">Nobody</SelectItem>
+                                            {windowLogins.filter((candidate) => candidate.id !== login.id).map((candidate) => (
+                                                <SelectItem key={candidate.id} value={candidate.id}>{candidate.user?.name || candidate.user?.email || candidate.id}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </TableCell>
+                                <TableCell data-label="Status">
+                                    <Select
+                                        value={login.status}
+                                        disabled={updatingProfileId === login.id || !partnersEnabled}
+                                        onValueChange={(value) => updatePartner(login, { status: value as PartnerProfile["status"] })}
+                                    >
+                                        <SelectTrigger size="sm" aria-label={`Status of ${login.user?.name || login.legalBusinessName}`} className="w-32"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="ACTIVE">Active</SelectItem>
+                                            <SelectItem value="SUSPENDED">Suspended</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </TableCell>
+                                <TableCell data-label="Sees payouts">
+                                    <Switch
+                                        aria-label={`${login.user?.name || login.legalBusinessName} sees payouts`}
+                                        checked={login.canAccessPayouts}
+                                        disabled={updatingProfileId === login.id || !partnersEnabled}
+                                        onCheckedChange={(checked) => updatePartner(login, { canAccessPayouts: checked === true })}
+                                    />
+                                </TableCell>
+                            </TableRow>
+                        ))}
+                    </TableBody>
+                </Table>
+            </StandardDialog>
 
             <AddPartnerDialog
                 open={dialogOpen}

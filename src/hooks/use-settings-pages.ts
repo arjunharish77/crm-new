@@ -7,14 +7,15 @@ import { useCommunicationsEmailDomainsEnabled } from "@/hooks/use-communications
 
 // A page shows when its module is on (useModuleEnabled's rule), or its feature flag for the
 // few non-module items (useFeature).
-export function useVisibleSettingsPages() {
+// `when` false holds back the one request this makes (the Email domains switch) until it turns true.
+export function useVisibleSettingsPages(when = true) {
     const { user } = useAuth();
     const features: Record<string, boolean> = {
         payoutsEnabled: useFeature("payoutsEnabled"),
         gamificationEnabled: useFeature("gamificationEnabled"),
         apiAccessEnabled: useFeature("apiAccessEnabled"),
         // Communications P2: off unless a Super Admin turned Email domains on for this workspace.
-        communicationsEmailDomains: useCommunicationsEmailDomainsEnabled(),
+        communicationsEmailDomains: useCommunicationsEmailDomainsEnabled(when),
     };
     const entitlements = (user as any)?.moduleEntitlements ?? {};
     const isPlatformAdmin = !!user?.isPlatformAdmin;

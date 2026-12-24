@@ -92,7 +92,7 @@ export default function GDPRPage() {
             });
             setIsAdding(false);
             setNewRequest({ contactEmail: '', type: 'EXPORT' });
-            toast.success('GDPR request completed');
+            toast.success('Privacy request completed');
             fetchRequests();
         } catch (err: any) {
             toast.error(err?.message || 'Failed to create request');
@@ -122,108 +122,82 @@ export default function GDPRPage() {
         }
     };
 
+    const newButton = (variant?: "outline") => <Button variant={variant} onClick={() => setIsAdding(true)}><Plus className="size-4" />New request</Button>;
+
     return (
         <div className="min-w-0">
-            <PageHeader title="Data privacy requests" description="Manage data access and deletion requests." />
+            <PageHeader title="Data privacy requests" description="Export or erase a person's data when they ask." primaryAction={newButton()} />
+            <p className="mb-3 text-sm text-muted-foreground">A deletion request removes every lead, opportunity and activity with that email from this workspace. It can&apos;t be undone.</p>
 
-            <div className="flex flex-col gap-4">
-                <div className="flex items-start gap-2.5 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5 text-sm text-foreground">
-                    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
-                    <p>
-                        Initiating a &quot;DELETE&quot; request will permanently purge all leads, opportunities, and
-                        activities associated with that email across your entire tenant.
-                    </p>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between">
-                    <h2 className="text-base font-semibold">Request History</h2>
-                    <Button onClick={() => setIsAdding(true)}>
-                        <Plus className="size-4" />
-                        New Request
-                    </Button>
-                </div>
-
-                {loading ? (
-                    <TableSkeleton rows={5} columns={5} hasToolbar={false} />
-                ) : loadError ? (
-                    <ErrorState description="Privacy requests couldn't be loaded." onRetry={fetchRequests} />
-                ) : requests.length === 0 ? (
-                    <div className="rounded-xl border">
-                        <EmptyState
-                            icon={<ShieldCheck className="size-10 text-muted-foreground opacity-50" />}
-                            title="No privacy requests found"
-                        />
-                    </div>
-                ) : (
-                    <div className="overflow-hidden rounded-xl border">
-                        <Table>
-                            <TableHeader>
-                                <TableRow className="bg-primary/5">
-                                    <TableHead>Date</TableHead>
-                                    <TableHead>Contact Email</TableHead>
-                                    <TableHead>Type</TableHead>
-                                    <TableHead>Status</TableHead>
-                                    <TableHead>Actions</TableHead>
+            {loading ? (
+                <TableSkeleton rows={5} columns={5} hasToolbar={false} />
+            ) : loadError ? (
+                <ErrorState description="Privacy requests couldn't be loaded." onRetry={fetchRequests} />
+            ) : requests.length === 0 ? (
+                <EmptyState icon={<ShieldCheck />} title="No privacy requests yet" description="When someone asks for their data or to be forgotten, start the request here." action={newButton("outline")} />
+            ) : (
+                <div className="overflow-hidden rounded-xl border bg-card">
+                    <Table data-phone-cards>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Date</TableHead>
+                                <TableHead>Contact email</TableHead>
+                                <TableHead>Type</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {requests.map((req) => (
+                                <TableRow key={req.id}>
+                                    <TableCell>{formatWorkspaceDate(req.createdAt)}</TableCell>
+                                    <TableCell data-label="Contact email" className="max-w-[22rem] whitespace-normal break-all">{req.contactEmail}</TableCell>
+                                    <TableCell data-label="Type">
+                                        <span className="inline-flex items-center gap-1.5">
+                                            {req.type === 'EXPORT' ? <Download className="size-3.5 text-muted-foreground" aria-hidden /> : <Trash2 className="size-3.5 text-muted-foreground" aria-hidden />}
+                                            {req.type === 'EXPORT' ? 'Export' : req.type === 'DELETE' ? 'Deletion' : humanizeEnum(req.type)}
+                                        </span>
+                                    </TableCell>
+                                    <TableCell data-label="Status">
+                                        <Badge tone={STATUS_TONE[req.status] ?? 'neutral'}>{humanizeEnum(req.status)}</Badge>
+                                        {req.error ? <div className="mt-1 max-w-72 whitespace-normal break-words text-xs text-destructive">{req.error}</div> : null}
+                                    </TableCell>
+                                    <TableCell className="text-right">
+                                        {canDownload(req) ? (
+                                            <Button variant="ghost" size="sm" onClick={() => handleDownload(req)} isLoading={downloadingId === req.id}>
+                                                {downloadingId === req.id ? null : <Download className="size-4" />}
+                                                Download
+                                            </Button>
+                                        ) : null}
+                                    </TableCell>
                                 </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {requests.map((req) => (
-                                    <TableRow key={req.id}>
-                                        <TableCell>{formatWorkspaceDate(req.createdAt)}</TableCell>
-                                        <TableCell>{req.contactEmail}</TableCell>
-                                        <TableCell>
-                                            <Badge variant="outline" className="gap-1">
-                                                {req.type === 'EXPORT' ? (
-                                                    <Download className="size-3" />
-                                                ) : (
-                                                    <Trash2 className="size-3" />
-                                                )}
-                                                {humanizeEnum(req.type)}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell>
-                                            <Badge tone={STATUS_TONE[req.status] ?? 'neutral'}>{humanizeEnum(req.status)}</Badge>
-                                            {req.error ? <div className="mt-1 max-w-72 whitespace-normal break-words text-xs text-destructive">{req.error}</div> : null}
-                                        </TableCell>
-                                        <TableCell>
-                                            {canDownload(req) ? (
-                                                <Button variant="ghost" size="sm" onClick={() => handleDownload(req)} isLoading={downloadingId === req.id}>
-                                                    {downloadingId === req.id ? null : <Download className="size-4" />}
-                                                    Download
-                                                </Button>
-                                            ) : null}
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                        {requests.length >= REQUEST_HISTORY_LIMIT ? (
-                            <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-                                Showing the {formatCount(REQUEST_HISTORY_LIMIT)} most recent requests. Older ones aren&apos;t listed here.
-                            </p>
-                        ) : null}
-                    </div>
-                )}
-            </div>
+                            ))}
+                        </TableBody>
+                    </Table>
+                    {requests.length >= REQUEST_HISTORY_LIMIT ? (
+                        <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+                            Showing the {formatCount(REQUEST_HISTORY_LIMIT)} most recent requests. Older ones aren&apos;t listed here.
+                        </p>
+                    ) : null}
+                </div>
+            )}
 
             <StandardDialog
                 open={isAdding}
                 onClose={() => setIsAdding(false)}
-                title="New Privacy Request"
-                icon={<ShieldCheck className="size-4" />}
+                title="New privacy request"
+                maxWidth="xs"
                 actions={
                     <>
                         <Button variant="outline" onClick={() => setIsAdding(false)}>Cancel</Button>
-                        <Button onClick={handleCreateRequest}>Initiate Request</Button>
+                        <Button onClick={handleCreateRequest}>Start request</Button>
                     </>
                 }
             >
-                <div className="flex flex-col gap-4 pb-1">
-                    <p className="text-sm text-muted-foreground">
-                        Enter the email of the person making the request. We will search all modules for matching records.
-                    </p>
+                <div className="flex flex-col gap-3 pb-1">
+                    <p className="text-sm text-muted-foreground">Enter the email of the person who asked. Every record with that email is found.</p>
                     <div className="space-y-1.5">
-                        <Label htmlFor="gdpr-email">Contact Email</Label>
+                        <Label htmlFor="gdpr-email">Contact email</Label>
                         <Input
                             id="gdpr-email"
                             value={newRequest.contactEmail}
@@ -231,20 +205,19 @@ export default function GDPRPage() {
                             placeholder="customer@example.com"
                         />
                     </div>
-                    <div className="h-px bg-border" />
                     <div className="space-y-2">
-                        <Label>Request Type</Label>
+                        <Label>Request type</Label>
                         <RadioGroup
                             value={newRequest.type}
                             onValueChange={(value) => setNewRequest({ ...newRequest, type: value })}
                         >
                             <label className="flex items-center gap-2 text-sm">
                                 <RadioGroupItem value="EXPORT" id="gdpr-type-export" />
-                                Data Export (Subject Access Request)
+                                Export their data
                             </label>
                             <label className="flex items-center gap-2 text-sm">
                                 <RadioGroupItem value="DELETE" id="gdpr-type-delete" />
-                                Data Deletion (Right to be Forgotten)
+                                Delete their data (can&apos;t be undone)
                             </label>
                         </RadioGroup>
                     </div>

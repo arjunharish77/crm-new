@@ -1,26 +1,26 @@
 "use client";
 
 import { CustomFieldList } from "@/components/common/custom-field-list";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { AudioLines, ClipboardList, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Star, Users } from "lucide-react";
+import { AudioLines, ClipboardList, GitMerge, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Sparkles, Star, Users } from "lucide-react";
+import { useBackToList } from "@/hooks/use-back-to-list";
 import { apiFetch } from "@/lib/api";
 import { Opportunity, OpportunityStageHistory, StageDefinition } from "@/types/opportunities";
 import { CreateActivityDialog } from "@/app/dashboard/activities/create-activity-dialog";
 import { EditOpportunityDialog } from "../edit-opportunity-dialog";
-import { ErrorState } from "@/components/common/error-state";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
 import { ExternalPushDialog } from "@/components/integrations/external-push-dialog";
 import { ExternalPushBadge } from "@/components/integrations/external-push-badge";
 import { LogCallOutcomeDialog } from "@/components/telephony/log-call-outcome-dialog";
-import { CallRecordingsPanel } from "@/components/telephony/call-recordings-panel";
 import { RecordShareDialog } from "@/components/common/record-share-dialog";
 import { RecordHistory } from "@/components/governance/record-history";
 import { RelatedTasksPanel } from "@/components/tasks/related-tasks-panel";
+import { NextTaskSection, type NextTaskRow } from "@/components/tasks/next-task-section";
+import { useMergeFromRecord } from "@/components/records/merge-from-record";
 import { ApplyPlaybookDialog } from "@/components/tasks/apply-playbook-dialog";
-import { CommunicationEventsPanel } from "@/components/communications/communication-events-panel";
 import { ContactFlagsCard } from "@/components/leads/contact-flags-card";
 import { RecordDetailsList, opportunityDetailValues, useRecordLayout } from "@/components/records/record-details";
 import { CreateCaseButton } from "@/components/cases/create-case-button";
@@ -28,6 +28,7 @@ import { SendEmailButton } from "@/components/communications/composer/send-email
 import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
 import { useEmailComposer } from "@/components/communications/composer/use-email-composer";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { WhatsAppButton } from "@/components/whatsapp/whatsapp-button";
 import { canUseApplications } from "@/lib/application-access";
 import { CreateApplicationDialog } from "@/components/applications/create-application-dialog";
 import { PredictiveScorePanel } from "@/components/scoring/predictive-score";
@@ -36,9 +37,12 @@ import { CallScriptPanel } from "@/components/telephony/call-script-panel";
 import { AiAssistantPanel } from "@/components/ai/ai-assistant-panel";
 import { OpportunityStageHistoryList } from "@/components/opportunities/opportunity-stage-history";
 import { StagePath } from "@/components/opportunities/stage-path";
-import { DetailPageHeader, type DetailMenuItem } from "@/components/detail-shell/detail-page-header";
+import { DetailMenuItems, DetailPageHeader, type DetailMenuItem } from "@/components/detail-shell/detail-page-header";
+import { LinkedRecordsPanel, linkedTabLabel, tabCountLabel, useLinkedApplications, useLinkedCases } from "@/components/detail-shell/linked-records";
+import { RecordCommunications } from "@/components/detail-shell/record-communications";
+import { RecordLoadErrorState, recordLoadError, type RecordLoadError } from "@/components/detail-shell/record-load-error";
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
-import { WorkspaceTabs } from "@/components/detail-shell/workspace-tabs";
+import { WorkspaceTabPanel, WorkspaceTabs } from "@/components/detail-shell/workspace-tabs";
 import { RecordAddDialog, type ComposerMode } from "@/components/detail-shell/record-composer";
 import { RecordActivityFeed } from "@/components/detail-shell/record-activity-feed";
 import { OwnerControl } from "@/components/detail-shell/owner-control";
@@ -49,7 +53,7 @@ import { useRecordTitle } from "@/components/app-states/page-title";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/providers/auth-provider";
 import { useClickToCall } from "@/hooks/use-click-to-call";
 import { useCanCreateAnyType, useRecordAccess } from "@/hooks/use-record-access";
@@ -61,7 +65,7 @@ import { formatMoney } from "@/lib/display/format";
 import { statusDisplay } from "@/lib/display/status";
 import { PhoneText } from "@/components/common/phone-text";
 
-const TABS = ["activity", "details", "tasks", "stages", "communications", "scoring", "history"] as const;
+const TABS = ["activity", "details", "tasks", "stages", "applications", "cases", "communications", "scoring", "history"] as const;
 type Tab = (typeof TABS)[number];
 
 function hasIntegrationsPermission(user: any) {
@@ -81,6 +85,7 @@ function canManageSharing(user: any, opportunity: any) {
 export default function OpportunityDetailPage() {
     const params = useParams();
     const router = useRouter();
+    const goBack = useBackToList("/dashboard/opportunities");
     const { user } = useAuth();
     const { layout: recordLayout } = useRecordLayout();
     const { can, canChangeOwner, canWriteNotes } = useRecordAccess();
@@ -94,15 +99,17 @@ export default function OpportunityDetailPage() {
     const dataPlatformEnabled = useModuleEnabled("DATA_PLATFORM");
     // The Scoring tab only exists while model scoring is switched on.
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
+    const merge = useMergeFromRecord({ entityType: "OPPORTUNITY", recordId: opportunityId, onMerged: () => { loadData(); setFeedKey((key) => key + 1); } });
     const { call: placeClickToCall } = useClickToCall();
 
     const [opportunity, setOpportunity] = useState<Opportunity | null>(null);
     useRecordTitle(opportunity?.title);
     const [history, setHistory] = useState<OpportunityStageHistory[]>([]);
-    const [taskCount, setTaskCount] = useState(0);
+    const [tasks, setTasks] = useState<NextTaskRow[]>([]);
     const [loading, setLoading] = useState(true);
-    const [loadError, setLoadError] = useState<string | null>(null);
-    const [tab, setTab] = useUrlState<Tab>("tab", "activity", { allowed: modelScoringOn ? TABS : TABS.filter((name) => name !== "scoring") });
+    const [loadError, setLoadError] = useState<RecordLoadError | null>(null);
+    const applicationsOn = catalogEnabled && canUseApplications(user, "read");
+    const [tab, setTab] = useUrlState<Tab>("tab", "activity", { allowed: TABS.filter((name) => (name !== "scoring" || modelScoringOn) && (name !== "applications" || applicationsOn) && (name !== "cases" || serviceDeskEnabled)) });
     const [feedKey, setFeedKey] = useState(0);
     const [tasksRefreshKey, setTasksRefreshKey] = useState(0);
     const [isFavorite, setIsFavorite] = useState(false);
@@ -118,8 +125,11 @@ export default function OpportunityDetailPage() {
     const [showPlaybookDialog, setShowPlaybookDialog] = useState(false);
     const [showShareDialog, setShowShareDialog] = useState(false);
     const [showVoiceBotDialog, setShowVoiceBotDialog] = useState(false);
-    // "Send email" (piece 2): to the linked lead's address; one context for the header button, the phone bar and the composer.
-    const emailComposer = useEmailComposer("OPPORTUNITY", opportunityId, opportunity?.lead?.email ?? null);
+    // It waits for the opportunity, so its data is fetched once. "Send email" (piece 2): to the linked lead's address; one context for the header button, the phone bar and the composer.
+    const emailComposer = useEmailComposer("OPPORTUNITY", opportunity ? opportunityId : null, opportunity?.lead?.email ?? null);
+
+    const applications = useLinkedApplications({ entityType: "OPPORTUNITY", entityId: opportunityId }, applicationsOn);
+    const cases = useLinkedCases({ entityType: "OPPORTUNITY", entityId: opportunityId }, serviceDeskEnabled && !!opportunity);
 
     const loadData = useCallback(async () => {
         setLoadError(null);
@@ -133,18 +143,30 @@ export default function OpportunityDetailPage() {
             recordRecentView("opportunity", opportunityId, opp?.title || "Opportunity");
             setIsFavorite(isFavoriteRecord("opportunity", opportunityId));
             setHistory(Array.isArray(histData) ? histData : []);
-            setTaskCount(Array.isArray(taskData) ? taskData.length : 0);
-        } catch {
-            setLoadError("This opportunity couldn't be loaded.");
+            setTasks(Array.isArray(taskData) ? taskData : []);
+        } catch (error) {
+            setLoadError(recordLoadError(error));
         } finally {
             setLoading(false);
         }
     }, [opportunityId]);
-    useEffect(() => { if (opportunityId) loadData(); }, [opportunityId, loadData]);
+    // Once per record, also when React runs effects twice in development.
+    const loadedFor = useRef<string | null>(null);
+    useEffect(() => {
+        if (!opportunityId || loadedFor.current === opportunityId) return;
+        loadedFor.current = opportunityId;
+        loadData();
+    }, [opportunityId, loadData]);
     // Refetch when the header's Create menu adds something here (no full reload).
     useRecordsChanged(["activity", "task", "opportunity"], () => { loadData(); setFeedKey((key) => key + 1); });
 
     // "Add note" / "Add task" open a dialog (they used to be a form inline above the history).
+    const [aiOpen, setAiOpen] = useState(false);
+    // One custom field changed on the Details tab.
+    const saveCustomField = async (key: string, value: unknown) => {
+        const saved = await apiFetch<Opportunity>(`/opportunities/${opportunityId}`, { method: "PATCH", body: JSON.stringify({ customFields: { [key]: value } }) });
+        setOpportunity((current) => (current ? { ...current, customFields: (saved as any)?.customFields ?? { ...(current as any).customFields, [key]: value } } : current));
+    };
     const [addMode, setAddMode] = useState<ComposerMode | null>(null);
     const focusComposer = (mode: ComposerMode) => setAddMode(mode);
 
@@ -203,16 +225,16 @@ export default function OpportunityDetailPage() {
             </div>
         );
     }
-    if (loadError) return <ErrorState description={loadError} onRetry={loadData} />;
-    if (!opportunity) {
-        return <ErrorState kind="permission" title="Opportunity not found" description="It may have been deleted, or you may not have access to it." action={<Button variant="outline" asChild><Link href="/dashboard/opportunities">Back to opportunities</Link></Button>} />;
+    if (loadError || !opportunity) {
+        return <RecordLoadErrorState error={loadError ?? "no-access"} noun="opportunity" listHref="/dashboard/opportunities" listLabel="Back to opportunities" onRetry={loadData} />;
     }
 
     const stages = opportunity.opportunityType?.stages ?? [];
     const currentStage = stages.find((stage) => stage.id === opportunity.stageId) ?? opportunity.stage;
     const lead = opportunity.lead;
     // Click-to-call only (no tel: links); a hidden number is still callable by record.
-    const canCall = telephonyEnabled && !!lead && !lead.phoneReviewReason && (!!lead.phone || !!lead.phoneHidden);
+    const hasLeadPhone = !!lead && !lead.phoneReviewReason && (!!lead.phone || !!lead.phoneHidden);
+    const canCall = telephonyEnabled && hasLeadPhone;
     const callLead = () => { if (lead) void placeClickToCall(lead.phone || null, { leadId: opportunity.leadId, opportunityId: opportunity.id, label: lead.name }); };
     const openEmailComposer = async () => { const reason = await emailComposer.openComposer(); if (reason) toast.error(reason); };
     const closeOverdue = !!opportunity.expectedCloseDate && isPastDate(opportunity.expectedCloseDate) && !currentStage?.isClosed;
@@ -227,17 +249,24 @@ export default function OpportunityDetailPage() {
         <Button size="sm" onClick={() => setShowActivityDialog(true)}><Plus className="size-4" />Log activity</Button>
     );
 
+    // "+ Add": anything new on this opportunity, each under its own permission.
+    const addItems: DetailMenuItem[] = [
+        { label: "Note", icon: <NotebookPen className="size-4" />, onSelect: () => focusComposer("note"), hidden: !canAddNote },
+        { label: "Task", icon: <ListPlus className="size-4" />, onSelect: () => focusComposer("task") },
+        { label: "Other activity", icon: <Plus className="size-4" />, onSelect: () => setShowActivityDialog(true), hidden: !telephonyEnabled || !canLogActivity },
+        { label: "Case", icon: <LifeBuoy className="size-4" />, onSelect: () => setShowCaseDialog(true), hidden: !serviceDeskEnabled, separatorBefore: true },
+        { label: "Application", icon: <GraduationCap className="size-4" />, onSelect: () => setShowApplicationDialog(true), hidden: !catalogEnabled || !canUseApplications(user, "create") },
+    ];
     const menuItems: DetailMenuItem[] = [
         { label: "Edit opportunity", icon: <Pencil className="size-4" />, onSelect: () => setShowEditDialog(true), hidden: !canEditOpportunity },
-        { label: "Log other activity", icon: <Plus className="size-4" />, onSelect: () => setShowActivityDialog(true), hidden: !telephonyEnabled || !canLogActivity },
+        { label: "AI assistant", icon: <Sparkles className="size-4" />, onSelect: () => setAiOpen(true) },
         { label: "Call with voice bot", icon: <AudioLines className="size-4" />, onSelect: () => setShowVoiceBotDialog(true), hidden: !voiceBotCalling.canCall || !lead?.phone || !!lead.phoneReviewReason },
-        { label: "Create case", icon: <LifeBuoy className="size-4" />, onSelect: () => setShowCaseDialog(true), hidden: !serviceDeskEnabled },
-        { label: "Start application", icon: <GraduationCap className="size-4" />, onSelect: () => setShowApplicationDialog(true), hidden: !catalogEnabled || !canUseApplications(user, "create") },
         { label: "Apply task playbook", icon: <ClipboardList className="size-4" />, onSelect: () => setShowPlaybookDialog(true) },
         { label: "Share", icon: <Users className="size-4" />, onSelect: () => setShowShareDialog(true), hidden: !canManageSharing(user, opportunity), separatorBefore: true },
+        { label: "Merge with another opportunity", icon: <GitMerge className="size-4" />, onSelect: merge.start, hidden: !merge.canMerge },
         { label: "Push to external system", icon: <Share2 className="size-4" />, onSelect: () => setShowPushDialog(true), hidden: !(hasIntegrationsPermission(user) && dataPlatformEnabled) },
         {
-            label: isFavorite ? "Remove from favorites" : "Add to favorites",
+            label: isFavorite ? "Remove from favourites" : "Add to favourites",
             icon: <Star className={isFavorite ? "size-4 fill-amber-500 text-amber-500" : "size-4"} />,
             onSelect: () => { toggleFavoriteRecord("opportunity", opportunity.id, opportunity.title || "Opportunity"); setIsFavorite((current) => !current); },
         },
@@ -246,7 +275,7 @@ export default function OpportunityDetailPage() {
     return (
         <div className="mx-auto min-w-0 max-w-[1440px] pb-20 md:pb-0">
             <DetailPageHeader
-                onBack={() => router.back()}
+                onBack={goBack}
                 title={opportunity.title}
                 subtitle={[formatMoney(opportunity.amount ?? 0), opportunity.opportunityType?.name, lead?.name].filter(Boolean).join(" · ")}
                 meta={<>
@@ -256,14 +285,13 @@ export default function OpportunityDetailPage() {
                 quickActions={<>
                     {logActivityButton}
                     <SendEmailButton blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                    {canAddNote ? <Button size="sm" variant="outline" onClick={() => focusComposer("note")}><NotebookPen className="size-4" />Add note</Button> : null}
-                    <Button size="sm" variant="outline" onClick={() => focusComposer("task")}><ListPlus className="size-4" />Add task</Button>
-                    <AiAssistantPanel entityType="OPPORTUNITY" entityId={opportunity.id} entityLabel={opportunity.title} recipientEmail={lead?.email} recipientPhone={lead?.phone} />
+                    {opportunity.leadId ? <WhatsAppButton leadId={opportunity.leadId} hasPhone={hasLeadPhone} /> : null}
                     <ContextualFormsPanel placement="OPPORTUNITY_DETAIL" context={{ leadId: opportunity.leadId, opportunityId: opportunity.id }} entityData={opportunity} onSaved={loadData} />
                 </>}
+                addItems={addItems}
                 menuItems={menuItems}
-                mobileActionBar
             />
+            <AiAssistantPanel open={aiOpen} onOpenChange={setAiOpen} entityType="OPPORTUNITY" entityId={opportunity.id} entityLabel={opportunity.title} recipientEmail={lead?.email} recipientPhone={lead?.phone} />
 
             {stages.length ? (
                 <div className="mb-4">
@@ -276,6 +304,7 @@ export default function OpportunityDetailPage() {
             <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
                 <aside aria-label="Opportunity summary" className="order-2 min-w-0 space-y-4 lg:order-none lg:sticky lg:top-[calc(var(--app-header-offset,56px)+64px)]">
                     <Card className="gap-0 py-0">
+                        <NextTaskSection tasks={tasks} onOpen={() => setTab("tasks")} />
                         <section aria-labelledby="opp-facts-heading" className="border-b px-4 pb-2 pt-4">
                             {/* Opportunity Details (owner, 22 Dec 2026): the fields an admin picked in Settings › Data › Record details. */}
                             <h2 id="opp-facts-heading" className="text-sm font-semibold">Opportunity Details</h2>
@@ -286,7 +315,7 @@ export default function OpportunityDetailPage() {
                             <h2 id="opp-lead-heading" className="mb-2 text-sm font-semibold">Lead</h2>
                             {lead ? (
                                 <div className="space-y-2 text-sm">
-                                    <Link href={`/dashboard/leads/${opportunity.leadId}`} className="block font-medium hover:underline">{lead.name}</Link>
+                                    <Link href={`/dashboard/leads/${opportunity.leadId}`} className="block break-words font-medium hover:underline">{lead.name}</Link>
                                     <ul className="space-y-1.5">
                                         <li className="flex min-w-0 items-center gap-2">
                                             <Mail className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -310,7 +339,7 @@ export default function OpportunityDetailPage() {
                             ) : <p className="text-sm text-muted-foreground">No linked lead.</p>}
                         </section>
                         {lead ? <ContactFlagsCard entityType="OPPORTUNITY" entityId={opportunity.id} /> : null}
-                        <div className="p-2"><CallScriptPanel recordType="OPPORTUNITY" recordId={opportunity.id} /></div>
+                        <div className="p-2 empty:hidden"><CallScriptPanel recordType="OPPORTUNITY" recordId={opportunity.id} /></div>
                     </Card>
                     <NextBestActionPanel recordType="OPPORTUNITY" recordId={opportunity.id} />
                 </aside>
@@ -323,23 +352,25 @@ export default function OpportunityDetailPage() {
                             tabs={[
                                 { value: "activity", label: "Activity" },
                                 { value: "details", label: "Details" },
-                                { value: "tasks", label: `Tasks (${taskCount})` },
+                                { value: "tasks", label: tabCountLabel("Tasks", tasks.length) },
                                 { value: "stages", label: `Stage history (${history.length})` },
+                                ...(applicationsOn ? [{ value: "applications" as const, label: linkedTabLabel("Applications", applications) }] : []),
+                                ...(serviceDeskEnabled && !cases.denied ? [{ value: "cases" as const, label: linkedTabLabel("Cases", cases) }] : []),
                                 { value: "communications", label: "Communications" },
                                 ...(modelScoringOn ? [{ value: "scoring" as const, label: "Scoring" }] : []),
                                 { value: "history", label: "History" },
                             ]}
                         />
 
-                        <div className="p-3 md:p-4">
+                        <WorkspaceTabPanel value={tab}>
                             {tab === "activity" && (
                                 <div className="space-y-4">
-                                    <RecordActivityFeed entityType="opportunity" entityId={opportunity.id} refreshKey={feedKey} />
+                                    <RecordActivityFeed entityType="opportunity" entityId={opportunity.id} refreshKey={feedKey} canWriteNotes={canAddNote} />
                                 </div>
                             )}
 
                             {tab === "details" && (
-                                <div className="grid gap-x-8 md:grid-cols-2">
+                                <div className="grid gap-x-5 md:grid-cols-2">
                                     <DescriptionList items={[
                                         { label: "Title", value: opportunity.title },
                                         { label: "Type", value: opportunity.opportunityType?.name },
@@ -354,66 +385,61 @@ export default function OpportunityDetailPage() {
                                         { label: "Created", value: formatWorkspaceDateTime(opportunity.createdAt) },
                                         { label: "Updated", value: formatWorkspaceDateTime(opportunity.updatedAt) },
                                     ]} />
-                                    <CustomFieldList objectType="OPPORTUNITY" typeId={opportunity.opportunityTypeId} values={(opportunity as any).customFields} className="md:col-span-2" />
-                                    <div className="md:col-span-2"><Button variant="outline" size="sm" className="mt-3" onClick={() => setShowEditDialog(true)}><Pencil className="size-4" />Edit opportunity</Button></div>
+                                    <CustomFieldList objectType="OPPORTUNITY" typeId={opportunity.opportunityTypeId} values={(opportunity as any).customFields} className="md:col-span-2" onSave={canEditOpportunity ? saveCustomField : undefined} />
+                                    {canEditOpportunity ? <div className="md:col-span-2"><Button variant="outline" size="sm" className="mt-3" onClick={() => setShowEditDialog(true)}><Pencil className="size-4" />Edit opportunity</Button></div> : null}
                                 </div>
                             )}
 
-                            {tab === "tasks" && (
-                                <div className="space-y-2">
-                                    <div className="flex justify-end">
-                                        <Button variant="outline" size="sm" onClick={() => setShowPlaybookDialog(true)}><ClipboardList className="size-4" />Apply playbook</Button>
-                                    </div>
-                                    <RelatedTasksPanel key={tasksRefreshKey} leadId={opportunity.leadId} opportunityId={opportunity.id} currentUserId={user?.id} />
-                                </div>
-                            )}
+                            {tab === "tasks" && <RelatedTasksPanel key={tasksRefreshKey} leadId={opportunity.leadId} opportunityId={opportunity.id} currentUserId={user?.id} recordName={opportunity.title || "Opportunity"} onLoaded={setTasks} />}
 
                             {tab === "stages" && <OpportunityStageHistoryList history={history} />}
 
-                            {tab === "communications" && (
-                                <div className="space-y-4">
-                                    <CommunicationEventsPanel entityType="OPPORTUNITY" entityId={opportunity.id} />
-                                    <CallRecordingsPanel entityType="OPPORTUNITY" entityId={opportunity.id} />
-                                </div>
-                            )}
+                            {tab === "applications" && applicationsOn && <LinkedRecordsPanel linked={applications} noun="application" nouns="Applications" createLabel="Start application" onCreate={canUseApplications(user, "create") ? () => setShowApplicationDialog(true) : undefined} />}
+
+                            {tab === "cases" && serviceDeskEnabled && !cases.denied && <LinkedRecordsPanel linked={cases} noun="case" nouns="Cases" createLabel="Create case" onCreate={() => setShowCaseDialog(true)} />}
+
+                            {tab === "communications" && <RecordCommunications entityType="OPPORTUNITY" entityId={opportunity.id} />}
 
                             {tab === "scoring" && modelScoringOn && <PredictiveScorePanel recordType="OPPORTUNITY" recordId={opportunity.id} score={opportunity.predictiveScore} />}
 
                             {tab === "history" && <RecordHistory entityType="OPPORTUNITY" entityId={opportunity.id} />}
-                        </div>
+                        </WorkspaceTabPanel>
                     </Card>
                 </div>
             </div>
 
             {/* Phones (decision 10): a bottom action bar -- Call · Log · Note · More. */}
-            <nav aria-label="Opportunity actions" className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t bg-card px-2 py-1.5 md:hidden">
+            <nav aria-label="Opportunity actions" className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t bg-card px-1 py-1.5 md:hidden">
                 {canCall ? (
-                    <button type="button" onClick={callLead} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</button>
+                    <button type="button" onClick={callLead} className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</button>
                 ) : null}
                 <SendEmailButton variant="bar" blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                {telephonyEnabled || canLogActivity ? <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><Plus className="size-5" aria-hidden />{telephonyEnabled ? "Disposition" : "Log"}</button> : null}
-                {canAddNote ? <button type="button" onClick={() => focusComposer("note")} className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button> : null}
+                {opportunity.leadId ? <WhatsAppButton variant="bar" leadId={opportunity.leadId} hasPhone={hasLeadPhone} /> : null}
+                {telephonyEnabled || canLogActivity ? <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><Plus className="size-5" aria-hidden />{telephonyEnabled ? "Disposition" : "Log"}</button> : null}
+                {canAddNote ? <button type="button" onClick={() => focusComposer("note")} className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button> : null}
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                        <button type="button" className="flex flex-col items-center gap-0.5 px-3 py-1 text-xs"><MoreHorizontal className="size-5" aria-hidden />More</button>
+                        <button data-record-menu="" type="button" className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><MoreHorizontal className="size-5" aria-hidden />More</button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" side="top">
-                        {menuItems.filter((item) => !item.hidden).map((item) => (
-                            <DropdownMenuItem key={item.label} onSelect={item.onSelect}>{item.icon}{item.label}</DropdownMenuItem>
-                        ))}
+                        {/* Note has its own button on this bar. */}
+                        <DetailMenuItems items={addItems.filter((item) => item.label !== "Note").map((item) => ({ ...item, label: `Add ${item.label.toLowerCase()}`, separatorBefore: false }))} />
+                        <DropdownMenuSeparator />
+                        <DetailMenuItems items={menuItems} />
                     </DropdownMenuContent>
                 </DropdownMenu>
             </nav>
 
             <EditOpportunityDialog opportunity={opportunity} open={showEditDialog} onOpenChange={setShowEditDialog} onSuccess={loadData} />
             <EmailComposerDialog composer={emailComposer} recordLabel={lead?.name || opportunity.title} onSent={() => setFeedKey((key) => key + 1)} />
-            <RecordAddDialog entityType="opportunity" entityId={opportunity.id} mode={addMode} onClose={() => setAddMode(null)} onCreated={(kind) => { setFeedKey((key) => key + 1); if (kind === "task") { setTasksRefreshKey((key) => key + 1); loadData(); } }} />
+            <RecordAddDialog entityType="opportunity" entityId={opportunity.id} recordName={opportunity.title} leadId={opportunity.leadId} mode={addMode} onClose={() => setAddMode(null)} onCreated={(kind) => { setFeedKey((key) => key + 1); if (kind === "task") { setTasksRefreshKey((key) => key + 1); loadData(); } }} />
             <CreateActivityDialog open={showActivityDialog} onOpenChange={setShowActivityDialog} defaultLeadId={opportunity.leadId || undefined} defaultOpportunityId={opportunity.id} trigger={<span hidden />} onSuccess={() => { setFeedKey((key) => key + 1); loadData(); }} />
-            {showApplicationDialog ? <CreateApplicationDialog open onClose={() => setShowApplicationDialog(false)} defaults={{ leadId: opportunity.leadId, opportunityId: opportunity.id }} /> : null}
-            {serviceDeskEnabled ? <CreateCaseButton open={showCaseDialog} onOpenChange={setShowCaseDialog} relatedOpportunityId={opportunity.id} relatedLeadId={opportunity.leadId || undefined} requesterName={lead?.name} requesterEmail={lead?.email} requesterPhone={lead?.phoneReviewReason ? null : lead?.phone} /> : null}
+            {showApplicationDialog ? <CreateApplicationDialog open onClose={() => { setShowApplicationDialog(false); applications.reload(); }} defaults={{ leadId: opportunity.leadId, opportunityId: opportunity.id }} /> : null}
+            {serviceDeskEnabled ? <CreateCaseButton open={showCaseDialog} onOpenChange={(next) => { setShowCaseDialog(next); if (!next) cases.reload(); }} relatedOpportunityId={opportunity.id} relatedLeadId={opportunity.leadId || undefined} requesterName={lead?.name} requesterEmail={lead?.email} requesterPhone={lead?.phoneReviewReason ? null : lead?.phone} /> : null}
             <ExternalPushDialog open={showPushDialog} onClose={() => setShowPushDialog(false)} leadId={opportunity.leadId} opportunityId={opportunity.id} onPushed={() => setPushRefreshKey((key) => key + 1)} />
             {telephonyEnabled && <LogCallOutcomeDialog open={showLogOutcomeDialog} onClose={() => setShowLogOutcomeDialog(false)} leadId={opportunity.leadId} opportunityId={opportunity.id} onLogged={() => { setFeedKey((key) => key + 1); loadData(); }} />}
             <CallWithVoiceBotDialog open={showVoiceBotDialog} onClose={() => setShowVoiceBotDialog(false)} count={1} noun={["opportunity", "opportunities"]} recordName={opportunity.title} resolveTargets={async () => [{ opportunityId: opportunity.id }]} />
+            {merge.element}
             <RecordShareDialog open={showShareDialog} onClose={() => setShowShareDialog(false)} recordType="opportunities" recordId={opportunity.id} recordLabel={opportunity.title} />
             <ApplyPlaybookDialog open={showPlaybookDialog} onClose={() => setShowPlaybookDialog(false)} leadId={opportunity.leadId} opportunityId={opportunity.id} targetModule="OPPORTUNITY" onApplied={() => setTasksRefreshKey((key) => key + 1)} />
         </div>

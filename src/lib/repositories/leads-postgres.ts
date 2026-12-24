@@ -15,15 +15,17 @@ import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry, type FilterValueKind } from "@/lib/query-filters";
+import { filterTimeZone, listFilterColumns, searchClause } from "@/lib/server/list-filters";
+import { hideLeadInText, isFieldHidden } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
-import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
+import { applyRecordScopeClause, applyTaskScopeClause } from "@/lib/server/record-scope";
 import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { loadActiveLeadScoringRules, ruleScoreForLead } from "@/lib/server/lead-rule-score";
 import { isSystemSource, type ChangeSource } from "@/lib/change-source";
-import { writeAuditRow } from "@/lib/server/audit-write";
+import { writeAuditRow, writeDeleteAuditRows } from "@/lib/server/audit-write";
 import { applySuppressedAddressToLead } from "@/lib/server/contact-flags";
 import { applyFlagIntakeToLead, type FlagIntake } from "@/lib/server/contact-flag-intake";
 
@@ -127,7 +129,7 @@ async function prepareLeadFilters(user: TenantUser, filters: LeadFilterInput[] |
 // duplicating or approximating this logic -- see the aggregate functions below and in
 // opportunities-postgres.ts for why. Still the single source of truth for Lead's own
 // tenant/soft-merge/record-scope filtering; nothing about its own logic changed.
-export function buildLeadWhere(user: TenantUser, filters: LeadFilterInput[] | null, customColumns?: Map<string, FilterColumnEntry>) {
+export function buildLeadWhere(user: TenantUser, filters: LeadFilterInput[] | null, customColumns?: Map<string, FilterColumnEntry>, timeZone?: string) {
   const clauses: string[] = [];
   const values: unknown[] = [];
 
@@ -157,10 +159,23 @@ export function buildLeadWhere(user: TenantUser, filters: LeadFilterInput[] | nu
   // buildGroupedFilterClause in query-filters.ts. Previously they were resolved into a record-id
   // list by a separate query and ANDed onto the whole where clause here, which silently turned a
   // top-level OR mixing a normal field and a score field into an intersection.
-  const columns = customColumns?.size ? new Map([...LEAD_FILTER_COLUMNS, ...customColumns]) : LEAD_FILTER_COLUMNS;
-  buildGroupedFilterClause(clauses, values, normalizeLeadFilters(filters), columns, undefined, user.tenantId);
+  buildGroupedFilterClause(clauses, values, normalizeLeadFilters(filters), leadFilterColumns(user, customColumns), timeZone, user.tenantId);
 
   return { sql: clauses.length ? `where ${clauses.join(" and ")}` : "", values };
+}
+
+const leadFilterColumns = (user: TenantUser, customColumns?: Map<string, FilterColumnEntry>) => listFilterColumns(user, '"Lead"', LEAD_FILTER_COLUMNS, customColumns);
+
+/**
+ * `where …` (unqualified "Lead" columns) for the leads this person's list shows with these filters.
+ * strictFilters: refuse a filter that can't be applied instead of skipping it.
+ */
+export async function leadListWhere(user: TenantUser, filters: LeadFilterInput[] | LeadFilterInput | null, strictFilters = false) {
+  const resolvedFilters = await prepareLeadFilters(user, filters);
+  const customColumns = await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters);
+  const columns = leadFilterColumns(user, customColumns);
+  if (strictFilters) assertFilterGroupsSupported(resolvedFilters, columns);
+  return buildLeadWhere(user, resolvedFilters, customColumns, await filterTimeZone(user.tenantId, resolvedFilters, columns));
 }
 
 async function getPredictiveScoreMap(tenantId: string | null, recordIds: string[]) {
@@ -209,7 +224,7 @@ export function stripPhoneParts<T>(lead: T): T {
   return rest as T;
 }
 
-function maskLead<T extends Record<string, any>>(user: TenantUser, lead: T): T {
+export function maskLead<T extends Record<string, any>>(user: TenantUser, lead: T): T {
   // Replayed idempotency snapshots can predate standardization. Never unmask a hidden field.
   let visible = maskCustomFieldsForUser(user, "leads", maskFieldsForUser(user, "leads", lead));
   if (visible.phone && !visible.phoneReviewReason) visible = { ...visible, phone: phoneKey(visible.phone) ?? visible.phone };
@@ -335,8 +350,7 @@ function fieldDiff(before: Record<string, any>, after: Record<string, any>) {
 // The number of leads matching `filters` that this user can see -- the same count listLeadsForTenant
 // reports, without loading a page of rows.
 export async function countLeadsMatchingForTenant(user: TenantUser, filters: LeadFilterInput[] | null = null) {
-  const resolvedFilters = await prepareLeadFilters(user, filters);
-  const where = buildLeadWhere(user, resolvedFilters, await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters));
+  const where = await leadListWhere(user, filters);
   const row = await queryOne<{ count: number }>(`select count(*)::int as count from "Lead" ${where.sql}`, where.values);
   return row?.count ?? 0;
 }
@@ -351,15 +365,17 @@ export function appendWhere(where: { sql: string; values: unknown[] }, extra?: {
 }
 
 // Name, email, company, or the phone's digits (ignoring spaces, "+" and dashes).
-export function applyLeadSearch(where: { sql: string; values: unknown[] }, search?: string | null) {
+// Fields hidden from this person aren't searched, so a search can't confirm one.
+export function applyLeadSearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser) {
   const term = typeof search === "string" ? search.trim() : "";
   if (!term) return where;
   const values = [...where.values, `%${term}%`];
   const n = values.length;
-  const phone = term.replace(/\D/g, "").length >= 4
-    ? ` or regexp_replace(coalesce(phone, ''), '\\D', '', 'g') like '%' || regexp_replace($${n}, '\\D', '', 'g') || '%'`
-    : "";
-  const clause = `(name ilike $${n} or email ilike $${n} or company ilike $${n}${phone})`;
+  const clause = searchClause([
+    `$${n}::text is null`, // never true: keeps the term's type known when every searched field is hidden
+    ...["name", "email", "company"].filter((field) => !isFieldHidden(user, "leads", field)).map((field) => `${field} ilike $${n}`),
+    term.replace(/\D/g, "").length >= 4 && !isFieldHidden(user, "leads", "phone") && `regexp_replace(coalesce(phone, ''), '\\D', '', 'g') like '%' || regexp_replace($${n}, '\\D', '', 'g') || '%'`,
+  ]);
   return { sql: where.sql ? `${where.sql} and ${clause}` : `where ${clause}`, values };
 }
 
@@ -374,38 +390,40 @@ const LEAD_SORTS: Record<string, string> = {
   owner: '(select lower(coalesce(u.name, u.email)) from "User" u where u.id = "Lead"."ownerId")',
   lastActivityAt: '(select max(a."createdAt") from "Activity" a where a."leadId" = "Lead".id)',
 };
-function leadOrderBy(sort?: LeadListOptions["sort"]) {
-  const expression = sort?.id ? LEAD_SORTS[sort.id] : undefined;
+function leadOrderBy(user: TenantUser, sort?: LeadListOptions["sort"]) {
+  const expression = sort?.id && !isFieldHidden(user, "leads", sort.id === "owner" ? "ownerId" : sort.id) ? LEAD_SORTS[sort.id] : undefined;
   if (!expression) return '"createdAt" desc';
   return `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc`;
 }
 
 // Owner name, last activity and the next open task for a page of leads. The next task follows
-// the tasks page's own access: people with "own records" access only see their own tasks.
+// the tasks page's own access (own, team, people who report to them).
 async function getLeadRowDetails(user: TenantUser, leads: Array<{ id: string; ownerId?: string | null }>) {
   const ids = leads.map((lead) => lead.id);
   const ownerIds = [...new Set(leads.map((lead) => lead.ownerId).filter((id): id is string => !!id))];
   if (!ids.length) return { owners: new Map<string, string>(), lastActivity: new Map<string, string>(), nextTask: new Map<string, { id: string; title: string; dueAt: string | null }>() };
-  const ownTasksOnly = recordAccessLevel(user as any) === "OWN";
+  const taskValues: unknown[] = user.tenantId ? [ids, user.tenantId] : [ids];
+  const taskScope: string[] = [];
+  applyTaskScopeClause(taskScope, taskValues, user, user.tenantId ? 2 : null);
   const [owners, activities, tasks] = await Promise.all([
     ownerIds.length ? query<{ id: string; name: string | null; email: string }>('select id, name, email from "User" where id = any($1::text[])', [ownerIds]) : Promise.resolve([]),
     query<{ leadId: string; at: string }>(
       `select "leadId", max("createdAt") as at from "Activity" where "tenantId" ${user.tenantId ? "= $2" : "is null"} and "leadId" = any($1::text[]) group by "leadId"`,
       user.tenantId ? [ids, user.tenantId] : [ids],
     ),
-    query<{ leadId: string; id: string; title: string; dueAt: string | null }>(
-      `select distinct on ("leadId") "leadId", id, title, "dueAt" from "Task"
+    query<{ leadId: string; id: string; title: string; dueAt: string | null; leadName: string | null }>(
+      `select distinct on ("leadId") "leadId", id, title, "dueAt", (select l.name from "Lead" l where l.id = "Task"."leadId") as "leadName" from "Task"
        where "tenantId" ${user.tenantId ? "= $2" : "is null"} and "leadId" = any($1::text[])
          and coalesce(upper(status), '') not in ('COMPLETED', 'DONE', 'CANCELLED')
-         ${ownTasksOnly ? `and "ownerId" = $${user.tenantId ? 3 : 2}` : ""}
+         ${taskScope.map((clause) => `and ${clause}`).join(" ")}
        order by "leadId", "dueAt" asc nulls last, "createdAt" asc`,
-      [ids, ...(user.tenantId ? [user.tenantId] : []), ...(ownTasksOnly ? [user.id] : [])],
+      taskValues,
     ),
   ]);
   return {
     owners: new Map((owners ?? []).map((owner) => [owner.id, owner.name || owner.email])),
     lastActivity: new Map((activities ?? []).map((row) => [row.leadId, row.at])),
-    nextTask: new Map((tasks ?? []).map((row) => [row.leadId, { id: row.id, title: row.title, dueAt: row.dueAt }])),
+    nextTask: new Map((tasks ?? []).map((row) => [row.leadId, { id: row.id, title: hideLeadInText(user, row.title, row.leadName), dueAt: row.dueAt }])),
   };
 }
 
@@ -430,15 +448,12 @@ export async function listLeadsForTenant(
   // "@myteam" needs a DB lookup, so it's resolved here, once, before the synchronous
   // buildLeadWhere runs, rather than making buildLeadWhere itself async (which would ripple
   // into its several other no-filter call sites below).
-  const resolvedFilters = await prepareLeadFilters(user, filters);
-  const customColumns = await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters);
-  if (options.strictFilters) assertFilterGroupsSupported(resolvedFilters, new Map([...LEAD_FILTER_COLUMNS, ...customColumns]));
-  const where = appendWhere(applyLeadSearch(buildLeadWhere(user, resolvedFilters, customColumns), options.search), options.extraWhere);
+  const where = appendWhere(applyLeadSearch(await leadListWhere(user, filters, options.strictFilters), options.search, user), options.extraWhere);
 
   const [countRow, data] = await Promise.all([
     queryOne<{ count: number }>(`select count(*)::int as count from "Lead" ${where.sql}`, where.values),
     query<any>(
-      `select ${LEAD_COLUMNS} from "Lead" ${where.sql} order by ${leadOrderBy(options.sort)} limit $${where.values.length + 1} offset $${where.values.length + 2}`,
+      `select ${LEAD_COLUMNS} from "Lead" ${where.sql} order by ${leadOrderBy(user, options.sort)} limit $${where.values.length + 1} offset $${where.values.length + 2}`,
       where.values.concat([currentLimit, offset]),
     ),
   ]);
@@ -452,7 +467,7 @@ export async function listLeadsForTenant(
   return {
     data: data.map((lead) => ({
       ...formatLead(user, { ...lead, ...(customFields.get(lead.id) ?? {}) }, scoreMap.get(lead.id) ?? null, nbaCountMap.get(lead.id) ?? 0),
-      ownerName: lead.ownerId ? details.owners.get(lead.ownerId) ?? null : null,
+      ownerName: lead.ownerId && !isFieldHidden(user, "leads", "ownerId") ? details.owners.get(lead.ownerId) ?? null : null,
       lastActivityAt: details.lastActivity.get(lead.id) ?? null,
       nextTask: details.nextTask.get(lead.id) ?? null,
     })),
@@ -696,7 +711,7 @@ export async function getLeadForTenant(user: TenantUser, id: string) {
   const details = await getLeadRowDetails(user, [raw]);
   return {
     ...maskLead(user, raw),
-    ownerName: raw.ownerId ? details.owners.get(raw.ownerId) ?? null : null,
+    ownerName: raw.ownerId && !isFieldHidden(user, "leads", "ownerId") ? details.owners.get(raw.ownerId) ?? null : null,
     lastActivityAt: details.lastActivity.get(raw.id) ?? null,
   };
 }
@@ -812,9 +827,7 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
 // filters, under the same record access, so a bulk action changes exactly what the count said.
 // At most `cap` ids; `truncated` says more match, and callers refuse rather than act on part.
 export async function listLeadIdsForTenant(user: TenantUser, filters: LeadFilterInput[] | LeadFilterInput | null, cap = 5000, search?: string | null) {
-  const resolvedFilters = await prepareLeadFilters(user, filters);
-  const customColumns = await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters);
-  const where = applyLeadSearch(buildLeadWhere(user, resolvedFilters, customColumns), search);
+  const where = applyLeadSearch(await leadListWhere(user, filters), search, user);
   const rows = await query<{ id: string }>(
     `select id from "Lead" ${where.sql} order by "createdAt" desc limit $${where.values.length + 1}`,
     where.values.concat([cap + 1]),
@@ -826,7 +839,11 @@ export async function deleteLeadsForTenant(user: TenantUser, ids: string[]) {
   if (!ids.length) return 0;
   const where = buildLeadWhere(user, null);
   const values = where.values.concat([ids]);
-  const deleted = await execute(`delete from "Lead" ${where.sql} and id = any($${values.length}::text[])`, values);
+  const deleted = await withTransaction(user as any, async (tx) => {
+    const { rows } = await tx.query<any>(`delete from "Lead" ${where.sql} and id = any($${values.length}::text[]) returning id, name, company, status, "ownerId"`, values);
+    await writeDeleteAuditRows(user, "LEAD", rows.map(({ id, ...before }: any) => ({ entityId: id, before })), tx);
+    return rows.length;
+  });
   await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
   return deleted;
 }
@@ -839,11 +856,8 @@ export async function deleteLeadsForTenant(user: TenantUser, ids: string[]) {
 // `staticListId` limits it to that list's members.
 export type LeadAudienceQuery = { filters?: LeadFilterInput[] | null; strictFilters?: boolean; staticListId?: string | null };
 
-async function leadAudienceWhere(user: TenantUser, input: LeadAudienceQuery) {
-  const resolvedFilters = await prepareLeadFilters(user, input.filters ?? null);
-  const customColumns = await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters);
-  if (input.strictFilters) assertFilterGroupsSupported(resolvedFilters, new Map([...LEAD_FILTER_COLUMNS, ...customColumns]));
-  const where = buildLeadWhere(user, resolvedFilters, customColumns);
+export async function leadAudienceWhere(user: TenantUser, input: LeadAudienceQuery) {
+  const where = await leadListWhere(user, input.filters ?? null, input.strictFilters);
   if (!input.staticListId) return where;
   const values = [...where.values, String(input.staticListId)];
   const listParam = values.length;

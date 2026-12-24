@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser, requireTenantAdmin } from "@/lib/server/auth";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { SCHEDULE_CHANGED_MESSAGE } from "@/lib/server/report-schedule-approvals";
 import { approveExportRequest } from "@/lib/server/exports";
 
 function hasExportGovernanceAccess(user: any) {
@@ -19,6 +20,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden("Only admins can do this");
     if (error instanceof Error && error.message === "EXPORT_REQUEST_NOT_PENDING_APPROVAL") return badRequest("This export is not awaiting approval");
+    if (error instanceof Error && error.message === "REPORT_SCHEDULE_CHANGED") return userMessage(SCHEDULE_CHANGED_MESSAGE, 409);
     return serverError("Failed to approve export", error);
   }
 }

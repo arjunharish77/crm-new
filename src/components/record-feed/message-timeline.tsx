@@ -107,7 +107,7 @@ export function MessageHistoryDialog({ messageRef, open, onOpenChange }: { messa
         {failed ? (
           <p className="text-sm text-muted-foreground">This email couldn&apos;t be loaded. It may have been removed, or you may not have access to it.</p>
         ) : !data ? (
-          <div className="flex justify-center py-10"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading" /></div>
+          <div className="flex justify-center py-6"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading" /></div>
         ) : (
           <Tabs defaultValue="content" className="min-w-0">
             <TabsList>
@@ -118,7 +118,7 @@ export function MessageHistoryDialog({ messageRef, open, onOpenChange }: { messa
             <TabsContent value="content" className="space-y-3">
               {content && content.available ? (
                 <>
-                  <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
+                  <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
                     <Row label="From" value={content.from} />
                     <Row label="To" value={content.to.join(", ")} />
                     <Row label="Cc" value={content.cc.join(", ")} />
@@ -150,7 +150,7 @@ export function MessageHistoryDialog({ messageRef, open, onOpenChange }: { messa
             <TabsContent value="events"><MessageEventList events={data.events} /></TabsContent>
             {data.technical ? (
               <TabsContent value="technical">
-                <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
+                <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
                   {Object.entries(data.technical).map(([key, value]) => <Row key={key} label={key} value={value === null ? null : String(value)} />)}
                 </dl>
               </TabsContent>

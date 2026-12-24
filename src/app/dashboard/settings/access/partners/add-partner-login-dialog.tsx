@@ -104,14 +104,14 @@ export function AddPartnerLoginDialog({ open, onOpenChange, partner, logins, onS
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Add Partner Login"
+            title="Add partner login"
             subtitle={partner ? `Create an additional login under ${partner.legalBusinessName}.` : "Create an additional partner login."}
             icon={<UserPlus className="size-5" />}
             actions={
                 <>
                     <Button type="button" variant="ghost" onClick={handleClose}>Cancel</Button>
                     <Button type="submit" form="add-partner-login-form" disabled={loading || !partner || !rolesLoaded || partnerRoles.length === 0}>
-                        {loading ? "Creating..." : "Create Login"}
+                        {loading ? "Creating…" : "Create login"}
                     </Button>
                 </>
             }
@@ -121,7 +121,7 @@ export function AddPartnerLoginDialog({ open, onOpenChange, partner, logins, onS
             <form id="add-partner-login-form" onSubmit={handleSubmit(onSubmit)}>
                 <div className="space-y-4">
                     <Controller name="name" control={control} render={({ field }) => (
-                        <Field label="Login Name" error={errors.name?.message}>
+                        <Field label="Login name" error={errors.name?.message}>
                             <Input id="add-partner-login-dialog-login-name" {...field} />
                         </Field>
                     )} />
@@ -131,15 +131,15 @@ export function AddPartnerLoginDialog({ open, onOpenChange, partner, logins, onS
                         </Field>
                     )} />
                     <Controller name="password" control={control} render={({ field }) => (
-                        <Field label="Temporary Password" error={errors.password?.message}>
+                        <Field label="Temporary password" error={errors.password?.message}>
                             <Input id="add-partner-login-dialog-temporary-password" {...field} type="password" aria-invalid={!!errors.password} aria-describedby="add-partner-login-dialog-temporary-password-rule" />
                             <PasswordRuleList rule={passwordRule} password={watch("password")} id="add-partner-login-dialog-temporary-password-rule" />
                         </Field>
                     )} />
                     <Controller name="roleId" control={control} render={({ field }) => (
-                        <Field label="Partner Role" error={errors.roleId?.message}>
+                        <Field label="Partner role" error={errors.roleId?.message}>
                             <Select value={field.value} onValueChange={field.onChange}>
-                                <SelectTrigger id="add-partner-login-dialog-partner-role" className="w-full"><SelectValue placeholder="Select partner role" /></SelectTrigger>
+                                <SelectTrigger aria-label="Partner role" id="add-partner-login-dialog-partner-role" className="w-full"><SelectValue placeholder="Select partner role" /></SelectTrigger>
                                 <SelectContent>
                                     {partnerRoles.map((role) => <SelectItem key={role.id} value={role.id}>{role.name}</SelectItem>)}
                                 </SelectContent>
@@ -148,9 +148,9 @@ export function AddPartnerLoginDialog({ open, onOpenChange, partner, logins, onS
                     )} />
                     <div className="grid gap-4 sm:grid-cols-2">
                         <Controller name="partnerLoginRole" control={control} render={({ field }) => (
-                            <Field label="Login Role">
+                            <Field label="Login role">
                                 <Select value={field.value} onValueChange={field.onChange}>
-                                    <SelectTrigger id="add-partner-login-dialog-login-role" className="w-full"><SelectValue /></SelectTrigger>
+                                    <SelectTrigger aria-label="Login role" id="add-partner-login-dialog-login-role" className="w-full"><SelectValue /></SelectTrigger>
                                     <SelectContent>
                                         <SelectItem value="MANAGER">Manager</SelectItem>
                                         <SelectItem value="MEMBER">Member</SelectItem>
@@ -160,9 +160,9 @@ export function AddPartnerLoginDialog({ open, onOpenChange, partner, logins, onS
                             </Field>
                         )} />
                         <Controller name="parentPartnerProfileId" control={control} render={({ field }) => (
-                            <Field label="Reports To">
+                            <Field label="Reports to">
                                 <Select value={field.value || "__primary__"} onValueChange={(value) => field.onChange(value === "__primary__" ? "" : value)}>
-                                    <SelectTrigger id="add-partner-login-dialog-reports-to" className="w-full"><SelectValue /></SelectTrigger>
+                                    <SelectTrigger aria-label="Reports to" id="add-partner-login-dialog-reports-to" className="w-full"><SelectValue /></SelectTrigger>
                                     <SelectContent>
                                         <SelectItem value="__primary__">Primary login</SelectItem>
                                         {logins.map((login) => (

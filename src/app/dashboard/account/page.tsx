@@ -12,6 +12,7 @@ import { PhoneInput } from "@/components/common/phone-input";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isValidUserPhone, USER_PHONE_ERROR } from "@/lib/user-phone";
+import { StatusBadge } from "@/components/common/status-badge";
 
 function roleLabel(role: unknown) {
     if (typeof role === "string") return role;
@@ -51,7 +52,7 @@ export default function AccountProfilePage() {
     return (
         <div className="min-w-0">
             <PageHeader title="Profile" description="Your name and the phone your CRM calls ring." />
-            <Section layout="split" id="name" title="Your details" description="Your name appears on records and activities. Connectors use your phone for assigned calls unless an admin sets a User-Agent Mapping.">
+            <Section layout="split" id="name" title="Your details" description="Your name appears on records and activities. Calls from the CRM ring your phone number, unless an admin has set another number for you.">
                 <form onSubmit={save} className="max-w-md space-y-3" noValidate>
                     <div className="space-y-1.5">
                         <Label htmlFor="profile-name">Name</Label>
@@ -74,7 +75,7 @@ export default function AccountProfilePage() {
                     { label: "Email", value: user?.email },
                     { label: "Role", value: roleLabel(user?.role) || null },
                     { label: "Workspace", value: (user as any)?.tenantName ?? null },
-                    { label: "Two-factor sign-in", value: <Link href="/dashboard/account/security#two-factor" className="text-primary hover:underline">{(user as any)?.mfaEnabled ? "On" : "Off"}</Link> },
+                    { label: "Two-factor sign-in", value: <span className="flex flex-wrap items-center gap-2"><StatusBadge tone={(user as any)?.mfaEnabled ? "success" : "warning"} label={(user as any)?.mfaEnabled ? "On" : "Off"} /><Link href="/dashboard/account/security?section=two-factor" className="text-sm text-primary hover:underline">{(user as any)?.mfaEnabled ? "Manage" : "Turn on"}</Link></span> },
                 ]} />
             </Section>
         </div>

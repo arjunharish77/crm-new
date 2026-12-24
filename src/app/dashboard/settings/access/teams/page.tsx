@@ -9,8 +9,6 @@ import { Card } from "@/components/ui/card";
 import { ColumnDef } from "@tanstack/react-table";
 import { Plus, Pencil, Trash2, Users } from "lucide-react";
 import { DataTable } from "@/components/ui/data-table";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button as UiButton } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
@@ -20,6 +18,9 @@ import { apiFetch } from "@/lib/api";
 import { CreateTeamDialog } from "./create-team-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { ErrorState } from "@/components/common/error-state";
+import { countOf } from "@/lib/display/labels";
+import Link from "next/link";
+import { RowActionsMenu } from "@/components/communications/shared/row-actions-menu";
 
 export default function TeamsPage() {
     const confirm = useConfirm();
@@ -27,7 +28,6 @@ export default function TeamsPage() {
     const [teams, setTeams] = useState<Team[]>([]);
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [selectedRows, setSelectedRows] = useState<string[]>([]);
     const [createDialogOpen, setCreateDialogOpen] = useState(false);
     const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
 
@@ -87,21 +87,12 @@ export default function TeamsPage() {
     const columns = useMemo<ColumnDef<Team, any>[]>(() => [
         {
             accessorKey: 'name',
-            header: 'Team Name',
+            header: 'Team name',
             size: 260,
             cell: ({ row }) => (
-                <div className="flex h-full items-center gap-3">
-                    <Avatar className="size-8 bg-primary/10 text-primary">
-                        <AvatarFallback>
-                            <Users className="size-4" />
-                        </AvatarFallback>
-                    </Avatar>
-                    <div>
-                        <div className="text-sm font-semibold">{row.original.name}</div>
-                        {row.original.description ? (
-                            <div className="text-xs text-muted-foreground">{row.original.description}</div>
-                        ) : null}
-                    </div>
+                <div className="min-w-0">
+                    <div className="truncate text-sm font-medium">{row.original.name}</div>
+                    {row.original.description ? <div className="truncate text-xs text-muted-foreground" title={row.original.description}>{row.original.description}</div> : null}
                 </div>
             ),
         },
@@ -109,11 +100,7 @@ export default function TeamsPage() {
             accessorKey: 'memberCount',
             header: 'Members',
             size: 140,
-            cell: ({ row }) => (
-                <Badge variant="outline" className="border-border bg-muted text-muted-foreground">
-                    {row.original.memberCount} members
-                </Badge>
-            ),
+            cell: ({ row }) => <span className="text-sm text-muted-foreground">{countOf(row.original.memberCount ?? 0, "member")}</span>,
         },
         {
             id: 'actions',
@@ -142,6 +129,7 @@ export default function TeamsPage() {
                             <UiButton
                                 variant="ghost"
                                 size="icon-sm"
+                                aria-label={`Edit ${row.original.name}`}
                                 onClick={(event) => {
                                     event.stopPropagation();
                                     handleEdit(row.original);
@@ -157,6 +145,7 @@ export default function TeamsPage() {
                             <UiButton
                                 variant="ghost"
                                 size="icon-sm"
+                                aria-label={`Delete ${row.original.name}`}
                                 className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                                 onClick={(event) => {
                                     event.stopPropagation();
@@ -175,41 +164,55 @@ export default function TeamsPage() {
 
     return (
         <div className="min-w-0">
-            <PageHeader title="Teams" description="Organize users for assignment and reporting." actions={
+            <PageHeader title="Teams" description="Who works together, for assignment and reports. Open a team to see its members." primaryAction={
                 <Button
-                    className="rounded-full px-3"
                     onClick={() => {
                         setSelectedTeam(null);
                         setCreateDialogOpen(true);
                     }}
                 >
                     <Plus className="size-4" />
-                    Create Team
+                    Create team
                 </Button>
             } />
 
             {loadError ? (
                 <ErrorState title="Teams couldn't be loaded" description={loadError} onRetry={fetchTeams} />
             ) : (
-            <Card className="min-w-0 w-full overflow-hidden">
-                    <DataTable
+            <Card className="min-w-0 w-full gap-0 overflow-hidden py-0">
+                    {/* On a phone each team is a card with its own menu; the table shows from tablet size up. */}
+                    {teams.length > 0 ? (
+                        <ul className="divide-y md:hidden">
+                            {teams.map((team) => (
+                                <li key={team.id} className="flex min-w-0 items-center gap-2 px-3 py-2">
+                                    <Link href={`/dashboard/settings/access/teams/${team.id}`} className="min-w-0 flex-1 rounded-sm py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                        <span className="block truncate text-sm font-medium">{team.name}</span>
+                                        <span className="block truncate text-xs text-muted-foreground">{[countOf(team.memberCount ?? 0, "member"), team.description].filter(Boolean).join(" · ")}</span>
+                                    </Link>
+                                    <RowActionsMenu label={`Actions for ${team.name}`} actions={[
+                                        { key: "edit", label: "Edit", onSelect: () => handleEdit(team) },
+                                        { key: "delete", label: "Delete", destructive: true, onSelect: () => handleDelete(team) },
+                                    ]} />
+                                </li>
+                            ))}
+                        </ul>
+                    ) : null}
+                    <DataTable exportName="Teams"
+                        className={teams.length > 0 ? "hidden md:block" : undefined}
                         storageKey="settings-teams-table"
                         data={teams}
                         columns={columns}
                         loading={loading}
                         getRowId={(row) => row.id}
-                        enableRowSelection
-                        rowSelectionIds={selectedRows}
-                        onRowSelectionIdsChange={setSelectedRows}
                         onRowClick={(row) => router.push(`/dashboard/settings/access/teams/${row.id}`)}
                         emptyState={{
                             icon: <Users className="size-10 text-muted-foreground opacity-50" />,
-                            title: "No teams defined",
-                            description: "Create teams to group your users.",
+                            title: "No teams yet",
+                            description: "A team groups people for assignment and reports.",
                             action: (
                                 <Button variant="outline" onClick={() => setCreateDialogOpen(true)}>
                                     <Plus className="size-4" />
-                                    Create Team
+                                    Create team
                                 </Button>
                             ),
                         }}

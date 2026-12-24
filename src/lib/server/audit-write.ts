@@ -62,3 +62,41 @@ export async function writeAuditRow(
   // Standalone writes temporarily establish the verified actor/target scope instead.
   return client ? insert() : withUserManagementContext(user.tenantId, { ...user, apiKeyId: user.apiKeyId ?? undefined }, insert);
 }
+
+/** More than this many records deleted in one go is marked for review, like the same number one by one. */
+const DELETE_REVIEW_LIMIT = 20;
+
+/**
+ * One DELETE line per record, in the caller's delete transaction, so a record never disappears without
+ * a line and a failed delete leaves none (UI review 23 Dec 2026). `before` is what identifies the
+ * record; keep contact details out of it, because the line outlives the record.
+ */
+export async function writeDeleteAuditRows(
+  user: AuditWriter,
+  entityType: string,
+  rows: Array<{ entityId: string; before: Record<string, unknown> }>,
+  client: Queryable,
+) {
+  if (!rows.length) return;
+  if (!user.tenantId || !user.id) throw new Error("TENANT_CONTEXT_REQUIRED");
+  let platformActor = false;
+  if (user.isPlatformAdmin) {
+    platformActor = !!await queryOneAsSystem(
+      `select p.id from "PlatformAdmin" p join "User" u on u.id = p."userId"
+       where p."userId" = $1 and p."isActive" = true and u."deletedAt" is null limit 1`, [user.id],
+      process.env.ENFORCE_TENANT_RLS !== "true" ? client : undefined,
+    );
+    if (!platformActor) throw new Error("FORBIDDEN");
+  }
+  const many = rows.length > DELETE_REVIEW_LIMIT ? `${rows.length.toLocaleString("en-IN")} records deleted at once` : null;
+  const entries = rows.map((row, index) => ({ id: randomUUID(), entityId: row.entityId, before: row.before, reason: index === 0 ? many : null }));
+  const count = await execute(
+    `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, metadata, "createdAt", flagged, "flagReason")
+     select entry.id, $1, $2, 'DELETE', $3, entry."entityId", entry.before, $4, $5, entry.reason is not null, entry.reason
+     from jsonb_to_recordset($6::jsonb) as entry(id text, "entityId" text, before jsonb, reason text)
+     where $7::boolean or exists (select 1 from "User" u where u.id = $2 and u."tenantId" = $1)`,
+    [user.tenantId, user.id, entityType, auditMetadataFor(user), new Date().toISOString(), JSON.stringify(entries), platformActor],
+    client,
+  );
+  if (count !== rows.length) throw new Error("AUDIT_ACTOR_SCOPE_INVALID");
+}

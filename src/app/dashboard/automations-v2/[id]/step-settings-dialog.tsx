@@ -18,6 +18,8 @@ import { Save, Split, User, Plus, Trash2, Info, Users } from "lucide-react";
 import { DEFAULT_WORKSPACE_TIME_ZONE, getDisplaySettings } from "@/lib/date-format";
 import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { WEBHOOK_DELIVERY_MODE_OPTIONS, WEBHOOK_STEP_PROBLEM_TEXT, webhookDeliveryMode, webhookStepProblem } from "@/lib/automation-webhook-step";
+import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
+import { WhatsAppStepSettings } from "@/components/whatsapp/settings/automation-step";
 import { MultiValueDropdown, STEP_EXPLANATIONS } from "./builder-shared";
 import type { AutomationBuilder } from "./use-automation-builder";
 import { OPEN_ESTIMATE_CAVEAT, SUSPECTED_AUTOMATED_NOTE } from "@/lib/automation-engagement-copy";
@@ -69,7 +71,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                 onClose={closeStepDialog}
                 title={String(selectedNode?.data?.label ?? "Configure Step")}
                 subtitle="Choose conditions and actions from controlled lists wherever values are known."
-                maxWidth="lg"
+                maxWidth="md"
                 actions={
                     <>
                         <Button variant="ghost" onClick={closeStepDialog}>Cancel</Button>
@@ -80,21 +82,21 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 setConfigDialogOpen(false);
                             }}
                         >
-                            Save Step
+                            Save step
                         </Button>
                     </>
                 }
             >
                 {selectedNode ? (
-                    <div className="max-h-[72vh] space-y-5 overflow-y-auto pr-1">
+                    <div className="max-h-[72vh] space-y-4 overflow-y-auto pr-1">
                         <div className="grid gap-4 md:grid-cols-[1fr_220px]">
                             <div className="space-y-2">
-                                <Label>Step Name</Label>
-                                <Input value={nodeConfig.label || ""} onChange={(e) => setNodeConfig({ ...nodeConfig, label: e.target.value })} />
+                                <Label>Step name</Label>
+                                <Input aria-label="Step name" value={nodeConfig.label || ""} onChange={(e) => setNodeConfig({ ...nodeConfig, label: e.target.value })} />
                             </div>
                             <div className="space-y-2">
-                                <Label>Step Type</Label>
-                                <div className="flex h-10 items-center rounded-md border bg-muted/30 px-3 text-sm font-semibold">
+                                <Label>Step type</Label>
+                                <div className="flex h-8 items-center rounded-md border bg-muted/30 px-3 text-sm font-semibold">
                                     {selectedNode.data?.type}
                                 </div>
                             </div>
@@ -102,9 +104,9 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
 
                         {selectedNode.data?.type === 'trigger' && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
-                                <Label>Trigger Event</Label>
+                                <Label>Trigger event</Label>
                                 <Select value={nodeConfig.triggerType || triggerType} onValueChange={(value) => setNodeConfig({ ...nodeConfig, triggerType: value })}>
-                                    <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                                    <SelectTrigger aria-label="Trigger event" className="w-full"><SelectValue /></SelectTrigger>
                                     <SelectContent>
                                         {getAvailableTriggerTypes(nodeConfig.triggerType || triggerType).map((trigger) => (
                                             <SelectItem key={trigger.value} value={trigger.value}>{trigger.label}</SelectItem>
@@ -123,11 +125,11 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     </div>
                                     <Button variant="outline" size="sm" onClick={() => addCondition()}>
                                         <Plus className="size-4" />
-                                        Add Condition
+                                        Add condition
                                     </Button>
                                 </div>
                                 <Select value={nodeConfig.conditionLogic || 'AND'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, conditionLogic: value })}>
-                                    <SelectTrigger className="w-[220px]"><SelectValue /></SelectTrigger>
+                                    <SelectTrigger aria-label="Match all or any condition" className="w-[220px]"><SelectValue /></SelectTrigger>
                                     <SelectContent>
                                         <SelectItem value="AND">Match all conditions</SelectItem>
                                         <SelectItem value="OR">Match any condition</SelectItem>
@@ -139,7 +141,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     return (
                                         <div key={index} className="grid gap-2 rounded-lg border bg-muted/20 p-3 md:grid-cols-[minmax(220px,1.2fr)_150px_minmax(220px,1fr)_auto] md:items-center">
                                             <Select value={condition.field || ''} onValueChange={(value) => updateCondition(index, { field: value, value: "" })}>
-                                                <SelectTrigger><SelectValue placeholder="Field" /></SelectTrigger>
+                                                <SelectTrigger aria-label="Field"><SelectValue placeholder="Field" /></SelectTrigger>
                                                 <SelectContent>
                                                     {allConditionFields.map((field) => (
                                                         <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>
@@ -147,7 +149,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                 </SelectContent>
                                             </Select>
                                             <Select value={condition.operator || 'equals'} onValueChange={(value) => updateCondition(index, { operator: value })}>
-                                                <SelectTrigger><SelectValue /></SelectTrigger>
+                                                <SelectTrigger aria-label="Comparison"><SelectValue /></SelectTrigger>
                                                 <SelectContent>
                                                     <SelectItem value="equals">Is</SelectItem>
                                                     <SelectItem value="not_equals">Is not</SelectItem>
@@ -167,17 +169,17 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                     options={valueOptions}
                                                     value={condition.value}
                                                     onChange={(value) => updateCondition(index, { value })}
-                                                    className="h-10 w-full"
+                                                    className="h-8 w-full"
                                                 />
                                             ) : (
-                                                <Input
+                                                <Input aria-label="Value"
                                                     value={valueDisabled ? "" : condition.value || ""}
                                                     disabled={valueDisabled}
                                                     placeholder={valueDisabled ? "Not required" : "Value"}
                                                     onChange={(e) => updateCondition(index, { value: e.target.value })}
                                                 />
                                             )}
-                                            <Button variant="ghost" size="icon-sm" onClick={() => removeCondition(index)} disabled={(nodeConfig.conditions ?? []).length <= 1}>
+                                            <Button aria-label="Remove" variant="ghost" size="icon-sm" onClick={() => removeCondition(index)} disabled={(nodeConfig.conditions ?? []).length <= 1}>
                                                 <Trash2 className="size-4" />
                                             </Button>
                                         </div>
@@ -192,19 +194,19 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                             </div>
                                             <Button variant="outline" size="sm" onClick={addMultiBranch}>
                                                 <Plus className="size-4" />
-                                                Add Else-if
+                                                Add else-if
                                             </Button>
                                         </div>
                                         {(Array.isArray(nodeConfig.branches) ? nodeConfig.branches : []).map((branch: any, branchIndex: number) => (
                                             <div key={branchIndex} className="space-y-3 rounded-lg border bg-background p-3">
                                                 <div className="flex items-center justify-between gap-3">
-                                                    <p className="text-sm font-bold">Else If {branchIndex + 1}</p>
+                                                    <p className="text-sm font-bold">Else if {branchIndex + 1}</p>
                                                     <div className="flex items-center gap-2">
                                                         <Select
                                                             value={branch.conditionLogic || "AND"}
                                                             onValueChange={(value) => updateMultiBranch(branchIndex, { conditionLogic: value })}
                                                         >
-                                                            <SelectTrigger size="sm" className="w-[170px]"><SelectValue /></SelectTrigger>
+                                                            <SelectTrigger aria-label="Match all or any condition" size="sm" className="w-[170px]"><SelectValue /></SelectTrigger>
                                                             <SelectContent>
                                                                 <SelectItem value="AND">Match all</SelectItem>
                                                                 <SelectItem value="OR">Match any</SelectItem>
@@ -232,7 +234,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                         return (
                                                             <div key={conditionIndex} className="grid gap-2 rounded-md border bg-muted/20 p-2 md:grid-cols-[minmax(220px,1.2fr)_150px_minmax(220px,1fr)_auto] md:items-center">
                                                                 <Select value={condition.field || ''} onValueChange={(value) => updateBranchCondition({ field: value, value: "" })}>
-                                                                    <SelectTrigger><SelectValue placeholder="Field" /></SelectTrigger>
+                                                                    <SelectTrigger aria-label="Field"><SelectValue placeholder="Field" /></SelectTrigger>
                                                                     <SelectContent>
                                                                         {allConditionFields.map((field) => (
                                                                             <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>
@@ -240,7 +242,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                                     </SelectContent>
                                                                 </Select>
                                                                 <Select value={condition.operator || 'equals'} onValueChange={(value) => updateBranchCondition({ operator: value })}>
-                                                                    <SelectTrigger><SelectValue /></SelectTrigger>
+                                                                    <SelectTrigger aria-label="Comparison"><SelectValue /></SelectTrigger>
                                                                     <SelectContent>
                                                                         <SelectItem value="equals">Is</SelectItem>
                                                                         <SelectItem value="not_equals">Is not</SelectItem>
@@ -260,10 +262,10 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                                         options={valueOptions}
                                                                         value={condition.value}
                                                                         onChange={(value) => updateBranchCondition({ value })}
-                                                                        className="h-10 w-full"
+                                                                        className="h-8 w-full"
                                                                     />
                                                                 ) : (
-                                                                    <Input
+                                                                    <Input aria-label="Value"
                                                                         value={valueDisabled ? "" : condition.value || ""}
                                                                         disabled={valueDisabled}
                                                                         placeholder={valueDisabled ? "Not required" : "Value"}
@@ -312,10 +314,10 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                         {['update_field', 'update_lead', 'update_opportunity', 'update_activity'].includes(selectedNode.data?.type) && (
                             <div className="space-y-3 rounded-xl border bg-card p-4">
                                 <div className="flex items-center justify-between">
-                                    <p className="text-sm font-semibold">Field Updates</p>
+                                    <p className="text-sm font-semibold">Field updates</p>
                                     <Button variant="outline" size="sm" onClick={addFieldUpdate}>
                                         <Plus className="size-4" />
-                                        Add Update
+                                        Add update
                                     </Button>
                                 </div>
                                 {(Array.isArray(nodeConfig.updates) && nodeConfig.updates.length > 0 ? nodeConfig.updates : [{ field: '', value: '' }]).map((update: any, index: number) => {
@@ -323,7 +325,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     return (
                                         <div key={index} className="grid gap-2 rounded-lg border bg-muted/20 p-2 md:grid-cols-[1fr_1fr_auto]">
                                             <Select value={update.field || ''} onValueChange={(value) => updateFieldUpdate(index, { field: value, value: "" })}>
-                                                <SelectTrigger><SelectValue placeholder="Field" /></SelectTrigger>
+                                                <SelectTrigger aria-label="Field"><SelectValue placeholder="Field" /></SelectTrigger>
                                                 <SelectContent>
                                                     {fieldOptionsForNode.map((field) => (
                                                         <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>
@@ -332,7 +334,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                             </Select>
                                             {valueOptions.length > 0 ? (
                                                 <Select value={update.value || ''} onValueChange={(value) => updateFieldUpdate(index, { value })}>
-                                                    <SelectTrigger><SelectValue placeholder="New value" /></SelectTrigger>
+                                                    <SelectTrigger aria-label="New value"><SelectValue placeholder="New value" /></SelectTrigger>
                                                     <SelectContent>
                                                         {valueOptions.map((option: { label: string; value: string }) => (
                                                             <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
@@ -340,9 +342,9 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                     </SelectContent>
                                                 </Select>
                                             ) : (
-                                                <Input value={update.value || ''} placeholder="New value" onChange={(e) => updateFieldUpdate(index, { value: e.target.value })} />
+                                                <Input aria-label="New value" value={update.value || ''} placeholder="New value" onChange={(e) => updateFieldUpdate(index, { value: e.target.value })} />
                                             )}
-                                            <Button variant="ghost" size="icon-sm" onClick={() => removeFieldUpdate(index)} disabled={(nodeConfig.updates ?? []).length <= 1}>
+                                            <Button aria-label="Remove" variant="ghost" size="icon-sm" onClick={() => removeFieldUpdate(index)} disabled={(nodeConfig.updates ?? []).length <= 1}>
                                                 <Trash2 className="size-4" />
                                             </Button>
                                         </div>
@@ -354,20 +356,20 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                         {['create_activity', 'add_activity'].includes(selectedNode.data?.type) && (
                             <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
                                 <div className="space-y-2">
-                                    <Label>Activity Type</Label>
+                                    <Label>Activity type</Label>
                                     <Select value={nodeConfig.activityTypeId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, activityTypeId: value, typeId: value })}>
-                                        <SelectTrigger><SelectValue placeholder="Select activity type" /></SelectTrigger>
+                                        <SelectTrigger aria-label="Activity type"><SelectValue placeholder="Select activity type" /></SelectTrigger>
                                         <SelectContent>{activityTypes.filter((type: any) => !type.isSystem).map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}</SelectContent>
                                     </Select>
                                     <p className="text-xs text-muted-foreground">Calls, sent messages and voice-bot calls are logged by the CRM itself, so they aren&apos;t listed.</p>
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Subject</Label>
-                                    <Input value={nodeConfig.subject || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, subject: e.target.value })} />
+                                    <Input aria-label="Subject" value={nodeConfig.subject || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, subject: e.target.value })} />
                                 </div>
                                 <div className="space-y-2 md:col-span-2">
                                     <Label>Notes</Label>
-                                    <Textarea rows={2} value={nodeConfig.notes || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, notes: e.target.value })} />
+                                    <Textarea aria-label="Notes" rows={2} value={nodeConfig.notes || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, notes: e.target.value })} />
                                 </div>
                             </div>
                         )}
@@ -375,19 +377,19 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                         {selectedNode.data?.type === 'add_opportunity' && (
                             <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-3">
                                 <div className="space-y-2">
-                                    <Label>Opportunity Type</Label>
+                                    <Label>Opportunity type</Label>
                                     <Select value={nodeConfig.opportunityTypeId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, opportunityTypeId: value })}>
-                                        <SelectTrigger><SelectValue placeholder="Select type" /></SelectTrigger>
+                                        <SelectTrigger aria-label="Opportunity type"><SelectValue placeholder="Select type" /></SelectTrigger>
                                         <SelectContent>{opportunityTypes.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}</SelectContent>
                                     </Select>
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Title</Label>
-                                    <Input value={nodeConfig.title || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, title: e.target.value })} />
+                                    <Input aria-label="Title" value={nodeConfig.title || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, title: e.target.value })} />
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Amount</Label>
-                                    <Input type="number" value={nodeConfig.amount || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, amount: e.target.value })} />
+                                    <Input aria-label="Amount" type="number" value={nodeConfig.amount || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, amount: e.target.value })} />
                                 </div>
                             </div>
                         )}
@@ -395,20 +397,20 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                         {selectedNode.data?.type === 'create_task' && (
                             <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
                                 <div className="space-y-2">
-                                    <Label>Task Title</Label>
-                                    <Input value={nodeConfig.title || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, title: e.target.value })} />
+                                    <Label>Task title</Label>
+                                    <Input aria-label="Task title" value={nodeConfig.title || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, title: e.target.value })} />
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Owner</Label>
                                     <Select value={nodeConfig.ownerId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, ownerId: value })}>
-                                        <SelectTrigger><SelectValue placeholder="Record owner or select user" /></SelectTrigger>
+                                        <SelectTrigger aria-label="Owner"><SelectValue placeholder="Record owner or select user" /></SelectTrigger>
                                         <SelectContent>{users.map((user) => <SelectItem key={user.id} value={user.id}>{user.name || user.email}</SelectItem>)}</SelectContent>
                                     </Select>
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Priority</Label>
                                     <Select value={nodeConfig.priority || 'MEDIUM'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, priority: value })}>
-                                        <SelectTrigger><SelectValue /></SelectTrigger>
+                                        <SelectTrigger aria-label="Priority"><SelectValue /></SelectTrigger>
                                         <SelectContent>
                                             <SelectItem value="LOW">Low</SelectItem>
                                             <SelectItem value="MEDIUM">Medium</SelectItem>
@@ -418,16 +420,16 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     </Select>
                                 </div>
                                 <div className="space-y-2">
-                                    <Label>Due At</Label>
-                                    <Input type="datetime-local" value={nodeConfig.dueAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, dueAt: e.target.value })} />
+                                    <Label>Due at</Label>
+                                    <Input aria-label="Due at" type="datetime-local" value={nodeConfig.dueAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, dueAt: e.target.value })} />
                                 </div>
                                 <div className="space-y-2 md:col-span-2">
                                     <Label>Description</Label>
-                                    <Textarea rows={2} value={nodeConfig.description || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, description: e.target.value })} />
+                                    <Textarea aria-label="Description" rows={2} value={nodeConfig.description || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, description: e.target.value })} />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label>Reminder At</Label>
-                                    <Input type="datetime-local" value={nodeConfig.reminderAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, reminderAt: e.target.value })} />
+                                    <Label>Reminder at</Label>
+                                    <Input aria-label="Reminder at" type="datetime-local" value={nodeConfig.reminderAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, reminderAt: e.target.value })} />
                                 </div>
                             </div>
                         )}
@@ -437,7 +439,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 <div className="space-y-2">
                                     <Label>Playbook</Label>
                                     <Select value={nodeConfig.playbookId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, playbookId: value })}>
-                                        <SelectTrigger><SelectValue placeholder="Select a task playbook" /></SelectTrigger>
+                                        <SelectTrigger aria-label="Playbook"><SelectValue placeholder="Select a task playbook" /></SelectTrigger>
                                         <SelectContent>{taskPlaybooks.map((playbook) => <SelectItem key={playbook.id} value={playbook.id}>{playbook.name} ({playbook.itemCount} tasks)</SelectItem>)}</SelectContent>
                                     </Select>
                                 </div>
@@ -452,9 +454,9 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
                                 {selectedNode.data?.type === 'assign_task' && (
                                     <div className="space-y-2">
-                                        <Label>Task Owner</Label>
+                                        <Label>Task owner</Label>
                                         <Select value={nodeConfig.ownerId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, ownerId: value })}>
-                                            <SelectTrigger><SelectValue placeholder="Select user" /></SelectTrigger>
+                                            <SelectTrigger aria-label="Task owner"><SelectValue placeholder="Select user" /></SelectTrigger>
                                             <SelectContent>{users.map((user) => <SelectItem key={user.id} value={user.id}>{user.name || user.email}</SelectItem>)}</SelectContent>
                                         </Select>
                                     </div>
@@ -462,12 +464,12 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 {selectedNode.data?.type === 'reschedule_task' && (
                                     <>
                                         <div className="space-y-2">
-                                            <Label>Due At</Label>
-                                            <Input type="datetime-local" value={nodeConfig.dueAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, dueAt: e.target.value })} />
+                                            <Label>Due at</Label>
+                                            <Input aria-label="Due at" type="datetime-local" value={nodeConfig.dueAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, dueAt: e.target.value })} />
                                         </div>
                                         <div className="space-y-2">
-                                            <Label>Reminder At</Label>
-                                            <Input type="datetime-local" value={nodeConfig.reminderAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, reminderAt: e.target.value })} />
+                                            <Label>Reminder at</Label>
+                                            <Input aria-label="Reminder at" type="datetime-local" value={nodeConfig.reminderAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, reminderAt: e.target.value })} />
                                         </div>
                                     </>
                                 )}
@@ -486,18 +488,18 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <div className="space-y-3">
                                         <div className="flex items-center justify-between gap-3">
                                             <div>
-                                                <p className="text-sm font-semibold">Traffic Split</p>
+                                                <p className="text-sm font-semibold">Traffic split</p>
                                                 <p className="text-xs text-muted-foreground">Percentages are evaluated top to bottom.</p>
                                             </div>
                                             <Button variant="outline" size="sm" onClick={addSplitVariant}>
                                                 <Plus className="size-4" />
-                                                Add Variant
+                                                Add variant
                                             </Button>
                                         </div>
                                         {(Array.isArray(nodeConfig.splits) ? nodeConfig.splits : [{ label: "Variant A", percentage: 50 }, { label: "Variant B", percentage: 50 }]).map((split: any, index: number) => (
                                             <div key={index} className="grid gap-2 rounded-lg border bg-muted/20 p-2 md:grid-cols-[1fr_120px_auto]">
-                                                <Input value={split.label || ''} placeholder="Variant label" onChange={(event) => updateSplitVariant(index, { label: event.target.value })} />
-                                                <Input type="number" min={0} max={100} value={split.percentage ?? 0} onChange={(event) => updateSplitVariant(index, { percentage: Number(event.target.value || 0) })} />
+                                                <Input aria-label="Variant label" value={split.label || ''} placeholder="Variant label" onChange={(event) => updateSplitVariant(index, { label: event.target.value })} />
+                                                <Input aria-label="Variant share (%)" type="number" min={0} max={100} value={split.percentage ?? 0} onChange={(event) => updateSplitVariant(index, { percentage: Number(event.target.value || 0) })} />
                                                 <Button variant="ghost" size="icon-sm" onClick={() => removeSplitVariant(index)} disabled={(nodeConfig.splits ?? []).length <= 2} aria-label={`Remove variant ${index + 1}`}>
                                                     <Trash2 className="size-4" />
                                                 </Button>
@@ -507,21 +509,21 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 ) : (
                                     <div className="grid gap-4 md:grid-cols-2">
                                         <div className="space-y-2">
-                                            <Label>Resume At</Label>
-                                            <Input type="datetime-local" value={nodeConfig.runAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, runAt: e.target.value })} />
+                                            <Label>Resume at</Label>
+                                            <Input aria-label="Resume at" type="datetime-local" value={nodeConfig.runAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, runAt: e.target.value })} />
                                         </div>
                                         <div className="space-y-2">
                                             <Label>Timezone</Label>
-                                            <Input value={nodeConfig.timezone || getDisplaySettings().timezone || DEFAULT_WORKSPACE_TIME_ZONE} onChange={(e) => setNodeConfig({ ...nodeConfig, timezone: e.target.value })} />
+                                            <Input aria-label="Timezone" value={nodeConfig.timezone || getDisplaySettings().timezone || DEFAULT_WORKSPACE_TIME_ZONE} onChange={(e) => setNodeConfig({ ...nodeConfig, timezone: e.target.value })} />
                                         </div>
                                         <div className="space-y-2">
-                                            <Label>Fallback Duration</Label>
-                                            <Input type="number" value={nodeConfig.duration || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, duration: e.target.value })} />
+                                            <Label>Fallback duration</Label>
+                                            <Input aria-label="Fallback duration" type="number" value={nodeConfig.duration || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, duration: e.target.value })} />
                                         </div>
                                         <div className="space-y-2">
                                             <Label>Unit</Label>
                                             <Select value={nodeConfig.unit || 'hours'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, unit: value })}>
-                                                <SelectTrigger><SelectValue /></SelectTrigger>
+                                                <SelectTrigger aria-label="Unit"><SelectValue /></SelectTrigger>
                                                 <SelectContent>
                                                     <SelectItem value="minutes">Minutes</SelectItem>
                                                     <SelectItem value="hours">Hours</SelectItem>
@@ -530,27 +532,27 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                             </Select>
                                         </div>
                                         <div className="space-y-2">
-                                            <Label>Allowed From</Label>
-                                            <Input type="time" value={nodeConfig.allowedFrom || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, allowedFrom: e.target.value })} />
+                                            <Label>Allowed from</Label>
+                                            <Input aria-label="Allowed from" type="time" value={nodeConfig.allowedFrom || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, allowedFrom: e.target.value })} />
                                         </div>
                                         <div className="space-y-2">
-                                            <Label>Allowed Until</Label>
-                                            <Input type="time" value={nodeConfig.allowedUntil || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, allowedUntil: e.target.value })} />
+                                            <Label>Allowed until</Label>
+                                            <Input aria-label="Allowed until" type="time" value={nodeConfig.allowedUntil || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, allowedUntil: e.target.value })} />
                                         </div>
                                         <div className="space-y-2">
-                                            <Label>Max Wait Minutes</Label>
-                                            <Input type="number" min={0} value={nodeConfig.maxWaitMinutes || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, maxWaitMinutes: e.target.value })} />
+                                            <Label>Max wait minutes</Label>
+                                            <Input aria-label="Max wait minutes" type="number" min={0} value={nodeConfig.maxWaitMinutes || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, maxWaitMinutes: e.target.value })} />
                                         </div>
                                         {selectedNode.data?.type === 'wait_until_activity' ? (
                                             <>
                                                 <div className="space-y-2">
-                                                    <Label>Timeout Duration</Label>
-                                                    <Input type="number" value={nodeConfig.timeoutDuration || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, timeoutDuration: e.target.value })} />
+                                                    <Label>Timeout duration</Label>
+                                                    <Input aria-label="Timeout duration" type="number" value={nodeConfig.timeoutDuration || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, timeoutDuration: e.target.value })} />
                                                 </div>
                                                 <div className="space-y-2">
-                                                    <Label>Timeout Action</Label>
+                                                    <Label>Timeout action</Label>
                                                     <Select value={nodeConfig.timeoutAction || 'continue'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, timeoutAction: value })}>
-                                                        <SelectTrigger><SelectValue /></SelectTrigger>
+                                                        <SelectTrigger aria-label="Timeout action"><SelectValue /></SelectTrigger>
                                                         <SelectContent>
                                                             <SelectItem value="continue">Continue</SelectItem>
                                                             <SelectItem value="exit">Exit</SelectItem>
@@ -569,7 +571,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 <div className="space-y-2">
                                     <Label>Record</Label>
                                     <Select value={nodeConfig.target || 'current'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, target: value })}>
-                                        <SelectTrigger><SelectValue /></SelectTrigger>
+                                        <SelectTrigger aria-label="Record"><SelectValue /></SelectTrigger>
                                         <SelectContent>
                                             <SelectItem value="current">Current record</SelectItem>
                                             <SelectItem value="lead">Lead</SelectItem>
@@ -580,7 +582,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 <div className="space-y-2">
                                     <Label>Owner</Label>
                                     <Select value={nodeConfig.ownerId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, ownerId: value })}>
-                                        <SelectTrigger><SelectValue placeholder="Select owner" /></SelectTrigger>
+                                        <SelectTrigger aria-label="Owner"><SelectValue placeholder="Select owner" /></SelectTrigger>
                                         <SelectContent>{users.map((user) => <SelectItem key={user.id} value={user.id}>{user.name || user.email}</SelectItem>)}</SelectContent>
                                     </Select>
                                 </div>
@@ -591,7 +593,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             <div className="space-y-2 rounded-xl border bg-card p-4">
                                 <Label>Stage</Label>
                                 <Select value={nodeConfig.stageId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, stageId: value })}>
-                                    <SelectTrigger><SelectValue placeholder="Select stage" /></SelectTrigger>
+                                    <SelectTrigger aria-label="Stage"><SelectValue placeholder="Select stage" /></SelectTrigger>
                                     <SelectContent>{stageOptions.map((stage) => <SelectItem key={stage.id} value={stage.id}>{stage.typeName}: {stage.name}</SelectItem>)}</SelectContent>
                                 </Select>
                             </div>
@@ -602,13 +604,13 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 <div className="space-y-2">
                                     <Label>Owner</Label>
                                     <Select value={nodeConfig.ownerId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, ownerId: value })}>
-                                        <SelectTrigger><SelectValue placeholder="Select owner" /></SelectTrigger>
+                                        <SelectTrigger aria-label="Owner"><SelectValue placeholder="Select owner" /></SelectTrigger>
                                         <SelectContent>{users.map((user) => <SelectItem key={user.id} value={user.id}>{user.name || user.email}</SelectItem>)}</SelectContent>
                                     </Select>
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Reason (optional)</Label>
-                                    <Input placeholder="Assigned by automation" value={nodeConfig.reason || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, reason: e.target.value })} />
+                                    <Input aria-label="Reason (optional)" placeholder="Assigned by automation" value={nodeConfig.reason || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, reason: e.target.value })} />
                                 </div>
                             </div>
                         )}
@@ -616,7 +618,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                         {selectedNode.data?.type === 'add_case_comment' && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
                                 <Label>Comment</Label>
-                                <Textarea rows={3} value={nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, body: e.target.value })} />
+                                <Textarea aria-label="Comment" rows={3} value={nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, body: e.target.value })} />
                                 <label className="flex items-center gap-2 text-sm font-medium">
                                     <Switch checked={nodeConfig.isInternal !== false} onCheckedChange={(checked) => setNodeConfig({ ...nodeConfig, isInternal: checked })} />
                                     Internal note (not visible to the requester)
@@ -628,11 +630,11 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
                                 <div className="space-y-2">
                                     <Label>Subject{selectedNode.data?.type === 'update_case' ? ' (leave blank to keep unchanged)' : ' (optional)'}</Label>
-                                    <Input value={nodeConfig.subject || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, subject: e.target.value })} />
+                                    <Input aria-label="Subject" value={nodeConfig.subject || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, subject: e.target.value })} />
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Description</Label>
-                                    <Textarea rows={2} value={nodeConfig.description || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, description: e.target.value })} />
+                                    <Textarea aria-label="Description" rows={2} value={nodeConfig.description || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, description: e.target.value })} />
                                 </div>
                             </div>
                         )}
@@ -641,7 +643,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             <div className="space-y-2 rounded-xl border bg-card p-4">
                                 <Label>Escalate to (optional -- defaults to the owner&apos;s manager)</Label>
                                 <Select value={nodeConfig.escalateToId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, escalateToId: value })}>
-                                    <SelectTrigger><SelectValue placeholder="Owner's manager" /></SelectTrigger>
+                                    <SelectTrigger aria-label="Escalate to (optional -- defaults to the owner’s manager)"><SelectValue placeholder="Owner's manager" /></SelectTrigger>
                                     <SelectContent>{users.map((user) => <SelectItem key={user.id} value={user.id}>{user.name || user.email}</SelectItem>)}</SelectContent>
                                 </Select>
                             </div>
@@ -652,7 +654,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 <div className="space-y-2">
                                     <Label>Channel</Label>
                                     <Select value={nodeConfig.channel || 'EMAIL'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, channel: value })}>
-                                        <SelectTrigger><SelectValue /></SelectTrigger>
+                                        <SelectTrigger aria-label="Channel"><SelectValue /></SelectTrigger>
                                         <SelectContent>
                                             <SelectItem value="EMAIL">Email</SelectItem>
                                             <SelectItem value="WHATSAPP">WhatsApp</SelectItem>
@@ -662,7 +664,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 </div>
                                 <div className="space-y-2 md:col-span-2">
                                     <Label>Message (optional -- a sensible default is used if left blank)</Label>
-                                    <Textarea rows={3} value={nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, body: e.target.value })} />
+                                    <Textarea aria-label="Message (optional -- a sensible default is used if left blank)" rows={3} value={nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, body: e.target.value })} />
                                 </div>
                             </div>
                         )}
@@ -670,14 +672,14 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                         {selectedNode.data?.type === 'apply_case_macro' && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
                                 <Label>Macro ID</Label>
-                                <Input placeholder="Copy from Settings > Service Desk > Macros" value={nodeConfig.macroId || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, macroId: e.target.value })} />
+                                <Input aria-label="Macro ID" placeholder="Copy from Settings > Service Desk > Macros" value={nodeConfig.macroId || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, macroId: e.target.value })} />
                             </div>
                         )}
 
                         {selectedNode.data?.type === 'add_case_to_queue' && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
                                 <Label>Queue ID</Label>
-                                <Input placeholder="Copy from Settings > Service Desk > Queues" value={nodeConfig.queueId || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, queueId: e.target.value })} />
+                                <Input aria-label="Queue ID" placeholder="Copy from Settings > Service Desk > Queues" value={nodeConfig.queueId || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, queueId: e.target.value })} />
                             </div>
                         )}
 
@@ -757,9 +759,9 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
 
                         {['add_to_list', 'remove_from_list'].includes(selectedNode.data?.type) && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
-                                <Label>Lead List</Label>
+                                <Label>Lead list</Label>
                                 <Select value={nodeConfig.listId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, listId: value })}>
-                                    <SelectTrigger><SelectValue placeholder="Select list" /></SelectTrigger>
+                                    <SelectTrigger aria-label="Lead list"><SelectValue placeholder="Select list" /></SelectTrigger>
                                     <SelectContent>{leadLists.filter((list) => list.type === 'STATIC').map((list) => <SelectItem key={list.id} value={list.id}>{list.name}</SelectItem>)}</SelectContent>
                                 </Select>
                             </div>
@@ -768,7 +770,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                         {['tag_lead', 'remove_tag', 'star_lead', 'increment_score', 'stop'].includes(selectedNode.data?.type) && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
                                 <Label>{selectedNode.data?.type === 'increment_score' ? 'Score Change' : selectedNode.data?.type === 'stop' ? 'Reason' : 'Value'}</Label>
-                                <Input
+                                <Input aria-label={selectedNode.data?.type === 'increment_score' ? 'Score Change' : selectedNode.data?.type === 'stop' ? 'Reason' : 'Value'}
                                     type={selectedNode.data?.type === 'increment_score' ? 'number' : 'text'}
                                     value={selectedNode.data?.type === 'stop' ? nodeConfig.reason || '' : nodeConfig.value || ''}
                                     onChange={(e) => setNodeConfig(selectedNode.data?.type === 'stop' ? { ...nodeConfig, reason: e.target.value } : { ...nodeConfig, value: e.target.value })}
@@ -778,9 +780,9 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
 
                         {selectedNode.data?.type === 'clear_field' && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
-                                <Label>Field to Clear</Label>
+                                <Label>Field to clear</Label>
                                 <Select value={nodeConfig.field || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, field: value })}>
-                                    <SelectTrigger><SelectValue placeholder="Select field" /></SelectTrigger>
+                                    <SelectTrigger aria-label="Field to clear"><SelectValue placeholder="Select field" /></SelectTrigger>
                                     <SelectContent>{fieldOptionsForNode.map((field) => <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>)}</SelectContent>
                                 </Select>
                             </div>
@@ -852,7 +854,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <div className="space-y-2">
                                         <Label>Channel</Label>
                                         <Select value={nodeConfig.channel || 'EMAIL'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, channel: value })}>
-                                            <SelectTrigger><SelectValue /></SelectTrigger>
+                                            <SelectTrigger aria-label="Channel"><SelectValue /></SelectTrigger>
                                             <SelectContent>
                                                 <SelectItem value="EMAIL">Email</SelectItem>
                                                 <SelectItem value="WHATSAPP">WhatsApp</SelectItem>
@@ -899,7 +901,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <div className="space-y-2">
                                         <Label>User</Label>
                                         <Select value={nodeConfig.userId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, userId: value })}>
-                                            <SelectTrigger><SelectValue placeholder="Select user" /></SelectTrigger>
+                                            <SelectTrigger aria-label="User"><SelectValue placeholder="Select user" /></SelectTrigger>
                                             <SelectContent>{users.map((user) => <SelectItem key={user.id} value={user.id}>{user.name || user.email}</SelectItem>)}</SelectContent>
                                         </Select>
                                     </div>
@@ -945,12 +947,12 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <>
                                         <div className="space-y-2">
                                             <Label>{selectedNode.data?.type === 'send_email' ? 'To' : 'Title'}</Label>
-                                            <Input value={selectedNode.data?.type === 'send_email' ? nodeConfig.to || '' : nodeConfig.title || ''} onChange={(e) => setNodeConfig(selectedNode.data?.type === 'send_email' ? { ...nodeConfig, to: e.target.value } : { ...nodeConfig, title: e.target.value })} />
+                                            <Input aria-label={selectedNode.data?.type === 'send_email' ? 'To' : 'Title'} value={selectedNode.data?.type === 'send_email' ? nodeConfig.to || '' : nodeConfig.title || ''} onChange={(e) => setNodeConfig(selectedNode.data?.type === 'send_email' ? { ...nodeConfig, to: e.target.value } : { ...nodeConfig, title: e.target.value })} />
                                         </div>
                                         {!templateMode && (
                                             <div className="space-y-2">
                                                 <Label>Subject</Label>
-                                                <Input value={nodeConfig.subject || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, subject: e.target.value })} />
+                                                <Input aria-label="Subject" value={nodeConfig.subject || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, subject: e.target.value })} />
                                             </div>
                                         )}
                                     </>
@@ -958,19 +960,19 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 {selectedNode.data?.type !== 'webhook' && !templateMode && (
                                     <div className="space-y-2 md:col-span-2">
                                         <Label>Message</Label>
-                                        <Textarea rows={3} value={nodeConfig.message || nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, message: e.target.value, body: e.target.value })} />
+                                        <Textarea aria-label="Message" rows={3} value={nodeConfig.message || nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, message: e.target.value, body: e.target.value })} />
                                         <div className="mt-2"><PhoneTokenHelp context="automation" /></div>
                                     </div>
                                 )}
                                 {selectedNode.data?.type === 'send_email' && (
                                     <>
                                         <div className="space-y-2">
-                                            <Label>Fallback Channel (optional)</Label>
+                                            <Label>Fallback channel (optional)</Label>
                                             <Select
                                                 value={nodeConfig.fallbackChannel || 'NONE'}
                                                 onValueChange={(value) => setNodeConfig({ ...nodeConfig, fallbackChannel: value === 'NONE' ? '' : value })}
                                             >
-                                                <SelectTrigger><SelectValue /></SelectTrigger>
+                                                <SelectTrigger aria-label="Fallback channel (optional)"><SelectValue /></SelectTrigger>
                                                 <SelectContent>
                                                     <SelectItem value="NONE">None</SelectItem>
                                                     <SelectItem value="EMAIL">Email</SelectItem>
@@ -981,7 +983,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                         </div>
                                         <div className="space-y-2">
                                             <Label>Throttle (max sends / minute, optional)</Label>
-                                            <Input
+                                            <Input aria-label="Throttle (max sends / minute, optional)"
                                                 type="number"
                                                 min={1}
                                                 value={nodeConfig.throttlePerMinute ?? ''}
@@ -991,16 +993,16 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                         {nodeConfig.fallbackChannel && (
                                             <>
                                                 <div className="space-y-2 md:col-span-2">
-                                                    <Label>Fallback Message</Label>
-                                                    <Textarea rows={2} value={nodeConfig.fallbackMessage || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, fallbackMessage: e.target.value })} />
+                                                    <Label>Fallback message</Label>
+                                                    <Textarea aria-label="Fallback message" rows={2} value={nodeConfig.fallbackMessage || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, fallbackMessage: e.target.value })} />
                                                 </div>
                                                 <div className="space-y-2">
-                                                    <Label>Fallback Condition</Label>
+                                                    <Label>Fallback condition</Label>
                                                     <Select
                                                         value={nodeConfig.fallbackCondition || 'BLOCKED_OR_FAILED'}
                                                         onValueChange={(value) => setNodeConfig({ ...nodeConfig, fallbackCondition: value })}
                                                     >
-                                                        <SelectTrigger><SelectValue /></SelectTrigger>
+                                                        <SelectTrigger aria-label="Fallback condition"><SelectValue /></SelectTrigger>
                                                         <SelectContent>
                                                             <SelectItem value="BLOCKED_OR_FAILED">Immediately if blocked, or after send fails</SelectItem>
                                                             <SelectItem value="FAILED_ONLY">Only after send fails</SelectItem>
@@ -1008,8 +1010,8 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                     </Select>
                                                 </div>
                                                 <div className="space-y-2">
-                                                    <Label>Fallback Delay (minutes)</Label>
-                                                    <Input
+                                                    <Label>Fallback delay (minutes)</Label>
+                                                    <Input aria-label="Fallback delay (minutes)"
                                                         type="number"
                                                         min={0}
                                                         value={nodeConfig.fallbackDelayMinutes ?? ''}
@@ -1063,11 +1065,13 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             </div>
                         )}
 
+                        {selectedNode.data?.type === WHATSAPP_STEP && <WhatsAppStepSettings config={nodeConfig} onChange={setNodeConfig} />}
+
                         {selectedNode.data?.type === 'run_automation' && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
-                                <Label>Automation to Run</Label>
+                                <Label>Automation to run</Label>
                                 <Select value={nodeConfig.targetAutomationId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, targetAutomationId: value })}>
-                                    <SelectTrigger><SelectValue placeholder="Select an automation" /></SelectTrigger>
+                                    <SelectTrigger aria-label="Automation to run"><SelectValue placeholder="Select an automation" /></SelectTrigger>
                                     <SelectContent>
                                         {otherAutomations.filter((item) => item.id !== automationId).map((item) => (
                                             <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>
@@ -1085,7 +1089,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
 
                         {selectedNode.data?.type === 'call_app_action' && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">
-                                <Label>App Action</Label>
+                                <Label>App action</Label>
                                 <PhoneFormatSelect value={nodeConfig.phoneFormat ?? "DASHED"} onChange={phoneFormat => setNodeConfig({ ...nodeConfig, phoneFormat })} />
                                 <PhoneTokenHelp context="automation" />
                                 <Select
@@ -1095,7 +1099,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                         setNodeConfig({ ...nodeConfig, appId, actionKey, input: {} });
                                     }}
                                 >
-                                    <SelectTrigger><SelectValue placeholder="Select an app action" /></SelectTrigger>
+                                    <SelectTrigger aria-label="App action"><SelectValue placeholder="Select an app action" /></SelectTrigger>
                                     <SelectContent>
                                         {availableAppActions.map((action) => (
                                             <SelectItem key={action.id} value={`${action.appId}|||${action.key}`}>{action.appName} — {action.name}</SelectItem>
@@ -1110,13 +1114,13 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                 value={nodeConfig.input?.[field.key] ?? ''}
                                                 onValueChange={(value) => setNodeConfig({ ...nodeConfig, input: { ...nodeConfig.input, [field.key]: value } })}
                                             >
-                                                <SelectTrigger><SelectValue /></SelectTrigger>
+                                                <SelectTrigger aria-label={field.label || field.key}><SelectValue /></SelectTrigger>
                                                 <SelectContent>
                                                     {(field.options ?? []).map((option: string) => <SelectItem key={option} value={option}>{option}</SelectItem>)}
                                                 </SelectContent>
                                             </Select>
                                         ) : (
-                                            <Input
+                                            <Input aria-label={field.label || field.key}
                                                 type={field.type === 'number' ? 'number' : 'text'}
                                                 value={nodeConfig.input?.[field.key] ?? ''}
                                                 placeholder="Literal value, or {{lead.email}} to pull from the triggering record"

@@ -16,7 +16,7 @@ export function PrincipalPicker({ idPrefix, principals, value, onChange }: {
     const toggle = (type: SenderPrincipal["type"], id: string, on: boolean) => onChange(on ? [...value, { type, id }] : value.filter((p) => !(p.type === type && p.id === id)));
     const group = (title: string, type: SenderPrincipal["type"], items: Array<{ id: string; label: string }>) => (
         <fieldset className="min-w-0 space-y-1.5">
-            <legend className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</legend>
+            <legend className="text-xs font-medium text-muted-foreground">{title}</legend>
             {items.length ? (
                 <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
                     {items.map((item) => (

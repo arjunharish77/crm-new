@@ -49,7 +49,7 @@ export default function CaseSurveyPage() {
     return (
         <div className="mx-auto flex min-h-dvh w-full min-w-0 max-w-md break-words flex-col items-center justify-center p-6 text-center">
             {loading ? (
-                <p className="text-sm text-muted-foreground">Loading...</p>
+                <p className="text-sm text-muted-foreground">Loading…</p>
             ) : notFound ? (
                 <p className="text-sm text-muted-foreground">This survey link is no longer valid.</p>
             ) : error ? (
@@ -83,7 +83,7 @@ export default function CaseSurveyPage() {
                     />
                     {submitError && <p role="alert" className="mt-3 text-sm text-destructive">Your feedback could not be sent. Your answers are still here; please try again.</p>}
                     <Button className="mt-4" disabled={!score || submitting} onClick={submit}>
-                        {submitting ? "Submitting..." : "Submit feedback"}
+                        {submitting ? "Submitting…" : "Submit feedback"}
                     </Button>
                 </>
             )}

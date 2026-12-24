@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getGovernanceHistoryForTenant } from "@/lib/server/crm";
-import { getRecordHistoryForUser } from "@/lib/server/record-history";
+import { getRecordHistoryForUser, RECORD_HISTORY_TYPES } from "@/lib/server/record-history";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { serverError, unauthorized } from "@/lib/server/http";
 
@@ -12,9 +12,10 @@ export async function GET(
     const user = await requireCurrentUser(request);
     const { entityType, entityId } = await params;
     const normalized = entityType.toUpperCase();
-    if (normalized === "LEAD" || normalized === "OPPORTUNITY") {
+    const recordType = RECORD_HISTORY_TYPES.find((type) => type === normalized);
+    if (recordType) {
       const cursor = new URL(request.url).searchParams.get("cursor");
-      return NextResponse.json(await getRecordHistoryForUser(user, normalized, entityId, cursor));
+      return NextResponse.json(await getRecordHistoryForUser(user, recordType, entityId, cursor));
     }
     const history = await getGovernanceHistoryForTenant(user, entityType, entityId);
     return NextResponse.json(history);

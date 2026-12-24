@@ -70,14 +70,14 @@ export function PageSkeleton({ hasHeader = true, cardCount = 3 }: PageSkeletonPr
     return (
         <div>
             {hasHeader && (
-                <div className="mb-8">
+                <div className="mb-5">
                     <Skeleton className="h-9 w-60" />
                     <Skeleton className="mt-1 h-5 w-80" />
                 </div>
             )}
             <div className="flex flex-col gap-4">
                 {Array.from({ length: cardCount }).map((_, i) => (
-                    <div key={i} className="rounded-xl border bg-card p-6">
+                    <div key={i} className="rounded-xl border bg-card p-4">
                         <Skeleton className="h-6 w-[30%]" />
                         <Skeleton className="mt-2 h-[18px] w-[80%]" />
                         <Skeleton className="mt-1 h-[18px] w-[60%]" />
@@ -103,7 +103,7 @@ export function DashboardSkeleton({ statCount = 4 }: DashboardSkeletonProps) {
                 )}
             >
                 {Array.from({ length: statCount }).map((_, i) => (
-                    <div key={i} className="rounded-xl border bg-card p-6">
+                    <div key={i} className="rounded-xl border bg-card p-4">
                         <Skeleton className="h-4 w-[40%]" />
                         <Skeleton className="mt-2 h-9 w-[60%]" />
                         <Skeleton className="mt-1 h-3.5 w-[50%]" />
@@ -113,11 +113,11 @@ export function DashboardSkeleton({ statCount = 4 }: DashboardSkeletonProps) {
 
             {/* Chart area */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="rounded-xl border bg-card p-6">
+                <div className="rounded-xl border bg-card p-4">
                     <Skeleton className="h-6 w-[30%]" />
                     <Skeleton className="mt-4 h-60 w-full rounded-lg" />
                 </div>
-                <div className="rounded-xl border bg-card p-6">
+                <div className="rounded-xl border bg-card p-4">
                     <Skeleton className="h-6 w-[30%]" />
                     <Skeleton className="mt-4 h-60 w-full rounded-lg" />
                 </div>

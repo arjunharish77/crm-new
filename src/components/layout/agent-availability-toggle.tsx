@@ -1,23 +1,25 @@
 "use client";
 
 import { useModuleEnabled } from "@/components/auth/feature-gate";
-import { useEffect, useState } from "react";
-import { Circle, Coffee, CircleOff } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Circle, CircleHelp, Coffee, CircleOff } from "lucide-react";
 import { toast } from "sonner";
 import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuLabel,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/providers/auth-provider";
 
 type Status = "ONLINE" | "OFFLINE" | "BREAK";
 
 const STATUS_META: Record<Status, { label: string; icon: typeof Circle; className: string }> = {
     ONLINE: { label: "Online", icon: Circle, className: "text-status-success-foreground" },
-    BREAK: { label: "On Break", icon: Coffee, className: "text-status-warning-foreground" },
+    BREAK: { label: "On break", icon: Coffee, className: "text-status-warning-foreground" },
     OFFLINE: { label: "Offline", icon: CircleOff, className: "text-muted-foreground" },
 };
 
@@ -26,14 +28,17 @@ const STATUS_META: Record<Status, { label: string; icon: typeof Circle; classNam
 // status regardless of admin permissions -- the supervisor override view lives separately
 // under Settings > Agent Availability.
 function AgentAvailabilityToggleContent() {
-    const [status, setStatus] = useState<Status>("OFFLINE");
+    // null until it's known: showing "offline" while loading, or after a failure, would be wrong.
+    const [status, setStatus] = useState<Status | null>(null);
+    const [failed, setFailed] = useState(false);
     const [saving, setSaving] = useState(false);
 
-    useEffect(() => {
+    const load = useCallback(() => {
         apiFetch<{ status: Status }>("/agent-availability/me")
-            .then((data) => setStatus(data?.status ?? "OFFLINE"))
-            .catch(() => undefined);
+            .then((data) => { setStatus(data?.status ?? "OFFLINE"); setFailed(false); })
+            .catch(() => setFailed(true));
     }, []);
+    useEffect(load, [load]);
 
     const changeStatus = async (next: Status) => {
         if (next === status || saving) return;
@@ -41,25 +46,27 @@ function AgentAvailabilityToggleContent() {
         try {
             await apiFetch("/agent-availability/me", { method: "POST", body: JSON.stringify({ status: next }) });
             setStatus(next);
+            setFailed(false);
         } catch (error: any) {
-            toast.error(error?.message || "Failed to update status");
+            toast.error(error?.message || "Your status couldn't be changed");
         } finally {
             setSaving(false);
         }
     };
 
-    const Meta = STATUS_META[status];
+    const Meta = status ? STATUS_META[status] : { label: failed ? "Unknown" : "Loading", icon: CircleHelp, className: "text-muted-foreground" };
     const Icon = Meta.icon;
 
     return (
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={(open) => { if (open && failed) load(); }}>
             <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-1.5 px-2 sm:px-3" aria-label={`Availability: ${Meta.label}`} disabled={saving}>
-                    <Icon className={`size-3 fill-current ${Meta.className}`} />
-                    <span className="hidden md:inline">{Meta.label}</span>
+                <Button variant="outline" size="sm" className="gap-1.5 px-2 sm:px-3" aria-label={`Taking calls: ${Meta.label}`} disabled={saving}>
+                    <Icon className={`size-3 ${status ? "fill-current" : ""} ${Meta.className}`} />
+                    <span className="hidden md:inline"><span className="font-normal text-muted-foreground">Calls:</span> {Meta.label.toLowerCase()}</span>
                 </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{failed ? "Your status couldn't be loaded. Choose one to set it." : "Your status for incoming calls"}</DropdownMenuLabel>
                 {(Object.keys(STATUS_META) as Status[]).map((key) => {
                     const option = STATUS_META[key];
                     const OptionIcon = option.icon;
@@ -79,6 +86,8 @@ function AgentAvailabilityToggleContent() {
 // it refuse those requests too); hooks stay unconditional inside AgentAvailabilityToggleContent.
 export function AgentAvailabilityToggle() {
     const telephonyEnabled = useModuleEnabled("TELEPHONY");
-    if (!telephonyEnabled) return null;
+    const { user } = useAuth();
+    // A Super Admin outside a workspace takes no calls, and the API would refuse to say.
+    if (!telephonyEnabled || !(user as { tenantId?: string | null } | null)?.tenantId) return null;
     return <AgentAvailabilityToggleContent />;
 }

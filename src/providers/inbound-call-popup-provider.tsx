@@ -13,11 +13,12 @@ import { nextPollDelayMs } from "@/lib/active-call";
 import { readPopupOptions, shouldAutoDismiss, type InboundPopupOptions } from "@/lib/telephony-popup";
 import { useLeadStatuses } from "@/hooks/use-lead-statuses";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { CreateLeadDialog } from "@/app/dashboard/leads/create-lead-dialog";
 import { CreateActivityDialog } from "@/app/dashboard/activities/create-activity-dialog";
 import { NextBestActionPanel } from "@/components/next-best-action/nba-panel";
+import { CreateTaskDialog } from "@/components/tasks/create-task-dialog";
+import { emitRecordsChanged } from "@/lib/records-events";
 
 type InboundCallContext = {
     phoneNumber: string;
@@ -71,14 +72,17 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
     const { notifications } = useNotifications();
     const { user } = useAuth();
     const { openOutcome } = useActiveCall();
-    // Mounted on every page, public ones included: load the workspace's statuses only when signed in.
-    const { display } = useLeadStatuses({ enabled: !!user });
     const seenIds = useRef(new Set<string>());
     const [queue, setQueue] = useState<InboundCallPopup[]>([]);
+    // Mounted on every page, public ones included: the workspace's statuses are loaded only when a
+    // signed-in person has a call popup to show. Until then no page pays for the request (UI review
+    // 23 Dec 2026, S1); a status shows by its plain name for the moment the list takes to arrive.
+    const { display } = useLeadStatuses({ enabled: !!user && queue.length > 0 });
     const [quickAddActivityLeadId, setQuickAddActivityLeadId] = useState<string | null>(null);
     const [quickCreateLeadOpen, setQuickCreateLeadOpen] = useState(false);
-    const [taskTitle, setTaskTitle] = useState("");
-    const [creatingTask, setCreatingTask] = useState(false);
+    // The shared task window, opened from the popup. It keeps its own copy of the lead, so it stays
+    // open when the popup closes or moves on to the next call.
+    const [taskFor, setTaskFor] = useState<{ leadId: string | null; recordName: string | null } | null>(null);
     const [assigningId, setAssigningId] = useState<string | null>(null);
 
     useEffect(() => {
@@ -96,7 +100,6 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
     const active = queue[0] ?? null;
 
     const dismiss = () => {
-        setTaskTitle("");
         setQueue((current) => current.slice(1));
     };
 
@@ -115,7 +118,6 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                 const view = await apiFetch<{ terminal?: boolean }>(`/integrations/telephony/call-logs/${encodeURIComponent(activeCallLogId)}`);
                 if (cancelled) return;
                 if (shouldAutoDismiss({ hideClose: true }, view)) {
-                    setTaskTitle("");
                     setQueue((current) => current.filter((item) => item.id !== activeId));
                     return;
                 }
@@ -141,27 +143,16 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
             });
             toast.success(`${lead.name} assigned to you`);
         } catch (error: any) {
-            toast.error(error?.message || "Failed to assign lead");
+            toast.error(error?.message || "The lead couldn't be assigned");
         } finally {
             setAssigningId(null);
         }
     };
 
-    const createTask = async (leadId: string | null) => {
-        if (!taskTitle.trim()) {
-            toast.error("Enter a task title");
-            return;
-        }
-        setCreatingTask(true);
-        try {
-            await apiFetch("/tasks", { method: "POST", body: JSON.stringify({ title: taskTitle.trim(), leadId }) });
-            toast.success("Task created");
-            setTaskTitle("");
-        } catch (error: any) {
-            toast.error(error?.message || "Failed to create task");
-        } finally {
-            setCreatingTask(false);
-        }
+    // The task is for the caller's lead. One match: the window is for that lead. Several: the first is
+    // filled in and can be changed. None: the task has no lead unless one is chosen.
+    const addTask = (leads: InboundCallContext["leadMatches"]) => {
+        setTaskFor({ leadId: leads[0]?.id ?? null, recordName: leads.length === 1 ? leads[0].name || "Lead" : null });
     };
 
     return (
@@ -175,7 +166,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                 <aside
                     role="complementary"
                     aria-label={`Incoming call from ${active.context.numberHidden ? "a hidden number" : active.context.phoneNumber}`}
-                    className="fixed bottom-4 right-4 z-40 flex max-h-[calc(100dvh-6rem)] w-[min(400px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border bg-card shadow-dialog"
+                    className="fixed bottom-4 right-4 z-40 flex in-data-[chat-button=on]:bottom-36 md:in-data-[chat-button=on]:bottom-20 md:in-data-[chat-window=open]:right-[440px] max-h-[calc(100dvh-6rem)] w-[min(400px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border bg-card shadow-dialog"
                 >
                     <span className="sr-only" role="status">Incoming call from {active.context.numberHidden ? "a hidden number" : active.context.phoneNumber}</span>
                     <div className="flex items-center gap-3 border-b px-4 py-3">
@@ -204,7 +195,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                         ) : (
                             <div className="space-y-2">
                                 {active.context.leadMatches.length > 1 && (
-                                    <p className="text-xs text-muted-foreground">Multiple possible matches -- pick the right record:</p>
+                                    <p className="text-xs text-muted-foreground">More than one lead has this number. Pick the right one:</p>
                                 )}
                                 {active.context.leadMatches.map((lead) => (
                                     <div key={lead.id} className="rounded-md border p-3">
@@ -294,24 +285,24 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                             </div>
                         )}
 
-                        <div className="flex items-center gap-1.5">
-                            <Input
-                                className="w-full"
-                                placeholder="Create task..."
-                                value={taskTitle}
-                                onChange={(event) => setTaskTitle(event.target.value)}
-                            />
-                            <Button
-                                size="sm"
-                                disabled={creatingTask}
-                                onClick={() => createTask(active.context.leadMatches[0]?.id ?? null)}
-                            >
-                                <ListTodo className="size-4" />
-                                Create task
-                            </Button>
-                        </div>
+                        <Button size="sm" variant="outline" onClick={() => addTask(active.context.leadMatches)}>
+                            <ListTodo className="size-3.5" />
+                            Add task
+                        </Button>
                     </div>
                 </aside>
+            )}
+
+            {taskFor && (
+                // The task window asks "Discard your unsaved changes?" through the app's DialogsProvider,
+                // which the root layout puts above this popup.
+                <CreateTaskDialog
+                    open
+                    onClose={() => setTaskFor(null)}
+                    onCreated={() => emitRecordsChanged("task")}
+                    leadId={taskFor.leadId}
+                    recordName={taskFor.recordName}
+                />
             )}
 
             {quickAddActivityLeadId && (

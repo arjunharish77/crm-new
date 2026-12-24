@@ -12,6 +12,8 @@ interface StageStat {
     stage: string;
     value: number;
     count: number;
+    isWon?: boolean;
+    isClosed?: boolean;
 }
 
 export function OpportunityStageAnalytics() {
@@ -25,31 +27,31 @@ export function OpportunityStageAnalytics() {
             .finally(() => setLoading(false));
     }, []);
 
-    if (loading) return <div>Loading analytics...</div>;
+    if (loading) return <div>Loading analytics…</div>;
 
-    const totalValue = stats.reduce((acc, curr) => acc + curr.value, 0);
+    const openValue = stats.filter((stat) => !stat.isClosed && !stat.isWon).reduce((acc, curr) => acc + curr.value, 0);
     const totalCount = stats.reduce((acc, curr) => acc + curr.count, 0);
     const colors = ["#0088FE", "#00C49F", "#FFBB28", "#FF8042", "#8884d8", "#8dd1e1"];
 
     return (
-        <div className="space-y-6 animate-in fade-in duration-500">
+        <div className="space-y-4 animate-in fade-in duration-500">
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                 <Card>
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                        <CardTitle className="text-sm font-medium">Open Opportunity Value</CardTitle>
+                        <CardTitle className="text-sm font-medium">Open opportunity value</CardTitle>
                         <DollarSign className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
-                        <div className="text-2xl font-bold">{formatCurrency(totalValue)}</div>
+                        <div className="text-xl font-bold">{formatCurrency(openValue)}</div>
                     </CardContent>
                 </Card>
                 <Card>
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                        <CardTitle className="text-sm font-medium">Total Opportunities</CardTitle>
+                        <CardTitle className="text-sm font-medium">All opportunities</CardTitle>
                         <Hash className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
-                        <div className="text-2xl font-bold">{totalCount}</div>
+                        <div className="text-xl font-bold">{totalCount}</div>
                     </CardContent>
                 </Card>
             </div>
@@ -57,7 +59,7 @@ export function OpportunityStageAnalytics() {
             <div className="grid gap-4 md:grid-cols-2">
                 <Card className="col-span-2">
                     <CardHeader>
-                        <CardTitle>Opportunity Value by Stage</CardTitle>
+                        <CardTitle>Opportunity value by stage</CardTitle>
                     </CardHeader>
                     <CardContent className="pl-2">
                         <div className="h-[350px] w-full">

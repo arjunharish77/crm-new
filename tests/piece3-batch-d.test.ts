@@ -107,12 +107,12 @@ describe("Batch D: campaign composer and page", () => {
     expect(other.find((option) => option.action === "approve")?.disabledReason).toBeUndefined();
   });
 
-  it("CA-19 / RE-04: the tiles keep the caveats and show N/A, never a made-up zero", () => {
+  it("CA-19 / RE-04: the tiles keep the caveats and say Not measured, never a made-up zero", () => {
     const tiles = overviewTiles({ delivered: 900, accepted: 1000, openRateEstimate: 0.25, clickRate: null, attributedConversions: 3 });
     expect(tiles.map((tile) => tile.label)).toEqual(["Delivered", "Open rate", "Click rate", "Conversions"]);
     expect(tiles[0].caption).toContain("of 1,000 accepted");
     expect(tiles[1].caption).toContain("Estimate");
-    expect(tiles[2].value).toBe("N/A");
+    expect(tiles[2].value).toBe("Not measured");
     expect(tiles[3].caption).toContain("Attributed, not caused");
     expect(read("src/app/dashboard/communications/reports/page.tsx")).toContain("<CampaignOverview params={params}");
   });
@@ -123,16 +123,18 @@ describe("Batch D: setup, routing, preferences, frequency limits", () => {
     expect(setupStripText({ readyToSend: false, progress: { done: 4, required: 7 } })).toEqual({ tone: "warning", text: "Email isn't ready yet: 3 of 7 steps left" });
     expect(setupStripText({ readyToSend: true, progress: { done: 7, required: 7 } })).toEqual({ tone: "ok", text: "Part of Email setup (7 of 7 done)" });
     expect(setupStripText(null)).toBeNull();
-    expect(read("src/app/dashboard/communications/domains/page.tsx")).toContain('label: "add a sender on a verified domain"');
-    expect(read("src/app/dashboard/communications/senders/page.tsx")).toContain('href: "/dashboard/settings/messaging/email-routing"');
-    expect(read("src/app/dashboard/settings/messaging/email-routing/page.tsx")).toContain('href: "/dashboard/communications/templates"');
+    // Domains, Senders and Routing are tabs of Settings › Messaging & AI › Email since 24 Dec 2026.
+    expect(read("src/components/communications/domains/email-domains-panel.tsx")).toContain('label: "add a sender on a verified domain", href: emailSettingsHref("senders")');
+    expect(read("src/components/communications/senders/email-senders-panel.tsx")).toContain('href: emailSettingsHref("routing")');
+    expect(read("src/components/communications/routing/email-routing-panel.tsx")).toContain('href: "/dashboard/communications/templates"');
     expect(read("src/app/dashboard/communications/templates/page.tsx")).toContain('href: "/dashboard/communications/campaigns"');
   });
 
   it("MR-01 / MR-02: the routing test answers under the form that asked, and the sample record is searched by name", () => {
-    const page = read("src/app/dashboard/settings/messaging/email-routing/page.tsx");
+    const page = read("src/components/communications/routing/email-routing-panel.tsx");
     expect(page).toContain('void runTest(input, "new")');
-    expect(page).toContain('previewFrom === "new" ? <RoutingTestResult preview={preview} inForm /> : null');
+    // The rule's window shows the answer for the rule it holds ("new" or the rule's id).
+    expect(page).toContain('{editing && preview && previewFrom === editing ? <RoutingTestResult preview={preview} inForm /> : null}');
     expect(page).toContain("<RecordPicker key={test.recordType}");
     expect(page).not.toContain("Record ID (optional)");
   });
@@ -149,7 +151,7 @@ describe("Batch D: setup, routing, preferences, frequency limits", () => {
   });
 
   it("MF-01 / MF-02: dates in the workspace time zone, and the page says what is limited", () => {
-    const page = read("src/app/dashboard/settings/messaging/frequency-limits/page.tsx");
+    const page = read("src/app/dashboard/settings/messaging/sending-limits/page.tsx");
     expect(page).toContain("Each date runs midnight to midnight in the workspace time zone (${timeZoneLabel})");
     expect(page).not.toContain("Dates are in UTC");
   });
@@ -205,26 +207,18 @@ describe("Batch D: Integrations and Super Admin", () => {
 });
 
 describe("Batch D extras named in the Batch A/B report, and the Batch C copy move", () => {
-  it("CA-20: the campaign list filters by status and searches name and subject", async () => {
-    const { filterCampaigns } = await import("@/components/communications/campaigns/campaign-list");
-    const list = [
-      { id: "1", name: "Open day", subject: "Visit us", status: "DRAFT" },
-      { id: "2", name: "MBA intake", subject: "Apply now", status: "PENDING_APPROVAL" },
-      { id: "3", name: "Results", subject: null, status: "COMPLETED" },
-      { id: "4", name: "Old", subject: null, status: "CANCELLED" },
-    ] as any[];
-    expect(filterCampaigns(list, "", "review").map((c) => c.id)).toEqual(["2"]);
-    expect(filterCampaigns(list, "apply", "all").map((c) => c.id)).toEqual(["2"]);
-    expect(filterCampaigns(list, "", "sent").map((c) => c.id)).toEqual(["3"]);
-    expect(filterCampaigns(list, "", "ended").map((c) => c.id)).toEqual(["4"]);
+  it("CA-20: the campaign list offers a filter for each status that has campaigns, with its number", async () => {
+    const { statusFilters } = await import("@/components/communications/campaigns/campaign-directory-list");
+    expect(statusFilters({ DRAFT: 1, PENDING_APPROVAL: 2, COMPLETED: 3, CANCELLED: 1 }, "all").map((filter) => [filter.value, filter.count])).toEqual([["all", 7], ["draft", 1], ["review", 2], ["sent", 3], ["ended", 1]]);
+    // The chosen filter stays, even at zero, so it can be left again.
+    expect(statusFilters({ DRAFT: 1 }, "sent").map((filter) => filter.value)).toEqual(["all", "draft", "sent"]);
   });
 
-  it("DO-04: with domains, the list and DNS details lead and Add a domain opens the form", () => {
-    const page = read("src/app/dashboard/communications/domains/page.tsx");
-    expect(page).toContain("{!hasDomains ? addSection : null}");
-    expect(page).toContain("{hasDomains && showAdd ? addSection : null}");
-    expect(page.indexOf("{!hasDomains ? addSection : null}")).toBeLessThan(page.indexOf('title="Your domains"'));
-    expect(page.indexOf("{hasDomains && showAdd ? addSection : null}")).toBeGreaterThan(page.indexOf('title="Set up DNS"'));
+  it("DO-04: the domain list and DNS details lead, and Add a domain opens a window (never a form at the end of the page)", () => {
+    const page = read("src/components/communications/domains/email-domains-panel.tsx");
+    expect(page).toContain('<StandardDialog open={showAdd}');
+    expect(page.indexOf('aria-label="Email domains"')).toBeLessThan(page.indexOf("<DomainDetail domain="));
+    expect(page).not.toContain('title="Add a domain" description');
   });
 
   it("template wording lives in one shared module (builder, Settings approval card, composer)", async () => {

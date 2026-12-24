@@ -144,7 +144,7 @@ export function ImportDialog({ entityName, apiEndpoint, trigger, onSuccess }: Im
                 <div className="py-4">
                     {step === "upload" && (
                         <div
-                            className="border-2 border-dashed rounded-lg p-10 flex flex-col items-center justify-center text-center hover:bg-muted/50 cursor-pointer transition-colors"
+                            className="border-2 border-dashed rounded-lg p-6 flex flex-col items-center justify-center text-center hover:bg-muted/50 cursor-pointer transition-colors"
                             onClick={() => fileInputRef.current?.click()}
                             role="button"
                             tabIndex={0}
@@ -219,7 +219,7 @@ export function ImportDialog({ entityName, apiEndpoint, trigger, onSuccess }: Im
                     )}
                     {step === "importing" && (
                         <Button disabled>
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Importing...
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Importing…
                         </Button>
                     )}
                 </DialogFooter>

@@ -16,6 +16,7 @@ import {
   type TemplateStepProblem,
   type WaitState,
 } from "@/lib/automation-engagement";
+import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
 import { webhookDeliveryMode, webhookMethod, webhookStepProblem, type WebhookStepProblem } from "@/lib/automation-webhook-step";
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
 import { automationWebhookRequest, callAutomationWebhook } from "@/lib/server/automation-webhook";
@@ -1141,6 +1142,20 @@ async function executeAutomationAction(
     return result?.status === "SUPPRESSED" ? `Not sent: ${String(result.refusal ?? "SUPPRESSED")}` : `Template queued: ${message.template.name}`;
   }
 
+  // WhatsApp design step 5: an approved template to the record's lead, stored in the run's transaction.
+  if (type === WHATSAPP_STEP) {
+    const tenantId = user.tenantId;
+    if (!tenantId) return;
+    // Dynamic import: it reads communications.ts, which imports this file.
+    const { sendTemplateStep } = await import("@/lib/server/whatsapp/automation");
+    const leadId = entityType === "LEAD" ? entityId : String(record.leadId ?? "") || null;
+    const idempotencyKey = routedSendIdempotencyKey({ tenantId, automationId, nodeId: String(run?.nodeId ?? nodeData.id ?? type), idempotencyBase: run?.idempotencyBase ?? randomUUID(), entityType, entityId });
+    const send = (tx: Queryable) => sendTemplateStep(tx, { tenantId, leadId, data: nodeData, idempotencyKey });
+    const result = client ? await send(client) : await withTransaction(user, send);
+    if ("until" in result) return { [STEP_DEFERRAL]: true, until: result.until.toISOString(), reason: "QUIET_HOURS" } satisfies StepDeferral;
+    return result.sent ? `Template queued: ${result.template}` : `Not sent: ${result.reason}`;
+  }
+
   if (type === "assign_case" || type === "add_case_comment") {
     // Only meaningful for a case-triggered automation acting on its own triggering case --
     // there's no "related case" concept the way Opportunity has a parent Lead, so unlike
@@ -1693,7 +1708,7 @@ export const AUTOMATION_NODE_TYPES: ReadonlySet<string> = new Set([
   "distribute_lead", "distribute_opportunity", "assign_owner", "change_stage", "share_opportunity", "stop_share_opportunity",
   "calculate_commission", "award_points", "evaluate_badges", "tag_lead", "remove_tag", "add_to_list", "remove_from_list", "star_lead",
   "create_task", "apply_task_playbook", "update_task", "assign_task", "reschedule_task", "complete_task",
-  "notify_user", "send_email", "webhook", "run_automation", "call_app_action", "call_with_voice_bot",
+  "notify_user", "send_email", WHATSAPP_STEP, "webhook", "run_automation", "call_app_action", "call_with_voice_bot",
   "assign_case", "add_case_comment", "create_case", "update_case", "escalate_case", "send_case_acknowledgement", "send_case_response",
   "pause_case_sla", "resume_case_sla", "apply_case_macro", "add_case_to_queue", "close_case", "reopen_case",
 ]);
@@ -1864,6 +1879,10 @@ export async function assertWebhookStepsValid(workflow: unknown) {
 // undeletable, like a campaign version that names it.
 export async function assertTemplateStepsValid(tenantId: string | null, workflow: unknown, client: Queryable | undefined) {
   const nodes = workflow && typeof workflow === "object" && Array.isArray((workflow as any).nodes) ? (workflow as any).nodes : [];
+  if (client && nodes.some((node: any) => node?.data?.type === WHATSAPP_STEP)) {
+    const { assertWhatsAppStepsValid } = await import("@/lib/server/whatsapp/automation");
+    await assertWhatsAppStepsValid(tenantId, workflow, client);
+  }
   const bound = new Set<string>();
   for (const node of nodes) {
     const data = (node?.data ?? {}) as Record<string, unknown>;

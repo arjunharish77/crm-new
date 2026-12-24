@@ -177,7 +177,7 @@ describe("rendering", () => {
     expect(html).toContain("80% used");
     expect(html).toContain("Not visible to the CRM");
     const table = renderToStaticMarkup(createElement(TenantHealthTable, { tenants: view.tenants }));
-    expect(table).toContain("Trial (canary)");
+    expect(table).toContain("Trial");
     expect(table).toContain("would be restricted");
     expect(renderToStaticMarkup(createElement(TenantHealthTable, { tenants: [] }))).toContain("No workspace uses Communications email yet.");
   });

@@ -18,6 +18,8 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | Release history and new entries | [LEDGER.md](LEDGER.md) |
 | Product, architecture, containers, modules, status | [crm/CRM.md](crm/CRM.md) |
 | Everything pending, by priority | [crm/BACKLOG.md](crm/BACKLOG.md) |
+| UI, usability and reports review with findings and fix order (23 Dec 2026) | [crm/UI_REVIEW_2026-12-23.md](crm/UI_REVIEW_2026-12-23.md) |
+| Second UI review: layout, density, windows and speed, findings only (23 Dec 2026) | [crm/UI_REVIEW_2_2026-12-23.md](crm/UI_REVIEW_2_2026-12-23.md) |
 | Old September checklist items (verified against the code 22 Dec 2026) | [crm/LEGACY_GAP_CHECKLIST_OPEN.md](crm/LEGACY_GAP_CHECKLIST_OPEN.md) |
 | VPS, deploys, backups, AWS, env files, emergency switches | [ops/OPERATIONS.md](ops/OPERATIONS.md) |
 | Step-by-step runbooks (kept in place) | [runbooks/BACKUP_AND_RESTORE.md](runbooks/BACKUP_AND_RESTORE.md), [runbooks/REBUILD_ON_NEW_HOST.md](runbooks/REBUILD_ON_NEW_HOST.md), [runbooks/RESTRICTED_LOGIN_RELEASE.md](runbooks/RESTRICTED_LOGIN_RELEASE.md), [runbooks/SECRET_KEYS.md](runbooks/SECRET_KEYS.md) |
@@ -32,6 +34,7 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | [access-permissions.md](crm/modules/access-permissions.md) | Roles, permission templates, field rules, record scope, ownership, admins, sign-in security |
 | [telephony.md](crm/modules/telephony.md) | Click-to-call, hidden numbers, dispositions, call centre, recordings, custom connector (MCube), Plivo, inbound popup |
 | [voice-bot.md](crm/modules/voice-bot.md) | Voice bots (on hold) |
+| [whatsapp.md](crm/modules/whatsapp.md) | WhatsApp chat, templates, automation step; [setup guide](crm/WHATSAPP_SETUP.md) |
 | [communications-email.md](crm/modules/communications-email.md) | Communications service, SES, send intent, senders, domains, routing, credits, templates/builder, campaigns, approvals, preferences, Send email |
 | [marketing.md](crm/modules/marketing.md) | Legacy campaigns, journeys, frequency limits, cost/ROI, messaging Channels plan |
 | [automations.md](crm/modules/automations.md) | Automation engine and steps |
@@ -43,7 +46,8 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | [platform-admin.md](crm/modules/platform-admin.md) | Tenants, modules, Super Admin, health, emergency suspension, demo workspace |
 | [security-secrets.md](crm/modules/security-secrets.md) | G5 keyring, DB roles, RLS, audits, scanning, privacy and legal (DPDP) |
 | [branding-domains.md](crm/modules/branding-domains.md) | Tenant branding, custom CRM subdomains, on-demand TLS |
-| [ui-design-system.md](crm/modules/ui-design-system.md) | Design standard, UI rounds, open UI packages UI-04…UI-24 |
+| [ui-design-system.md](crm/modules/ui-design-system.md) | Design standard, UI rounds, state of each UI package UI-04…UI-24 |
+| [DESIGN_SYSTEM.md](crm/DESIGN_SYSTEM.md) | **Read before any screen work.** Which shared component to use for each job, sizes, the settings layout, windows, tabs, speed, phone and dark mode, wording, and the checklist before calling a screen done |
 | [ai-ml.md](crm/modules/ai-ml.md) | AI assistant, scoring, ml-service, ML fix plan |
 | [rewards.md](crm/modules/rewards.md) | Gamification, partner payouts, commission |
 

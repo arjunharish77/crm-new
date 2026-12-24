@@ -1,16 +1,22 @@
 "use client";
 
 import { useModuleEnabled } from "@/components/auth/feature-gate";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Share2, Send, CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { EmptyState } from "@/components/common/empty-state";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { apiFetch } from "@/lib/api";
+import { isWorkspaceAdmin } from "@/lib/navigation-access";
+import { useAuth } from "@/providers/auth-provider";
 
 const LEAD_ONLY_VALUE = "__lead_only__";
+const SETTINGS_HREF = "/dashboard/settings/integrations?section=external-push";
+const SETTINGS_PATH = "Settings › Integrations › External push";
 
 interface ExternalPushDialogProps {
     open: boolean;
@@ -32,7 +38,12 @@ interface PreviewState {
 }
 
 function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linkedOpportunities, onPushed }: ExternalPushDialogProps) {
-    const [integrations, setIntegrations] = useState<any[]>([]);
+    const { user } = useAuth();
+    // Settings is for admins; anyone else is told whom to ask.
+    const isAdmin = isWorkspaceAdmin(user as any);
+    // null = still loading. With nothing to choose, the window says where to set one up (UI review 23 Dec 2026, W8).
+    const [integrations, setIntegrations] = useState<any[] | null>(null);
+    const [loadFailed, setLoadFailed] = useState(false);
     const [integrationId, setIntegrationId] = useState("");
     const [selectedOpportunityId, setSelectedOpportunityId] = useState<string>("");
     const [preview, setPreview] = useState<PreviewState | null>(null);
@@ -45,16 +56,20 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
         ? (selectedOpportunityId === LEAD_ONLY_VALUE ? null : selectedOpportunityId || null)
         : linkedOpportunities?.[0]?.id ?? null);
 
-    useEffect(() => {
-        if (!open) return;
+    const loadIntegrations = useCallback(() => {
+        setIntegrations(null);
+        setLoadFailed(false);
         apiFetch("/settings/integrations/external")
             .then((data) => {
                 const active = Array.isArray(data) ? data.filter((item: any) => item.isActive) : [];
                 setIntegrations(active);
-                setIntegrationId((current) => current || active[0]?.id || "");
+                setIntegrationId((current) => (active.some((item: any) => item.id === current) ? current : active[0]?.id || ""));
             })
-            .catch(() => setIntegrations([]));
-    }, [open]);
+            .catch(() => { setIntegrations([]); setLoadFailed(true); });
+    }, []);
+    useEffect(() => {
+        if (open) loadIntegrations();
+    }, [open, loadIntegrations]);
 
     useEffect(() => {
         if (!open) {
@@ -110,16 +125,32 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Push to External System"
-            icon={<Share2 className="size-5" />}
+            title="Push to external system"
+            icon={<Share2 className="size-4" />}
             maxWidth="sm"
+            actions={integrations && integrations.length === 0 && !loadFailed ? (
+                <>
+                    <Button variant="outline" onClick={handleClose}>Close</Button>
+                    {isAdmin ? <Button asChild><Link href={SETTINGS_HREF} onClick={handleClose}>Open External push settings</Link></Button> : null}
+                </>
+            ) : undefined}
         >
-            {integrations.length === 0 ? (
-                <Alert>
-                    <AlertDescription>
-                        No active external integrations are configured. Set one up under Settings &gt; Integrations &gt; External Push.
-                    </AlertDescription>
-                </Alert>
+            {!integrations ? (
+                <p role="status" className="py-3 text-sm text-muted-foreground">Loading…</p>
+            ) : loadFailed ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                    <span>The external systems couldn&apos;t be loaded.</span>
+                    <Button variant="outline" size="sm" onClick={loadIntegrations}>Try again</Button>
+                </div>
+            ) : integrations.length === 0 ? (
+                <EmptyState
+                    variant="inline"
+                    icon={<Share2 />}
+                    title="No external system is set up yet"
+                    description={isAdmin
+                        ? `This sends the record to another system, such as a university's own software. Add one in ${SETTINGS_PATH}, switch it on, then come back here.`
+                        : `This sends the record to another system. Ask a workspace admin to add one in ${SETTINGS_PATH}.`}
+                />
             ) : (
                 <div className="space-y-4">
                     <div className="space-y-1.5">
@@ -161,7 +192,7 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
                             {loadingPreview ? (
                                 <div className="flex items-center gap-2 rounded-md border p-3 text-sm text-muted-foreground">
                                     <Loader2 className="size-4 animate-spin" />
-                                    Building preview...
+                                    Building preview…
                                 </div>
                             ) : preview ? (
                                 <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-xs">
@@ -207,7 +238,7 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
                         ) : (
                             <Button onClick={handleSend} disabled={!canSend || sending}>
                                 {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-                                {sending ? "Sending..." : "Send"}
+                                {sending ? "Sending…" : "Send"}
                             </Button>
                         )}
                     </div>

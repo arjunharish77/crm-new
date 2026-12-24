@@ -54,7 +54,7 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
     };
     const canDismiss = useEditorDismissGuard(open && draft.dirty, open && draft.pending, () => update({ values: null, dirty: false, error: "" }));
     const close = () => {
-        if (canDismiss()) onClose();
+        if (canDismiss(close)) onClose();
     };
 
     const [options, setOptions] = useState<any>({ programs: [], stages: [], courses: [], intakes: [], opportunities: [] }),
@@ -142,11 +142,11 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
             subtitle="The application number is assigned when you save."
             actions={
                 <>
-                    <Button className="h-auto min-h-10 max-w-full whitespace-normal break-words" variant="outline" disabled={draft.pending} onClick={close}>
+                    <Button className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal break-words" variant="outline" disabled={draft.pending} onClick={close}>
                         Cancel
                     </Button>
                     <Button
-                        className="h-auto min-h-10 max-w-full whitespace-normal break-words"
+                        className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal break-words"
                         disabled={draft.pending || !ready || optionsLoading || !!optionError || !form.leadId || !form.programId || !form.stageId}
                         onClick={create}
                     >
@@ -155,7 +155,7 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
                 </>
             }
         >
-            <fieldset disabled={draft.pending} className="min-w-0 space-y-4">
+            <fieldset disabled={draft.pending} className="min-w-0 space-y-3">
                 {draft.dirty && <p className="text-xs text-muted-foreground">This draft is kept during navigation. Refreshing or signing out clears it.</p>}
                 <div className="min-w-0 space-y-2">
                     <Label htmlFor="application-lead">Applicant</Label>
@@ -174,6 +174,7 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
                     onChange={(v) => setField("programId", v)}
                     items={options.programs.map((p: any) => ({ id: p.id, name: p.universityName + " — " + p.name }))}
                 />
+                <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
                 <ApplicationSelect id="application-stage" label="Initial stage" value={form.stageId} onChange={(v) => setField("stageId", v)} items={options.stages} disabled={!form.programId || optionsLoading} />
                 <ApplicationSelect id="application-course" label="Course (optional)" value={form.courseId} onChange={(v) => setField("courseId", v)} items={options.courses} optional disabled={!form.programId || optionsLoading} />
                 <ApplicationSelect id="application-intake" label="Intake (optional)" value={form.intakeId} onChange={(v) => setField("intakeId", v)} items={options.intakes} optional disabled={!form.programId || optionsLoading} />
@@ -186,6 +187,7 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
                     optional
                     disabled={!form.programId || !form.leadId || optionsLoading}
                 />
+                </div>
                 {form.programId && !optionsLoading && !options.stages.length && (
                     <p role="alert" className="text-sm">
                         No open application stages are configured for this program. Ask a catalog administrator to add one.

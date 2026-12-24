@@ -16,9 +16,20 @@ describe("legacy redirects", () => {
         expect(missing).toEqual([]);
     });
 
+    // An entry with `has` is for one value of a query parameter (an old tab); it may share its source
+    // with the plain entry, and must come before it or the plain one would answer first.
     it("no source is listed twice", () => {
-        const sources = LEGACY_REDIRECTS.map((entry) => entry.source);
-        expect(sources.filter((source, index) => sources.indexOf(source) !== index)).toEqual([]);
+        const keys = LEGACY_REDIRECTS.map((entry) => `${entry.source} ${JSON.stringify(entry.has ?? null)}`);
+        expect(keys.filter((key, index) => keys.indexOf(key) !== index)).toEqual([]);
+    });
+
+    it("an old tab's redirect comes before the page's own", () => {
+        const late = LEGACY_REDIRECTS.filter((entry, index) => {
+            if (!entry.has) return false;
+            const plain = LEGACY_REDIRECTS.findIndex((other) => other.source === entry.source && !other.has);
+            return plain !== -1 && plain < index;
+        });
+        expect(late.map((entry) => entry.source)).toEqual([]);
     });
 
     it("no source hides a page that still exists (redirects run before pages)", () => {

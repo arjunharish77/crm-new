@@ -1,20 +1,52 @@
 import { describe, expect, it } from "vitest";
-import { humanizeEntityType } from "@/components/settings/my-activity-tab";
+import { auditActionLabel, auditFieldChanges, auditHref, auditNoun, auditSentenceText, auditTypeKey, auditTypeLabel, fieldLabel } from "@/lib/display/audit";
 
-describe("humanizeEntityType", () => {
-  it("converts a single-word entityType to title case", () => {
-    expect(humanizeEntityType("LEAD")).toBe("Lead");
+const row = (over: Partial<Parameters<typeof auditSentenceText>[1]> = {}) => ({ action: "CREATE", entityType: "BADGE", entityId: "b1", recordName: "Star caller", ...over });
+
+describe("audit entries in words", () => {
+  it("says who did what to which record", () => {
+    expect(auditSentenceText("Ananya", row())).toBe("Ananya created badge Star caller");
+    expect(auditSentenceText("Ananya", row({ action: "UPDATE", entityType: "LEAD", recordName: "Rohan Mehta" }))).toBe("Ananya changed lead Rohan Mehta");
   });
 
-  it("converts an underscore-separated entityType into title-cased words", () => {
-    expect(humanizeEntityType("EXPORT_REQUEST")).toBe("Export Request");
+  it("names the lead when the record has no name of its own", () => {
+    expect(auditSentenceText("Ananya", row({ entityType: "NOTE", recordName: null, leadId: "l1", leadName: "Rohan" }))).toBe("Ananya created note for Rohan");
+    expect(auditSentenceText("Ananya", row({ entityType: "NOTE", recordName: null }))).toBe("Ananya created note");
   });
 
-  it("handles a 3-word entityType", () => {
-    expect(humanizeEntityType("CALL_DISPOSITION_GROUP")).toBe("Call Disposition Group");
+  it("treats camelCase and upper-case record types as one", () => {
+    expect(auditTypeKey("CommunicationDomain")).toBe("COMMUNICATION_DOMAIN");
+    expect(auditTypeLabel("CommunicationDomain")).toBe("Email domain");
+    expect(auditNoun("API_KEY")).toBe("API key");
   });
 
-  it("handles an already-single-letter or short segment without throwing", () => {
-    expect(humanizeEntityType("COMMAND")).toBe("Command");
+  it("drops the record type repeated in an action", () => {
+    expect(auditSentenceText("Ananya", row({ action: "COMMUNICATION_TEMPLATE_RENAMED", entityType: "COMMUNICATION_TEMPLATE", recordName: "Welcome" }))).toBe("Ananya renamed message template Welcome");
+  });
+
+  it("uses whole phrases for events, and never shows a raw value for an unknown one", () => {
+    expect(auditSentenceText("Ananya", row({ action: "USER_INVITATION_CREATED", entityType: "USER", recordName: "Dev" }))).toBe("Ananya sent an invitation for Dev");
+    expect(auditSentenceText("Ananya", row({ action: "SOME_NEW_THING", entityType: "ODD_RECORD", recordName: null }))).toBe("Ananya did “Some new thing” on odd record");
+    expect(auditActionLabel("UPDATE")).toBe("Changed");
+    expect(auditActionLabel("MFA_ADMIN_RESET")).toBe("Reset two-factor sign-in");
+  });
+
+  it("links to the record, its lead, or an admin's Settings page", () => {
+    const admin = { isAdmin: true };
+    expect(auditHref(row({ entityType: "LEAD", entityId: "l1" }), admin)).toBe("/dashboard/leads/l1");
+    expect(auditHref(row({ entityType: "LEAD", entityId: "l1", action: "DELETE" }), admin)).toBeNull();
+    expect(auditHref(row({ entityType: "NOTE", leadId: "l2" }), { isAdmin: false })).toBe("/dashboard/leads/l2");
+    expect(auditHref(row(), admin)).toBe("/dashboard/settings/rewards/gamification");
+    expect(auditHref(row(), { isAdmin: false })).toBeNull();
+  });
+
+  it("lists field changes with labels and plain values", () => {
+    expect(auditFieldChanges({ diff: { isActive: { before: true, after: false } }, before: {}, after: {} })).toEqual([{ field: "isActive", label: "Is active", before: "Yes", after: "No" }]);
+    expect(auditFieldChanges({ before: null, after: { id: "x", tenantId: "t", name: "Star", tags: ["a", "b"] }, diff: null })).toEqual([
+      { field: "name", label: "Name", before: "—", after: "Star" },
+      { field: "tags", label: "Tags", before: "—", after: "a, b" },
+    ]);
+    expect(auditFieldChanges(null)).toEqual([]);
+    expect(fieldLabel("ownerId")).toBe("Owner");
   });
 });

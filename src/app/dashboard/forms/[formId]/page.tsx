@@ -87,7 +87,7 @@ export default function FormBuilderPage() {
 
     if (!form) {
         return (
-            <div className="mx-auto max-w-[1700px]">
+            <div className="mx-auto max-w-[1680px]">
                 <PageHeader title={loadError === 'missing' ? 'Form not found' : 'Form'} backHref="/dashboard/forms" backLabel="Forms" />
                 {loadError === 'missing'
                     ? <EmptyState kind="no-match" title="This form doesn't exist" description="It may have been deleted." action={<Button variant="outline" asChild><Link href="/dashboard/forms">Back to forms</Link></Button>} />
@@ -97,7 +97,7 @@ export default function FormBuilderPage() {
     }
 
     return (
-        <div className="mx-auto min-w-0 max-w-[1700px]">
+        <div className="mx-auto min-w-0 max-w-[1680px]">
             <PageHeader
                 title={form.name}
                 backHref="/dashboard/forms"
@@ -129,7 +129,7 @@ export default function FormBuilderPage() {
                 </p>
             ) : null}
             <PageTabs label="Form" tabs={tabs} value={activeTab} onChange={setActiveTab} className="mb-3" />
-            <div className="rounded-xl border bg-background">
+            <div role="tabpanel" aria-labelledby={`tab-${activeTab}`} className="rounded-xl border bg-background">
                 {/* The builder and placement panels stay mounted while hidden, so switching tabs
                     never discards unsaved work (UI/UX plan B5). Both share `form` as the latest
                     saved version. */}

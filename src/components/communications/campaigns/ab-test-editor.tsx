@@ -45,7 +45,8 @@ export function AbTestEditor({ id, value, onChange, templates, senders, tracking
   const splitAll = value?.testPercent === AB_SPLIT_ALL_PERCENT;
   return (
     <fieldset className="space-y-3" id={id} aria-describedby={error ? `${id}-error` : undefined}>
-      <legend className="text-sm font-medium">A/B test</legend>
+      {/* The section it sits in is titled "A/B test", so the group's own name is for screen readers. */}
+      <legend className="sr-only">A/B test</legend>
       <label className="inline-flex items-start gap-2 text-sm">
         <Checkbox checked={enabled} disabled={disabled} onCheckedChange={(checked) => onChange(checked === true ? (value ?? defaultAbTest("")) : null)} />
         <span>Test different versions of this email</span>

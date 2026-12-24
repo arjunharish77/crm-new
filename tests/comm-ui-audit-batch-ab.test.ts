@@ -76,10 +76,10 @@ describe("senders (SE-02, SE-04)", () => {
     expect(free).not.toContain("Choose at least one kind.");
   });
 
-  it("with no verified domain, the shared sender form links to Email domains", () => {
+  it("with no verified domain, the shared sender form links to the Domains tab", () => {
     const data = { domains: [], principals: { roles: [], teams: [], users: [] } } as unknown as SendersAdminView;
     const html = render(createElement(SharedSenderForm, { data, onSubmit: () => undefined }));
-    expect(html).toContain('href="/dashboard/communications/domains"');
+    expect(html).toContain('href="/dashboard/settings/messaging/email?section=domains"');
   });
 });
 

@@ -24,7 +24,13 @@ export function DocumentActions({ applicationId, item, onChanged }: { applicatio
         update({ values: null, dirty: false, error: "" }),
     );
     const close = () => {
-        if (canDismiss()) setOpen(false);
+        if (canDismiss(close)) setOpen(false);
+    };
+    const discardAndReload = () => {
+        if (!canDismiss(discardAndReload)) return;
+        update({ values: null, dirty: false, error: "" });
+        setOpen(false);
+        onChanged();
     };
     const begin = async (mode: "upload" | "review") => {
         if (current().pending) {
@@ -121,13 +127,12 @@ export function DocumentActions({ applicationId, item, onChanged }: { applicatio
         }
     };
     return (
-        <div className="min-w-0 space-y-2">
-            {item.filename && <p className="break-words text-sm">File: {item.filename}</p>}
-            {item.comments && <p className="break-words text-sm">Comments: {item.comments}</p>}
+        // The file name and the review comments are in the checklist row, beside these buttons.
+        <div className="min-w-0 max-w-full space-y-1">
             <div className="flex min-w-0 flex-wrap gap-2">
                 {canUseApplications(user, "update") && (
                     <Button
-                        className="h-auto min-h-9 max-w-full whitespace-normal"
+                        className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
                         size="sm"
                         variant="outline"
                         onClick={() => begin("upload")}
@@ -137,7 +142,7 @@ export function DocumentActions({ applicationId, item, onChanged }: { applicatio
                 )}
                 {item.fileObjectId && (
                     <Button
-                        className="h-auto min-h-9 max-w-full whitespace-normal"
+                        className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
                         size="sm"
                         variant="outline"
                         disabled={downloading}
@@ -148,7 +153,7 @@ export function DocumentActions({ applicationId, item, onChanged }: { applicatio
                 )}
                 {item.fileObjectId && canUseApplications(user, "manage") && (
                     <Button
-                        className="h-auto min-h-9 max-w-full whitespace-normal"
+                        className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
                         size="sm"
                         variant="outline"
                         onClick={() => begin("review")}
@@ -171,14 +176,14 @@ export function DocumentActions({ applicationId, item, onChanged }: { applicatio
                     <>
                         <Button
                             variant="outline"
-                            className="h-auto min-h-10 max-w-full whitespace-normal"
+                            className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
                             disabled={draft.pending}
                             onClick={close}
                         >
                             Cancel
                         </Button>
                         <Button
-                            className="h-auto min-h-10 max-w-full whitespace-normal"
+                            className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
                             disabled={draft.pending || (values?.mode === "upload" && !values?.file)}
                             onClick={save}
                         >
@@ -269,15 +274,9 @@ export function DocumentActions({ applicationId, item, onChanged }: { applicatio
                             </p>
                             <Button
                                 variant="outline"
-                                className="h-auto min-h-10 max-w-full whitespace-normal"
+                                className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
                                 disabled={draft.pending}
-                                onClick={() => {
-                                    if (canDismiss()) {
-                                        update({ values: null, dirty: false, error: "" });
-                                        setOpen(false);
-                                        onChanged();
-                                    }
-                                }}
+                                onClick={discardAndReload}
                             >
                                 Discard and reload status
                             </Button>

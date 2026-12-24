@@ -7,6 +7,7 @@ import { requireTenantId } from "@/lib/server/tenant-guard";
 import { withTransaction } from "@/lib/db/transaction";
 import { PhoneValidationError } from "@/lib/phone";
 import { systemActor } from "@/lib/server/system-actor";
+import { buildCaseWhere, canOpenEveryCase, type CaseAccessUser } from "@/lib/server/case-access";
 
 type TenantUser = {
   id: string;
@@ -164,6 +165,13 @@ export async function listCaseSurveyResponsesForTenant(user: TenantUser, caseId?
   if (caseId) {
     values.push(caseId);
     clauses.push(`"caseId" = $${values.length}`);
+  }
+  // Only the responses of cases this person can open.
+  if (!canOpenEveryCase(user as CaseAccessUser)) {
+    const scope = buildCaseWhere(user as CaseAccessUser);
+    const offset = values.length;
+    values.push(...scope.values);
+    clauses.push(`"caseId" in (select id from "Case" ${scope.sql.replace(/\$(\d+)/g, (_, index) => `$${Number(index) + offset}`)})`);
   }
   return query<any>(`select * from "CaseSurveyResponse" where ${clauses.join(" and ")} order by "sentAt" desc`, values);
 }

@@ -9,6 +9,9 @@ vi.mock("@/lib/repositories/lead-statuses-postgres", () => ({ listLeadStatusesFo
 vi.mock("@/lib/repositories/opportunities-postgres", () => ({ listOpportunityTypesForTenant: vi.fn(async () => []) }));
 vi.mock("@/lib/repositories/activities-postgres", () => ({ listActivityTypesForTenant: vi.fn(async () => []) }));
 
+const getCaseMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/repositories/cases-postgres", () => ({ getCaseForTenant: getCaseMock }));
+
 import { getRecordHistoryForUser, HISTORY_WINDOW } from "@/lib/server/record-history";
 import { decodeFeedCursor } from "@/lib/server/record-feed";
 
@@ -83,5 +86,26 @@ describe("getRecordHistoryForUser", () => {
     expect(String(sql)).toContain('("createdAt", id) < ($4::timestamptz, $5)');
     expect(String(sql)).toContain('order by "createdAt" desc, id desc');
     expect(values).toEqual(["t1", "LEAD", "lead-1", "2026-12-03T09:00:00.000Z", "r010", HISTORY_WINDOW]);
+  });
+});
+
+// Release review, 24 Dec 2026: the case routes refuse partner logins; a case's history must too.
+describe("a case's history", () => {
+  beforeEach(() => {
+    getCaseMock.mockReset().mockResolvedValue({ id: "case-1", relatedLeadId: "lead-1" });
+    serve([]);
+  });
+
+  it("is not for a partner login, even for a case about their own lead", async () => {
+    for (const partner of [{ id: "p1", tenantId: "t1", isPartner: true }, { id: "p2", tenantId: "t1", role: { permissions: { isPartnerRole: true, recordAccess: "OWN" } } }]) {
+      await expect(getRecordHistoryForUser(partner as any, "CASE", "case-1", null)).rejects.toThrow("HISTORY_NOT_FOUND");
+    }
+    expect(getCaseMock).not.toHaveBeenCalled();
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it("is for the workspace's own people who can open the case", async () => {
+    await expect(getRecordHistoryForUser({ id: "u2", tenantId: "t1", role: { permissions: { recordAccess: "OWN" } } } as any, "CASE", "case-1", null)).resolves.toMatchObject({ items: [] });
+    expect(getCaseMock).toHaveBeenCalledTimes(1);
   });
 });

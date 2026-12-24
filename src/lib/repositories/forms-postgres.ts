@@ -3,6 +3,7 @@ import { cleanUtmParams } from "@/lib/form-utm";
 import { loadActiveLeadScoringRules, refreshLeadRuleScore, ruleScoreForLead } from "@/lib/server/lead-rule-score";
 import { normalizeFormRedirectUrl, safeFormRedirectUrl } from "@/lib/forms/redirect-url";
 import { csvQuotedCell } from "@/lib/csv-safe";
+import { visitDevice, visitedFrom, type VisitDevice } from "@/lib/forms/submission-visit";
 import { canManageForms } from "@/lib/forms/form-permissions";
 import { FORM_HONEYPOT_FIELD, formAnswersOnly, splitFormPayloadByModule } from "@/lib/forms/form-answers";
 import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
@@ -27,6 +28,9 @@ import { duplicateFieldSql, duplicateRuleKey, formLeadIdentity } from "@/lib/lea
 import { logFormSubmissionOnLead } from "@/lib/repositories/activities-postgres";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import type { ChangeSource } from "@/lib/change-source";
+import { maskFormAnswers, maskLinkedLead } from "@/lib/server/record-privacy";
+import { linkedRecordScope, seesOnlySomeRecords } from "@/lib/server/linked-record-scope";
+import { andWhere } from "@/lib/server/report-scope";
 
 type TenantUser = {
   id: string;
@@ -202,9 +206,11 @@ export async function listFormsForTenant(user: TenantUser, options: { archived?:
   const formIds = forms.map((form) => form.id);
   const counts = new Map<string, number>();
   if (formIds.length > 0) {
+    const values: unknown[] = [...tenant.values, formIds];
+    const scope = andWhere(values, linkedRecordScope(user as any, "item"));
     const submissions = await query<any>(
-      `select "formId", count(*)::int as count from "FormSubmission" where ${tenant.sql} and "formId" = any($${tenant.values.length + 1}::text[]) group by "formId"`,
-      [...tenant.values, formIds],
+      `select item."formId", count(*)::int as count from "FormSubmission" item where item.${tenant.sql} and item."formId" = any($${tenant.values.length + 1}::text[])${scope} group by item."formId"`,
+      values,
     );
     for (const item of submissions) counts.set(item.formId, Number(item.count ?? 0));
   }
@@ -675,6 +681,8 @@ type FormSubmissionWrite = {
   // Signed-in fills only: whether the user may open a lead found by the answers' email. A lead they
   // can't open counts as no match. Public submissions leave it out (the form's own email match).
   canOpenLead?: (leadId: string) => Promise<boolean>;
+  // Public submissions only: the kind of device, and the page the person came from.
+  visit?: { device: VisitDevice | null; from: string | null };
 };
 
 // What reaches writeFormSubmission is the published form's answers, checked with the rules the
@@ -932,9 +940,10 @@ async function writeFormSubmission(input: FormSubmissionWrite) {
     opportunityId,
     data: { ...formAnswersOnly(form, payload), _modules: moduleData, leadId, opportunityId },
     utmParams: Object.keys(utmParams).length ? utmParams : null,
+    // Kept short on purpose (lib/forms/submission-visit.ts); empty for a form filled in by staff.
     ipAddress: null,
-    userAgent: null,
-    referrer: null,
+    userAgent: input.visit?.device ?? null,
+    referrer: input.visit?.from ?? null,
     status: "PROCESSED",
     spamScore: 0,
     // True whenever the person was already a lead, whatever the form then did.
@@ -974,7 +983,7 @@ function honeypotFilled(value: unknown) {
   return typeof value === "string" ? value.trim() !== "" : value !== undefined && value !== null && value !== false;
 }
 
-export async function submitPublicForm(identifier: string, payload: Record<string, unknown>, meta: { ip?: string | null } = {}) {
+export async function submitPublicForm(identifier: string, payload: Record<string, unknown>, meta: { ip?: string | null; userAgent?: string | null } = {}) {
   const formRow = await getPublicFormRow(identifier);
   if (!formRow) throw new Error("FORM_NOT_FOUND");
   const form = formatFormRecord(formRow, 0);
@@ -1011,6 +1020,9 @@ export async function submitPublicForm(identifier: string, payload: Record<strin
   // Checked against the published form before anything is written.
   const answers = await validatedFormAnswers(form, payload, tenantId, opportunityModuleEnabled);
 
+  const page = payload._metadata && typeof payload._metadata === "object" ? (payload._metadata as Record<string, unknown>) : {};
+  const visit = { device: visitDevice(meta.userAgent, page.touch === true), from: visitedFrom(page.referrer, page.url) };
+
   const afterCommit: CreateUnitOfWork["afterCommit"] = [];
   const submitted = await withTransaction({ id: "public-form", tenantId }, async (client) => {
     // No real logged-in user submits a public form; resolve a real actor once so the
@@ -1027,6 +1039,7 @@ export async function submitPublicForm(identifier: string, payload: Record<strin
       actorId,
       leadCreatedBy: null,
       fallbackTaskOwnerId: null,
+      visit,
     });
   });
   await runAfterCommit(afterCommit);
@@ -1263,9 +1276,11 @@ async function upsertTaskFromFormModule(input: {
 
 export async function getFormStatsForTenant(user: TenantUser, formId: string) {
   const tenant = tenantWhere(user, 2);
+  const values: unknown[] = [formId, ...tenant.values];
+  const scope = andWhere(values, linkedRecordScope(user as any, "item"));
   const submissions = await query<any>(
-    `select status, "isDuplicate", "spamScore", "createdAt" from "FormSubmission" where "formId" = $1 and ${tenant.sql}`,
-    [formId, ...tenant.values],
+    `select item.status, item."isDuplicate", item."spamScore", item."createdAt" from "FormSubmission" item where item."formId" = $1 and item.${tenant.sql}${scope}`,
+    values,
   );
   const total = submissions.length;
   const processed = submissions.filter((item) => item.status === "PROCESSED").length;
@@ -1284,6 +1299,7 @@ export async function getFormStatsForTenant(user: TenantUser, formId: string) {
     spamRate: total ? spam / total : 0,
     duplicateRate: total ? duplicate / total : 0,
     recentTrend,
+    limited: seesOnlySomeRecords(user as any),
   };
 }
 
@@ -1291,17 +1307,20 @@ export async function getFormSubmissionsForTenant(user: TenantUser, formId: stri
   const safeLimit = Math.min(Math.max(Number(limit || 20), 1), 100);
   const safeOffset = Math.max(Number(offset || 0), 0);
   const tenant = tenantWhere(user, 2);
+  // Only those of leads this person can open (owner, 24 Dec 2026); the exported file reads this too.
+  const values: unknown[] = [formId, ...tenant.values];
+  const scope = andWhere(values, linkedRecordScope(user as any, "item"));
   const totalRow = await queryOne<{ count: number }>(
-    `select count(*)::int as count from "FormSubmission" where "formId" = $1 and ${tenant.sql}`,
-    [formId, ...tenant.values],
+    `select count(*)::int as count from "FormSubmission" item where item."formId" = $1 and item.${tenant.sql}${scope}`,
+    values,
   );
   const rows = await query<any>(
-    `select id, "createdAt", status, "spamScore", data, "leadId", "isDuplicate", "duplicateLeadId"
-     from "FormSubmission"
-     where "formId" = $1 and ${tenant.sql}
-     order by "createdAt" desc
-     limit $${tenant.values.length + 2} offset $${tenant.values.length + 3}`,
-    [formId, ...tenant.values, safeLimit, safeOffset],
+    `select item.id, item."createdAt", item.status, item."spamScore", item.data, item."leadId", item."isDuplicate", item."duplicateLeadId"
+     from "FormSubmission" item
+     where item."formId" = $1 and item.${tenant.sql}${scope}
+     order by item."createdAt" desc, item.id
+     limit $${values.length + 1} offset $${values.length + 2}`,
+    [...values, safeLimit, safeOffset],
   );
   const leadIds = [...new Set(rows.map((item) => item.leadId).filter(Boolean))];
   const leads = leadIds.length
@@ -1311,9 +1330,24 @@ export async function getFormSubmissionsForTenant(user: TenantUser, formId: stri
       )
     : [];
   const leadMap = new Map(leads.map((item) => [item.id, item]));
+  // The lead and the answers follow the lead field rules, whatever the form calls each question
+  // (23 Dec 2026); answers are saved by the question's field, its label or its id.
+  const form = await queryOne<{ fields: any }>(`select fields from "Form" where id = $1 and ${tenant.sql}`, [formId, ...tenant.values]);
+  const fieldByKey = new Map<string, string>();
+  for (const field of Array.isArray(form?.fields) ? form!.fields : []) {
+    const type = String(field?.type ?? "").toUpperCase();
+    const target = /^lead\./.test(String(field?.mapping ?? "")) ? String(field.mapping).slice(5).replace(/^customFields\./, "") : type === "PHONE" ? "phone" : type === "EMAIL" ? "email" : null;
+    if (target) for (const key of [field.mapping, field.label, field.id, field.key]) if (key) fieldByKey.set(String(key), target);
+  }
+  const fieldOf = (key: string) => fieldByKey.get(key) ?? (key.startsWith("lead.") ? key.slice(5).replace(/^customFields\./, "") : null);
   return {
-    submissions: rows.map((item) => ({ ...item, lead: item.leadId ? leadMap.get(item.leadId) ?? null : null })),
+    submissions: rows.map((item) => ({
+      ...item,
+      data: item.data && typeof item.data === "object" ? maskFormAnswers(user as any, item.data, fieldOf) : item.data,
+      lead: item.leadId ? maskLinkedLead(user as any, leadMap.get(item.leadId) ?? null) : null,
+    })),
     total: totalRow?.count ?? 0,
+    limited: seesOnlySomeRecords(user as any),
   };
 }
 

@@ -74,7 +74,7 @@ describe("domain detail", () => {
   it("verified points at the next step (add a sender), with no stale 'not available' copy or vendor name", () => {
     const html = render(createElement(DomainDetail, { domain: detail({ state: "VERIFIED", verifiedAt: "2026-12-13T10:00:00Z" }) }));
     expect(html).toContain("Verified. Next: add a sender on this domain.");
-    expect(html).toContain('href="/dashboard/communications/senders"');
+    expect(html).toContain('href="/dashboard/settings/messaging/email?section=senders"');
     expect(html).toContain("data-sending-note");
     expect(html).not.toMatch(/not available yet|Amazon|\bSES\b/);
   });

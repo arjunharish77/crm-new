@@ -6,6 +6,8 @@ export type NotificationReaderScope = {
   userId: string;
   tenantId: string | null;
   isPlatformAdmin?: boolean;
+  /** What this reader may see of the rows (notification-privacy.ts). */
+  shown?: (rows: NotificationRow[]) => Promise<NotificationRow[]>;
 };
 
 export type NotificationRow = {
@@ -52,7 +54,10 @@ async function readForSubscriber(scope: NotificationReaderScope, ids?: string[])
     // Explicit platform-only operation; ordinary null-tenant callers were refused above.
     return queryAsSystem<NotificationRow>(sql, values);
   }
-  return runWithTenantContext({ tenantId: scope.tenantId, userId: scope.userId, roleId: null }, () => query<NotificationRow>(sql, values));
+  return runWithTenantContext({ tenantId: scope.tenantId, userId: scope.userId, roleId: null }, async () => {
+    const rows = await query<NotificationRow>(sql, values);
+    return scope.shown ? scope.shown(rows) : rows;
+  });
 }
 
 export function readNotificationBatch(scope: NotificationReaderScope, ids: string[]) {

@@ -15,10 +15,13 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorState } from "@/components/common/error-state";
+import { ListPager, usePagedList } from "@/components/common/list-pager";
 import { ApplicationSelect, applicationErrorMessage } from "@/components/applications/fields";
 import { useRetainedEditorDraft } from "@/providers/editor-draft-provider";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { TimeZoneSelect } from "@/components/common/time-zone-select";
+
+const NO_RULES: any[] = [];
 
 export default function NumberingPage() {
     const { user, isLoading } = useAuth();
@@ -89,6 +92,7 @@ export default function NumberingPage() {
             update({ pending: false });
         }
     };
+    const rulePages = usePagedList<any>(data?.rules ?? NO_RULES, 8);
     const valid = applicationRuleSchema.safeParse(form);
     const preview = valid.success ? formatApplicationNumber(valid.data, "1", new Date()) : "Complete the rule to see a preview";
     if (isLoading) return <p role="status">Loading numbering settings…</p>;
@@ -106,16 +110,21 @@ export default function NumberingPage() {
             ) : !data ? (
                 <p role="status">Loading numbering settings…</p>
             ) : (
-                <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
-                    <Card className="min-w-0 space-y-4 p-4">
-                        <h2 className="font-semibold">Saved rules</h2>
-                        <p className="text-sm text-muted-foreground">
-                            The most specific matching scope wins. Ties prefer intake, then opportunity type. Opportunity type applies only
-                            when an opportunity is linked.
-                        </p>
+                // The rules in a narrow column, the editor beside it with its boxes side by side, so the
+                // whole page is one screen (owner, 24 Dec 2026).
+                <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+                    <Card className="min-w-0 gap-3 p-4">
+                        <div className="space-y-1">
+                            <h2 className="font-semibold">Saved rules</h2>
+                            <p className="text-xs text-muted-foreground">
+                                The most specific matching scope wins. Ties prefer intake, then opportunity type. Opportunity type applies only
+                                when an opportunity is linked.
+                            </p>
+                        </div>
                         <Button
-                            className="h-auto min-h-10 max-w-full whitespace-normal break-words"
+                            className="h-auto min-h-8 max-md:min-h-10 max-w-full self-start whitespace-normal break-words"
                             variant="outline"
+                            size="sm"
                             disabled={draft.pending}
                             onClick={() =>
                                 select(
@@ -127,36 +136,45 @@ export default function NumberingPage() {
                             Workspace default
                         </Button>
                         {!data.rules.length && <p className="text-sm">No custom rules. The default format is APP-{"{YYYY}"}-000001.</p>}
-                        {data.rules.map((rule: any) => (
-                            <div key={rule.id} className="min-w-0 space-y-2 rounded-md border p-3">
-                                <p className="break-words text-sm">
-                                    {rule.universityName || "All universities"} · {rule.opportunityTypeName || "All opportunity types"} ·{" "}
-                                    {rule.intakeName || "All intakes"}
-                                </p>
-                                <p className="break-all font-mono text-sm">
-                                    {rule.prefix}
-                                    {"0".repeat(rule.padding)}
-                                    {rule.suffix}
-                                </p>
-                                <Button
-                                    className="h-auto min-h-10 max-w-full whitespace-normal break-words"
-                                    variant="outline"
-                                    size="sm"
-                                    disabled={draft.pending}
-                                    onClick={() => select(rule)}
-                                >
-                                    Edit rule
-                                </Button>
-                            </div>
-                        ))}
+                        {data.rules.length ? (
+                            <ul className="divide-y rounded-md border">
+                                {rulePages.items.map((rule: any) => (
+                                    <li key={rule.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
+                                        <div className="min-w-0 flex-1 basis-48">
+                                            <p className="break-words text-sm">
+                                                {rule.universityName || "All universities"} · {rule.opportunityTypeName || "All opportunity types"} ·{" "}
+                                                {rule.intakeName || "All intakes"}
+                                            </p>
+                                            <p className="break-all font-mono text-xs text-muted-foreground">
+                                                {rule.prefix}
+                                                {"0".repeat(rule.padding)}
+                                                {rule.suffix}
+                                            </p>
+                                        </div>
+                                        <Button
+                                            className="h-auto min-h-7 max-md:min-h-10 max-w-full whitespace-normal break-words"
+                                            variant="outline"
+                                            size="xs"
+                                            disabled={draft.pending}
+                                            onClick={() => select(rule)}
+                                        >
+                                            Edit rule
+                                        </Button>
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : null}
+                        <ListPager paging={rulePages} label="Saved rules" />
                     </Card>
-                    <Card className="min-w-0 space-y-4 p-4">
-                        <h2 className="font-semibold">Rule editor</h2>
-                        <p className="text-sm text-muted-foreground">
-                            Saving replaces the rule for the selected scope. Changing scope creates or updates another rule. Numbers use one
-                            increasing workspace sequence, which does not reset each year.
-                        </p>
-                        <fieldset disabled={draft.pending} className="min-w-0 space-y-4">
+                    <Card className="min-w-0 gap-3 p-4">
+                        <div className="space-y-1">
+                            <h2 className="font-semibold">Rule editor</h2>
+                            <p className="text-xs text-muted-foreground">
+                                Saving replaces the rule for the selected scope. Changing scope creates or updates another rule. Numbers use one
+                                increasing workspace sequence, which does not reset each year.
+                            </p>
+                        </div>
+                        <fieldset disabled={draft.pending} className="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
                             <ApplicationSelect
                                 id="number-university"
                                 label="University (optional)"
@@ -187,7 +205,7 @@ export default function NumberingPage() {
                                 onChange={(v) => change({ intakeId: v || null })}
                             />
                             {(["prefix", "suffix"] as const).map((key) => (
-                                <div key={key} className="space-y-2">
+                                <div key={key} className="min-w-0 space-y-1">
                                     <Label htmlFor={"number-" + key}>{key === "prefix" ? "Prefix" : "Suffix"}</Label>
                                     <Input
                                         id={"number-" + key}
@@ -199,22 +217,7 @@ export default function NumberingPage() {
                                     {fieldErrors[key] ? <p id={`number-${key}-error`} className="text-xs text-destructive">{fieldErrors[key]}</p> : null}
                                 </div>
                             ))}
-                            <div className="space-y-2">
-                                <Label htmlFor="number-timezone">Time zone (decides when the year changes)</Label>
-                                <TimeZoneSelect
-                                    id="number-timezone"
-                                    value={form.timezone}
-                                    onChange={(zone) => change({ timezone: zone })}
-                                    invalid={!!fieldErrors.timezone}
-                                    describedBy={fieldErrors.timezone ? "number-timezone-error" : undefined}
-                                />
-                                {fieldErrors.timezone ? <p id="number-timezone-error" className="text-xs text-destructive">{fieldErrors.timezone}</p> : null}
-                            </div>
-                            <p id="number-template-help" className="text-sm text-muted-foreground">
-                                Prefix and suffix support letters, digits, hyphens, underscores, {"{YYYY}"} for the calendar year and{" "}
-                                {"{FY}"} for a financial year such as 2026-27.
-                            </p>
-                            <div className="space-y-2">
+                            <div className="min-w-0 space-y-1">
                                 <Label htmlFor="number-padding">Minimum sequence digits (1–12)</Label>
                                 <Input
                                     id="number-padding"
@@ -228,6 +231,21 @@ export default function NumberingPage() {
                                 />
                                 {fieldErrors.padding ? <p id="number-padding-error" className="text-xs text-destructive">{fieldErrors.padding}</p> : null}
                             </div>
+                            <p id="number-template-help" className="text-xs text-muted-foreground sm:col-span-2 xl:col-span-3">
+                                Prefix and suffix support letters, digits, hyphens, underscores, {"{YYYY}"} for the calendar year and{" "}
+                                {"{FY}"} for a financial year such as 2026-27.
+                            </p>
+                            <div className="min-w-0 space-y-1">
+                                <Label htmlFor="number-timezone">Time zone (decides when the year changes)</Label>
+                                <TimeZoneSelect
+                                    id="number-timezone"
+                                    value={form.timezone}
+                                    onChange={(zone) => change({ timezone: zone })}
+                                    invalid={!!fieldErrors.timezone}
+                                    describedBy={fieldErrors.timezone ? "number-timezone-error" : undefined}
+                                />
+                                {fieldErrors.timezone ? <p id="number-timezone-error" className="text-xs text-destructive">{fieldErrors.timezone}</p> : null}
+                            </div>
                             <ApplicationSelect
                                 id="number-month"
                                 label="Financial year starting month"
@@ -240,31 +258,33 @@ export default function NumberingPage() {
                                 }))}
                                 onChange={(v) => change({ financialYearStartMonth: Number(v) })}
                             />
-                            <p className="break-all text-sm">
-                                Example with sequence 1: <strong>{preview}</strong>
-                            </p>
-                            {draft.dirty && (
-                                <p className="text-xs text-muted-foreground">
-                                    Unsaved changes are kept during navigation until refresh or sign out.
+                            <div className="min-w-0 space-y-2 sm:col-span-2 xl:col-span-3">
+                                <p className="break-all text-sm">
+                                    Example with sequence 1: <strong>{preview}</strong>
                                 </p>
-                            )}
-                            {draft.error && (
-                                <p role="alert" className="break-words text-sm text-destructive">
-                                    {draft.error}
-                                </p>
-                            )}
-                            {message && (
-                                <p role="status" className="text-sm">
-                                    {message}
-                                </p>
-                            )}
-                            <Button
-                                className="h-auto min-h-10 max-w-full whitespace-normal break-words"
-                                disabled={draft.pending}
-                                onClick={save}
-                            >
-                                {draft.pending ? "Saving…" : "Save rule"}
-                            </Button>
+                                {draft.dirty && (
+                                    <p className="text-xs text-muted-foreground">
+                                        Unsaved changes are kept during navigation until refresh or sign out.
+                                    </p>
+                                )}
+                                {draft.error && (
+                                    <p role="alert" className="break-words text-sm text-destructive">
+                                        {draft.error}
+                                    </p>
+                                )}
+                                {message && (
+                                    <p role="status" className="text-sm">
+                                        {message}
+                                    </p>
+                                )}
+                                <Button
+                                    className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal break-words"
+                                    disabled={draft.pending}
+                                    onClick={save}
+                                >
+                                    {draft.pending ? "Saving…" : "Save rule"}
+                                </Button>
+                            </div>
                         </fieldset>
                     </Card>
                 </div>

@@ -16,7 +16,7 @@ async function main() {
   const out = "ui-audit-2026-09/retention";
   fs.mkdirSync(out, { recursive: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const writes = [];
@@ -91,7 +91,7 @@ async function main() {
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await page.setViewportSize({ width: 1280, height: 900 });
     await dialog.getByRole("button", { name: "Anonymize and delete now", exact: true }).click();
-    await page.getByText(/Enforced for 1 tenant: 12 leads anonymized/).first().waitFor();
+    await page.getByText(/Enforced for 1 workspace: 12 leads anonymized/).first().waitFor();
     assert.equal(writes.filter((write) => write.path === "/api/platform-admin/retention/enforce").length, 1);
     checks.push("Confirming enforces and reports what changed");
 

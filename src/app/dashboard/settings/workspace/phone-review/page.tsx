@@ -3,7 +3,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
+import { PhoneOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EmptyState } from "@/components/common/empty-state";
+import { ErrorState } from "@/components/common/error-state";
+import { TableSkeleton } from "@/components/common/skeletons";
 
 type Row = { id: string; name: string; phone: string; phoneReviewReason: string };
 export default function PhoneReviewPage() {
@@ -17,10 +22,21 @@ export default function PhoneReviewPage() {
     apiFetch(`/settings/phone/review?after=${encodeURIComponent(after)}`, { signal: controller.signal }).then(setData).catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => controller.abort();
   }, [after, attempt]);
-  return <div className="space-y-5">
-    <PageHeader title="Phone numbers needing review" description="Existing numbers that could not be validated. Open a lead and confirm its country and number; saving a valid phone clears the flag." />
-    <Link href="/dashboard/settings/workspace" className="text-sm text-primary hover:underline">Back to workspace settings</Link>
-    {error ? <div role="alert">{error} <Button variant="outline" onClick={() => setAttempt(value => value + 1)}>Retry</Button></div> : !data ? <p role="status">Loading numbers…</p> : data.rows.length === 0 ? <p>No phone numbers need review on this page.</p> : <div className="overflow-x-auto rounded-lg border"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-3">Lead</th><th className="p-3">Saved phone</th><th className="p-3">Issue</th></tr></thead><tbody>{data.rows.map(row => <tr key={row.id} className="border-b last:border-0"><td className="p-3"><Link className="text-primary hover:underline" href={`/dashboard/leads/${row.id}`}>{row.name}</Link></td><td className="p-3 break-all">{row.phone}</td><td className="p-3">{row.phoneReviewReason}</td></tr>)}</tbody></table></div>}
-    <div className="flex gap-2">{after && <Button variant="outline" onClick={() => setAfter("")}>First page</Button>}{data?.next && <Button variant="outline" onClick={() => setAfter(data.next!)}>Next page</Button>}</div>
+  return <div className="min-w-0">
+    <PageHeader title="Phone numbers needing review" description="Saved numbers that could not be checked. Open the lead and confirm its country and number; saving a valid phone clears it from this list." backHref="/dashboard/settings/workspace" backLabel="Workspace profile" />
+    {error ? <ErrorState variant="inline" description={error} onRetry={() => setAttempt(value => value + 1)} />
+      : !data ? <TableSkeleton rows={5} columns={3} hasToolbar={false} />
+      : data.rows.length === 0 ? <EmptyState icon={<PhoneOff />} title={after ? "No more numbers on this page" : "No phone numbers need review"} description={after ? undefined : "Every saved number has a valid country and number."} />
+      : <div className="overflow-hidden rounded-xl border bg-card">
+          <Table data-phone-cards>
+            <TableHeader><TableRow><TableHead>Lead</TableHead><TableHead>Saved phone</TableHead><TableHead>Problem</TableHead></TableRow></TableHeader>
+            <TableBody autoPage={false}>{data.rows.map(row => <TableRow key={row.id}>
+              <TableCell className="max-w-[20rem] whitespace-normal"><Link className="break-words font-medium text-primary hover:underline" href={`/dashboard/leads/${row.id}`}>{row.name}</Link></TableCell>
+              <TableCell data-label="Saved phone" className="break-all">{row.phone}</TableCell>
+              <TableCell data-label="Problem" className="max-w-[28rem] whitespace-normal">{row.phoneReviewReason}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table>
+        </div>}
+    {after || data?.next ? <div className="mt-3 flex justify-end gap-2">{after && <Button variant="outline" size="sm" onClick={() => setAfter("")}>First page</Button>}{data?.next && <Button variant="outline" size="sm" onClick={() => setAfter(data.next!)}>Next page</Button>}</div> : null}
   </div>;
 }

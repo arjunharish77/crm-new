@@ -19,6 +19,7 @@ export async function POST(
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "LEADS_NOT_VISIBLE") return badRequest("Some of those leads don't exist or you can't see them");
     if (error instanceof Error && error.message === "LEAD_LIST_NOT_FOUND") return NextResponse.json({ message: "List not found" }, { status: 404 });
+    if (error instanceof Error && error.message === "SMART_LIST_MEMBERSHIP_IS_FILTER_BASED") return badRequest("This list fills itself from its filters, so leads can't be added by hand");
     return serverError("Failed to add leads to list", error);
   }
 }

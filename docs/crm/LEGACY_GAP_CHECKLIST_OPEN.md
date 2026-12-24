@@ -2,13 +2,13 @@
 
 The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, **301 unticked**) was the old source of truth. On **22 Dec 2026** every unticked item was checked against the code (routes, pages, server modules, migrations, tests, CI and deploy scripts) and the current module docs. Each item now has a verdict. Real gaps are in [BACKLOG.md](BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026), grouped by module. Full item text: `docs-archive/crm-repo/root/LEADSQUARED_GAP_CHECKLIST.md`.
 
-**How far to trust a verdict:** these are code-reading verdicts (does the route, page, table or test exist and cover the item?). They are not browser or production acceptance. "Done" means built in the code, deployed with the releases up to `05c5c97` unless a note says *local*. Anything marked *unverified* inside a note needs a closer look before you build on it.
+**How far to trust a verdict:** these are code-reading verdicts (does the route, page, table or test exist and cover the item?). They are not browser or production acceptance. "Done" means built in the code, deployed with the releases up to `05c5c97` unless a note says *local*. On 23 Dec 2026 the UI, reports and rewards-report items were checked again after that day's build; *Local* means locally tested and not released. Anything marked *unverified* inside a note needs a closer look before you build on it.
 
 | Verdict | Meaning | Count |
 |---|---|---|
-| Done | Built; nothing needed from this item | 29 |
-| Partly done | Some of it built; the note says what is left | 156 |
-| Missing | Not built | 100 |
+| Done | Built; nothing needed from this item | 41 |
+| Partly done | Some of it built; the note says what is left | 152 |
+| Missing | Not built | 92 |
 | Obsolete | No longer applies (Supabase era) | 2 |
 | Declined | Declined earlier on purpose | 1 |
 | Rubric | Per-module acceptance rubric, not a task | 13 |
@@ -22,19 +22,19 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | Forms and CRM Placement | 1 | 3 | 1 | 0 |
 | Priority Module 1 — Tasks | 0 | 0 | 1 | 0 |
 | Priority Module 9 — Data Platform, Integrations, and Governance | 3 | 11 | 0 | 0 |
-| Priority Module 12 — Product Catalog and Enrollment/Application Management | 0 | 8 | 6 | 0 |
-| Priority Module 13 — Partner Portal 2.0 and Channel Management | 1 | 9 | 10 | 0 |
-| Priority Module 14 — Learning and Counseling Operations | 0 | 4 | 16 | 0 |
+| Priority Module 12 — Product Catalog and Enrollment/Application Management | 0 | 9 | 5 | 0 |
+| Priority Module 13 — Partner Portal 2.0 and Channel Management | 1 | 10 | 9 | 0 |
+| Priority Module 14 — Learning and Counseling Operations | 1 | 4 | 15 | 0 |
 | Priority Module 15 — Telephony and Call Center Operations Upgrade | 8 | 5 | 0 | 0 |
 | Priority Module 16 — Marketplace and App Ecosystem | 1 | 4 | 0 | 1 |
 | Priority Module 18 — Security, Compliance, and Enterprise Admin | 2 | 7 | 1 | 0 |
 | Priority Module 19 — Quality Management and Supervisor Coaching | 0 | 0 | 19 | 0 |
 | Priority Module 20 — Testing, Release Management, and DevOps Operations | 6 | 13 | 1 | 0 |
-| Priority Module 21 — Tenant Module Entitlements and Modular Platform | 1 | 3 | 8 | 0 |
+| Priority Module 21 — Tenant Module Entitlements and Modular Platform | 1 | 4 | 7 | 0 |
 | Priority Module 22 — MCP Server: AI Agent Interface | 0 | 0 | 19 | 0 |
-| Enterprise Upgrade Audit — Existing Functionality Depth | 5 | 60 | 17 | 2 |
-| Automations | 1 | 4 | 0 | 0 |
-| Reporting, Dashboards, and Governance | 0 | 7 | 0 | 0 |
+| Enterprise Upgrade Audit — Existing Functionality Depth | 8 | 61 | 13 | 2 |
+| Automations | 2 | 3 | 0 | 0 |
+| Reporting, Dashboards, and Governance | 7 | 0 | 0 | 0 |
 | Navigation, UI, and Design Quality | 0 | 7 | 0 | 0 |
 
 ## Enterprise Completion Standard
@@ -99,7 +99,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 |---|---|---|---|
 | 32 | Add OAuth/app connector registry | Partly done | Marketplace apps: installs, encrypted secrets, diagnostics, usage, health overview. No OAuth or sync engine v2 (connector framework, round-2 wave 5) |
 | 33 | Add import governance | Partly done | Import wizard (Piece 4): staged validation, duplicate strategy, partial-failure report. Rollback/cancel and approval for destructive imports open |
-| 34 | Add dedupe and merge center for leads, opportunities, partners, users, and accounts if added later | Done | Dedupe centre: rules, scan, matches, merge, unmerge, audits (`api/dedupe/*`, Settings › Data › Duplicates). Per-field merge choices in the UI = UI-10 |
+| 34 | Add dedupe and merge center for leads, opportunities, partners, users, and accounts if added later | Done | Dedupe centre: rules, scan, matches, merge, unmerge, audits (`api/dedupe/*`, Settings › Data › Duplicates), with a choice per field before merging (local, 23 Dec 2026) |
 | 35 | Add data quality rule engine | Partly done | Data-quality and data-quality-history reports; no rule engine (required fields by stage, stale/invalid rules) |
 | 36 | Add consent and privacy governance | Partly done | Retention policies + enforcement, privacy requests (`api/governance/gdpr`), consent history, masking. Lawful-basis metadata and the B4 consent/erasure work open |
 | 37 | Add backup and restore runbook plus admin visibility | Done | `docs/runbooks/BACKUP_AND_RESTORE.md`, nightly + offsite backup, weekly restore test, heartbeats (Better Stack set-up owed). No in-app freshness view (heartbeat replaces it) |
@@ -123,10 +123,10 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 50 | Add offer/admission workflow | Missing | Offer workflow: schema only (migration 0101); MH-14 phase E |
 | 51 | Add payment/fee milestone tracking | Missing | Fee milestones: schema only (0101); MH-5 phase E |
 | 52 | Add application detail page with applicant summary, course/program context, stage timeline, documents, payments,… | Partly done | Application detail page with stage, documents, reminders; payments and communications panels missing |
-| 53 | Add lead/opportunity conversion into application records, preserving source attribution, owner, partner, activities,… | Partly done | Applications link to lead/opportunity; Applications tab on leads (UI-08) and a carry-over conversion flow not built |
+| 53 | Add lead/opportunity conversion into application records, preserving source attribution, owner, partner, activities,… | Partly done | *Local, 23 Dec 2026.* Applications tab on leads and opportunities built; a carry-over conversion flow not built |
 | 54 | Add application-aware automations | Missing | Application triggers in automations (MH-7) |
 | 55 | Add application actions to automations | Missing | Application actions in automations (MH-7) |
-| 56 | Add application-aware reports and dashboards | Missing | No application reports (admissions funnel, MH-7) |
+| 56 | Add application-aware reports and dashboards | Partly done | *Local, 23 Dec 2026.* Admissions funnel built; offers, fees and decisions have no data to report on |
 | 57 | Add permission model | Partly done | `assertApplicationAccess` record access; no granular verify/offer/fee permissions |
 | 58 | Add import/export support for catalog, applications, documents metadata, payment milestones, and stage history with… | Missing | No import/export for applications, documents or milestones |
 | 59 | Add tests for catalog value filtering, application number uniqueness, stage workflow rules, eligibility checks,… | Partly done | Application tests exist for stages/documents; offers/fees untested (not built) |
@@ -144,16 +144,16 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 66 | Add partner tiering and certification | Missing | No partner tiers or certification |
 | 67 | Add partner training/content hub | Missing | No partner content hub |
 | 68 | Add co-marketing tools | Missing | No co-marketing tools |
-| 69 | Add partner performance dashboard | Partly done | Per-partner dashboard (`api/partners/[id]/dashboard`); registrations/SLA metrics missing |
+| 69 | Add partner performance dashboard | Partly done | *Local, 23 Dec 2026.* Partner performance report added to the per-partner dashboard; deal registration (MH-17) missing |
 | 70 | Add partner payout portal enhancements | Done | Partner self-service payouts, invoices, statements, invoice template, org payout projection (`api/partners/me/*`) |
 | 71 | Add partner dispute workflow | Partly done | Payout disputes (`api/payout-disputes`, `api/payouts/[id]/disputes`); lead-ownership/attribution disputes missing |
 | 72 | Add partner communication preferences | Missing | No partner communication preferences |
-| 73 | Add partner-specific Views and reports | Partly done | Commission/payout summary report; no partner-visible Views or scorecards |
+| 73 | Add partner-specific Views and reports | Partly done | *Local, 23 Dec 2026.* Partner performance report for admins; no partner-visible Views or scorecards |
 | 74 | Add partner document/KYC management | Partly done | Partner change requests carry bank/tax details; no document expiry/verification |
 | 75 | Add partner portal admin settings | Partly done | Partner payout settings only; onboarding stages, tiers, registration rules missing |
 | 76 | Add partner automation triggers/actions | Missing | No partner automation triggers/actions |
 | 77 | Add partner APIs/webhooks for secure external submission | Missing | No partner API/registration endpoint |
-| 78 | Add channel governance reports | Missing | No channel governance reports |
+| 78 | Add channel governance reports | Partly done | *Local, 23 Dec 2026.* Partner performance covers channel results; which partner first brought a lead needs MH-17 |
 | 79 | Add tests for partner hierarchy scope, multi-login payout aggregation, visibility targeting, deal registration… | Partly done | Tests cover partner access/payout aggregation; rest depends on unbuilt features |
 
 ## Priority Module 14 — Learning and Counseling Operations
@@ -174,7 +174,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 91 | Add counseling automation actions | Missing | Not built |
 | 92 | Add counseling outputs to lead/opportunity/application detail pages | Missing | Not built |
 | 93 | Add counseling fields to Views, reports, dashboards, exports, filters, smart conditions, distribution rules,… | Missing | Not built |
-| 94 | Add counselor productivity dashboards | Missing | Not built |
+| 94 | Add counselor productivity dashboards | Done | *Local, 23 Dec 2026.* Counsellor day summary and performance reports (CP1–CP12) |
 | 95 | Add counseling quality analytics | Missing | Not built |
 | 96 | Add permissions | Missing | Not built |
 | 97 | Add data governance | Missing | Not built |
@@ -284,7 +284,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 171 | Add module usage telemetry | Missing | No module usage telemetry |
 | 172 | Add module billing/readiness metadata | Partly done | Trial end date (Sep 2026); plan tier, limits, enforcement missing (PA-1/PA-3) |
 | 173 | Add module-aware demo tenant generation | Missing | Demo generation not module-aware |
-| 174 | Add module-aware exports/imports/reports/views | Missing | Report/export/view builders don't hide disabled-module datasets (Payouts only) |
+| 174 | Add module-aware exports/imports/reports/views | Partly done | *Local, 23 Dec 2026.* Report datasets, widgets and report files follow the workspace's modules; imports and Views don't yet |
 | 175 | Add module-aware worker registry | Missing | Recurring jobs don't declare module keys |
 | 176 | Add module packaging rules | Missing | No module packaging contract |
 | 177 | Add module setup checklist framework | Partly done | Workspace onboarding readiness exists; no per-module set-up checklist |
@@ -344,7 +344,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 221 | Add realistic data distributions | Partly done | Demo data distributions exist; Demo Tenant needs reseed (0206) |
 | 222 | Add demo reset tooling that can rebuild one tenant without corrupting other tenants, preserving selected credentials… | Done | `demo:reset` rebuilds one tenant |
 | 223 | Add demo health check that verifies dashboard widgets, reports, exports, views, automations, scoring, worker jobs,… | Missing | No demo health check |
-| 224 | Upgrade lead list UX with enterprise advanced filters, saved filter chips, column personalization, inline edit, bulk… | Partly done | Advanced filters, columns, bulk, export; list context kept in URL = UI-04 |
+| 224 | Upgrade lead list UX with enterprise advanced filters, saved filter chips, column personalization, inline edit, bulk… | Partly done | *Local, 23 Dec 2026.* Search, filters, sort and page kept in the address; advanced filters, columns, bulk and export; edit in the row only for status |
 | 225 | Add lead detail command surface | Partly done | Quick create + feed; command surface = UI-08/UI-09/UI-16 |
 | 226 | Add lead lifecycle configuration | Partly done | Lead statuses + duplicate rules + merge/unmerge; transition rules/required fields by status missing |
 | 227 | Add lead data quality checks for missing contact fields, invalid phone/email, duplicate contacts, missing… | Partly done | Data-quality reports; no per-record checks |
@@ -359,26 +359,26 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 236 | Add configurable activity types/outcomes with required fields, icons, SLA settings, role visibility, channel… | Partly done | Activity types configurable; required fields/SLA per type unverified |
 | 237 | Add activity capture quality improvements | Partly done | System vs user activity separated (0206); duplicate prevention unverified |
 | 238 | Add a distinct approval-task type and checklist-style sub-task completion as its own generic multi-item concept… | Partly done | Task checklists (`api/tasks/[id]/checklist`), dependencies, queues; no approval-task type |
-| 239 | Add a dedicated task-productivity report | Missing | No task-productivity report |
+| 239 | Add a dedicated task-productivity report | Done | *Local, 23 Dec 2026.* Task productivity report |
 | 240 | Complete dynamic dropdowns from CRM/catalog values, multi-select picklists, calculations, validations, hidden… | Partly done | Conditional rules + resume real; dynamic CRM dropdowns, calculations, prefill = MH-6 |
-| 241 | Add the remaining form analytics sub-items not covered by the now-real "Form Drop-off Analytics" report | Missing | Field abandonment, source, device, conversion analytics missing |
+| 241 | Add the remaining form analytics sub-items not covered by the now-real "Form Drop-off Analytics" report | Partly done | *Local, 23 Dec 2026.* Form results with source, device and page; the exact question where people leave isn't recorded |
 | 242 | Add form governance | Partly done | Versions, honeypot, rate limit; consent capture + webhook security open (MH-6, B4-4) |
 | 243 | Upgrade campaign UX from basic composer to enterprise campaign center with audience preview, suppression… | Done | Communications P3 campaigns: audience preview, suppression, approvals, throttling, split tests |
 | 244 | Add provider configuration depth for Email/WhatsApp/SMS | Partly done | Email depth done (SES domains, senders, health); WhatsApp/SMS DLT = MH-1/MH-2 |
 | 245 | Add communication consent/fatigue controls everywhere messages can be sent, including automation nodes, campaigns,… | Partly done | Frequency limits + fatigue caps on Communications; telephony/automation-node coverage unverified |
 | 246 | Add content governance | Partly done | Template folders, approval, versions, token checks; localisation and spam score missing |
 | 247 | Add campaign operations safety | Done | Campaign preflight, suppression/quiet-hour preview, credit estimate (Communications P3) |
-| 248 | Add campaign postmortem analytics | Partly done | Campaign KPIs and daily chart; influenced opportunities/applications missing |
+| 248 | Add campaign postmortem analytics | Partly done | *Local, 23 Dec 2026.* Opportunities reached by campaigns; applications missing |
 | 249 | Upgrade gamification from rule list to advanced program designer | Partly done | Rules, badges, leaderboard; seasons/missions/streaks missing |
 | 250 | Add dynamic dropdown-backed rule builder for all gamification conditions and reward values, including users, teams,… | Partly done | Rule builder exists; dynamic dropdowns for every condition unverified |
-| 251 | Add gamification analytics | Missing | No gamification analytics |
+| 251 | Add gamification analytics | Done | *Local, 23 Dec 2026.* Points and rewards report |
 | 252 | Add gamification governance | Missing | No gamification governance |
 | 253 | Add team and partner-org competition modes with fair normalization by headcount, active days, eligible record… | Missing | No team/partner-org competition modes |
 | 254 | Upgrade payout configuration with rule simulation, partner org aggregation preview, tiered commissions, clawbacks,… | Partly done | Commission rules, payout cycles, hold/release, disputes; simulation and clawbacks missing |
 | 255 | Add dynamic dropdown-backed commission/payout condition builder for all applicable… | Partly done | Commission condition builder exists; full field coverage unverified |
 | 256 | Add payout reliability | Partly done | Transition routes exist; locked-cycle protection and idempotency unverified (#23) |
 | 257 | Add commission rule governance | Partly done | Rule priority/effective dates in `commission.ts`; draft/publish, simulation, approval missing |
-| 258 | Add payout dispute and exception analytics | Missing | No dispute analytics |
+| 258 | Add payout dispute and exception analytics | Done | *Local, 23 Dec 2026.* Payout disputes report; no split by reason (free text) |
 | 259 | Replace broad settings pages with module-specific settings workspaces, searchable admin sections, setup checklists,… | Partly done | Settings grouped by area with search; per-module set-up checklists and change audit partial |
 | 260 | Add admin health panels for modules, connectors, workers, migrations, seed/demo state, storage, Redis, Postgres, ML… | Partly done | Module health, Jobs, Schema status, Integrations health; not one admin panel |
 | 261 | Add platform-admin tenant lifecycle improvements | Partly done | Wizard + modules, suspend, impersonation review, usage; off-boarding missing (BE-26/PA-2) |
@@ -410,7 +410,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 |---|---|---|---|
 | 283 | Upgrade automation builder into a polished context-aware visual builder | Partly done | Automation v2 builder with versions/test/publish; runtime certification of five steps (U01) open |
 | 284 | Add enterprise execution controls | Partly done | Enrolment jobs, versions, idempotency; sub-automations and re-enrolment rules missing |
-| 285 | Add condition/value selector consistency | Partly done | Hard-coded statuses in builders (UX-46) |
+| 285 | Add condition/value selector consistency | Done | *Local, 23 Dec 2026.* Every builder uses the workspace's own statuses (UX-46) |
 | 286 | Add automation performance analytics | Done | Automation performance report + executions view |
 | 287 | Add automation safety | Partly done | Module guards, permissions, test run (`automation-v2/[id]/test`); destructive-action approval missing |
 
@@ -418,22 +418,22 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 
 | # | Item (shortened) | Verdict | Evidence / what is left |
 |---|---|---|---|
-| 288 | Upgrade custom report builder UI for complex joins, view/report sources, grouping, summaries, formulas, charts,… | Partly done | Custom reports with versions, drafts, clone, schedules, calculated metrics; joins/drill-down missing |
-| 289 | Add dashboard builder depth | Partly done | Dashboard tabs, widgets, layouts; dashboard-level filters/cross-filtering missing |
-| 290 | Add inbuilt report discoverability in UI | Partly done | Inbuilt reports listed by category; favourites/preview/persona scope missing |
-| 291 | Add report reliability checks | Partly done | Reliability fixes across rounds; query timeout/stale handling unverified |
-| 292 | Add metric definition governance | Partly done | Metric draft/certified state (`metrics.ts`), report deprecation; formula versioning missing |
-| 293 | Add report testing fixtures for every inbuilt report and all critical demo reports, including empty ranges, partial… | Partly done | Report tests exist; not every inbuilt report |
-| 294 | Add dashboard performance safeguards | Partly done | Rollups, widget freshness; per-widget budgets missing |
+| 288 | Upgrade custom report builder UI for complex joins, view/report sources, grouping, summaries, formulas, charts,… | Done | *Local, 23 Dec 2026.* Related records, drill-down, preview and versions in the report builder |
+| 289 | Add dashboard builder depth | Done | *Local, 23 Dec 2026.* Dashboard filters for dates, person and team, and a starting filter set by an admin |
+| 290 | Add inbuilt report discoverability in UI | Done | *Local, 23 Dec 2026.* Favourites that follow the person, preview, and reports by role |
+| 291 | Add report reliability checks | Done | *Local, 23 Dec 2026.* 15-second limit, time of the result shown |
+| 292 | Add metric definition governance | Done | *Local, 23 Dec 2026.* Earlier calculations kept and can be used again (0210) |
+| 293 | Add report testing fixtures for every inbuilt report and all critical demo reports, including empty ranges, partial… | Done | *Local, 23 Dec 2026.* Every inbuilt report checked, also on empty ranges (`scripts/inbuilt-reports-smoke.ts`) |
+| 294 | Add dashboard performance safeguards | Done | *Local, 23 Dec 2026.* Widget limits with a note on the widget |
 
 ## Navigation, UI, and Design Quality
 
 | # | Item (shortened) | Verdict | Evidence / what is left |
 |---|---|---|---|
-| 295 | Do a full UI pass for clutter, long-scroll pages, nested cards, inconsistent borders, mobile overflow, button/icon… | Partly done | UI rounds 1–2 done; UI-04…UI-24 open |
-| 296 | Ensure every visible lookup value renders a friendly name instead of a raw id across tables, cards, exports,… | Partly done | UI-21 (no raw enums) open |
-| 297 | Standardize date/time and currency display from tenant settings across UI and exports, including tenant timezone… | Partly done | Workspace time zone (MF-01) done; workspace currency in reports = UI-18 |
+| 295 | Do a full UI pass for clutter, long-scroll pages, nested cards, inconsistent borders, mobile overflow, button/icon… | Partly done | *Local, 23 Dec 2026.* Review of 23 Dec built; the rest is listed per package in ui-design-system.md |
+| 296 | Ensure every visible lookup value renders a friendly name instead of a raw id across tables, cards, exports,… | Partly done | *Local, 23 Dec 2026.* Names instead of ids and codes on all pages checked, except one template purpose (UI-21) |
+| 297 | Standardize date/time and currency display from tenant settings across UI and exports, including tenant timezone… | Partly done | *Local, 23 Dec 2026.* Currency done everywhere; a few places still use the browser's time zone (FE-16) |
 | 298 | Add no-polling realtime UX where required | Partly done | Notifications over SSE; job/export status still polls |
 | 299 | Add cross-app design QA checklist | Partly done | UI-24 acceptance |
-| 300 | Add mobile-first acceptance for every module page | Partly done | UI-06 / UI-12 |
-| 301 | Add accessibility acceptance | Partly done | UI-11 / UI-19 / UI-24 |
+| 300 | Add mobile-first acceptance for every module page | Partly done | *Local, 23 Dec 2026.* All workspace pages checked at 390 px; leftovers in UI-06 and UI-12 |
+| 301 | Add accessibility acceptance | Partly done | *Local, 23 Dec 2026.* Skip link and names on controls done; arrow keys, announcements and mouse-only moves left (UI-11) |

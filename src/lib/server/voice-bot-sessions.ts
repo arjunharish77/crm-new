@@ -13,6 +13,8 @@ import {
 import { readPrivateFile, writePrivateFile } from "@/lib/storage/file-storage";
 import { knowledgeForCall } from "@/lib/server/voice-bot-knowledge";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { voiceBotCallScope } from "@/lib/server/linked-record-scope";
+import { andWhere } from "@/lib/server/report-scope";
 
 // Voice bot conversations (voice bot plan wave C). A session is one conversation with a bot: a
 // browser test call now, a phone call from wave E. The CRM creates it with a single-use token;
@@ -402,10 +404,13 @@ export async function endVoiceBotSession(sessionId: string, input: unknown) {
 
 export async function getVoiceBotSession(user: TenantUser, botId: string, sessionId: string) {
     const tenantId = requireTenantId(user);
+    // A real phone call's session follows the call's own access (linked-record-scope.ts).
+    const values: unknown[] = [tenantId, botId, sessionId];
+    const scope = andWhere(values, voiceBotCallScope(user as any, "c"));
     const row = await queryOne<any>(
         `select id, kind, status, outcome, "durationSeconds", error, transcript, turns, events, fields, "createdAt", "claimedAt", "endedAt", snapshot->'fields' as "fieldLabels"
-         from "VoiceBotSession" where "tenantId" = $1 and "botId" = $2 and id = $3`,
-        [tenantId, botId, sessionId],
+         from "VoiceBotSession" where "tenantId" = $1 and "botId" = $2 and id = $3${scope ? ` and (kind <> 'CALL' or exists (select 1 from "VoiceBotCall" c where c."tenantId" = $1 and c.id = "VoiceBotSession"."voiceBotCallId"${scope}))` : ""}`,
+        values,
     );
     if (!row) return null;
     const labels = new Map<string, string>((row.fieldLabels ?? []).map((field: any) => [String(field.key), String(field.label)]));

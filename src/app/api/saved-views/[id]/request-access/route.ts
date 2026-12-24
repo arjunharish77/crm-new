@@ -17,7 +17,7 @@ export async function POST(
     if (error instanceof Error && error.message === "SAVED_VIEW_NOT_FOUND") {
       return NextResponse.json({ message: "Saved view not found" }, { status: 404 });
     }
-    if (error instanceof Error && error.message === "ALREADY_OWNER") return badRequest("You already own this Smart View");
+    if (error instanceof Error && error.message === "ALREADY_OWNER") return badRequest("You already own this view");
     return serverError("Failed to request access", error);
   }
 }

@@ -17,10 +17,12 @@ import {
   processDueReportRollupRefreshes,
   processPendingReportRefreshJobs,
   refreshReportRollupForTenant,
+  requestReportRollupRefresh,
   invalidateReportRollupsForTenant,
 } from "@/lib/repositories/report-rollups-postgres";
 
-const user = { id: "user-1", tenantId: "tenant-a" };
+const user = { id: "user-1", tenantId: "tenant-a", isTenantAdmin: true };
+const counsellor = { id: "rep-1", tenantId: "tenant-a", role: { permissions: { recordAccess: "OWN" } } };
 
 describe("report rollup freshness controls", () => {
   beforeEach(() => {
@@ -163,6 +165,15 @@ describe("report rollup freshness controls", () => {
       await processPendingReportRefreshJobs(10);
 
       expect(notificationsMocks.createUserNotification).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("report access (Q4)", () => {
+    it("refuses a report the person may not open, before writing anything", async () => {
+      await expect(requestReportRollupRefresh(counsellor, { reportKey: "lead_source_roi" })).rejects.toThrow("REPORT_ACCESS_DENIED");
+      await expect(refreshReportRollupForTenant(counsellor, { reportKey: "lead_source_roi" })).rejects.toThrow("REPORT_ACCESS_DENIED");
+      await expect(updateReportRefreshPolicyForTenant(counsellor, { reportKey: "lead_source_roi", refreshIntervalMinutes: 5 })).rejects.toThrow("REPORT_ACCESS_DENIED");
+      expect(dbMocks.queryOne).not.toHaveBeenCalled();
     });
   });
 

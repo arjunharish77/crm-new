@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
 import { Monitor, Moon, Sun } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { segmentedItemClass, segmentedListClass } from "@/components/ui/segmented";
 
 const OPTIONS = [
     { value: "light", label: "Light", icon: Sun },
@@ -18,7 +18,7 @@ export function ModeToggle() {
     useEffect(() => setMounted(true), []);
 
     return (
-        <div className="inline-flex items-center gap-1 rounded-lg border p-1">
+        <div role="group" aria-label="Light or dark" className={segmentedListClass}>
             {OPTIONS.map((option) => {
                 const isActive = mounted && theme === option.value;
                 return (
@@ -27,12 +27,9 @@ export function ModeToggle() {
                         type="button"
                         aria-pressed={isActive}
                         onClick={() => setTheme(option.value)}
-                        className={cn(
-                            "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            isActive ? "bg-secondary text-secondary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                        )}
+                        className={segmentedItemClass(isActive)}
                     >
-                        <option.icon className="size-4" />
+                        <option.icon aria-hidden />
                         {option.label}
                     </button>
                 );

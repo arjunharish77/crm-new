@@ -15,16 +15,22 @@ async function main() {
     const context = await browser.newContext({ storageState: process.env.CRM_AUDIT_AUTH_STATE, viewport: { width: 390, height: 720 } });
     const page = await context.newPage();
     await page.goto(base + '/dashboard/settings/service/desk');
-    const section = page.getByRole('combobox', { name: 'Service Desk section', exact: true });
+    const section = page.getByRole('combobox', { name: 'Service desk section', exact: true });
     await section.waitFor();
-    await page.getByRole('textbox', { name: 'New case type name', exact: true }).fill('Unsaved type draft');
-    await section.selectOption('statuses');
-    await page.getByRole('textbox', { name: 'New status name', exact: true }).fill('Unsaved status draft');
-    await section.selectOption('types');
-    assert.equal(await page.getByRole('textbox', { name: 'New case type name', exact: true }).inputValue(), 'Unsaved type draft');
-    await section.selectOption('statuses');
-    assert.equal(await page.getByRole('textbox', { name: 'New status name', exact: true }).inputValue(), 'Unsaved status draft');
-    results.push({ scenario: 'Service Desk drafts survive section switches', result: 'passed', fixture: false });
+    // Adding and editing happen in a window since 24 Dec 2026 (the "New … name" boxes under each list are gone):
+    // the window opens over the list, and Escape closes it with nothing saved.
+    for (const [value, button, draft] of [['types', 'Add type', 'Unsaved type draft'], ['statuses', 'Add status', 'Unsaved status draft']]) {
+      await section.selectOption(value);
+      await page.locator('[role="tabpanel"]:not([hidden])').getByRole('button', { name: button, exact: true }).first().click();
+      const addDialog = page.getByRole('dialog');
+      await addDialog.getByRole('textbox', { name: /^Name/ }).fill(draft);
+      const bounds = await addDialog.boundingBox();
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391 && bounds.y >= 0 && bounds.y + bounds.height <= 721, button + ' window fits the screen');
+      await page.keyboard.press('Escape');
+      await addDialog.waitFor({ state: 'detached' });
+      assert.equal(await page.getByText(draft, { exact: true }).count(), 0);
+    }
+    results.push({ scenario: 'Service Desk add windows open, fit and close without saving', result: 'passed', fixture: false });
     for (const value of ['types', 'statuses', 'priorities', 'queues', 'sla', 'macros', 'kb', 'inbound']) {
       await page.setViewportSize({ width: 390, height: 720 });
       await section.selectOption(value);
@@ -42,16 +48,24 @@ async function main() {
     }
     await page.setViewportSize({ width: 390, height: 667 });
     await page.goto(base + '/dashboard/settings/access/roles?tab=templates');
-    await page.getByRole('button', { name: 'Create Template', exact: true }).click();
+    // With no template yet the empty message offers the same button as the header: either one will do.
+    await page.getByRole('button', { name: 'Create template', exact: true }).first().click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Template Name', { exact: true }).fill('Unsaved permissions draft');
-    const options = await dialog.getByLabel('Module or type', { exact: true }).locator('option').evaluateAll(elements => elements.map(element => element.value));
-    if (options.length > 1) {
-      await dialog.getByLabel('Module or type', { exact: true }).selectOption(options[1]);
-      await dialog.getByLabel('Module or type', { exact: true }).selectOption(options[0]);
+    await dialog.getByLabel('Template name', { exact: true }).fill('Unsaved permissions draft');
+    // "Module or type" is the app's own pick list since 23 Dec 2026: open it and choose, twice.
+    const moduleList = dialog.getByLabel('Module or type', { exact: true });
+    await moduleList.click();
+    const options = page.getByRole('option');
+    const optionCount = await options.count();
+    if (optionCount > 1) {
+      await options.nth(1).click();
+      await moduleList.click();
+      await page.getByRole('option').nth(0).click();
+    } else {
+      await page.keyboard.press('Escape');
     }
-    assert.equal(await dialog.getByLabel('Template Name', { exact: true }).inputValue(), 'Unsaved permissions draft');
-    await dialog.getByRole('button', { name: 'Save Template', exact: true }).scrollIntoViewIfNeeded();
+    assert.equal(await dialog.getByLabel('Template name', { exact: true }).inputValue(), 'Unsaved permissions draft');
+    await dialog.getByRole('button', { name: 'Save template', exact: true }).scrollIntoViewIfNeeded();
     const bounds = await dialog.boundingBox();
     assert.ok(bounds && bounds.x >= 15 && bounds.x + bounds.width <= 376 && bounds.y >= 15 && bounds.y + bounds.height <= 653);
     await page.screenshot({ path: path.join(output, 'permission-template-dialog.png') });
@@ -64,13 +78,13 @@ async function main() {
     let unavailable = true;
     await failed.route('**/api/settings/task-sla-policies', route => route.fulfill({ status: unavailable ? 503 : 200, contentType: 'application/json', body: JSON.stringify(unavailable ? { message: 'UI fixture: unavailable' } : []) }));
     await failed.goto(base + '/dashboard/settings/automation/service-levels');
-    const error = failed.getByRole('alert').filter({ hasText: 'Failed to load SLA policies.' });
+    const error = failed.getByRole('alert').filter({ hasText: "The service levels couldn't be loaded." });
     await error.waitFor();
     await failed.waitForTimeout(1500);
     assert.equal(await failed.getByRole('button', { name: 'Save', exact: true }).count(), 0);
     unavailable = false;
     await error.getByRole('button', { name: 'Try again' }).click();
-    await failed.getByLabel('Urgent SLA enabled', { exact: true }).waitFor();
+    await failed.getByRole('row', { name: 'Urgent priority', exact: true }).waitFor();
     results.push({ scenario: 'SLA load failure blocks editing; Retry recovers', result: 'passed', fixture: true });
     await failed.close();
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(results, null, 2));

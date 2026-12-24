@@ -80,6 +80,9 @@ const nextConfig: NextConfig = {
     "@mui/x-date-pickers",
   ],
   experimental: {
+    // The proxy passes on at most 10 MB of a request unless told otherwise, which cut off larger uploads.
+    // Caddy refuses bodies over 30 MB before they get here.
+    proxyClientMaxBodySize: "31mb",
     optimizePackageImports: [],
     webpackBuildWorker: false,
   },

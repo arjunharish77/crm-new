@@ -97,7 +97,7 @@ export function AddPartnerDialog({ open, onOpenChange, onSuccess }: AddPartnerDi
         <StandardDialog
             open={open}
             onClose={handleClose}
-            title="Add Partner"
+            title="Add partner"
             subtitle="Create a channel partner account. Partners only see their own assigned leads/opportunities and their own commission/payout data."
             icon={<UserPlus className="size-5" />}
             actions={
@@ -106,7 +106,7 @@ export function AddPartnerDialog({ open, onOpenChange, onSuccess }: AddPartnerDi
                         Cancel
                     </Button>
                     <Button type="submit" form="add-partner-form" disabled={loading || !rolesLoaded || partnerRoles.length === 0}>
-                        {loading ? "Creating..." : "Create Partner"}
+                        {loading ? "Creating…" : "Create partner"}
                     </Button>
                 </>
             }
@@ -126,7 +126,7 @@ export function AddPartnerDialog({ open, onOpenChange, onSuccess }: AddPartnerDi
                         name="name"
                         control={control}
                         render={({ field }) => (
-                            <Field label="Contact Name" error={errors.name?.message as string}>
+                            <Field label="Contact name" error={errors.name?.message as string}>
                                 <Input id="add-partner-dialog-contact-name" {...field} aria-invalid={!!errors.name} />
                             </Field>
                         )}
@@ -146,7 +146,7 @@ export function AddPartnerDialog({ open, onOpenChange, onSuccess }: AddPartnerDi
                         name="password"
                         control={control}
                         render={({ field }) => (
-                            <Field label="Temporary Password" error={errors.password?.message as string}>
+                            <Field label="Temporary password" error={errors.password?.message as string}>
                                 <Input id="add-partner-dialog-temporary-password" {...field} type="password" aria-invalid={!!errors.password} aria-describedby="add-partner-dialog-temporary-password-rule" />
                                 <PasswordRuleList rule={passwordRule} password={watch("password")} id="add-partner-dialog-temporary-password-rule" />
                             </Field>
@@ -157,9 +157,9 @@ export function AddPartnerDialog({ open, onOpenChange, onSuccess }: AddPartnerDi
                         name="roleId"
                         control={control}
                         render={({ field }) => (
-                            <Field label="Partner Role" error={errors.roleId?.message as string}>
+                            <Field label="Partner role" error={errors.roleId?.message as string}>
                                 <Select value={field.value} onValueChange={field.onChange}>
-                                    <SelectTrigger id="add-partner-dialog-partner-role" aria-invalid={!!errors.roleId} className="w-full">
+                                    <SelectTrigger aria-label="Partner role" id="add-partner-dialog-partner-role" aria-invalid={!!errors.roleId} className="w-full">
                                         <SelectValue placeholder="Select partner role" />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -177,11 +177,11 @@ export function AddPartnerDialog({ open, onOpenChange, onSuccess }: AddPartnerDi
                         control={control}
                         render={({ field }) => (
                             <Field
-                                label="Legal Business Name"
+                                label="Legal business name"
                                 error={errors.legalBusinessName?.message as string}
                                 hint="Appears as the supplier name on the partner's self-generated invoices"
                             >
-                                <Input {...field} aria-invalid={!!errors.legalBusinessName} />
+                                <Input aria-label="Legal business name" {...field} aria-invalid={!!errors.legalBusinessName} />
                             </Field>
                         )}
                     />

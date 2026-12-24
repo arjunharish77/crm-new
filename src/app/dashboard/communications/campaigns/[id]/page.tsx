@@ -35,6 +35,8 @@ import { EXCLUSION_REASON_TEXT, CAMPAIGNS_PATH, apiProblem, formatNumber, type A
 // campaign's calendar (WP-3E). Every action re-reads the campaign; a version conflict reloads quietly.
 // UI audit 2026-12-16: CA-02 the sender's name and address, CA-03 source, snapshot and fields in words,
 // CA-04 destructive actions styled destructive, CA-05 plain labels, CA-10 skeletons while loading.
+// UI review 2026-12-23 (K10): Reject and Cancel campaign are outlined with red text, not filled red,
+// so they never outweigh "Edit and submit"; each still asks before it does anything.
 
 const SOURCE_TEXT: Record<string, string> = {
   LEAD_LIST: "A lead list",
@@ -215,7 +217,7 @@ export default function EmailCampaignPage() {
     <PageHeader
       title={campaign?.name ?? "Email campaign"}
       backHref={CAMPAIGNS_PATH}
-      backLabel="Email campaigns"
+      backLabel="Campaigns"
       meta={campaign ? <CampaignStatusBadge status={campaign.status} /> : undefined}
       primaryAction={campaign && rights.manage && ["DRAFT", "PENDING_APPROVAL", "APPROVED", "SCHEDULED", "REJECTED"].includes(campaign.status)
         ? <Button asChild variant={campaign.status === "DRAFT" ? "default" : "outline"}><Link href={`${CAMPAIGNS_PATH}/${encodeURIComponent(id)}/edit`}><Pencil className="size-4" aria-hidden />{campaign.status === "DRAFT" ? "Edit and submit" : "Edit"}</Link></Button>
@@ -229,7 +231,7 @@ export default function EmailCampaignPage() {
               <span id={`campaign-action-${option.action}-why`} className="sr-only">{option.disabledReason}</span>
             </span>
           ) : (
-            <Button key={option.action} type="button" size="sm" variant={option.destructive ? "destructive" : option.action === "approve" || option.action === "launch" ? "default" : "outline"} isLoading={busy === option.action} disabled={busy !== null} onClick={() => runAction(option)}>
+            <Button key={option.action} type="button" size="sm" variant={option.action === "approve" || option.action === "launch" ? "default" : "outline"} className={option.destructive ? "text-destructive hover:text-destructive" : undefined} isLoading={busy === option.action} disabled={busy !== null} onClick={() => runAction(option)}>
               {option.label}
             </Button>
           ))}
@@ -309,7 +311,7 @@ export default function EmailCampaignPage() {
             : <AbResults tests={abTests} canManage={rights.manage} onChoose={chooseWinner} busyRunId={busy?.startsWith("ab:") ? busy.slice(3) : null} />
         ) : null}
         {current === "analytics" ? (
-          <div className="space-y-6">
+          <div className="space-y-4">
             <p className="text-sm text-muted-foreground">Conversions are <strong>attributed, not caused</strong>: credited to the last campaign email click before them. <strong>Opens are estimates.</strong></p>
             <CampaignOverview params={{ campaignId: campaign.id }} title="Last 30 days at a glance" />
             <AnalyticsDataset title="Summary" datasetKey="comm_campaign_summary" params={{ campaignId: campaign.id }}

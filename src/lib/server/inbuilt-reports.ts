@@ -1,106 +1,116 @@
 import { redactForLog } from "@/lib/log-redaction";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { phoneKey } from "@/lib/phone";
-import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
-import {
-  listActivitiesForTenant,
-  listLeadsForTenant,
-  listOpportunitiesForTenant,
-  listOpportunityTypesForTenant,
-} from "@/lib/server/crm";
+import { listOpportunityTypesForTenant } from "@/lib/server/crm";
 import { query as pgQuery, queryOne as pgQueryOne, queryAsSystem as pgQueryAsSystem, executeAsSystem as pgExecuteAsSystem } from "@/lib/db/query";
-// WP09 (F11): real SQL-aggregation rewrites for 3 of this file's ~14 capped-fetch-then-JS-reduce
-// reports (funnel-by-stage, lead-source ROI, period comparison) -- see each report function's own
-// comment below and the new aggregate functions' comments in these two repository files for what
-// changed and why. Imported directly from the repositories (bypassing the crm.ts pass-through
-// layer) since these are new, report-specific aggregate queries with no other caller today.
-import { getLeadPeriodCountsForTenant } from "@/lib/repositories/leads-postgres";
-import {
-  getFunnelByStageAggregateForTenant,
-  getOpportunityPeriodMetricsForTenant,
-  getLeadSourceRoiAggregateForTenant,
-} from "@/lib/repositories/opportunities-postgres";
 import { randomUUID } from "crypto";
 import { DEFAULT_SERVER_TIME_ZONE } from "@/lib/timezone";
 import { getTenantTimeZone } from "@/lib/server/date-format";
+import { canOpenEveryCase } from "@/lib/server/case-access";
 import { recordAccessLevel } from "@/lib/server/record-scope";
 import {
   NO_REPORT_FILTERS,
-  listAllActivitiesForReport,
   listAllLeadsForReport,
   listAllOpportunitiesForReport,
   andWhere,
   dateRangeWhere,
-  reportFilterWhere,
+  reportRows,
   scopedRecordsSql,
   type ReportFilters,
 } from "@/lib/server/report-scope";
+import { REPORT_ROW_LIMIT, ReportTooLargeError } from "@/lib/server/report-too-large";
+import { assertReportAccess, canSeePayoutFigures, canSeeSpendFigures } from "@/lib/server/reports/access";
+import { visiblePeople } from "@/lib/server/reports/people";
+import { loadReportActivities, type ReportActivity } from "@/lib/server/reports/activities";
+import {
+  addDealResults,
+  conversionRates,
+  emptyDealResults,
+  groupDealResults,
+  loadDealsOfLeads,
+  loadReportDeals,
+  loadReportLeads,
+  loadReportLeadsByIds,
+  type DealResults,
+  type ReportDeal,
+  type ReportLead,
+} from "@/lib/server/reports/deals";
+import { DEFAULT_FIRST_RESPONSE_MINUTES, DEFAULT_GOOD_CONVERSATION_SECONDS } from "@/lib/call-report-settings";
+import { callResult, callSeconds, isFinishedCall, isTalkTimeOnly } from "@/lib/server/reports/calls/definitions";
+import { loadCallRows, loadPersonCalls, type PersonCalls } from "@/lib/server/reports/calls/shared";
+import {
+  firstResponseLimitMinutes,
+  isLateResponse,
+  loadFirstResponses,
+  loadWorkingHoursByUser,
+  measureFirstResponses,
+  NO_FIRST_RESPONSES,
+  type FirstResponseData,
+  type FirstResponseInfo,
+} from "@/lib/server/reports/first-response";
+import {
+  addDays,
+  bucketOf,
+  bucketsBetween,
+  comparisonRanges,
+  reportPeriod,
+  startOfWorkspaceDay,
+  workspaceDay,
+  type PeriodComparisonPreset,
+  type ReportPeriod,
+} from "@/lib/server/reports/period";
+import { loadPeriodMetrics, type PeriodMetrics } from "@/lib/server/reports/period-metrics";
+import { loadStageFunnel, type FunnelByStageRow } from "@/lib/server/reports/stage-funnel";
+import { hideContactsInText, hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
+
+export type { FunnelByStageRow, PeriodComparisonPreset };
 
 type TenantUser = {
   id: string;
   tenantId: string | null;
   name?: string | null;
   email?: string | null;
+  teamId?: string | null;
   role?: { permissions?: any } | string | null;
+  permissionTemplates?: any[] | null;
+  recordScopeActorId?: string | null;
+  isTenantAdmin?: boolean;
   isPlatformAdmin?: boolean;
+  hasReports?: boolean | null;
 };
 
-// Metric permissions (gap checklist Module 17, item 17): a small number of report keys carry
-// real $ figures at a sensitivity level beyond ordinary pipeline/activity metrics (marketing
-// spend/ROI). Deliberately does NOT include `commission_payout_summary` -- that report already
-// has its own real, correct row-level scoping for partner self-service access
-// (`isPartnerScopedUser`/`partnerScoped` in `listCommissionPayoutSummaryInputs`), and gating it
-// to tenant-admins-only here would break a partner's legitimate access to their own commission
-// summary. Everything else in this file has no per-metric gate beyond the existing binary
-// `advancedReporting` feature flag and normal tenant scoping.
-const SENSITIVE_REPORT_KEYS = new Set(["campaign_roi", "lead_source_roi"]);
+// Every report says which dates it covers (reports/period.ts).
+type WithPeriod<T> = T & { period: ReportPeriod };
 
 // Round-2 plan wave 3 (B1): every matching record, not a capped page, with the report filter bar's
 // date/owner/team applied in the query (report-scope.ts). Same row shape as the record lists.
-const leadsFor = async (user: TenantUser, filters: ReportFilters) => ({ data: await listAllLeadsForReport(user, filters) });
-const opportunitiesFor = async (user: TenantUser, filters: ReportFilters) => ({ data: await listAllOpportunitiesForReport(user, filters) });
-const activitiesFor = async (user: TenantUser, filters: ReportFilters) => ({ data: await listAllActivitiesForReport(user, filters) });
-
-function assertSensitiveReportAccess(user: TenantUser, reportKey: string) {
-  if (!SENSITIVE_REPORT_KEYS.has(reportKey)) return;
-  if (user.isPlatformAdmin) return;
-  const permissions = user.role && typeof user.role === "object" ? (user.role as any).permissions : null;
-  // ROI reports are leadership data: admins, and anyone who already sees every record. "All
-  // records" no longer makes someone an admin, but these aggregates show them nothing wider
-  // than the records they can already open.
-  const allowed = (user as any).isTenantAdmin === true || isTenantAdminPermissions(permissions) || permissions?.recordAccess === "ALL";
-  if (!allowed) throw new Error("SENSITIVE_REPORT_ACCESS_DENIED");
+// Adds to the list under a key without copying it: copying took minutes on a very large workspace.
+function addTo<T>(lists: Map<string, T[]>, key: string, value: T) {
+  const list = lists.get(key);
+  if (list) list.push(value);
+  else lists.set(key, [value]);
 }
 
-export type FunnelByStageRow = {
-  stageId: string | null;
-  stage: string;
-  count: number;
-  value: number;
-  isWon: boolean;
-  isClosed: boolean;
-  conversionFromFirst: number | null;
-  conversionFromPrevious: number | null;
-};
+const opportunitiesFor = async (user: TenantUser, filters: ReportFilters) => ({ data: await listAllOpportunitiesForReport(user, filters) });
 
 export type FunnelByStageReport = {
   reportKey: "funnel_conversion_by_stage";
   generatedAt: string;
+  opportunityTypeId: string | null; // null: every type, stages with the same name together
+  opportunityTypes: Array<{ id: string; name: string }>;
   totalOpportunities: number;
   totalValue: number;
+  openValue: number;
+  wonValue: number;
+  lostValue: number;
   rows: FunnelByStageRow[];
 };
 
-export type FunnelBySourceCampaignRow = {
+export type FunnelBySourceCampaignRow = DealResults & {
   source: string;
   campaign: string;
-  leads: number;
-  opportunities: number;
-  wonOpportunities: number;
-  pipelineValue: number;
-  wonValue: number;
   opportunityConversionRate: number | null;
   wonConversionRate: number | null;
 };
@@ -109,31 +119,37 @@ export type FunnelBySourceCampaignReport = {
   reportKey: "funnel_conversion_by_source_campaign";
   generatedAt: string;
   campaignFieldFound: boolean;
-  totals: {
-    leads: number;
-    opportunities: number;
-    wonOpportunities: number;
-    pipelineValue: number;
-    wonValue: number;
-  };
+  campaignAvailable: boolean; // false: no record here has a campaign, so the column says nothing
+  totals: DealResults;
   rows: FunnelBySourceCampaignRow[];
 };
 
 export type RepPerformanceRow = {
   repId: string;
   repName: string;
-  leadsOwned: number;
-  opportunitiesOwned: number;
-  wonOpportunities: number;
-  activitiesCreated: number;
+  leadsOwned: number; // created in the period
+  convertedLeads: number; // of those, the ones with a won deal by now
+  opportunitiesOwned: number; // created in the period
+  wonOpportunities: number; // closed in the period
+  lostOpportunities: number;
+  wonValue: number;
+  activitiesCreated: number; // logged by them; voice bot calls are nobody's
   callsCreated: number;
-  conversionRate: number | null;
+  connectedCalls: number | null; // null when the workspace has no call log (Telephony is off)
+  dispositions: number;
+  conversionRate: number | null; // convertedLeads / leadsOwned
+  respondedLeads: number;
+  pendingLeads: number;
+  lateFirstResponses: number;
   avgFirstResponseMinutes: number | null;
 };
 
 export type RepPerformanceReport = {
   reportKey: "rep_performance";
   generatedAt: string;
+  firstResponse: FirstResponseInfo;
+  thresholdMinutes: number; // a first response is late after this long
+  botCalls: number;
   rows: RepPerformanceRow[];
 };
 
@@ -141,6 +157,9 @@ export type SlaResponseBreachRow = {
   ownerId: string;
   ownerName: string;
   totalLeads: number;
+  respondedLeads: number;
+  pendingLeads: number;
+  avgFirstResponseMinutes: number | null;
   responseBreaches: number;
   activitySlaBreaches: number;
   breachRate: number | null;
@@ -150,8 +169,12 @@ export type SlaResponseBreachReport = {
   reportKey: "sla_response_breaches";
   generatedAt: string;
   thresholdHours: number;
+  thresholdMinutes: number;
+  firstResponse: FirstResponseInfo;
   totals: {
     totalLeads: number;
+    respondedLeads: number;
+    pendingLeads: number;
     responseBreaches: number;
     activitySlaBreaches: number;
   };
@@ -268,6 +291,15 @@ export type FormDropOffRow = {
   dropOffRate: number | null;
 };
 
+export type FormCompletionRow = {
+  formId: string;
+  formName: string;
+  sessions: number;
+  submissionsWithProgress: number;
+  submissionsWithoutProgress: number;
+  completionRate: number | null; // submissionsWithProgress / sessions
+};
+
 export type FormDropOffReport = {
   reportKey: "form_drop_off";
   generatedAt: string;
@@ -275,19 +307,18 @@ export type FormDropOffReport = {
     totalForms: number;
     totalSessions: number;
     totalSubmissions: number;
+    submissionsWithProgress: number;
+    submissionsWithoutProgress: number;
   };
+  forms: FormCompletionRow[];
   rows: FormDropOffRow[];
 };
 
-export type LeadSourceRoiRow = {
+export type LeadSourceRoiRow = DealResults & {
   source: string;
-  leads: number;
-  opportunities: number;
-  wonOpportunities: number;
-  pipelineValue: number;
-  wonValue: number;
-  spend: number | null;
-  roi: number | null;
+  // Only while spend is recorded per source (spendAvailable); left out, not shown as empty columns.
+  spend?: number | null;
+  roi?: number | null;
   opportunityConversionRate: number | null;
   wonConversionRate: number | null;
 };
@@ -304,8 +335,11 @@ export type ReassignmentImpactRow = {
   assignmentEventCountMin: number;
   assignmentEventCountMax: number | null;
   leads: number;
+  leadsWithOpportunity: number;
+  convertedLeads: number;
   opportunities: number;
   wonOpportunities: number;
+  lostOpportunities: number;
   responseBreaches: number;
   avgFirstResponseMinutes: number | null;
   opportunityConversionRate: number | null;
@@ -317,6 +351,8 @@ export type ReassignmentImpactReport = {
   reportKey: "reassignment_impact";
   generatedAt: string;
   thresholdHours: number;
+  thresholdMinutes: number;
+  firstResponse: FirstResponseInfo;
   totals: {
     leads: number;
     opportunities: number;
@@ -327,10 +363,12 @@ export type ReassignmentImpactReport = {
 };
 
 export type ActivityCallVolumeTrendRow = {
-  periodStart: string;
+  periodStart: string; // YYYY-MM-DD in the workspace's time zone, both days included
   periodEnd: string;
   activities: number;
   calls: number;
+  dispositions: number;
+  botCalls: number;
   completed: number;
   overdue: number;
   byType: Record<string, number>;
@@ -340,6 +378,7 @@ export type ActivityCallVolumeTrendReport = {
   reportKey: "activity_call_volume_trends";
   generatedAt: string;
   grain: "day" | "week" | "month";
+  totals: { activities: number; calls: number; dispositions: number; botCalls: number; completed: number; overdue: number };
   rows: ActivityCallVolumeTrendRow[];
 };
 
@@ -388,6 +427,8 @@ export type CommissionPayoutSummaryReport = {
 export type CohortStageProgress = {
   stageId: string;
   stageName: string;
+  opportunityTypeId: string | null;
+  opportunityTypeName: string | null;
   order: number;
   leadsReached: number;
   reachRate: number | null;
@@ -398,6 +439,12 @@ export type CohortStageProgress = {
 // created-date grain. `CohortDimension` widens that to source/campaign/score-band/owner, reusing
 // the exact same stage-progression precomputation -- only the bucketing key changes.
 export type CohortDimension = "CREATED_DATE" | "SOURCE" | "CAMPAIGN" | "SCORE_BAND" | "OWNER" | "SALES_GROUP" | "TEAM";
+
+// Score bands mean nothing while model scoring is switched off (M-3).
+export function availableCohortDimensions(): CohortDimension[] {
+  const all: CohortDimension[] = ["CREATED_DATE", "SOURCE", "CAMPAIGN", "SCORE_BAND", "OWNER", "SALES_GROUP", "TEAM"];
+  return all.filter((dimension) => dimension !== "SCORE_BAND" || isModelScoringEnabled());
+}
 
 export type CohortReportRow = {
   cohortKey: string;
@@ -415,6 +462,7 @@ export type CohortReport = {
   reportKey: "cohort_funnel_progression";
   generatedAt: string;
   dimension: CohortDimension;
+  availableDimensions: CohortDimension[];
   grain: "week" | "month";
   rows: CohortReportRow[];
 };
@@ -424,12 +472,14 @@ export type DataQualityIssue = {
   label: string;
   count: number;
   sampleLeadIds: string[];
+  sampleRecords: Array<{ id: string; name: string | null; recordType: "LEAD" | "OPPORTUNITY" }>;
 };
 
 export type DataQualityReport = {
   reportKey: "data_quality";
   generatedAt: string;
   staleDays: number;
+  staleDefinition: string;
   totals: {
     totalLeads: number;
     duplicateEmailGroups: number;
@@ -447,67 +497,27 @@ export type DataQualityReport = {
   issues: DataQualityIssue[];
 };
 
-// WP09 (F11): rewritten to real SQL aggregation (`getFunnelByStageAggregateForTenant`, a genuine
-// `group by "stageId"` query over the FULL matching set) instead of fetching up to 1000
-// opportunities tenant-wide and reducing in JS -- see that function's own comment in
-// opportunities-postgres.ts. `calculateFunnelByStageReport` (below) is left as-is/still exported
-// (a correct pure function given a raw opportunity array, not itself the source of the bug) but
-// is no longer called from this wrapper; `buildFunnelByStageReportFromAggregateRows` is its
-// pre-aggregated-rows equivalent.
-export async function getFunnelByStageReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<FunnelByStageReport> {
+// How far deals get, stage by stage (reports/stage-funnel.ts). Won and lost deals count by the day
+// they closed, open ones by the day they were created.
+export async function getFunnelByStageReportForTenant(
+  user: TenantUser,
+  filters: ReportFilters = NO_REPORT_FILTERS,
+  opportunityTypeId: string | null = null,
+): Promise<WithPeriod<FunnelByStageReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const stageRows = await getFunnelByStageAggregateForTenant(user, await reportFilterWhere(user, "opportunity", filters));
-  return buildFunnelByStageReportFromAggregateRows(stageRows, new Date());
+  assertReportAccess(user, "funnel_conversion_by_stage");
+  const funnel = await loadStageFunnel(user, filters, opportunityTypeId);
+  return { reportKey: "funnel_conversion_by_stage", generatedAt: new Date().toISOString(), period: reportPeriod(filters), opportunityTypeId, ...funnel };
 }
 
-export function buildFunnelByStageReportFromAggregateRows(
-  rows: Array<{ stageId: string | null; stage: string; count: number; value: number; isWon: boolean; isClosed: boolean; order: number }>,
-  generatedAt: Date
-): FunnelByStageReport {
-  const sorted = [...rows].sort((a, b) => a.order - b.order || a.stage.localeCompare(b.stage));
-  const firstCount = Number(sorted[0]?.count ?? 0);
-  let previousCount: number | null = null;
-
-  const mappedRows: FunnelByStageRow[] = sorted.map((item) => {
-    const count = Number(item.count);
-    const row: FunnelByStageRow = {
-      stageId: item.stageId,
-      stage: item.stage,
-      count,
-      value: Number(item.value),
-      isWon: Boolean(item.isWon),
-      isClosed: Boolean(item.isClosed),
-      conversionFromFirst: firstCount > 0 ? count / firstCount : null,
-      conversionFromPrevious: previousCount && previousCount > 0 ? count / previousCount : null,
-    };
-    previousCount = count;
-    return row;
-  });
-
+export async function getFunnelBySourceCampaignReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<FunnelBySourceCampaignReport>> {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "funnel_conversion_by_source_campaign");
+  const [leads, deals, campaignLookup] = await Promise.all([loadReportLeads(user, filters), loadReportDeals(user, filters), getLeadCampaignLookup(user)]);
   return {
-    reportKey: "funnel_conversion_by_stage",
-    generatedAt: generatedAt.toISOString(),
-    totalOpportunities: mappedRows.reduce((sum, row) => sum + row.count, 0),
-    totalValue: mappedRows.reduce((sum, row) => sum + row.value, 0),
-    rows: mappedRows,
+    ...calculateFunnelBySourceCampaignReport(leads, deals, campaignLookup.valuesByLeadId, campaignLookup.fieldFound, new Date()),
+    period: reportPeriod(filters),
   };
-}
-
-export async function getFunnelBySourceCampaignReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<FunnelBySourceCampaignReport> {
-  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const [leads, opportunities, campaignLookup] = await Promise.all([
-    leadsFor(user, filters),
-    opportunitiesFor(user, filters),
-    getLeadCampaignLookup(user),
-  ]);
-
-  return calculateFunnelBySourceCampaignReport(
-    leads.data,
-    opportunities.data,
-    campaignLookup.valuesByLeadId,
-    campaignLookup.fieldFound,
-    new Date()
-  );
 }
 
 // --- Funnel Explorer (gap checklist Module 17, item 12) ---
@@ -607,7 +617,7 @@ export function calculateFunnelExplorerReport(
       .map(({ days, ...rest }) => ({
         ...rest,
         avgDaysInStage: days.length ? Math.round((days.reduce((sum, value) => sum + value, 0) / days.length) * 10) / 10 : null,
-        maxDaysInStage: days.length ? Math.round(Math.max(...days) * 10) / 10 : null,
+        maxDaysInStage: days.length ? Math.round(days.reduce((most, value) => Math.max(most, value), 0) * 10) / 10 : null,
       })),
     dropOff: [...dropOffByStage.values()]
       .sort((a, b) => a.order - b.order)
@@ -630,14 +640,45 @@ export function calculateFunnelExplorerReport(
   };
 }
 
+// Reads facts about many records, 5,000 of them at a time.
+async function readByIds<T>(ids: string[], read: (ids: string[]) => Promise<T[]>): Promise<T[]> {
+  const rows: T[] = [];
+  for (let index = 0; index < ids.length; index += 5000) for (const row of await read(ids.slice(index, index + 5000))) rows.push(row);
+  return rows;
+}
+
+// The source of each opportunity's lead; a lead the viewer can't open is left out.
+async function leadSourcesOf(user: TenantUser, opportunities: any[]): Promise<Map<string, string>> {
+  const leadIds = [...new Set(opportunities.map((opportunity) => opportunity.leadId).filter(Boolean))] as string[];
+  return new Map((await readByIds(leadIds, (ids) => loadReportLeadsByIds(user, ids))).map((lead) => [lead.id, lead.source || "Unknown"]));
+}
+
+// The partner who last earned commission on each opportunity.
+async function partnerNamesByOpportunity(user: TenantUser, opportunityIds: string[]): Promise<Map<string, string>> {
+  if (!user.tenantId) return new Map();
+  const rows = await readByIds(opportunityIds, (ids) => pgQuery<{ opportunityId: string; partnerName: string }>(
+    `select cl."opportunityId", coalesce(pp."legalBusinessName", u.name, u.email, cl."partnerId") as "partnerName"
+     from (
+       select distinct on ("opportunityId") "opportunityId", "partnerId"
+       from "CommissionLedger"
+       where "tenantId" = $1 and "opportunityId" = any($2::text[])
+       order by "opportunityId", "createdAt" desc
+     ) cl
+     left join "User" u on u.id = cl."partnerId"
+     left join "PartnerProfile" pp on pp."userId" = cl."partnerId"`,
+    [user.tenantId, ids],
+  ));
+  return new Map(rows.map((row) => [row.opportunityId, row.partnerName]));
+}
+
 export async function getFunnelExplorerForTenant(
   user: TenantUser,
   segmentDimension: FunnelExplorerSegmentDimension = "SOURCE",
   filters: ReportFilters = NO_REPORT_FILTERS,
-): Promise<FunnelExplorerReport> {
+): Promise<WithPeriod<FunnelExplorerReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const [leads, opportunities, opportunityTypes, users] = await Promise.all([
-    leadsFor(user, filters),
+  assertReportAccess(user, "funnel_explorer");
+  const [opportunities, opportunityTypes, users] = await Promise.all([
     opportunitiesFor(user, filters),
     listOpportunityTypesForTenant(user),
     listTenantUsers(user),
@@ -647,20 +688,18 @@ export async function getFunnelExplorerForTenant(
 
   const reasonLostByOpportunityId = new Map<string, string>();
   if (user.tenantId && opportunityIds.length) {
-    for (let index = 0; index < opportunityIds.length; index += 100) {
-      const chunk = opportunityIds.slice(index, index + 100);
-      const rows = await pgQuery<{ opportunityId: string; reasonLost: string }>(
-        `select distinct on ("opportunityId") "opportunityId", "reasonLost"
-         from "CallDisposition"
-         where "tenantId" = $1 and "opportunityId" = any($2::text[]) and "reasonLost" is not null
-         order by "opportunityId", "createdAt" desc`,
-        [user.tenantId, chunk],
-      );
-      for (const row of rows) reasonLostByOpportunityId.set(row.opportunityId, row.reasonLost);
-    }
+    const rows = await readByIds(opportunityIds, (ids) => pgQuery<{ opportunityId: string; reasonLost: string }>(
+      `select distinct on ("opportunityId") "opportunityId", "reasonLost"
+       from "CallDisposition"
+       where "tenantId" = $1 and "opportunityId" = any($2::text[]) and "reasonLost" is not null
+       order by "opportunityId", "createdAt" desc`,
+      [user.tenantId, ids],
+    ));
+    for (const row of rows) reasonLostByOpportunityId.set(row.opportunityId, row.reasonLost);
   }
 
-  const leadSourceById = new Map(leads.data.map((lead: any) => [lead.id, lead.source || "Unknown"]));
+  // Whenever the lead was created: a deal's source doesn't depend on the dates.
+  const leadSourceById = segmentDimension === "SOURCE" ? await leadSourcesOf(user, opportunities.data) : new Map<string, string>();
   const userNameById = new Map(users.map((u: any) => [u.id, u.name || u.email || u.id]));
   const typeNameById = new Map(opportunityTypes.map((type: any) => [type.id, type.name]));
 
@@ -672,25 +711,7 @@ export async function getFunnelExplorerForTenant(
   // references `User.id` directly (confirmed via its FK constraint) -- a materially different
   // convention from `Payout.partnerId`, which references `PartnerProfile.id` instead. Getting
   // this wrong would have silently resolved every partner name to "Unknown".
-  const partnerNameByOpportunityId = new Map<string, string>();
-  if (segmentDimension === "PARTNER" && user.tenantId && opportunityIds.length) {
-    for (let index = 0; index < opportunityIds.length; index += 100) {
-      const chunk = opportunityIds.slice(index, index + 100);
-      const rows = await pgQuery<{ opportunityId: string; partnerName: string }>(
-        `select cl."opportunityId", coalesce(pp."legalBusinessName", u.name, u.email, cl."partnerId") as "partnerName"
-         from (
-           select distinct on ("opportunityId") "opportunityId", "partnerId"
-           from "CommissionLedger"
-           where "tenantId" = $1 and "opportunityId" = any($2::text[])
-           order by "opportunityId", "createdAt" desc
-         ) cl
-         left join "User" u on u.id = cl."partnerId"
-         left join "PartnerProfile" pp on pp."userId" = cl."partnerId"`,
-        [user.tenantId, chunk],
-      );
-      for (const row of rows) partnerNameByOpportunityId.set(row.opportunityId, row.partnerName);
-    }
-  }
+  const partnerNameByOpportunityId = segmentDimension === "PARTNER" ? await partnerNamesByOpportunity(user, opportunityIds) : new Map<string, string>();
 
   const segmentByOpportunityId = new Map<string, string>();
   for (const opportunity of opportunities.data) {
@@ -702,7 +723,10 @@ export async function getFunnelExplorerForTenant(
     segmentByOpportunityId.set(opportunity.id, segment);
   }
 
-  return calculateFunnelExplorerReport(opportunities.data, stageHistory, reasonLostByOpportunityId, segmentByOpportunityId, segmentDimension, new Date());
+  return {
+    ...calculateFunnelExplorerReport(opportunities.data, stageHistory, reasonLostByOpportunityId, segmentByOpportunityId, segmentDimension, new Date()),
+    period: reportPeriod(filters),
+  };
 }
 
 // --- Segment Comparison (gap checklist Module 17, item 8's own core remaining gap: "a user
@@ -716,6 +740,11 @@ export async function getFunnelExplorerForTenant(
 export type ComparisonLevel = "LEAD" | "OPPORTUNITY";
 export const LEAD_COMPARISON_DIMENSIONS = ["SOURCE", "CAMPAIGN", "SCORE_BAND", "OWNER"] as const;
 export const OPPORTUNITY_COMPARISON_DIMENSIONS = ["SOURCE", "OWNER", "OPPORTUNITY_TYPE", "PARTNER", "STAGE"] as const;
+
+// Score bands mean nothing while model scoring is switched off (M-3).
+export function availableLeadComparisonDimensions(): string[] {
+  return LEAD_COMPARISON_DIMENSIONS.filter((dimension) => dimension !== "SCORE_BAND" || isModelScoringEnabled());
+}
 
 export type ComparisonSegmentInput = {
   level: ComparisonLevel;
@@ -733,6 +762,7 @@ export type ComparisonSegmentResult = ComparisonSegmentInput & {
 export type SegmentComparisonReport = {
   reportKey: "segment_comparison";
   generatedAt: string;
+  availableDimensions: { LEAD: string[]; OPPORTUNITY: string[] };
   segments: [ComparisonSegmentResult, ComparisonSegmentResult];
 };
 
@@ -768,7 +798,6 @@ async function resolveOpportunityDimensionMap(
   opportunities: any[],
   opportunityTypes: any[],
   users: any[],
-  leads: any[],
 ): Promise<Map<string, string>> {
   if (dimension === "STAGE") return new Map(opportunities.map((o: any) => [o.id, o.stage?.name || "Unassigned"]));
   if (dimension === "OWNER") {
@@ -780,32 +809,13 @@ async function resolveOpportunityDimensionMap(
     return new Map(opportunities.map((o: any) => [o.id, o.opportunityTypeId ? typeNameById.get(o.opportunityTypeId) ?? "Unknown" : "Unknown"]));
   }
   if (dimension === "SOURCE") {
-    const leadSourceById = new Map(leads.map((l: any) => [l.id, l.source || "Unknown"]));
+    const leadSourceById = await leadSourcesOf(user, opportunities);
     return new Map(opportunities.map((o: any) => [o.id, o.leadId ? leadSourceById.get(o.leadId) ?? "Unknown" : "Unknown"]));
   }
   if (dimension === "PARTNER") {
     // Same CommissionLedger resolution as the funnel explorer's own PARTNER dimension -- see
     // that function's comment for the schema facts behind this join.
-    const opportunityIds = opportunities.map((o: any) => o.id);
-    const partnerNameByOpportunityId = new Map<string, string>();
-    if (user.tenantId && opportunityIds.length) {
-      for (let index = 0; index < opportunityIds.length; index += 100) {
-        const chunk = opportunityIds.slice(index, index + 100);
-        const rows = await pgQuery<{ opportunityId: string; partnerName: string }>(
-          `select cl."opportunityId", coalesce(pp."legalBusinessName", u.name, u.email, cl."partnerId") as "partnerName"
-           from (
-             select distinct on ("opportunityId") "opportunityId", "partnerId"
-             from "CommissionLedger"
-             where "tenantId" = $1 and "opportunityId" = any($2::text[])
-             order by "opportunityId", "createdAt" desc
-           ) cl
-           left join "User" u on u.id = cl."partnerId"
-           left join "PartnerProfile" pp on pp."userId" = cl."partnerId"`,
-          [user.tenantId, chunk],
-        );
-        for (const row of rows) partnerNameByOpportunityId.set(row.opportunityId, row.partnerName);
-      }
-    }
+    const partnerNameByOpportunityId = await partnerNamesByOpportunity(user, opportunities.map((o: any) => o.id));
     return new Map(opportunities.map((o: any) => [o.id, partnerNameByOpportunityId.get(o.id) || "No Partner"]));
   }
   throw new Error(`Unsupported opportunity comparison dimension: ${dimension}`);
@@ -814,38 +824,36 @@ async function resolveOpportunityDimensionMap(
 async function resolveComparisonSegment(
   user: TenantUser,
   segment: ComparisonSegmentInput,
-  leads: any[],
+  leads: ReportLead[],
+  leadDeals: ReportDeal[],
   opportunities: any[],
   opportunityTypes: any[],
   users: any[],
-  opportunitiesByLeadId: Map<string, any[]>,
 ): Promise<ComparisonSegmentResult> {
   if (segment.level === "LEAD") {
-    if (!(LEAD_COMPARISON_DIMENSIONS as readonly string[]).includes(segment.dimension)) {
+    if (!availableLeadComparisonDimensions().includes(segment.dimension)) {
       throw new Error(`Unsupported lead comparison dimension: ${segment.dimension}`);
     }
     const dimensionValueByLeadId = await resolveLeadDimensionMap(user, segment.dimension, leads, users);
     const matchingLeads = leads.filter((lead: any) => (dimensionValueByLeadId.get(lead.id) ?? "Unknown") === segment.value);
-    // A lead "won" if it has produced at least one won Opportunity -- Lead itself has no won
-    // concept of its own, that only exists at the Opportunity/stage level.
-    const wonOpportunities = matchingLeads.flatMap((lead: any) => opportunitiesByLeadId.get(lead.id) ?? []).filter((o: any) => o.stage?.isWon);
-    const wonCount = new Set(wonOpportunities.map((o: any) => o.leadId)).size;
+    // A lead "won" if it has a won deal by now, whenever that deal was created or closed.
+    const matchingIds = new Set(matchingLeads.map((lead) => lead.id));
+    const wonDeals = leadDeals.filter((deal) => deal.isWon && deal.leadId && matchingIds.has(deal.leadId));
+    const wonCount = new Set(wonDeals.map((deal) => deal.leadId)).size;
     const recordCount = matchingLeads.length;
     return {
       ...segment,
       recordCount,
       wonCount,
       wonRate: recordCount ? Math.round((wonCount / recordCount) * 10000) / 10000 : null,
-      avgDealValue: wonOpportunities.length
-        ? Math.round((wonOpportunities.reduce((sum: number, o: any) => sum + Number(o.amount ?? 0), 0) / wonOpportunities.length) * 100) / 100
-        : null,
+      avgDealValue: wonDeals.length ? Math.round((wonDeals.reduce((sum, deal) => sum + (deal.amount ?? 0), 0) / wonDeals.length) * 100) / 100 : null,
     };
   }
 
   if (!(OPPORTUNITY_COMPARISON_DIMENSIONS as readonly string[]).includes(segment.dimension)) {
     throw new Error(`Unsupported opportunity comparison dimension: ${segment.dimension}`);
   }
-  const dimensionValueByOpportunityId = await resolveOpportunityDimensionMap(user, segment.dimension, opportunities, opportunityTypes, users, leads);
+  const dimensionValueByOpportunityId = await resolveOpportunityDimensionMap(user, segment.dimension, opportunities, opportunityTypes, users);
   const matching = opportunities.filter((o: any) => (dimensionValueByOpportunityId.get(o.id) ?? "Unknown") === segment.value);
   const won = matching.filter((o: any) => o.stage?.isWon);
   return {
@@ -862,29 +870,29 @@ export async function getSegmentComparisonReportForTenant(
   segmentA: ComparisonSegmentInput,
   segmentB: ComparisonSegmentInput,
   filters: ReportFilters = NO_REPORT_FILTERS,
-): Promise<SegmentComparisonReport> {
+): Promise<WithPeriod<SegmentComparisonReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const [leads, opportunities, opportunityTypes, users] = await Promise.all([
-    leadsFor(user, filters),
+  assertReportAccess(user, "segment_comparison");
+  const [leads, leadDeals, opportunities, opportunityTypes, users] = await Promise.all([
+    loadReportLeads(user, filters),
+    loadReportDeals(user, filters),
     opportunitiesFor(user, filters),
     listOpportunityTypesForTenant(user),
     listTenantUsers(user),
   ]);
 
-  const opportunitiesByLeadId = new Map<string, any[]>();
-  for (const opportunity of opportunities.data as any[]) {
-    if (!opportunity.leadId) continue;
-    const list = opportunitiesByLeadId.get(opportunity.leadId) ?? [];
-    list.push(opportunity);
-    opportunitiesByLeadId.set(opportunity.leadId, list);
-  }
-
   const [resultA, resultB] = await Promise.all([
-    resolveComparisonSegment(user, segmentA, leads.data, opportunities.data, opportunityTypes, users, opportunitiesByLeadId),
-    resolveComparisonSegment(user, segmentB, leads.data, opportunities.data, opportunityTypes, users, opportunitiesByLeadId),
+    resolveComparisonSegment(user, segmentA, leads, leadDeals, opportunities.data, opportunityTypes, users),
+    resolveComparisonSegment(user, segmentB, leads, leadDeals, opportunities.data, opportunityTypes, users),
   ]);
 
-  return { reportKey: "segment_comparison", generatedAt: new Date().toISOString(), segments: [resultA, resultB] };
+  return {
+    reportKey: "segment_comparison",
+    generatedAt: new Date().toISOString(),
+    period: reportPeriod(filters),
+    availableDimensions: { LEAD: availableLeadComparisonDimensions(), OPPORTUNITY: [...OPPORTUNITY_COMPARISON_DIMENSIONS] },
+    segments: [resultA, resultB],
+  };
 }
 
 // --- Anomaly Detection (gap checklist Module 17, item 9). Per explicit user direction: all 7
@@ -982,15 +990,8 @@ export function fillDailySeries(rows: Array<{ day: string; value: number | strin
 
 // `count` consecutive calendar days ending today in `timeZone`, as YYYY-MM-DD (oldest first).
 function dayKeysEndingToday(count: number, now: Date, timeZone: string) {
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  const base = new Date(`${today}T00:00:00Z`);
-  const keys: string[] = [];
-  for (let offset = count - 1; offset >= 0; offset--) {
-    const day = new Date(base);
-    day.setUTCDate(day.getUTCDate() - offset);
-    keys.push(day.toISOString().slice(0, 10));
-  }
-  return keys;
+  const today = workspaceDay(now, timeZone);
+  return Array.from({ length: count }, (_, index) => addDays(today, index - count + 1));
 }
 
 // Daily totals for a time series, bucketed by the workspace's calendar day (B19). `build` writes
@@ -1022,34 +1023,37 @@ async function dailySeries(
   return pgQuery<{ day: string; value: string }>(sql, values);
 }
 
-export async function getAnomalyDetectionReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<AnomalyDetectionReport> {
+export async function getAnomalyDetectionReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<AnomalyDetectionReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "anomaly_detection");
   const now = new Date();
-  const empty: AnomalyDetectionReport = { reportKey: "anomaly_detection", generatedAt: now.toISOString(), windowDays: ANOMALY_WINDOW_DAYS, domains: [] };
-  if (!user.tenantId) return empty;
 
   // Round-2 plan wave 3 (decision 1): record series follow the viewer's record access and the
   // owner/team filter; workspace-level series (payouts, marketing) appear only for all-access
   // viewers with no owner/team filter. Days are the workspace's calendar days (B19).
   const timeZone = await getTenantTimeZone(user.tenantId);
-  const firstDay = dayKeysEndingToday(ANOMALY_WINDOW_DAYS, now, timeZone)[0];
+  const days = dayKeysEndingToday(ANOMALY_WINDOW_DAYS, now, timeZone);
+  const firstDay = days[0];
+  const period = reportPeriod(filters, { owner: true, team: true }, { from: firstDay, to: days[days.length - 1] }, `This report always looks at the last ${ANOMALY_WINDOW_DAYS} days.`);
+  if (!user.tenantId) return { reportKey: "anomaly_detection", generatedAt: now.toISOString(), windowDays: ANOMALY_WINDOW_DAYS, period, domains: [] };
   const workspaceWide = recordAccessLevel(user) === "ALL" && !filters.ownerIds && !filters.teamId;
   const since = (column: string, bind: (value: unknown) => string, tz: string) => `${column} >= (${bind(firstDay)}::date::timestamp at time zone ${tz})`;
   const tzOf = (bind: (value: unknown) => string) => bind(timeZone);
+  const showPayouts = workspaceWide && canSeePayoutFigures(user);
+  const showScoring = isModelScoringEnabled();
   const noRows = Promise.resolve([] as Array<{ day: string; value: string }>);
 
   const [leadRows, wonRows, slaRows, payoutRows, campaignRows, scoreRows, caseCreatedRows, caseResolvedRows] = await Promise.all([
     dailySeries(user, filters, async ({ bind, scoped, day }) =>
       `select ${day('"createdAt"')} as day, count(*)::int as value from (${await scoped("lead", '"createdAt"')}) l where ${since('"createdAt"', bind, tzOf(bind))} group by 1`),
     dailySeries(user, filters, async ({ bind, scoped, day }) =>
-      `select ${day('h."changedAt"')} as day, count(*)::int as value
-       from "OpportunityStageHistory" h join "StageDefinition" s on s.id = h."toStageId"
-       where h."tenantId" = ${bind(user.tenantId)} and s."isWon" = true and ${since('h."changedAt"', bind, tzOf(bind))}
-         and h."opportunityId" in (select id from (${await scoped("opportunity", "id")}) o) group by 1`),
+      // Deals won, by the day they closed (not every move into a won stage: a reopened deal was counted twice).
+      `select ${day('"closedAt"')} as day, count(*)::int as value from (${await scoped("opportunity", '"closedAt", "stageId"')}) o
+       join "StageDefinition" s on s.id = o."stageId" and s."isWon" where ${since('"closedAt"', bind, tzOf(bind))} group by 1`),
     dailySeries(user, filters, async ({ bind, scoped, day }) =>
       `select ${day('"dueAt"')} as day, count(*)::int as value from (${await scoped("activity", '"dueAt", "slaStatus"')}) a
        where "slaStatus" = 'BREACHED' and ${since('"dueAt"', bind, tzOf(bind))} group by 1`),
-    workspaceWide
+    showPayouts
       ? dailySeries(user, filters, async ({ bind, day }) =>
           `select ${day('"createdAt"')} as day, coalesce(sum("commissionAmount"), 0)::float as value
            from "CommissionLedger" where "tenantId" = ${bind(user.tenantId)} and "entryType" = 'EARNED' and ${since('"createdAt"', bind, tzOf(bind))} group by 1`)
@@ -1059,11 +1063,13 @@ export async function getAnomalyDetectionReportForTenant(user: TenantUser, filte
           `select ${day('"occurredAt"')} as day, count(*)::int as value
            from "MarketingAttributionTouch" where "tenantId" = ${bind(user.tenantId)} and "touchType" = 'CONVERSION' and ${since('"occurredAt"', bind, tzOf(bind))} group by 1`)
       : noRows,
-    dailySeries(user, filters, async ({ bind, scoped, day }) =>
-      `select ${day('"calculatedAt"')} as day, coalesce(avg("conversionProbability"), 0)::float as value
-       from "RecordScore" where "tenantId" = ${bind(user.tenantId)} and ${since('"calculatedAt"', bind, tzOf(bind))}
-       ${workspaceWide ? "" : `and ("recordId" in (select id from (${await scoped("lead", "id")}) l) or "recordId" in (select id from (${await scoped("opportunity", "id")}) o))`}
-       group by 1`),
+    showScoring
+      ? dailySeries(user, filters, async ({ bind, scoped, day }) =>
+          `select ${day('"calculatedAt"')} as day, coalesce(avg("conversionProbability"), 0)::float as value
+           from "RecordScore" where "tenantId" = ${bind(user.tenantId)} and ${since('"calculatedAt"', bind, tzOf(bind))}
+           ${workspaceWide ? "" : `and ("recordId" in (select id from (${await scoped("lead", "id")}) l) or "recordId" in (select id from (${await scoped("opportunity", "id")}) o))`}
+           group by 1`)
+      : noRows,
     dailySeries(user, filters, async ({ bind, scoped, day }) =>
       `select ${day('"createdAt"')} as day, count(*)::int as value from (${await scoped("case", '"createdAt"')}) c where ${since('"createdAt"', bind, tzOf(bind))} group by 1`),
     dailySeries(user, filters, async ({ bind, scoped, day }) =>
@@ -1091,14 +1097,13 @@ export async function getAnomalyDetectionReportForTenant(user: TenantUser, filte
     detectAnomalyFromDailySeries("LEAD_VOLUME", series(leadRows)),
     detectAnomalyFromDailySeries("CONVERSIONS", series(wonRows)),
     detectAnomalyFromDailySeries("SLA_BREACHES", series(slaRows)),
-    ...(workspaceWide
-      ? [detectAnomalyFromDailySeries("PAYOUT_AMOUNT", series(payoutRows)), detectAnomalyFromDailySeries("CAMPAIGN_PERFORMANCE", series(campaignRows))]
-      : []),
-    detectAnomalyFromDailySeries("SCORING_DRIFT", series(scoreRows)),
+    ...(showPayouts ? [detectAnomalyFromDailySeries("PAYOUT_AMOUNT", series(payoutRows))] : []),
+    ...(workspaceWide ? [detectAnomalyFromDailySeries("CAMPAIGN_PERFORMANCE", series(campaignRows))] : []),
+    ...(showScoring ? [detectAnomalyFromDailySeries("SCORING_DRIFT", series(scoreRows))] : []),
     detectAnomalyFromDailySeries("SERVICE_BACKLOG", series(backlogRows)),
   ];
 
-  return { reportKey: "anomaly_detection", generatedAt: now.toISOString(), windowDays: ANOMALY_WINDOW_DAYS, domains };
+  return { reportKey: "anomaly_detection", generatedAt: now.toISOString(), windowDays: ANOMALY_WINDOW_DAYS, period, domains };
 }
 
 // --- Forecasting-lite (gap checklist Module 17, item 10). Per explicit user direction: all 4
@@ -1166,18 +1171,21 @@ function buildForecastDomain(domain: ForecastDomain, history: ForecastPoint[]): 
   return { domain, history, forecast, slope, intercept };
 }
 
-export async function getForecastReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<ForecastReport> {
+export async function getForecastReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<ForecastReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "forecast");
   const now = new Date();
-  const empty: ForecastReport = { reportKey: "forecast", generatedAt: now.toISOString(), historyDays: FORECAST_HISTORY_DAYS, horizonDays: FORECAST_HORIZON_DAYS, domains: [] };
-  if (!user.tenantId) return empty;
 
   // Same rules as anomaly detection: record series follow record access and the owner/team
   // filter; campaign volume and partner payouts only for all-access viewers with no such filter.
   const timeZone = await getTenantTimeZone(user.tenantId);
-  const firstDay = dayKeysEndingToday(FORECAST_HISTORY_DAYS, now, timeZone)[0];
+  const days = dayKeysEndingToday(FORECAST_HISTORY_DAYS, now, timeZone);
+  const firstDay = days[0];
+  const period = reportPeriod(filters, { owner: true, team: true }, { from: firstDay, to: days[days.length - 1] }, `This report always uses the last ${FORECAST_HISTORY_DAYS} days.`);
+  if (!user.tenantId) return { reportKey: "forecast", generatedAt: now.toISOString(), historyDays: FORECAST_HISTORY_DAYS, horizonDays: FORECAST_HORIZON_DAYS, period, domains: [] };
   const workspaceWide = recordAccessLevel(user) === "ALL" && !filters.ownerIds && !filters.teamId;
   const since = (column: string, bind: (value: unknown) => string) => `${column} >= (${bind(firstDay)}::date::timestamp at time zone ${bind(timeZone)})`;
+  const showPayouts = workspaceWide && canSeePayoutFigures(user);
   const noRows = Promise.resolve([] as Array<{ day: string; value: string }>);
 
   const [campaignRows, taskCreatedRows, taskCompletedRows, slaRows, payoutRows] = await Promise.all([
@@ -1194,7 +1202,7 @@ export async function getForecastReportForTenant(user: TenantUser, filters: Repo
     dailySeries(user, filters, async ({ bind, scoped, day }) =>
       `select ${day('"dueAt"')} as day, count(*)::int as value from (${await scoped("activity", '"dueAt", "slaStatus"')}) a
        where "slaStatus" = 'BREACHED' and ${since('"dueAt"', bind)} group by 1`),
-    workspaceWide
+    showPayouts
       ? dailySeries(user, filters, async ({ bind, day }) =>
           `select ${day('"createdAt"')} as day, coalesce(sum("commissionAmount"), 0)::float as value
            from "CommissionLedger" where "tenantId" = ${bind(user.tenantId)} and "entryType" = 'EARNED' and ${since('"createdAt"', bind)} group by 1`)
@@ -1216,10 +1224,10 @@ export async function getForecastReportForTenant(user: TenantUser, filters: Repo
     ...(workspaceWide ? [buildForecastDomain("CAMPAIGN_VOLUME", series(campaignRows))] : []),
     buildForecastDomain("TASK_BACKLOG", series(taskBacklogRows)),
     buildForecastDomain("SLA_BREACH_RISK", series(slaRows)),
-    ...(workspaceWide ? [buildForecastDomain("PARTNER_PAYOUT_PROJECTION", series(payoutRows))] : []),
+    ...(showPayouts ? [buildForecastDomain("PARTNER_PAYOUT_PROJECTION", series(payoutRows))] : []),
   ];
 
-  return { reportKey: "forecast", generatedAt: now.toISOString(), historyDays: FORECAST_HISTORY_DAYS, horizonDays: FORECAST_HORIZON_DAYS, domains };
+  return { reportKey: "forecast", generatedAt: now.toISOString(), historyDays: FORECAST_HISTORY_DAYS, horizonDays: FORECAST_HORIZON_DAYS, period, domains };
 }
 
 // --- Executive Scorecard (gap checklist Module 17, item 12). Per explicit user direction: one
@@ -1228,177 +1236,167 @@ export async function getForecastReportForTenant(user: TenantUser, filters: Repo
 // all 8 already exists as separate, real inbuilt reports (built across this and earlier
 // passes); this just pulls a handful of key metrics out of each into one shape. "Admissions
 // summary" (the 9th named area) stays excluded -- no Application schema exists to summarize
-// admissions from (Module 12). Sensitive by nature (marketing spend, payout exposure, partner
-// commission) -- gated the same way `campaign_roi` already is, via the same
-// `assertSensitiveReportAccess` check, rather than inventing a second sensitivity gate.
+// admissions from (Module 12). For admins and roles that see all records (Q4); the commission and
+// payout sections need Payouts access as well. A section whose module is off is left out.
 export type ExecutiveScorecardMetric = { label: string; value: unknown };
-export type ExecutiveScorecardSection = { key: string; label: string; metrics: ExecutiveScorecardMetric[] };
+export type ExecutiveScorecardSection = { key: string; label: string; period: ReportPeriod; metrics: ExecutiveScorecardMetric[] };
 export type ExecutiveScorecardReport = {
   reportKey: "executive_scorecard";
   generatedAt: string;
   sections: ExecutiveScorecardSection[];
 };
 
-export async function getExecutiveScorecardReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<ExecutiveScorecardReport> {
+async function unlessModuleIsOff<T>(load: Promise<T>): Promise<T | null> {
+  try {
+    return await load;
+  } catch (error) {
+    if (error instanceof Error && /^(MODULE|FEATURE)_DISABLED/.test(error.message)) return null;
+    throw error;
+  }
+}
+
+export async function getExecutiveScorecardReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<ExecutiveScorecardReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  assertSensitiveReportAccess(user, "campaign_roi");
+  assertReportAccess(user, "executive_scorecard");
   const now = new Date().toISOString();
-  if (!user.tenantId) return { reportKey: "executive_scorecard", generatedAt: now, sections: [] };
+  const period = reportPeriod(filters);
+  if (!user.tenantId) return { reportKey: "executive_scorecard", generatedAt: now, period, sections: [] };
 
   const [campaignRoi, repPerformance, payoutSummary, telephony, caseAnalytics, dataQuality] = await Promise.all([
-    getCampaignRoiReportForTenant(user),
-    // The filter bar applies to the record-based sections; marketing ROI and payouts are
-    // workspace-level figures and stay whole.
+    unlessModuleIsOff(getCampaignRoiReportForTenant(user, filters)),
     getRepPerformanceReportForTenant(user, filters),
-    getCommissionPayoutSummaryReportForTenant(user),
-    getTelephonyCallPerformanceReportForTenant(user, filters),
+    canSeePayoutFigures(user) ? getCommissionPayoutSummaryReportForTenant(user, filters) : null,
+    unlessModuleIsOff(getTelephonyCallPerformanceReportForTenant(user, filters)),
     getCaseAnalyticsReportForTenant(user, filters),
-    getDataQualityReportForTenant(user, 30, filters),
+    getDataQualityReportForTenant(user, DEFAULT_STALE_DAYS, filters),
   ]);
-  // Dynamic import, matching this function's own getScopeCostSummary/marketing-cost.ts pattern
-  // right above -- avoids a static dependency on self-learning-scoring.ts just for this one call.
-  const { listScoringModelVersionsForTenant } = await import("@/lib/server/self-learning-scoring");
-  const scoringModels = await listScoringModelVersionsForTenant(user).catch(() => [] as any[]);
+  const sections: ExecutiveScorecardSection[] = [];
+  const round = (value: number) => Math.round(value * 100) / 100;
 
-  const totalActual = campaignRoi.journeys.reduce((sum: number, journey: any) => sum + Number(journey.actualSpend ?? 0), 0);
-  const totalRevenue = campaignRoi.journeys.reduce((sum: number, journey: any) => sum + Number(journey.attributedRevenue ?? 0), 0);
-  const promotedVersions = scoringModels.flatMap((model: any) => (model.versions ?? []).filter((v: any) => v.status === "PROMOTED"));
-
-  const sections: ExecutiveScorecardSection[] = [
-    {
+  if (campaignRoi) {
+    const total = (key: string) => round(campaignRoi.journeys.reduce((sum: number, journey: any) => sum + Number(journey[key] ?? 0), 0));
+    sections.push({
       key: "marketing_roi",
       label: "Marketing ROI",
+      period: campaignRoi.period,
       metrics: [
         { label: "Journeys tracked", value: campaignRoi.journeys.length },
-        { label: "Total spend", value: Math.round(totalActual * 100) / 100 },
-        { label: "Total attributed revenue", value: Math.round(totalRevenue * 100) / 100 },
+        ...(campaignRoi.spendAvailable ? [{ label: "Total spend", value: total("actualSpend") }] : []),
+        { label: "Total attributed revenue", value: total("attributedRevenue") },
       ],
-    },
-    {
-      key: "counselor_productivity",
-      label: "Counselor / Rep Productivity",
+    });
+  }
+  sections.push({
+    key: "counselor_productivity",
+    label: "Counselor / Rep Productivity",
+    period: repPerformance.period,
+    metrics: [
+      { label: "Reps tracked", value: repPerformance.rows.filter((row) => row.repId !== "unassigned").length },
+      { label: "Won opportunities (all reps)", value: repPerformance.rows.reduce((sum, row) => sum + row.wonOpportunities, 0) },
+      { label: "Activities created (all reps)", value: repPerformance.rows.reduce((sum, row) => sum + row.activitiesCreated, 0) },
+    ],
+  });
+  if (payoutSummary) {
+    sections.push(
+      {
+        key: "partner_performance",
+        label: "Partner Performance",
+        period: payoutSummary.period,
+        metrics: [
+          { label: "Net commission", value: payoutSummary.totals.netCommission },
+          { label: "Ledger entries", value: payoutSummary.totals.ledgerEntries },
+        ],
+      },
+      {
+        key: "payout_exposure",
+        label: "Payout Exposure",
+        period: payoutSummary.period,
+        metrics: [
+          { label: "Draft payout", value: payoutSummary.totals.draftPayout },
+          { label: "Approved payout", value: payoutSummary.totals.approvedPayout },
+          { label: "Invoiced payout", value: payoutSummary.totals.invoicedPayout },
+          { label: "Paid payout", value: payoutSummary.totals.paidPayout },
+        ],
+      },
+    );
+  }
+  if (isModelScoringEnabled()) {
+    // Dynamic import, matching this file's own getScopeCostSummary/marketing-cost.ts pattern --
+    // avoids a static dependency on self-learning-scoring.ts just for this one call.
+    const { listScoringModelVersionsForTenant } = await import("@/lib/server/self-learning-scoring");
+    const scoringModels = await listScoringModelVersionsForTenant(user).catch(() => [] as any[]);
+    const promoted = scoringModels.flatMap((model: any) => (model.versions ?? []).filter((version: any) => version.status === "PROMOTED"));
+    sections.push({
+      key: "scoring_quality",
+      label: "Scoring Quality",
+      period: reportPeriod(filters, {}),
       metrics: [
-        { label: "Reps tracked", value: repPerformance.rows.length },
-        { label: "Won opportunities (all reps)", value: repPerformance.rows.reduce((sum, row) => sum + row.wonOpportunities, 0) },
-        { label: "Activities created (all reps)", value: repPerformance.rows.reduce((sum, row) => sum + row.activitiesCreated, 0) },
+        { label: "Scoring models", value: scoringModels.length },
+        { label: "Promoted model versions", value: promoted.length },
       ],
-    },
-    {
-      key: "partner_performance",
-      label: "Partner Performance",
-      metrics: [
-        { label: "Net commission", value: payoutSummary.totals.netCommission },
-        { label: "Ledger entries", value: payoutSummary.totals.ledgerEntries },
-      ],
-    },
-    {
-      key: "payout_exposure",
-      label: "Payout Exposure",
-      metrics: [
-        { label: "Draft payout", value: payoutSummary.totals.draftPayout },
-        { label: "Approved payout", value: payoutSummary.totals.approvedPayout },
-        { label: "Invoiced payout", value: payoutSummary.totals.invoicedPayout },
-        { label: "Paid payout", value: payoutSummary.totals.paidPayout },
-      ],
-    },
-    ...(isModelScoringEnabled()
-      ? [{
-          key: "scoring_quality",
-          label: "Scoring Quality",
-          metrics: [
-            { label: "Scoring models", value: scoringModels.length },
-            { label: "Promoted model versions", value: promotedVersions.length },
-          ],
-        }]
-      : []),
-    {
-      key: "service_case_sla",
-      label: "Service / Case SLA",
-      metrics: [
-        { label: "Open cases", value: caseAnalytics.totals.openCases },
-        { label: "First response breached", value: caseAnalytics.totals.firstResponseBreached },
-        { label: "Resolution breached", value: caseAnalytics.totals.resolutionBreached },
-        { label: "Reopen rate", value: caseAnalytics.totals.reopenRate },
-      ],
-    },
-    {
+    });
+  }
+  sections.push({
+    key: "service_case_sla",
+    label: "Service / Case SLA",
+    period: caseAnalytics.period,
+    metrics: [
+      { label: "Open cases", value: caseAnalytics.totals.openCases },
+      { label: "First response breached", value: caseAnalytics.totals.firstResponseBreached },
+      { label: "Resolution breached", value: caseAnalytics.totals.resolutionBreached },
+      { label: "Reopen rate", value: caseAnalytics.totals.reopenRate },
+    ],
+  });
+  if (telephony) {
+    sections.push({
       key: "telephony_performance",
       label: "Telephony Performance",
+      period: telephony.period,
       metrics: [
         { label: "Total calls", value: telephony.totals.totalCalls },
         { label: "Answer rate", value: telephony.totals.answerRate },
         { label: "Avg duration (seconds)", value: telephony.totals.avgDurationSeconds },
       ],
-    },
-    {
-      key: "data_quality",
-      label: "Data Quality",
-      metrics: [
-        { label: "Duplicate leads", value: dataQuality.totals.duplicateLeads },
-        { label: "Stale leads", value: dataQuality.totals.staleLeads },
-        { label: "Missing owner", value: dataQuality.totals.missingOwner },
-        { label: "SLA breaches", value: dataQuality.totals.slaBreaches },
-      ],
-    },
-  ];
+    });
+  }
+  sections.push({
+    key: "data_quality",
+    label: "Data Quality",
+    period: dataQuality.period,
+    metrics: [
+      { label: "Duplicate leads", value: dataQuality.totals.duplicateLeads },
+      { label: `Stale leads (${dataQuality.staleDays}+ days)`, value: dataQuality.totals.staleLeads },
+      { label: "Missing owner", value: dataQuality.totals.missingOwner },
+      { label: "SLA breaches", value: dataQuality.totals.slaBreaches },
+    ],
+  });
 
-  return { reportKey: "executive_scorecard", generatedAt: now, sections };
+  return { reportKey: "executive_scorecard", generatedAt: now, period, sections };
 }
 
 // --- Period Comparison (gap checklist Module 17, item 8's "segmentation and comparison
 // tools" -- specifically the "time periods" comparison, the one named sub-item with no
 // equivalent anywhere else in this file: the cohort/funnel explorers above compare by
 // source/campaign/score-band/owner/opportunity-type, never by two arbitrary date ranges). ---
-export type PeriodComparisonPreset = "THIS_MONTH_VS_LAST" | "THIS_WEEK_VS_LAST" | "THIS_QUARTER_VS_LAST";
-
-export type PeriodComparisonBucket = {
+export type PeriodComparisonBucket = PeriodMetrics & {
   start: string;
   end: string;
-  leadsCreated: number;
-  opportunitiesCreated: number;
-  opportunitiesWon: number;
-  wonValue: number;
-  winRate: number | null;
+  winRate: number | null; // won / (won + lost), of the deals closed in the period
 };
 
 export type PeriodComparisonReport = {
   reportKey: "period_comparison";
   generatedAt: string;
+  preset: PeriodComparisonPreset;
+  elapsedDays: number; // days of the current period so far, today included
   current: PeriodComparisonBucket;
-  previous: PeriodComparisonBucket;
+  previous: PeriodComparisonBucket; // the previous period up to the same point
+  previousFull: PeriodComparisonBucket; // the whole previous period
   // Percent change, current vs. previous (e.g. 25 means +25%). Null when the previous period's
   // value was 0 (no baseline to compute a percentage against, including a 0 -> 0 change) or an
   // underlying rate itself couldn't be computed (see winRate on each bucket).
-  percentChange: {
-    leadsCreated: number | null;
-    opportunitiesCreated: number | null;
-    opportunitiesWon: number | null;
-    wonValue: number | null;
-    winRate: number | null;
-  };
+  percentChange: Record<keyof PeriodMetrics | "winRate", number | null>;
 };
-
-function periodRangeForPreset(preset: PeriodComparisonPreset, now: Date): { current: { start: Date; end: Date }; previous: { start: Date; end: Date } } {
-  if (preset === "THIS_WEEK_VS_LAST") {
-    const dayOfWeek = now.getDay();
-    const currentStart = new Date(now);
-    currentStart.setHours(0, 0, 0, 0);
-    currentStart.setDate(currentStart.getDate() - dayOfWeek);
-    const previousStart = new Date(currentStart);
-    previousStart.setDate(previousStart.getDate() - 7);
-    return { current: { start: currentStart, end: now }, previous: { start: previousStart, end: currentStart } };
-  }
-  if (preset === "THIS_QUARTER_VS_LAST") {
-    const quarter = Math.floor(now.getMonth() / 3);
-    const currentStart = new Date(now.getFullYear(), quarter * 3, 1);
-    const previousStart = new Date(now.getFullYear(), quarter * 3 - 3, 1);
-    return { current: { start: currentStart, end: now }, previous: { start: previousStart, end: currentStart } };
-  }
-  // THIS_MONTH_VS_LAST (default)
-  const currentStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const previousStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  return { current: { start: currentStart, end: now }, previous: { start: previousStart, end: currentStart } };
-}
 
 // Null when there's no baseline to compute a percentage against (previous === 0) -- rather
 // than fabricating an infinite or arbitrary growth rate for a "0 -> N" change.
@@ -1408,161 +1406,134 @@ function percentChange(current: number, previous: number): number | null {
 }
 
 export function calculatePeriodComparisonReport(
-  leads: any[],
-  opportunities: any[],
-  currentRange: { start: Date; end: Date },
-  previousRange: { start: Date; end: Date },
-  generatedAt: Date
+  preset: PeriodComparisonPreset,
+  ranges: ReturnType<typeof comparisonRanges>,
+  metrics: { current: PeriodMetrics; previous: PeriodMetrics; previousFull: PeriodMetrics },
+  generatedAt: Date,
 ): PeriodComparisonReport {
-  function summarize(range: { start: Date; end: Date }): PeriodComparisonBucket {
-    const startMs = range.start.getTime();
-    const endMs = range.end.getTime();
-    const inRange = (createdAt: unknown) => {
-      const time = new Date(createdAt as string).getTime();
-      return Number.isFinite(time) && time >= startMs && time < endMs;
-    };
-    const leadsCreated = leads.filter((lead) => inRange(lead.createdAt)).length;
-    const periodOpportunities = opportunities.filter((opportunity) => inRange(opportunity.createdAt));
-    const won = periodOpportunities.filter((opportunity) => Boolean(opportunity.stage?.isWon));
-    const wonValue = won.reduce((sum, opportunity) => sum + Number(opportunity.amount ?? 0), 0);
+  const bucket = (key: "current" | "previous" | "previousFull"): PeriodComparisonBucket => {
+    const closed = metrics[key].opportunitiesWon + metrics[key].opportunitiesLost;
     return {
-      start: range.start.toISOString(),
-      end: range.end.toISOString(),
-      leadsCreated,
-      opportunitiesCreated: periodOpportunities.length,
-      opportunitiesWon: won.length,
-      wonValue,
-      winRate: periodOpportunities.length > 0 ? Math.round((won.length / periodOpportunities.length) * 10000) / 10000 : null,
+      start: ranges[key].start.toISOString(),
+      end: ranges[key].end.toISOString(),
+      ...metrics[key],
+      winRate: closed > 0 ? Math.round((metrics[key].opportunitiesWon / closed) * 10000) / 10000 : null,
     };
-  }
-
-  const current = summarize(currentRange);
-  const previous = summarize(previousRange);
-
+  };
+  const current = bucket("current");
+  const previous = bucket("previous");
+  const change = (key: keyof PeriodMetrics) => percentChange(current[key], previous[key]);
   return {
     reportKey: "period_comparison",
     generatedAt: generatedAt.toISOString(),
+    preset,
+    elapsedDays: ranges.elapsedDays,
     current,
     previous,
+    previousFull: bucket("previousFull"),
     percentChange: {
-      leadsCreated: percentChange(current.leadsCreated, previous.leadsCreated),
-      opportunitiesCreated: percentChange(current.opportunitiesCreated, previous.opportunitiesCreated),
-      opportunitiesWon: percentChange(current.opportunitiesWon, previous.opportunitiesWon),
-      wonValue: percentChange(current.wonValue, previous.wonValue),
+      leadsCreated: change("leadsCreated"),
+      opportunitiesCreated: change("opportunitiesCreated"),
+      opportunitiesWon: change("opportunitiesWon"),
+      opportunitiesLost: change("opportunitiesLost"),
+      wonValue: change("wonValue"),
       winRate: current.winRate !== null && previous.winRate !== null ? percentChange(current.winRate, previous.winRate) : null,
     },
   };
 }
 
-// WP09 (F11): rewritten to real SQL aggregation -- previously fetched up to 1000
-// leads/opportunities tenant-wide (most-recent-first) and filtered by date range in JS, which
-// silently under-counted any tenant with more than 1000 leads/opportunities total whenever the
-// comparison period's real records weren't all within that top-1000-by-createdAt slice (true for
-// any period comparison other than "right now"). `getLeadPeriodCountsForTenant` and
-// `getOpportunityPeriodMetricsForTenant` each run one `count(*)/sum(...) filter (where ...)`
-// query per range directly against the full matching set (same tenant/scope filtering every
-// other read path uses) -- no row cap at all. `calculatePeriodComparisonReport` (above) is left
-// as-is/still exported and still tested directly as a pure function given raw record arrays; it's
-// simply no longer called from this wrapper, since the wrapper no longer has (or needs) raw
-// record arrays to reduce.
 export async function getPeriodComparisonReportForTenant(
   user: TenantUser,
-  preset: PeriodComparisonPreset = "THIS_MONTH_VS_LAST"
-): Promise<PeriodComparisonReport> {
+  preset: PeriodComparisonPreset = "THIS_MONTH_VS_LAST",
+  filters: ReportFilters = NO_REPORT_FILTERS,
+): Promise<WithPeriod<PeriodComparisonReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const { current, previous } = periodRangeForPreset(preset, new Date());
-  const [leadCounts, oppMetrics] = await Promise.all([
-    getLeadPeriodCountsForTenant(user, current, previous),
-    getOpportunityPeriodMetricsForTenant(user, current, previous),
-  ]);
-
-  const buildBucket = (
-    range: { start: Date; end: Date },
-    leadsCreated: number,
-    oppMetric: { count: number; wonCount: number; wonValue: number }
-  ): PeriodComparisonBucket => ({
-    start: range.start.toISOString(),
-    end: range.end.toISOString(),
-    leadsCreated,
-    opportunitiesCreated: oppMetric.count,
-    opportunitiesWon: oppMetric.wonCount,
-    wonValue: oppMetric.wonValue,
-    winRate: oppMetric.count > 0 ? Math.round((oppMetric.wonCount / oppMetric.count) * 10000) / 10000 : null,
-  });
-
-  const currentBucket = buildBucket(current, leadCounts.current, oppMetrics.current);
-  const previousBucket = buildBucket(previous, leadCounts.previous, oppMetrics.previous);
-
+  assertReportAccess(user, "period_comparison");
+  const now = new Date();
+  const timeZone = await getTenantTimeZone(user.tenantId);
+  const ranges = comparisonRanges(preset, now, timeZone);
+  const [current, previous, previousFull] = await loadPeriodMetrics(user, [ranges.current, ranges.previous, ranges.previousFull], filters);
   return {
-    reportKey: "period_comparison",
-    generatedAt: new Date().toISOString(),
-    current: currentBucket,
-    previous: previousBucket,
-    percentChange: {
-      leadsCreated: percentChange(currentBucket.leadsCreated, previousBucket.leadsCreated),
-      opportunitiesCreated: percentChange(currentBucket.opportunitiesCreated, previousBucket.opportunitiesCreated),
-      opportunitiesWon: percentChange(currentBucket.opportunitiesWon, previousBucket.opportunitiesWon),
-      wonValue: percentChange(currentBucket.wonValue, previousBucket.wonValue),
-      winRate:
-        currentBucket.winRate !== null && previousBucket.winRate !== null
-          ? percentChange(currentBucket.winRate, previousBucket.winRate)
-          : null,
-    },
+    ...calculatePeriodComparisonReport(preset, ranges, { current, previous, previousFull }, now),
+    period: reportPeriod(
+      filters,
+      { owner: true, team: true },
+      { from: workspaceDay(ranges.current.start, timeZone), to: workspaceDay(now, timeZone) },
+      "This report compares fixed periods. The dates you chose don't apply.",
+    ),
   };
 }
 
-export async function getRepPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<RepPerformanceReport> {
-  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const [leads, opportunities, activities, users] = await Promise.all([
-    leadsFor(user, filters),
-    opportunitiesFor(user, filters),
-    activitiesFor(user, filters),
-    listTenantUsers(user),
-  ]);
+// First responses to the leads in the period, and the working hours to measure them in.
+async function firstResponseData(user: TenantUser, filters: ReportFilters, users: any[]): Promise<FirstResponseData> {
+  const [responses, hoursByUser] = await Promise.all([loadFirstResponses(user, filters), loadWorkingHoursByUser(user.tenantId, users)]);
+  return { responses, hoursByUser };
+}
 
-  return calculateRepPerformanceReport(leads.data, opportunities.data, activities.data, users, new Date());
+// Calls and dispositions as the counsellor reports count them. Without Telephony there is no call
+// log, and the call activities people logged are counted instead.
+async function personCallsIfTracked(user: TenantUser, filters: ReportFilters) {
+  if (!user.tenantId) return null;
+  const tracked = await unlessModuleIsOff(assertTenantModule(user, "TELEPHONY").then(() => true));
+  return tracked ? loadPersonCalls(user, filters) : null;
+}
+
+export async function getRepPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<RepPerformanceReport>> {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "rep_performance");
+  const [leads, deals, activities, users, limit, calls] = await Promise.all([
+    loadReportLeads(user, filters),
+    loadReportDeals(user, filters),
+    loadReportActivities(user, filters),
+    listTenantUsers(user),
+    firstResponseLimitMinutes(user.tenantId),
+    personCallsIfTracked(user, filters),
+  ]);
+  const report = calculateRepPerformanceReport(leads, deals, activities, users, new Date(), await firstResponseData(user, filters, users), { limitMinutes: limit, calls });
+  // A counsellor sees their own performance, and that of anyone below them. Records shared with them,
+  // or activities others logged on their leads, would otherwise bring in partial rows for colleagues.
+  const people = recordAccessLevel(user) === "OWN" ? await visiblePeople(user) : null;
+  if (people) report.rows = report.rows.filter((row) => people.has(row.repId));
+  return { ...report, period: reportPeriod(filters) };
 }
 
 // Gap checklist Module 17's "embedded analytics surfaces" sub-item ("partner/counselor/team
-// mini dashboards") -- reuses getRepPerformanceReportForTenant/calculateRepPerformanceReport
-// entirely unchanged (no second aggregation pipeline), simply filtering its tenant-wide
-// per-rep rows down to one team's own member set.
+// mini dashboards") -- the Rep Performance rows of one team's members, so both screens agree.
 export async function getTeamPerformanceForTenant(user: TenantUser, memberUserIds: string[], filters: ReportFilters = NO_REPORT_FILTERS) {
   const report = await getRepPerformanceReportForTenant(user, filters);
   const memberIdSet = new Set(memberUserIds);
   const rows = report.rows.filter((row) => memberIdSet.has(row.repId));
-  const totals = rows.reduce(
-    (acc, row) => ({
-      leadsOwned: acc.leadsOwned + row.leadsOwned,
-      opportunitiesOwned: acc.opportunitiesOwned + row.opportunitiesOwned,
-      wonOpportunities: acc.wonOpportunities + row.wonOpportunities,
-      activitiesCreated: acc.activitiesCreated + row.activitiesCreated,
-      callsCreated: acc.callsCreated + row.callsCreated,
-    }),
-    { leadsOwned: 0, opportunitiesOwned: 0, wonOpportunities: 0, activitiesCreated: 0, callsCreated: 0 },
-  );
-  return { rows, totals };
+  const totals = {
+    leadsOwned: 0, convertedLeads: 0, opportunitiesOwned: 0, wonOpportunities: 0, lostOpportunities: 0, wonValue: 0,
+    activitiesCreated: 0, callsCreated: 0, connectedCalls: 0, dispositions: 0, respondedLeads: 0, pendingLeads: 0, lateFirstResponses: 0,
+  };
+  for (const row of rows) for (const key of Object.keys(totals) as Array<keyof typeof totals>) totals[key] += row[key] ?? 0;
+  return { rows, totals, period: report.period, firstResponse: report.firstResponse, thresholdMinutes: report.thresholdMinutes };
 }
 
 export async function getSlaResponseBreachReportForTenant(
   user: TenantUser,
-  thresholdHours = 24,
+  thresholdHours?: number, // this run only; otherwise the workspace's own limit
   filters: ReportFilters = NO_REPORT_FILTERS,
-): Promise<SlaResponseBreachReport> {
+): Promise<WithPeriod<SlaResponseBreachReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "sla_response_breaches");
   const [leads, activities, users] = await Promise.all([
-    leadsFor(user, filters),
-    activitiesFor(user, filters),
+    loadReportLeads(user, filters),
+    loadReportActivities(user, filters),
     listTenantUsers(user),
   ]);
-
-  return calculateSlaResponseBreachReport(leads.data, activities.data, users, thresholdHours, new Date());
+  return {
+    ...calculateSlaResponseBreachReport(leads, activities, users, (await firstResponseLimitMinutes(user.tenantId, thresholdHours)) / 60, new Date(), await firstResponseData(user, filters, users)),
+    period: reportPeriod(filters),
+  };
 }
 
-export async function getTaskSlaPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<TaskSlaPerformanceReport> {
+export async function getTaskSlaPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<TaskSlaPerformanceReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "task_sla_performance");
   if (!user.tenantId) {
-    return { reportKey: "task_sla_performance", generatedAt: new Date().toISOString(), totals: { totalTasks: 0, firstActionBreaches: 0, completionBreaches: 0, completionMet: 0 }, rows: [], byModule: [] };
+    return { reportKey: "task_sla_performance", generatedAt: new Date().toISOString(), period: reportPeriod(filters), totals: { totalTasks: 0, firstActionBreaches: 0, completionBreaches: 0, completionMet: 0 }, rows: [], byModule: [] };
   }
 
   // Round-2 plan wave 3: every task the viewer can see (own / team / all, as the task list) with
@@ -1572,9 +1543,9 @@ export async function getTaskSlaPerformanceReportForTenant(user: TenantUser, fil
     "task",
     filters,
     `"id", "ownerId", "priority", "status", "leadId", "opportunityId", "activityId",
-     "slaTarget", "firstActionSlaTarget", "firstActionAt", "slaStatus", "completedAt", "createdAt"`,
+     "dueAt", "slaTarget", "firstActionSlaTarget", "firstActionAt", "slaStatus", "completedAt", "createdAt"`,
   );
-  const [tasks, users] = await Promise.all([pgQuery<any>(scopedTasks.sql, scopedTasks.values), listTenantUsers(user)]);
+  const [tasks, users] = await Promise.all([reportRows<any>(scopedTasks.sql, scopedTasks.values), listTenantUsers(user)]);
 
   const teamIds = [...new Set(users.map((row: any) => row.teamId).filter(Boolean))];
   const teamNameById = new Map<string, string>();
@@ -1584,13 +1555,15 @@ export async function getTaskSlaPerformanceReportForTenant(user: TenantUser, fil
     teams.forEach((team: any) => teamNameById.set(team.id, team.name));
   }
 
-  return calculateTaskSlaPerformanceReport(tasks, users, teamNameById, new Date());
+  return { ...calculateTaskSlaPerformanceReport(tasks, users, teamNameById, new Date()), period: reportPeriod(filters) };
 }
 
-export async function getAutomationPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<AutomationPerformanceReport> {
+export async function getAutomationPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<AutomationPerformanceReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "automation_performance");
+  const period = reportPeriod(filters, { dates: true }, null, "Automation runs belong to the workspace, not to a person.");
   if (!user.tenantId) {
-    return { reportKey: "automation_performance", generatedAt: new Date().toISOString(), totals: { totalRuns: 0, completed: 0, failed: 0, waiting: 0 }, rows: [] };
+    return { reportKey: "automation_performance", generatedAt: new Date().toISOString(), period, totals: { totalRuns: 0, completed: 0, failed: 0, waiting: 0 }, rows: [] };
   }
 
   // Flat fetch + JS-side bucketing (this codebase's reporting convention) rather than SQL
@@ -1600,22 +1573,24 @@ export async function getAutomationPerformanceReportForTenant(user: TenantUser, 
   const executionDates = andWhere(executionValues, await dateRangeWhere(user, filters, '"startedAt"'));
   const [automations, executions] = await Promise.all([
     pgQuery<any>('select id, name, "isActive" from "AutomationV2" where "tenantId" = $1 and "deletedAt" is null', [user.tenantId]),
-    pgQuery<any>(
+    reportRows<any>(
       `select id, "automationId", status, "startedAt", "completedAt" from "AutomationExecution" where "tenantId" = $1${executionDates}`,
       executionValues,
     ),
   ]);
 
-  return calculateAutomationPerformanceReport(automations, executions, new Date());
+  return { ...calculateAutomationPerformanceReport(automations, executions, new Date()), period };
 }
 
 // Executions already record which split-test branch a run took (executionLog.steps[].result,
 // stamped by automationBranchLabelForNode at run time) -- this is a pure new report over
 // existing data, no new instrumentation needed.
-export async function getSplitTestPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<SplitTestPerformanceReport> {
+export async function getSplitTestPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<SplitTestPerformanceReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "split_test_performance");
+  const period = reportPeriod(filters, { dates: true }, null, "Automation runs belong to the workspace, not to a person.");
   if (!user.tenantId) {
-    return { reportKey: "split_test_performance", generatedAt: new Date().toISOString(), totals: { totalSplitNodes: 0, totalExecutions: 0 }, rows: [] };
+    return { reportKey: "split_test_performance", generatedAt: new Date().toISOString(), period, totals: { totalSplitNodes: 0, totalExecutions: 0 }, rows: [] };
   }
 
   // Every run in the date range, not the newest 1,000 (only runs with a log can carry a split).
@@ -1623,142 +1598,99 @@ export async function getSplitTestPerformanceReportForTenant(user: TenantUser, f
   const executionDates = andWhere(executionValues, await dateRangeWhere(user, filters, '"startedAt"'));
   const [automations, executions] = await Promise.all([
     pgQuery<any>('select id, name from "AutomationV2" where "tenantId" = $1 and "deletedAt" is null', [user.tenantId]),
-    pgQuery<any>(
+    reportRows<any>(
       `select id, "automationId", status, "executionLog" from "AutomationExecution" where "tenantId" = $1 and "executionLog" is not null${executionDates}`,
       executionValues,
     ),
   ]);
 
-  return calculateSplitTestPerformanceReport(automations, executions, new Date());
+  return { ...calculateSplitTestPerformanceReport(automations, executions, new Date()), period };
 }
 
 // Tenant-wide (not per-form) by design: the Reports page's generic inbuilt-report runner has
 // no per-report parameter UI (every other inbuilt report takes zero or one fixed default
 // param), so this returns one row per (form, tab) instead of requiring a form picker --
 // still genuinely useful, and rows naturally group by formId/tabIndex when sorted.
-export async function getFormDropOffReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<FormDropOffReport> {
+export async function getFormDropOffReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<FormDropOffReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  if (!user.tenantId) {
-    return { reportKey: "form_drop_off", generatedAt: new Date().toISOString(), totals: { totalForms: 0, totalSessions: 0, totalSubmissions: 0 }, rows: [] };
-  }
+  assertReportAccess(user, "form_drop_off");
+  const period = reportPeriod(filters, { dates: true }, null, "Form visits belong to the workspace, not to a person.");
+  if (!user.tenantId) return { ...calculateFormDropOffReport([], [], [], new Date()), period };
 
   // Every progress event and submission in the date range (the newest 5,000 events only, before).
   const eventValues: unknown[] = [user.tenantId];
   const eventDates = andWhere(eventValues, await dateRangeWhere(user, filters, '"createdAt"'));
   const submissionValues: unknown[] = [user.tenantId];
-  const submissionDates = andWhere(submissionValues, await dateRangeWhere(user, filters, '"createdAt"'));
+  const submissionDates = andWhere(submissionValues, await dateRangeWhere(user, filters, 's."createdAt"'));
   const [forms, events, submissionCounts] = await Promise.all([
     pgQuery<any>('select id, name, config from "Form" where "tenantId" = $1 and "deletedAt" is null', [user.tenantId]),
-    pgQuery<any>(`select "formId", "sessionId", "tabId", "tabIndex" from "FormProgressEvent" where "tenantId" = $1${eventDates}`, eventValues),
-    pgQuery<any>(`select "formId", count(*)::int as count from "FormSubmission" where "tenantId" = $1${submissionDates} group by "formId"`, submissionValues),
+    reportRows<any>(`select "formId", "sessionId", "tabId", "tabIndex" from "FormProgressEvent" where "tenantId" = $1${eventDates}`, eventValues),
+    // A submission doesn't say which visit it came from, so "with progress" means the form had a
+    // visit in the day before it. Submissions sent straight to the API, or from before visits were
+    // recorded, have none and can't be placed on a step. Spam isn't counted.
+    pgQuery<any>(
+      `select s."formId", count(*)::int as count,
+              count(*) filter (where exists (
+                select 1 from "FormProgressEvent" e
+                where e."tenantId" = s."tenantId" and e."formId" = s."formId"
+                  and e."createdAt" between s."createdAt" - interval '24 hours' and s."createdAt" + interval '1 minute'))::int as "withProgress"
+       from "FormSubmission" s where s."tenantId" = $1 and s.status <> 'SPAM'${submissionDates} group by s."formId"`,
+      submissionValues,
+    ),
   ]);
 
-  return calculateFormDropOffReport(forms, events, submissionCounts, new Date());
+  return { ...calculateFormDropOffReport(forms, events, submissionCounts, new Date()), period };
 }
 
-// WP09 (F11): rewritten to real SQL aggregation (`getLeadSourceRoiAggregateForTenant`, a genuine
-// `group by source` over the FULL matching Lead/Opportunity sets, joined in SQL) instead of
-// fetching up to 1000 leads and 1000 opportunities tenant-wide and reducing in JS -- see that
-// function's own comment in opportunities-postgres.ts. `calculateLeadSourceRoiReport` (below) is
-// left as-is/still exported but no longer called from this wrapper; the row-shaped SQL results
-// still need the exact same "collapse null/blank source into Unknown" normalization the old JS
-// version applied per-lead, which is why the merge happens in JS (over a small, per-source row
-// count -- one row per distinct source, not one per record) rather than in SQL.
-export async function getLeadSourceRoiReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<LeadSourceRoiReport> {
+export async function getLeadSourceRoiReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<LeadSourceRoiReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  assertSensitiveReportAccess(user, "lead_source_roi");
-  const { leadRows, oppRows } = await getLeadSourceRoiAggregateForTenant(user, await reportFilterWhere(user, "lead", filters));
-  return buildLeadSourceRoiReportFromAggregates(leadRows, oppRows, new Date());
-}
-
-export function buildLeadSourceRoiReportFromAggregates(
-  leadRows: Array<{ source: string | null; leads: number }>,
-  oppRows: Array<{ source: string | null; opportunities: number; pipelineValue: number; wonOpportunities: number; wonValue: number }>,
-  generatedAt: Date
-): LeadSourceRoiReport {
-  const rowsBySource = new Map<string, LeadSourceRoiRow>();
-  const ensureRow = (source: string): LeadSourceRoiRow =>
-    rowsBySource.get(source) ?? {
-      source,
-      leads: 0,
-      opportunities: 0,
-      wonOpportunities: 0,
-      pipelineValue: 0,
-      wonValue: 0,
-      spend: null,
-      roi: null,
-      opportunityConversionRate: null,
-      wonConversionRate: null,
-    };
-
-  for (const leadRow of leadRows) {
-    const source = normalizeDimension(leadRow.source);
-    const row = ensureRow(source);
-    row.leads += Number(leadRow.leads ?? 0);
-    rowsBySource.set(source, row);
-  }
-  for (const oppRow of oppRows) {
-    const source = normalizeDimension(oppRow.source);
-    const row = ensureRow(source);
-    row.opportunities += Number(oppRow.opportunities ?? 0);
-    row.pipelineValue += Number(oppRow.pipelineValue ?? 0);
-    row.wonOpportunities += Number(oppRow.wonOpportunities ?? 0);
-    row.wonValue += Number(oppRow.wonValue ?? 0);
-    rowsBySource.set(source, row);
-  }
-
-  const rows = [...rowsBySource.values()]
-    .map((row) => ({
-      ...row,
-      opportunityConversionRate: row.leads > 0 ? row.opportunities / row.leads : null,
-      wonConversionRate: row.leads > 0 ? row.wonOpportunities / row.leads : null,
-    }))
-    .sort((a, b) => b.leads - a.leads || b.wonValue - a.wonValue || a.source.localeCompare(b.source));
-
-  return {
-    reportKey: "lead_source_roi",
-    generatedAt: generatedAt.toISOString(),
-    spendAvailable: false,
-    rows,
-  };
+  assertReportAccess(user, "lead_source_roi");
+  const [leads, deals] = await Promise.all([loadReportLeads(user, filters), loadReportDeals(user, filters)]);
+  return { ...calculateLeadSourceRoiReport(leads, deals, new Date()), period: reportPeriod(filters) };
 }
 
 export async function getReassignmentImpactReportForTenant(
   user: TenantUser,
-  thresholdHours = 24,
+  thresholdHours?: number, // this run only; otherwise the workspace's own limit
   filters: ReportFilters = NO_REPORT_FILTERS,
-): Promise<ReassignmentImpactReport> {
+): Promise<WithPeriod<ReassignmentImpactReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const [leads, opportunities, activities, assignmentEvents] = await Promise.all([
-    leadsFor(user, filters),
-    opportunitiesFor(user, filters),
-    activitiesFor(user, filters),
-    listAssignmentEventsForTenant(user),
-  ]);
-
-  return calculateReassignmentImpactReport(
-    leads.data,
-    opportunities.data,
-    activities.data,
-    assignmentEvents,
-    thresholdHours,
-    new Date()
-  );
-}
-
-// AuditLog action='ASSIGN' rows (written by distribution-engine.ts's writeAssignmentLog on
-// every real distribution pick) already carry everything needed here -- no new
-// instrumentation required, same flat-fetch + JS bucketing convention as every other report.
-export async function getDistributionFairnessReportForTenant(user: TenantUser): Promise<DistributionFairnessReport> {
-  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  if (!user.tenantId) {
-    return { reportKey: "distribution_fairness", generatedAt: new Date().toISOString(), totals: { totalAssignments: 0, totalUsers: 0, meanPerUser: 0 }, rows: [] };
-  }
-  const [events, users] = await Promise.all([
-    listAssignmentEventsForTenant(user),
+  assertReportAccess(user, "reassignment_impact");
+  const [leads, deals, assignmentEvents, users] = await Promise.all([
+    loadReportLeads(user, filters),
+    loadReportDeals(user, filters),
+    listReassignedLeads(user),
     listTenantUsers(user),
   ]);
-  return calculateDistributionFairnessReport(events, users, new Date());
+  return {
+    ...calculateReassignmentImpactReport(leads, deals, assignmentEvents, (await firstResponseLimitMinutes(user.tenantId, thresholdHours)) / 60, new Date(), await firstResponseData(user, filters, users)),
+    period: reportPeriod(filters),
+  };
+}
+
+// Who the distribution rules gave records to. Dates are when the record was assigned; the owner
+// and team filters match the person it went to. A team manager sees their own team.
+export async function getDistributionFairnessReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<DistributionFairnessReport>> {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "distribution_fairness");
+  const period = reportPeriod(filters);
+  if (!user.tenantId) return { ...calculateDistributionFairnessReport([], [], new Date()), period };
+  const [events, users, timeZone, people] = await Promise.all([
+    listAssignmentEventsForTenant(user, filters),
+    listTenantUsers(user),
+    getTenantTimeZone(user.tenantId),
+    visiblePeople(user),
+  ]);
+  const userById = new Map(users.map((row: any) => [row.id, row]));
+  const counted = events.filter((event) => {
+    const teamId = userById.get(event.assignedToId)?.teamId ?? null;
+    if (people && !people.has(event.assignedToId)) return false;
+    if (filters.ownerIds && !filters.ownerIds.includes(event.assignedToId)) return false;
+    if (filters.teamId && teamId !== filters.teamId) return false;
+    const day = workspaceDay(event.assignedAt, timeZone);
+    return !(filters.from && day < filters.from) && !(filters.to && day > filters.to);
+  });
+  return { ...calculateDistributionFairnessReport(counted, users, new Date()), period };
 }
 
 export async function getActivityCallVolumeTrendReportForTenant(
@@ -1767,27 +1699,26 @@ export async function getActivityCallVolumeTrendReportForTenant(
   startDate?: string | null,
   endDate?: string | null,
   filters: ReportFilters = NO_REPORT_FILTERS,
-): Promise<ActivityCallVolumeTrendReport> {
+): Promise<WithPeriod<ActivityCallVolumeTrendReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "activity_call_volume_trends");
   // The filter bar's dates also set the chart's range; the older startDate/endDate parameters still work.
-  const activities = await activitiesFor(user, filters);
-  return calculateActivityCallVolumeTrendReport(activities.data, grain, startDate ?? filters.from, endDate ?? filters.to, new Date());
+  const range = { ...filters, from: filters.from ?? (startDate?.slice(0, 10) || null), to: filters.to ?? (endDate?.slice(0, 10) || null) };
+  const [activities, timeZone] = await Promise.all([loadReportActivities(user, range, { byDay: true }), getTenantTimeZone(user.tenantId)]);
+  return { ...calculateActivityCallVolumeTrendReport(activities, grain, range.from, range.to, new Date(), timeZone), period: reportPeriod(range) };
 }
 
 export async function getCommissionPayoutSummaryReportForTenant(
-  user: TenantUser
-): Promise<CommissionPayoutSummaryReport> {
+  user: TenantUser,
+  filters: ReportFilters = NO_REPORT_FILTERS,
+): Promise<WithPeriod<CommissionPayoutSummaryReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const data = await listCommissionPayoutSummaryInputs(user);
-  return calculateCommissionPayoutSummaryReport(
-    data.ledgerEntries,
-    data.payouts,
-    data.invoices,
-    data.cycles,
-    data.partners,
-    data.partnerScoped,
-    new Date()
-  );
+  assertReportAccess(user, "commission_payout_summary");
+  const data = await listCommissionPayoutSummaryInputs(user, filters);
+  return {
+    ...calculateCommissionPayoutSummaryReport(data.ledgerEntries, data.payouts, data.invoices, data.cycles, data.partners, data.partnerScoped, new Date()),
+    period: reportPeriod(filters, { dates: true }, null, "Commission belongs to partners, so the owner and team filters don't apply."),
+  };
 }
 
 export async function getCohortReportForTenant(
@@ -1795,14 +1726,18 @@ export async function getCohortReportForTenant(
   grain: "week" | "month" = "month",
   dimension: CohortDimension = "CREATED_DATE",
   filters: ReportFilters = NO_REPORT_FILTERS,
-): Promise<CohortReport> {
+): Promise<WithPeriod<CohortReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const [leads, opportunities, opportunityTypes] = await Promise.all([
-    leadsFor(user, filters),
-    opportunitiesFor(user, filters),
+  assertReportAccess(user, "cohort_funnel_progression");
+  if (!availableCohortDimensions().includes(dimension)) throw new Error(`Unsupported cohort dimension: ${dimension}`);
+  const [leadRows, opportunities, opportunityTypes, timeZone] = await Promise.all([
+    loadReportLeads(user, filters),
+    loadDealsOfLeads(user, filters),
     listOpportunityTypesForTenant(user),
+    getTenantTimeZone(user.tenantId),
   ]);
-  const stageHistory = await listOpportunityStageHistoryForTenant(user, opportunities.data.map((opportunity: any) => opportunity.id));
+  const leads = { data: leadRows };
+  const stageHistory = await listOpportunityStageHistoryForTenant(user, opportunities.map((opportunity) => opportunity.id));
 
   let dimensionValueByLeadId: Map<string, string> | undefined;
   if (dimension === "SOURCE") {
@@ -1855,57 +1790,95 @@ export async function getCohortReportForTenant(
     // shape as SALES_GROUP/OWNER above but bucketing by the lead owner's Team, not their
     // individual identity or sales group.
     const users = await listTenantUsers(user);
-    const teamNameByUserId = new Map(users.map((u: any) => [u.id, u.team?.name]));
+    const teamNameByUserId = new Map(users.map((u: any) => [u.id, u.teamName]));
     dimensionValueByLeadId = new Map(
       leads.data.map((lead: any) => [lead.id, (lead.ownerId ? teamNameByUserId.get(lead.ownerId) : undefined) || "No Team"])
     );
   }
 
-  return calculateCohortReport(leads.data, opportunities.data, stageHistory, opportunityTypes, grain, new Date(), dimension, dimensionValueByLeadId);
+  return {
+    ...calculateCohortReport(leads.data, opportunities, stageHistory, opportunityTypes, grain, new Date(), dimension, dimensionValueByLeadId, timeZone),
+    period: reportPeriod(filters),
+  };
 }
+
+// The one meaning of "stale" in reports: nobody logged an activity on the lead or changed it for
+// this many days. The number used is always in the response.
+export const DEFAULT_STALE_DAYS = 30;
+const staleDefinition = (days: number) => `No activity and no change for ${days} days or more`;
 
 export async function getDataQualityReportForTenant(
   user: TenantUser,
-  staleDays = 30,
+  staleDays = DEFAULT_STALE_DAYS,
   filters: ReportFilters = NO_REPORT_FILTERS,
-): Promise<DataQualityReport> {
+): Promise<WithPeriod<DataQualityReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "data_quality");
+  const requiredFieldsQuery = listRequiredLeadFieldsForTenant(user);
   const [leads, activities, requiredFields, customFieldValues, attributionTouches, slaBreachCount, opportunities, opportunityTypes] =
     await Promise.all([
-      leadsFor(user, filters),
-      activitiesFor(user, filters),
-      listRequiredLeadFieldsForTenant(user),
-      listLeadCustomFieldValuesForTenant(user),
-      listAttributionTouchesForTenant(user),
+      // As stored: the checks count empty and shared values, and a field this person may not see
+      // would otherwise look empty on every lead. Only counts, record ids and names they may see go back.
+      listAllLeadsForReport(user, filters, { stored: true }),
+      listLastActivityByLead(user),
+      requiredFieldsQuery,
+      requiredFieldsQuery.then((fields) => listLeadCustomFieldValuesForTenant(user, fields.map((field: any) => field.id))),
+      listAttributionTouchesForTenant(user, filters),
       countBreachedTasksForTenant(user, filters),
-      opportunitiesFor(user, filters),
+      listAllOpportunitiesForReport(user, filters, { stored: true }),
       listOpportunityTypesForTenant(user),
     ]);
 
-  return calculateDataQualityReport(leads.data, activities.data, requiredFields, customFieldValues, staleDays, new Date(), {
-    attributionTouches,
-    slaBreachCount,
-    opportunities: opportunities.data,
-    opportunityTypes,
-  });
+  return {
+    ...calculateDataQualityReport(leads, activities, requiredFields, customFieldValues, staleDays, new Date(), {
+      attributionTouches,
+      slaBreachCount,
+      opportunities,
+      opportunityTypes,
+      leadNameHidden: isFieldHidden(user as any, "leads", "name"),
+      opportunityTitleHidden: (typeId) => isFieldHidden(user as any, "opportunities", "title", typeId),
+    }),
+    period: reportPeriod(filters),
+  };
 }
 
-// Touches carry only their source, medium and campaign here (checked for missing values), so all
-// of them are read; the newest 2,000 only, before wave 3.
-async function listAttributionTouchesForTenant(user: TenantUser) {
+// The last activity on each lead or its opportunities, whoever logged it and whatever dates are
+// chosen: a lead worked yesterday isn't stale because the report is set to last month.
+async function listLastActivityByLead(user: TenantUser) {
   if (!user.tenantId) return [];
-  return pgQuery<any>(
-    `select id, source, medium, campaign from "MarketingAttributionTouch" where "tenantId" = $1`,
+  return pgQuery<{ leadId: string; createdAt: Date | string }>(
+    `select coalesce(a."leadId", o."leadId") as "leadId", max(a."createdAt") as "createdAt"
+     from "Activity" a left join "Opportunity" o on o.id = a."opportunityId" and o."tenantId" = a."tenantId"
+     where a."tenantId" = $1 and a."deletedAt" is null and coalesce(a."leadId", o."leadId") is not null
+     group by 1`,
     [user.tenantId],
   );
 }
 
-// Open tasks past their SLA that the viewer can see (it counted the whole workspace before).
+// Touches in the period with a medium or campaign but no source (the only ones data quality counts),
+// on records the viewer can open.
+async function listAttributionTouchesForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS) {
+  if (!user.tenantId) return [];
+  const values: unknown[] = [user.tenantId];
+  let where = `"tenantId" = $1 and coalesce(source, '') !~ '\\S' and (medium ~ '\\S' or campaign ~ '\\S')${andWhere(values, await dateRangeWhere(user, filters, '"occurredAt"'))}`;
+  if (recordAccessLevel(user) !== "ALL" || filters.ownerIds || filters.teamId) {
+    const records = { ...filters, from: null, to: null };
+    const leads = await scopedRecordsSql(user, "lead", records, "id", { startIndex: values.length });
+    values.push(...leads.values);
+    const opportunities = await scopedRecordsSql(user, "opportunity", records, "id", { startIndex: values.length });
+    values.push(...opportunities.values);
+    where += ` and (("recordType" = 'LEAD' and "recordId" in (select id from (${leads.sql}) l)) or ("recordType" = 'OPPORTUNITY' and "recordId" in (select id from (${opportunities.sql}) o)))`;
+  }
+  return reportRows<any>(`select id, "recordType", "recordId", source, medium, campaign from "MarketingAttributionTouch" where ${where}`, values);
+}
+
+// Open tasks past their due date that the viewer can see: the tasks page's rule for "Overdue", so
+// this agrees with it and with Task productivity.
 async function countBreachedTasksForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS) {
   if (!user.tenantId) return 0;
-  const tasks = await scopedRecordsSql(user, "task", filters, '"slaStatus", status');
+  const tasks = await scopedRecordsSql(user, "task", filters, '"dueAt", status');
   const row = await pgQueryOne<{ count: number }>(
-    `select count(*)::int as count from (${tasks.sql}) t where "slaStatus" = 'BREACHED' and status not in ('COMPLETED', 'CANCELLED')`,
+    `select count(*)::int as count from (${tasks.sql}) t where "dueAt" < now() and status in ('OPEN', 'IN_PROGRESS')`,
     tasks.values,
   );
   return row?.count ?? 0;
@@ -1914,6 +1887,7 @@ async function countBreachedTasksForTenant(user: TenantUser, filters: ReportFilt
 export async function listDataQualityScorecardHistoryForTenant(user: TenantUser, limit = 90) {
   if (!user.tenantId) return [];
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "data_quality_history");
   return pgQuery<{ id: string; generatedAt: string; staleDays: number; totals: Record<string, number>; issues: DataQualityIssue[] }>(
     `select id, "generatedAt", "staleDays", totals, issues
      from "DataQualityScorecard"
@@ -1960,6 +1934,12 @@ const TENANT_TIME_ZONE_CTES =
 // threw FEATURE_DISABLED and ended the run for everyone after it. Now: one scorecard per tenant
 // per tenant-local day, least recently scanned first, only tenants whose reporting is on, and a
 // failing tenant is logged and skipped.
+// Saved copies keep counts and record ids, not people's names.
+export function withoutSampleNames<T extends { issues?: unknown }>(report: T): T {
+  if (!Array.isArray(report.issues)) return report;
+  return { ...report, issues: report.issues.map(({ sampleRecords: _names, ...rest }: any) => rest) };
+}
+
 export async function runScheduledDataQualityScan(limit = 100) {
   const tenants = await pgQueryAsSystem<{ id: string }>(
     `with ${TENANT_TIME_ZONE_CTES}
@@ -1976,7 +1956,7 @@ export async function runScheduledDataQualityScan(limit = 100) {
   for (const tenant of tenants) {
     let report: DataQualityReport;
     try {
-      report = await getDataQualityReportForTenant({ id: "system", tenantId: tenant.id }, 30);
+      report = await getDataQualityReportForTenant({ id: "system", tenantId: tenant.id }, DEFAULT_STALE_DAYS);
     } catch (error) {
       console.error(`[data-quality] scheduled scan failed for tenant ${tenant.id}`, redactForLog(error));
       results.push({ tenantId: tenant.id, totalIssues: null, failed: true });
@@ -1990,135 +1970,36 @@ export async function runScheduledDataQualityScan(limit = 100) {
     await pgExecuteAsSystem(
       `insert into "DataQualityScorecard" (id, "tenantId", "generatedAt", "staleDays", totals, issues, "createdAt")
        values ($1, $2, $3, $4, $5, $6, $3)`,
-      [randomUUID(), tenant.id, report.generatedAt, report.staleDays, report.totals, JSON.stringify(report.issues)],
+      [randomUUID(), tenant.id, report.generatedAt, report.staleDays, report.totals, JSON.stringify(withoutSampleNames(report).issues)],
     );
     results.push({ tenantId: tenant.id, totalIssues: report.issues.reduce((sum, item) => sum + item.count, 0), failed: false });
   }
   return results;
 }
 
-export function calculateFunnelByStageReport(opportunities: any[], generatedAt: Date): FunnelByStageReport {
-  const summary = new Map<string, {
-    stageId: string | null;
-    stage: string;
-    count: number;
-    value: number;
-    order: number;
-    isWon: boolean;
-    isClosed: boolean;
-  }>();
-
-  for (const opportunity of opportunities) {
-    const stageId = opportunity.stage?.id ?? opportunity.stageId ?? null;
-    const stageName = opportunity.stage?.name ?? "Unassigned";
-    const key = stageId ?? stageName;
-    const current = summary.get(key) ?? {
-      stageId,
-      stage: stageName,
-      count: 0,
-      value: 0,
-      order: opportunity.stage?.order ?? Number.MAX_SAFE_INTEGER,
-      isWon: Boolean(opportunity.stage?.isWon),
-      isClosed: Boolean(opportunity.stage?.isClosed),
-    };
-
-    current.count += 1;
-    current.value += Number(opportunity.amount ?? 0);
-    current.order = Math.min(current.order, opportunity.stage?.order ?? Number.MAX_SAFE_INTEGER);
-    current.isWon = current.isWon || Boolean(opportunity.stage?.isWon);
-    current.isClosed = current.isClosed || Boolean(opportunity.stage?.isClosed);
-    summary.set(key, current);
-  }
-
-  const sorted = [...summary.values()].sort((a, b) => a.order - b.order || a.stage.localeCompare(b.stage));
-  const firstCount = sorted[0]?.count ?? 0;
-  let previousCount: number | null = null;
-
-  const rows = sorted.map(({ order, ...item }) => {
-    const row: FunnelByStageRow = {
-      ...item,
-      conversionFromFirst: firstCount > 0 ? item.count / firstCount : null,
-      conversionFromPrevious: previousCount && previousCount > 0 ? item.count / previousCount : null,
-    };
-    previousCount = item.count;
-    return row;
-  });
-
-  return {
-    reportKey: "funnel_conversion_by_stage",
-    generatedAt: generatedAt.toISOString(),
-    totalOpportunities: opportunities.length,
-    totalValue: rows.reduce((sum, row) => sum + row.value, 0),
-    rows,
-  };
-}
-
 export function calculateFunnelBySourceCampaignReport(
-  leads: any[],
-  opportunities: any[],
+  leads: ReportLead[],
+  deals: ReportDeal[],
   campaignByLeadId: Map<string, string>,
   campaignFieldFound: boolean,
   generatedAt: Date
 ): FunnelBySourceCampaignReport {
-  const rowsByKey = new Map<string, FunnelBySourceCampaignRow>();
-  const leadIdToGroupKey = new Map<string, string>();
-
-  for (const lead of leads) {
-    const source = normalizeDimension(lead.source);
-    const campaign = normalizeDimension(campaignByLeadId.get(lead.id));
-    const key = `${source}\u0000${campaign}`;
-    const row = rowsByKey.get(key) ?? {
-      source,
-      campaign,
-      leads: 0,
-      opportunities: 0,
-      wonOpportunities: 0,
-      pipelineValue: 0,
-      wonValue: 0,
-      opportunityConversionRate: null,
-      wonConversionRate: null,
-    };
-    row.leads += 1;
-    rowsByKey.set(key, row);
-    leadIdToGroupKey.set(lead.id, key);
-  }
-
-  for (const opportunity of opportunities) {
-    const key = leadIdToGroupKey.get(opportunity.leadId);
-    if (!key) continue;
-    const row = rowsByKey.get(key);
-    if (!row) continue;
-    const amount = Number(opportunity.amount ?? 0);
-    row.opportunities += 1;
-    row.pipelineValue += amount;
-    if (opportunity.stage?.isWon) {
-      row.wonOpportunities += 1;
-      row.wonValue += amount;
-    }
-  }
-
-  const rows = [...rowsByKey.values()]
-    .map((row) => ({
-      ...row,
-      opportunityConversionRate: row.leads > 0 ? row.opportunities / row.leads : null,
-      wonConversionRate: row.leads > 0 ? row.wonOpportunities / row.leads : null,
-    }))
-    .sort((a, b) => b.leads - a.leads || a.source.localeCompare(b.source) || a.campaign.localeCompare(b.campaign));
+  const campaignOf = (leadId: string | null) => normalizeDimension(leadId ? campaignByLeadId.get(leadId) : null);
+  const keyOf = (source: string | null, leadId: string | null) => `${normalizeDimension(source)}\u0000${campaignOf(leadId)}`;
+  const groups = groupDealResults(leads, deals, (lead) => keyOf(lead.source, lead.id), (deal) => keyOf(deal.source, deal.leadId));
+  const rows = [...groups.entries()]
+    .map(([key, result]) => {
+      const [source, campaign] = key.split("\u0000");
+      return { source, campaign, ...result, ...conversionRates(result) };
+    })
+    .sort((a, b) => b.leads - a.leads || b.wonValue - a.wonValue || a.source.localeCompare(b.source) || a.campaign.localeCompare(b.campaign));
 
   return {
     reportKey: "funnel_conversion_by_source_campaign",
     generatedAt: generatedAt.toISOString(),
     campaignFieldFound,
-    totals: rows.reduce(
-      (totals, row) => ({
-        leads: totals.leads + row.leads,
-        opportunities: totals.opportunities + row.opportunities,
-        wonOpportunities: totals.wonOpportunities + row.wonOpportunities,
-        pipelineValue: totals.pipelineValue + row.pipelineValue,
-        wonValue: totals.wonValue + row.wonValue,
-      }),
-      { leads: 0, opportunities: 0, wonOpportunities: 0, pipelineValue: 0, wonValue: 0 }
-    ),
+    campaignAvailable: rows.some((row) => row.campaign !== "Unknown"),
+    totals: rows.reduce((totals, row) => addDealResults(totals, row), emptyDealResults()),
     rows,
   };
 }
@@ -2128,21 +2009,36 @@ function normalizeDimension(value: unknown) {
   return text.length > 0 ? text : "Unknown";
 }
 
+// A lead's campaign: the workspace's campaign field if it has one, otherwise the campaign of the
+// first tracked visit or form that brought the lead in (utm_campaign).
 async function getLeadCampaignLookup(user: TenantUser) {
   if (!user.tenantId) {
     return { fieldFound: false, valuesByLeadId: new Map<string, string>() };
   }
 
-  const field = await pgQueryOne<{ id: string; key: string }>(
-    `select id, key
-     from "FieldDefinition"
-     where "tenantId" = $1 and key = any($2::text[])
-     limit 1`,
-    [user.tenantId, ["campaign", "utm_campaign", "lead_campaign"]],
-  );
-  if (!field) return { fieldFound: false, valuesByLeadId: new Map<string, string>() };
-  const valuesByLeadId = await fetchCustomFieldValuesByEntityId(user.tenantId, field.id);
-  return { fieldFound: true, valuesByLeadId };
+  const [field, touches] = await Promise.all([
+    pgQueryOne<{ id: string; key: string }>(
+      `select id, key
+       from "FieldDefinition"
+       where "tenantId" = $1 and key = any($2::text[])
+       limit 1`,
+      [user.tenantId, ["campaign", "utm_campaign", "lead_campaign"]],
+    ),
+    pgQuery<{ leadId: string; campaign: string }>(
+      `select distinct on ("recordId") "recordId" as "leadId", campaign
+       from "MarketingAttributionTouch"
+       where "tenantId" = $1 and "recordType" = 'LEAD' and coalesce(trim(campaign), '') <> ''
+       order by "recordId", "occurredAt"`,
+      [user.tenantId],
+    ),
+  ]);
+  const valuesByLeadId = new Map(touches.map((touch) => [touch.leadId, touch.campaign]));
+  if (field) {
+    for (const [leadId, value] of await fetchCustomFieldValuesByEntityId(user.tenantId, field.id)) {
+      if (!isBlank(value)) valuesByLeadId.set(leadId, value);
+    }
+  }
+  return { fieldFound: !!field, valuesByLeadId };
 }
 
 async function fetchCustomFieldValuesByEntityId(tenantId: string, fieldDefinitionId: string) {
@@ -2157,174 +2053,149 @@ async function fetchCustomFieldValuesByEntityId(tenantId: string, fieldDefinitio
   return valuesByLeadId;
 }
 
+const average = (values: number[]) => (values.length > 0 ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
+
 export function calculateRepPerformanceReport(
-  leads: any[],
-  opportunities: any[],
-  activities: any[],
+  leads: ReportLead[],
+  deals: ReportDeal[],
+  activities: ReportActivity[],
   users: any[],
-  generatedAt: Date
+  generatedAt: Date,
+  firstResponses: FirstResponseData = NO_FIRST_RESPONSES,
+  options: { limitMinutes?: number; calls?: Map<string, PersonCalls> | null } = {},
 ): RepPerformanceReport {
+  const limitMinutes = options.limitMinutes ?? DEFAULT_FIRST_RESPONSE_MINUTES;
+  let botCalls = 0;
   const userById = new Map(users.map((user) => [user.id, user]));
   const rowsByRep = new Map<string, RepPerformanceRow>();
+  const minutesByRep = new Map<string, number[]>();
+  const { waits, info } = measureFirstResponses(leads, firstResponses, generatedAt);
 
   const ensureRow = (repId: string | null | undefined) => {
     const id = repId || "unassigned";
-    const user = userById.get(id);
-    const row = rowsByRep.get(id) ?? {
-      repId: id,
-      repName: user?.name || user?.email || (id === "unassigned" ? "Unassigned" : "Unknown User"),
-      leadsOwned: 0,
-      opportunitiesOwned: 0,
-      wonOpportunities: 0,
-      activitiesCreated: 0,
-      callsCreated: 0,
-      conversionRate: null,
-      avgFirstResponseMinutes: null,
-    };
-    rowsByRep.set(id, row);
+    let row = rowsByRep.get(id);
+    if (!row) {
+      const user = userById.get(id);
+      row = {
+        repId: id,
+        repName: user?.name || user?.email || (id === "unassigned" ? "Unassigned" : "Unknown User"),
+        leadsOwned: 0, convertedLeads: 0, opportunitiesOwned: 0, wonOpportunities: 0, lostOpportunities: 0, wonValue: 0,
+        activitiesCreated: 0, callsCreated: 0, connectedCalls: options.calls ? 0 : null, dispositions: 0,
+        conversionRate: null, respondedLeads: 0, pendingLeads: 0, avgFirstResponseMinutes: null, lateFirstResponses: 0,
+      };
+      rowsByRep.set(id, row);
+    }
     return row;
   };
 
-  const activitiesByLeadId = new Map<string, any[]>();
   for (const activity of activities) {
-    if (activity.leadId) {
-      const existing = activitiesByLeadId.get(activity.leadId) ?? [];
-      existing.push(activity);
-      activitiesByLeadId.set(activity.leadId, existing);
-    }
-
+    // A voice bot's call is never a person's work.
+    const count = activity.count ?? 1;
+    if (activity.kind === "BOT_CALL") { botCalls += count; continue; }
     const row = ensureRow(activity.createdBy);
-    row.activitiesCreated += 1;
-    const typeName = String(activity.type?.name ?? activity.activityType?.name ?? "").toLowerCase();
-    if (typeName.includes("call") || typeName.includes("phone")) {
-      row.callsCreated += 1;
-    }
+    row.activitiesCreated += count;
+    if (options.calls) continue;
+    if (activity.kind === "CALL") row.callsCreated += count;
+    else if (activity.kind === "DISPOSITION") row.dispositions += count;
   }
-
-  const firstResponseMinutesByRep = new Map<string, number[]>();
-  for (const lead of leads) {
-    ensureRow(lead.ownerId).leadsOwned += 1;
-    const linkedActivities = (activitiesByLeadId.get(lead.id) ?? [])
-      .filter((activity) => activity.createdAt && new Date(activity.createdAt) >= new Date(lead.createdAt))
-      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-    const firstActivity = linkedActivities[0];
-    if (firstActivity && lead.ownerId) {
-      const minutes = (new Date(firstActivity.createdAt).getTime() - new Date(lead.createdAt).getTime()) / 60000;
-      if (Number.isFinite(minutes) && minutes >= 0) {
-        const existing = firstResponseMinutesByRep.get(lead.ownerId) ?? [];
-        existing.push(minutes);
-        firstResponseMinutesByRep.set(lead.ownerId, existing);
-      }
-    }
-  }
-
-  for (const opportunity of opportunities) {
-    const row = ensureRow(opportunity.ownerId);
-    row.opportunitiesOwned += 1;
-    if (opportunity.stage?.isWon) {
-      row.wonOpportunities += 1;
-    }
-  }
-
-  const rows = [...rowsByRep.values()].map((row) => {
-    const responseMinutes = firstResponseMinutesByRep.get(row.repId) ?? [];
-    return {
-      ...row,
-      conversionRate: row.leadsOwned > 0 ? row.wonOpportunities / row.leadsOwned : null,
-      avgFirstResponseMinutes: responseMinutes.length > 0
-        ? responseMinutes.reduce((sum, value) => sum + value, 0) / responseMinutes.length
-        : null,
-    };
-  }).sort((a, b) => b.wonOpportunities - a.wonOpportunities || b.activitiesCreated - a.activitiesCreated || a.repName.localeCompare(b.repName));
-
-  return {
-    reportKey: "rep_performance",
-    generatedAt: generatedAt.toISOString(),
-    rows,
-  };
-}
-
-export function calculateSlaResponseBreachReport(
-  leads: any[],
-  activities: any[],
-  users: any[],
-  thresholdHours: number,
-  generatedAt: Date
-): SlaResponseBreachReport {
-  const userById = new Map(users.map((user) => [user.id, user]));
-  const rowsByOwner = new Map<string, SlaResponseBreachRow>();
-  const activitiesByLeadId = new Map<string, any[]>();
-  const normalizedThresholdHours = Number.isFinite(thresholdHours) && thresholdHours > 0 ? thresholdHours : 24;
-  const thresholdMs = normalizedThresholdHours * 60 * 60 * 1000;
-
-  const ensureRow = (ownerId: string | null | undefined) => {
-    const id = ownerId || "unassigned";
-    const user = userById.get(id);
-    const row = rowsByOwner.get(id) ?? {
-      ownerId: id,
-      ownerName: user?.name || user?.email || (id === "unassigned" ? "Unassigned" : "Unknown User"),
-      totalLeads: 0,
-      responseBreaches: 0,
-      activitySlaBreaches: 0,
-      breachRate: null,
-    };
-    rowsByOwner.set(id, row);
-    return row;
-  };
-
-  for (const activity of activities) {
-    if (activity.leadId) {
-      const existing = activitiesByLeadId.get(activity.leadId) ?? [];
-      existing.push(activity);
-      activitiesByLeadId.set(activity.leadId, existing);
-    }
-
-    const isActivityBreach = String(activity.slaStatus ?? "").toUpperCase() === "BREACHED" ||
-      (!!activity.slaTarget && !activity.completedAt && new Date(activity.slaTarget).getTime() < generatedAt.getTime());
-    if (isActivityBreach) {
-      ensureRow(activity.createdBy).activitySlaBreaches += 1;
-    }
+  for (const [personId, own] of options.calls ?? []) {
+    const row = ensureRow(personId);
+    row.callsCreated = own.calls;
+    row.connectedCalls = own.connected;
+    row.dispositions = own.dispositions;
   }
 
   for (const lead of leads) {
     const row = ensureRow(lead.ownerId);
-    row.totalLeads += 1;
-    const leadCreatedAt = new Date(lead.createdAt).getTime();
-    const firstActivity = (activitiesByLeadId.get(lead.id) ?? [])
-      .filter((activity) => activity.createdAt && new Date(activity.createdAt).getTime() >= leadCreatedAt)
-      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())[0];
+    const wait = waits.get(lead.id);
+    if (wait && isLateResponse(wait.minutes, limitMinutes)) row.lateFirstResponses += 1;
+    if (wait?.responded) {
+      row.respondedLeads += 1;
+      addTo(minutesByRep, row.repId, wait.minutes);
+    } else row.pendingLeads += 1;
+  }
 
-    const firstResponseAt = firstActivity ? new Date(firstActivity.createdAt).getTime() : null;
-    const breached = firstResponseAt === null
-      ? generatedAt.getTime() - leadCreatedAt > thresholdMs
-      : firstResponseAt - leadCreatedAt > thresholdMs;
+  for (const [repId, result] of groupDealResults(leads, deals, (lead) => lead.ownerId || "unassigned", (deal) => deal.ownerId || "unassigned")) {
+    const row = ensureRow(repId);
+    row.leadsOwned = result.leads;
+    row.convertedLeads = result.convertedLeads;
+    row.opportunitiesOwned = result.opportunities;
+    row.wonOpportunities = result.wonOpportunities;
+    row.lostOpportunities = result.lostOpportunities;
+    row.wonValue = result.wonValue;
+    row.conversionRate = conversionRates(result).wonConversionRate;
+  }
+  for (const row of rowsByRep.values()) row.avgFirstResponseMinutes = average(minutesByRep.get(row.repId) ?? []);
 
-    if (breached) {
-      row.responseBreaches += 1;
+  return {
+    reportKey: "rep_performance",
+    generatedAt: generatedAt.toISOString(),
+    firstResponse: info,
+    thresholdMinutes: limitMinutes,
+    botCalls,
+    rows: [...rowsByRep.values()].sort((a, b) => b.wonOpportunities - a.wonOpportunities || b.activitiesCreated - a.activitiesCreated || a.repName.localeCompare(b.repName)),
+  };
+}
+
+const responseThreshold = (hours: number) => (Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_FIRST_RESPONSE_MINUTES / 60);
+
+export function calculateSlaResponseBreachReport(
+  leads: ReportLead[],
+  activities: ReportActivity[],
+  users: any[],
+  thresholdHours: number,
+  generatedAt: Date,
+  firstResponses: FirstResponseData = NO_FIRST_RESPONSES,
+): SlaResponseBreachReport {
+  const userById = new Map(users.map((user) => [user.id, user]));
+  const rowsByOwner = new Map<string, SlaResponseBreachRow>();
+  const minutesByOwner = new Map<string, number[]>();
+  const hours = responseThreshold(thresholdHours);
+  const { waits, info } = measureFirstResponses(leads, firstResponses, generatedAt);
+
+  const ensureRow = (ownerId: string | null | undefined) => {
+    const id = ownerId || "unassigned";
+    let row = rowsByOwner.get(id);
+    if (!row) {
+      const user = userById.get(id);
+      row = {
+        ownerId: id,
+        ownerName: user?.name || user?.email || (id === "unassigned" ? "Unassigned" : "Unknown User"),
+        totalLeads: 0, respondedLeads: 0, pendingLeads: 0, avgFirstResponseMinutes: null, responseBreaches: 0, activitySlaBreaches: 0, breachRate: null,
+      };
+      rowsByOwner.set(id, row);
     }
+    return row;
+  };
+
+  for (const activity of activities) {
+    const isActivityBreach = String(activity.slaStatus ?? "").toUpperCase() === "BREACHED" ||
+      (!!activity.slaTarget && !activity.completedAt && new Date(activity.slaTarget).getTime() < generatedAt.getTime());
+    if (isActivityBreach) ensureRow(activity.createdBy).activitySlaBreaches += activity.count ?? 1;
+  }
+
+  for (const lead of leads) {
+    const row = ensureRow(lead.ownerId);
+    const wait = waits.get(lead.id)!;
+    row.totalLeads += 1;
+    if (isLateResponse(wait.minutes, hours * 60)) row.responseBreaches += 1;
+    if (wait.responded) {
+      row.respondedLeads += 1;
+      addTo(minutesByOwner, row.ownerId, wait.minutes);
+    } else row.pendingLeads += 1;
   }
 
   const rows = [...rowsByOwner.values()]
     .map((row) => ({
       ...row,
+      avgFirstResponseMinutes: average(minutesByOwner.get(row.ownerId) ?? []),
       breachRate: row.totalLeads > 0 ? row.responseBreaches / row.totalLeads : null,
     }))
     .sort((a, b) => b.responseBreaches - a.responseBreaches || b.activitySlaBreaches - a.activitySlaBreaches || a.ownerName.localeCompare(b.ownerName));
 
-  return {
-    reportKey: "sla_response_breaches",
-    generatedAt: generatedAt.toISOString(),
-    thresholdHours: normalizedThresholdHours,
-    totals: rows.reduce(
-      (totals, row) => ({
-        totalLeads: totals.totalLeads + row.totalLeads,
-        responseBreaches: totals.responseBreaches + row.responseBreaches,
-        activitySlaBreaches: totals.activitySlaBreaches + row.activitySlaBreaches,
-      }),
-      { totalLeads: 0, responseBreaches: 0, activitySlaBreaches: 0 }
-    ),
-    rows,
-  };
+  const totals = { totalLeads: 0, respondedLeads: 0, pendingLeads: 0, responseBreaches: 0, activitySlaBreaches: 0 };
+  for (const row of rows) for (const key of Object.keys(totals) as Array<keyof typeof totals>) totals[key] += row[key];
+  return { reportKey: "sla_response_breaches", generatedAt: generatedAt.toISOString(), thresholdHours: hours, thresholdMinutes: hours * 60, firstResponse: info, totals, rows };
 }
 
 export function calculateTaskSlaPerformanceReport(
@@ -2384,10 +2255,16 @@ export function calculateTaskSlaPerformanceReport(
     const firstActionBreached = !task.firstActionAt && task.firstActionSlaTarget && new Date(task.firstActionSlaTarget).getTime() < generatedAt.getTime();
     if (firstActionBreached) row.firstActionBreaches += 1;
 
-    if (task.slaStatus === "BREACHED" || (isOpen && task.slaTarget && new Date(task.slaTarget).getTime() < generatedAt.getTime())) {
+    // Read from the times, as in Task productivity: the stored slaStatus lags behind (a scan sets
+    // it) and can disagree with them. A cancelled task is neither late nor on time.
+    if (task.status === "CANCELLED") continue;
+    const deadline = task.dueAt ?? task.slaTarget;
+    const finished = isOpen ? generatedAt : task.completedAt;
+    const late = deadline && finished ? new Date(finished).getTime() > new Date(deadline).getTime() : task.slaStatus === "BREACHED";
+    if (late) {
       row.completionBreaches += 1;
       moduleRow.completionBreaches += 1;
-    } else if (task.slaStatus === "MET") {
+    } else if (!isOpen && (deadline ? !!finished : task.slaStatus === "MET")) {
       row.completionMet += 1;
       moduleRow.completionMet += 1;
     }
@@ -2564,7 +2441,6 @@ export function calculateFormDropOffReport(
   submissionCounts: any[],
   generatedAt: Date
 ): FormDropOffReport {
-  const submissionCountByForm = new Map(submissionCounts.map((row) => [row.formId, Number(row.count) || 0]));
   const sessionIdsByFormTab = new Map<string, Set<string>>();
   const sessionIdsByForm = new Map<string, Set<string>>();
   for (const event of events) {
@@ -2606,72 +2482,53 @@ export function calculateFormDropOffReport(
     });
   }
 
+  // Only submissions that can be tied to recorded visits say anything about where people drop off.
+  // Never more than the form's visits: two submissions in a day can share one visit.
+  const formById = new Map(forms.map((form) => [form.id, form]));
+  const completion = submissionCounts.map((row): FormCompletionRow => {
+    const sessions = sessionIdsByForm.get(row.formId)?.size ?? 0;
+    const total = Number(row.count) || 0;
+    const withProgress = Math.min(Number(row.withProgress) || 0, total, sessions);
+    return {
+      formId: row.formId,
+      formName: formById.get(row.formId)?.name ?? "Deleted form",
+      sessions,
+      submissionsWithProgress: withProgress,
+      submissionsWithoutProgress: total - withProgress,
+      completionRate: sessions > 0 ? withProgress / sessions : null,
+    };
+  });
+  for (const form of forms) {
+    if (completion.some((row) => row.formId === form.id) || !sessionIdsByForm.has(form.id)) continue;
+    completion.push({ formId: form.id, formName: form.name, sessions: sessionIdsByForm.get(form.id)!.size, submissionsWithProgress: 0, submissionsWithoutProgress: 0, completionRate: 0 });
+  }
+
   return {
     reportKey: "form_drop_off",
     generatedAt: generatedAt.toISOString(),
+    forms: completion.sort((a, b) => b.sessions - a.sessions || a.formName.localeCompare(b.formName)),
     totals: {
       totalForms: formsWithData,
       totalSessions: new Set(events.map((event) => `${event.formId}::${event.sessionId}`)).size,
-      totalSubmissions: [...submissionCountByForm.values()].reduce((sum, count) => sum + count, 0),
+      totalSubmissions: completion.reduce((sum, row) => sum + row.submissionsWithProgress + row.submissionsWithoutProgress, 0),
+      submissionsWithProgress: completion.reduce((sum, row) => sum + row.submissionsWithProgress, 0),
+      submissionsWithoutProgress: completion.reduce((sum, row) => sum + row.submissionsWithoutProgress, 0),
     },
     rows,
   };
 }
 
-export function calculateLeadSourceRoiReport(
-  leads: any[],
-  opportunities: any[],
-  generatedAt: Date
-): LeadSourceRoiReport {
-  const rowsBySource = new Map<string, LeadSourceRoiRow>();
-  const leadSourceById = new Map<string, string>();
-
-  for (const lead of leads) {
-    const source = normalizeDimension(lead.source);
-    const row = rowsBySource.get(source) ?? {
-      source,
-      leads: 0,
-      opportunities: 0,
-      wonOpportunities: 0,
-      pipelineValue: 0,
-      wonValue: 0,
-      spend: null,
-      roi: null,
-      opportunityConversionRate: null,
-      wonConversionRate: null,
-    };
-    row.leads += 1;
-    rowsBySource.set(source, row);
-    leadSourceById.set(lead.id, source);
-  }
-
-  for (const opportunity of opportunities) {
-    const source = leadSourceById.get(opportunity.leadId);
-    if (!source) continue;
-    const row = rowsBySource.get(source);
-    if (!row) continue;
-    const amount = Number(opportunity.amount ?? 0);
-    row.opportunities += 1;
-    row.pipelineValue += amount;
-    if (opportunity.stage?.isWon) {
-      row.wonOpportunities += 1;
-      row.wonValue += amount;
-    }
-  }
-
-  const rows = [...rowsBySource.values()]
-    .map((row) => ({
-      ...row,
-      opportunityConversionRate: row.leads > 0 ? row.opportunities / row.leads : null,
-      wonConversionRate: row.leads > 0 ? row.wonOpportunities / row.leads : null,
-    }))
-    .sort((a, b) => b.leads - a.leads || b.wonValue - a.wonValue || a.source.localeCompare(b.source));
-
+export function calculateLeadSourceRoiReport(leads: ReportLead[], deals: ReportDeal[], generatedAt: Date): LeadSourceRoiReport {
+  const groups = groupDealResults(leads, deals, (lead) => normalizeDimension(lead.source), (deal) => normalizeDimension(deal.source));
   return {
     reportKey: "lead_source_roi",
     generatedAt: generatedAt.toISOString(),
+    // Marketing spend is recorded per journey and channel, never per lead source, so there is no
+    // spend or return to show here and the rows leave them out.
     spendAvailable: false,
-    rows,
+    rows: [...groups.entries()]
+      .map(([source, result]) => ({ source, ...result, ...conversionRates(result) }))
+      .sort((a, b) => b.leads - a.leads || b.wonValue - a.wonValue || a.source.localeCompare(b.source)),
   };
 }
 
@@ -2710,192 +2567,116 @@ export function calculateDistributionFairnessReport(events: any[], users: any[],
     },
     rows: rows
       .map((row) => ({ ...row, deviationFromMean: Math.round((row.totalAssigned - meanPerUser) * 10) / 10 }))
-      .sort((a, b) => b.totalAssigned - a.totalAssigned),
+      .sort((a, b) => b.totalAssigned - a.totalAssigned || a.userName.localeCompare(b.userName)),
   };
 }
 
 export function calculateReassignmentImpactReport(
-  leads: any[],
-  opportunities: any[],
-  activities: any[],
+  leads: ReportLead[],
+  deals: ReportDeal[],
   assignmentEvents: any[],
   thresholdHours: number,
-  generatedAt: Date
+  generatedAt: Date,
+  firstResponses: FirstResponseData = NO_FIRST_RESPONSES,
 ): ReassignmentImpactReport {
-  const normalizedThresholdHours = Number.isFinite(thresholdHours) && thresholdHours > 0 ? thresholdHours : 24;
-  const thresholdMs = normalizedThresholdHours * 60 * 60 * 1000;
-  const leadEventsById = new Map<string, any[]>();
-
+  const hours = responseThreshold(thresholdHours);
+  const { waits, info } = measureFirstResponses(leads, firstResponses, generatedAt);
+  const eventCountByLead = new Map<string, number>();
   for (const event of assignmentEvents) {
-    const entityType = String(event.entityType ?? "").toUpperCase();
-    if (entityType !== "LEAD") continue;
-    const leadId = event.entityId;
-    if (!leadId) continue;
-    const existing = leadEventsById.get(leadId) ?? [];
-    existing.push(event);
-    leadEventsById.set(leadId, existing);
+    if (String(event.entityType ?? "").toUpperCase() !== "LEAD" || !event.entityId) continue;
+    eventCountByLead.set(event.entityId, (eventCountByLead.get(event.entityId) ?? 0) + (event.count ?? 1));
+  }
+  const groupOf = (leadId: string | null) => reassignmentBucket(eventCountByLead.get(leadId ?? "") ?? 0);
+  const buckets = new Map([1, 2, 3].map((count) => [reassignmentBucket(count).key, reassignmentBucket(count)]));
+
+  const breaches = new Map<string, number>();
+  const minutes = new Map<string, number[]>();
+  for (const lead of leads) {
+    const { key } = groupOf(lead.id);
+    const wait = waits.get(lead.id)!;
+    if (isLateResponse(wait.minutes, hours * 60)) breaches.set(key, (breaches.get(key) ?? 0) + 1);
+    if (wait.responded) addTo(minutes, key, wait.minutes);
   }
 
-  const activitiesByLeadId = new Map<string, any[]>();
-  for (const activity of activities) {
-    if (!activity.leadId) continue;
-    const existing = activitiesByLeadId.get(activity.leadId) ?? [];
-    existing.push(activity);
-    activitiesByLeadId.set(activity.leadId, existing);
-  }
-
-  const leadBucketById = new Map<string, string>();
-  const rowsByBucket = new Map<string, ReassignmentImpactRow>();
-  const ensureRow = (eventCount: number) => {
-    const bucket = reassignmentBucket(eventCount);
-    const row = rowsByBucket.get(bucket.key) ?? {
+  // A deal closed in the period counts for its lead's group, also when the lead itself is older.
+  const groups = groupDealResults(leads, deals, (lead) => groupOf(lead.id).key, (deal) => (deal.leadId ? groupOf(deal.leadId).key : null));
+  const rows = [...buckets.entries()].flatMap(([key, bucket]): ReassignmentImpactRow[] => {
+    const result = groups.get(key);
+    if (!result) return [];
+    return [{
       bucket: bucket.label,
       assignmentEventCountMin: bucket.min,
       assignmentEventCountMax: bucket.max,
-      leads: 0,
-      opportunities: 0,
-      wonOpportunities: 0,
-      responseBreaches: 0,
-      avgFirstResponseMinutes: null,
-      opportunityConversionRate: null,
-      wonConversionRate: null,
-      responseBreachRate: null,
-    };
-    rowsByBucket.set(bucket.key, row);
-    return row;
-  };
+      leads: result.leads,
+      leadsWithOpportunity: result.leadsWithOpportunity,
+      convertedLeads: result.convertedLeads,
+      opportunities: result.opportunities,
+      wonOpportunities: result.wonOpportunities,
+      lostOpportunities: result.lostOpportunities,
+      responseBreaches: breaches.get(key) ?? 0,
+      avgFirstResponseMinutes: average(minutes.get(key) ?? []),
+      ...conversionRates(result),
+      responseBreachRate: result.leads > 0 ? (breaches.get(key) ?? 0) / result.leads : null,
+    }];
+  });
 
-  const firstResponseMinutesByBucket = new Map<string, number[]>();
-
-  for (const lead of leads) {
-    const eventCount = leadEventsById.get(lead.id)?.length ?? 0;
-    const bucket = reassignmentBucket(eventCount);
-    const row = ensureRow(eventCount);
-    row.leads += 1;
-    leadBucketById.set(lead.id, bucket.key);
-
-    const leadCreatedAt = new Date(lead.createdAt).getTime();
-    const firstActivity = (activitiesByLeadId.get(lead.id) ?? [])
-      .filter((activity) => activity.createdAt && new Date(activity.createdAt).getTime() >= leadCreatedAt)
-      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())[0];
-
-    const firstResponseAt = firstActivity ? new Date(firstActivity.createdAt).getTime() : null;
-    if (firstResponseAt === null) {
-      if (generatedAt.getTime() - leadCreatedAt > thresholdMs) row.responseBreaches += 1;
-    } else {
-      const responseMs = firstResponseAt - leadCreatedAt;
-      if (responseMs > thresholdMs) row.responseBreaches += 1;
-      if (responseMs >= 0) {
-        const values = firstResponseMinutesByBucket.get(bucket.key) ?? [];
-        values.push(responseMs / 60000);
-        firstResponseMinutesByBucket.set(bucket.key, values);
-      }
-    }
-  }
-
-  for (const opportunity of opportunities) {
-    const bucketKey = leadBucketById.get(opportunity.leadId);
-    if (!bucketKey) continue;
-    const row = rowsByBucket.get(bucketKey);
-    if (!row) continue;
-    row.opportunities += 1;
-    if (opportunity.stage?.isWon) row.wonOpportunities += 1;
-  }
-
-  const bucketOrder = new Map([
-    ["never_or_initial_assignment", 0],
-    ["reassigned_once", 1],
-    ["reassigned_multiple", 2],
-  ]);
-  const rows = [...rowsByBucket.entries()]
-    .map(([key, row]) => {
-      const firstResponseMinutes = firstResponseMinutesByBucket.get(key) ?? [];
-      return {
-        ...row,
-        avgFirstResponseMinutes: firstResponseMinutes.length > 0
-          ? firstResponseMinutes.reduce((sum, value) => sum + value, 0) / firstResponseMinutes.length
-          : null,
-        opportunityConversionRate: row.leads > 0 ? row.opportunities / row.leads : null,
-        wonConversionRate: row.leads > 0 ? row.wonOpportunities / row.leads : null,
-        responseBreachRate: row.leads > 0 ? row.responseBreaches / row.leads : null,
-      };
-    })
-    .sort((a, b) => {
-      const aKey = reassignmentBucket(a.assignmentEventCountMin).key;
-      const bKey = reassignmentBucket(b.assignmentEventCountMin).key;
-      return (bucketOrder.get(aKey) ?? 99) - (bucketOrder.get(bKey) ?? 99);
-    });
-
-  return {
-    reportKey: "reassignment_impact",
-    generatedAt: generatedAt.toISOString(),
-    thresholdHours: normalizedThresholdHours,
-    totals: rows.reduce(
-      (totals, row) => ({
-        leads: totals.leads + row.leads,
-        opportunities: totals.opportunities + row.opportunities,
-        wonOpportunities: totals.wonOpportunities + row.wonOpportunities,
-        responseBreaches: totals.responseBreaches + row.responseBreaches,
-      }),
-      { leads: 0, opportunities: 0, wonOpportunities: 0, responseBreaches: 0 }
-    ),
-    rows,
-  };
+  const totals = { leads: 0, opportunities: 0, wonOpportunities: 0, responseBreaches: 0 };
+  for (const row of rows) for (const key of Object.keys(totals) as Array<keyof typeof totals>) totals[key] += row[key];
+  return { reportKey: "reassignment_impact", generatedAt: generatedAt.toISOString(), thresholdHours: hours, thresholdMinutes: hours * 60, firstResponse: info, totals, rows };
 }
 
+// One row for every day, week or month in the range, empty ones included, by the workspace's
+// calendar. Without dates the range runs from the first activity to today. The first and last rows
+// stop at the chosen dates, so a part week isn't read as a whole one.
 export function calculateActivityCallVolumeTrendReport(
-  activities: any[],
+  activities: ReportActivity[],
   grain: "day" | "week" | "month",
-  startDate: string | null | undefined,
-  endDate: string | null | undefined,
-  generatedAt: Date
+  from: string | null | undefined,
+  to: string | null | undefined,
+  generatedAt: Date,
+  timeZone = "UTC",
 ): ActivityCallVolumeTrendReport {
   const normalizedGrain = ["day", "week", "month"].includes(grain) ? grain : "day";
-  const start = startDate ? startOfDay(new Date(startDate)) : null;
-  const end = endDate ? endOfDay(new Date(endDate)) : null;
-  const rowsByPeriod = new Map<string, ActivityCallVolumeTrendRow>();
+  const counts = () => ({ activities: 0, calls: 0, dispositions: 0, botCalls: 0, completed: 0, overdue: 0 });
+  const totals = counts();
+  const dated = activities
+    .map((activity) => ({ activity, day: workspaceDay(activity.createdAt, timeZone) }))
+    .filter(({ day }) => !(from && day < from) && !(to && day > to))
+    .sort((a, b) => a.day.localeCompare(b.day));
 
-  for (const activity of activities) {
-    if (!activity.createdAt) continue;
-    const createdAt = new Date(activity.createdAt);
-    if (Number.isNaN(createdAt.getTime())) continue;
-    if (start && createdAt < start) continue;
-    if (end && createdAt > end) continue;
-
-    const period = getPeriodRange(createdAt, normalizedGrain);
-    const key = period.start.toISOString();
-    const row = rowsByPeriod.get(key) ?? {
-      periodStart: period.start.toISOString(),
-      periodEnd: period.end.toISOString(),
-      activities: 0,
-      calls: 0,
-      completed: 0,
-      overdue: 0,
-      byType: {},
-    };
-
-    const typeName = normalizeDimension(activity.type?.name ?? activity.activityType?.name);
-    row.activities += 1;
-    row.byType[typeName] = (row.byType[typeName] ?? 0) + 1;
-    if (isCallActivity(activity)) row.calls += 1;
-    if (activity.completedAt) row.completed += 1;
-    if (!activity.completedAt && activity.dueAt && new Date(activity.dueAt).getTime() < generatedAt.getTime()) {
-      row.overdue += 1;
+  const today = workspaceDay(generatedAt, timeZone);
+  const first = from ?? dated[0]?.day ?? today;
+  const latest = dated[dated.length - 1]?.day ?? first;
+  const last = [to && to < today ? to : today, latest].sort()[1];
+  const rowsByStart = new Map<string, ActivityCallVolumeTrendRow>();
+  if (from || dated.length > 0) {
+    for (const bucket of bucketsBetween(first, last, normalizedGrain)) {
+      rowsByStart.set(bucket.start, {
+        periodStart: from && bucket.start < from ? from : bucket.start,
+        periodEnd: to && bucket.end > to ? to : bucket.end,
+        ...counts(),
+        byType: {},
+      });
     }
-
-    rowsByPeriod.set(key, row);
   }
 
-  const rows = [...rowsByPeriod.values()].sort(
-    (a, b) => new Date(a.periodStart).getTime() - new Date(b.periodStart).getTime()
-  );
+  for (const { activity, day } of dated) {
+    const row = rowsByStart.get(bucketOf(day, normalizedGrain).start);
+    if (!row) continue;
+    const typeName = normalizeDimension(activity.typeName);
+    const number = activity.count ?? 1;
+    row.byType[typeName] = (row.byType[typeName] ?? 0) + number;
+    for (const count of [row, totals]) {
+      count.activities += number;
+      if (activity.kind === "CALL") count.calls += number;
+      else if (activity.kind === "DISPOSITION") count.dispositions += number;
+      else if (activity.kind === "BOT_CALL") count.botCalls += number;
+      if (activity.completedAt) count.completed += number;
+      else if (activity.dueAt && new Date(activity.dueAt).getTime() < generatedAt.getTime()) count.overdue += number;
+    }
+  }
 
-  return {
-    reportKey: "activity_call_volume_trends",
-    generatedAt: generatedAt.toISOString(),
-    grain: normalizedGrain,
-    rows,
-  };
+  return { reportKey: "activity_call_volume_trends", generatedAt: generatedAt.toISOString(), grain: normalizedGrain, totals, rows: [...rowsByStart.values()] };
 }
 
 export function calculateCommissionPayoutSummaryReport(
@@ -3021,7 +2802,8 @@ export function calculateCohortReport(
   grain: "week" | "month",
   generatedAt: Date,
   dimension: CohortDimension = "CREATED_DATE",
-  dimensionValueByLeadId?: Map<string, string>
+  dimensionValueByLeadId?: Map<string, string>,
+  timeZone = "UTC",
 ): CohortReport {
   const normalizedGrain = grain === "week" ? "week" : "month";
   const stageDefinitions = opportunityTypes
@@ -3029,10 +2811,11 @@ export function calculateCohortReport(
       id: stage.id,
       name: stage.name,
       order: Number(stage.order ?? 0),
+      typeId: type.id ?? null,
+      typeName: type.name ?? null,
     })))
     .sort((a: any, b: any) => a.order - b.order || a.name.localeCompare(b.name));
   const stageById = new Map(stageDefinitions.map((stage: any) => [stage.id, stage]));
-  const leadById = new Map(leads.map((lead) => [lead.id, lead]));
   const opportunitiesByLeadId = new Map<string, any[]>();
   const opportunityById = new Map(opportunities.map((opportunity) => [opportunity.id, opportunity]));
 
@@ -3066,8 +2849,8 @@ export function calculateCohortReport(
   }
 
   const cohorts = new Map<string, {
-    start: Date | null;
-    end: Date | null;
+    start: string | null;
+    end: string | null;
     label: string;
     leads: number;
     opportunities: number;
@@ -3082,11 +2865,11 @@ export function calculateCohortReport(
 
     let key: string;
     let label: string;
-    let periodStart: Date | null = null;
-    let periodEnd: Date | null = null;
+    let periodStart: string | null = null;
+    let periodEnd: string | null = null;
     if (dimension === "CREATED_DATE") {
-      const period = getPeriodRange(createdAt, normalizedGrain);
-      key = period.start.toISOString();
+      const period = bucketOf(workspaceDay(createdAt, timeZone), normalizedGrain);
+      key = period.start;
       label = key;
       periodStart = period.start;
       periodEnd = period.end;
@@ -3129,14 +2912,14 @@ export function calculateCohortReport(
   // the most useful ordering for comparing segments.
   const sortedCohorts =
     dimension === "CREATED_DATE"
-      ? [...cohorts.values()].sort((a, b) => (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0))
+      ? [...cohorts.values()].sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""))
       : [...cohorts.values()].sort((a, b) => b.leads - a.leads);
 
   const rows = sortedCohorts.map((cohort) => ({
-    cohortKey: cohort.start ? cohort.start.toISOString() : cohort.label,
+    cohortKey: cohort.start ?? cohort.label,
     cohortLabel: cohort.label,
-    cohortStart: cohort.start ? cohort.start.toISOString() : null,
-    cohortEnd: cohort.end ? cohort.end.toISOString() : null,
+    cohortStart: cohort.start,
+    cohortEnd: cohort.end,
     leads: cohort.leads,
     opportunities: cohort.opportunities,
     stages: stageDefinitions.map((stage: any) => {
@@ -3145,6 +2928,8 @@ export function calculateCohortReport(
       return {
         stageId: stage.id,
         stageName: stage.name,
+        opportunityTypeId: stage.typeId,
+        opportunityTypeName: stage.typeName,
         order: stage.order,
         leadsReached,
         reachRate: cohort.leads > 0 ? leadsReached / cohort.leads : null,
@@ -3157,6 +2942,7 @@ export function calculateCohortReport(
     reportKey: "cohort_funnel_progression",
     generatedAt: generatedAt.toISOString(),
     dimension,
+    availableDimensions: availableCohortDimensions(),
     grain: normalizedGrain,
     rows,
   };
@@ -3174,13 +2960,17 @@ export function calculateDataQualityReport(
     slaBreachCount?: number;
     opportunities?: any[];
     opportunityTypes?: any[];
+    // The records are read as stored (the checks count empty and shared values), so the names in
+    // the samples follow the viewer's field rules here.
+    leadNameHidden?: boolean;
+    opportunityTitleHidden?: (opportunityTypeId: string | null) => boolean;
   } = {}
 ): DataQualityReport {
   const attributionTouches = context.attributionTouches ?? [];
   const slaBreachCount = context.slaBreachCount ?? 0;
   const opportunities = context.opportunities ?? [];
   const opportunityTypes = context.opportunityTypes ?? [];
-  const normalizedStaleDays = Number.isFinite(staleDays) && staleDays > 0 ? staleDays : 30;
+  const normalizedStaleDays = Number.isFinite(staleDays) && staleDays > 0 ? staleDays : DEFAULT_STALE_DAYS;
   const staleCutoff = generatedAt.getTime() - normalizedStaleDays * 24 * 60 * 60 * 1000;
   const activitiesByLeadId = new Map<string, any[]>();
 
@@ -3239,10 +3029,8 @@ export function calculateDataQualityReport(
   // A touch with medium/campaign set but no source is a broken-tracking-link symptom --
   // UTM semantics only make sense once a source is known (medium/campaign qualify *which*
   // source, they don't stand alone).
-  const invalidUtmTouchIds = attributionTouches
-    .filter((touch) => isBlank(touch.source) && (!isBlank(touch.medium) || !isBlank(touch.campaign)))
-    .map((touch) => touch.id)
-    .filter(Boolean);
+  const invalidUtmTouches = attributionTouches.filter((touch) => isBlank(touch.source) && (!isBlank(touch.medium) || !isBlank(touch.campaign)));
+  const invalidUtmTouchIds = invalidUtmTouches.map((touch) => touch.id).filter(Boolean);
 
   // Deliberately fixed, not tenant-configurable in this pass (see checklist changelog):
   // an Opportunity past its type's first stage should have moved past "no amount estimated
@@ -3256,6 +3044,16 @@ export function calculateDataQualityReport(
     })
     .map((opportunity) => opportunity.id);
 
+  const leadNames = new Map(leads.map((lead) => [lead.id, context.leadNameHidden ? null : lead.name ?? null]));
+  const opportunityNames = new Map(opportunities.map((opportunity) => [opportunity.id, context.opportunityTitleHidden?.(opportunity.opportunityTypeId ?? null) ? null : opportunity.title ?? opportunity.name ?? null]));
+  const issue = (type: string, label: string, count: number, ids: string[], records = ids.map((id) => ({ id, recordType: "LEAD" as "LEAD" | "OPPORTUNITY" }))): DataQualityIssue => ({
+    type,
+    label,
+    count,
+    sampleLeadIds: ids.slice(0, 10),
+    sampleRecords: records.slice(0, 10).map((record) => ({ ...record, name: (record.recordType === "LEAD" ? leadNames : opportunityNames).get(record.id) ?? null })),
+  });
+
   const issues: DataQualityIssue[] = [
     issue("duplicate_email", "Duplicate email groups", duplicateEmailGroups.length, duplicateEmailGroups.flat().map((lead) => lead.id)),
     issue("duplicate_phone", "Duplicate phone groups", duplicatePhoneGroups.length, duplicatePhoneGroups.flat().map((lead) => lead.id)),
@@ -3264,13 +3062,15 @@ export function calculateDataQualityReport(
     issue("missing_owner", "Leads missing owner", missingOwnerLeadIds.length, missingOwnerLeadIds),
     issue("missing_email", "Leads missing email", missingEmailLeadIds.length, missingEmailLeadIds),
     issue("missing_phone", "Leads missing phone", missingPhoneLeadIds.length, missingPhoneLeadIds),
-    issue("invalid_utm_combination", "Attribution touches with medium/campaign but no source", invalidUtmTouchIds.length, invalidUtmTouchIds),
+    issue("invalid_utm_combination", "Attribution touches with medium/campaign but no source", invalidUtmTouchIds.length, invalidUtmTouchIds,
+      invalidUtmTouches.filter((touch) => touch.recordId).map((touch) => ({ id: touch.recordId, recordType: touch.recordType }))),
     issue("sla_breaches", "Open tasks in SLA breach", slaBreachCount, []),
     issue(
       "stage_required_fields",
       "Opportunities past first stage missing amount",
       opportunitiesMissingStageRequiredFieldIds.length,
       opportunitiesMissingStageRequiredFieldIds,
+      opportunitiesMissingStageRequiredFieldIds.map((id) => ({ id, recordType: "OPPORTUNITY" })),
     ),
   ];
 
@@ -3278,6 +3078,7 @@ export function calculateDataQualityReport(
     reportKey: "data_quality",
     generatedAt: generatedAt.toISOString(),
     staleDays: normalizedStaleDays,
+    staleDefinition: staleDefinition(normalizedStaleDays),
     totals: {
       totalLeads: leads.length,
       duplicateEmailGroups: duplicateEmailGroups.length,
@@ -3300,7 +3101,7 @@ function reassignmentBucket(eventCount: number) {
   if (eventCount <= 1) {
     return {
       key: "never_or_initial_assignment",
-      label: "Never or initial assignment",
+      label: "Never reassigned",
       min: 0,
       max: 1,
     };
@@ -3319,42 +3120,6 @@ function reassignmentBucket(eventCount: number) {
     min: 3,
     max: null,
   };
-}
-
-function isCallActivity(activity: any) {
-  const typeName = String(activity.type?.name ?? activity.activityType?.name ?? "").toLowerCase();
-  return typeName.includes("call") || typeName.includes("phone");
-}
-
-function startOfDay(date: Date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function endOfDay(date: Date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
-}
-
-function getPeriodRange(date: Date, grain: "day" | "week" | "month") {
-  if (grain === "month") {
-    const start = new Date(date.getFullYear(), date.getMonth(), 1);
-    const end = new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59, 999);
-    return { start, end };
-  }
-
-  if (grain === "week") {
-    const start = startOfDay(date);
-    const day = start.getDay();
-    start.setDate(start.getDate() - day);
-    const end = endOfDay(start);
-    end.setDate(start.getDate() + 6);
-    return { start, end };
-  }
-
-  return { start: startOfDay(date), end: endOfDay(date) };
-}
-
-function issue(type: string, label: string, count: number, leadIds: string[]): DataQualityIssue {
-  return { type, label, count, sampleLeadIds: leadIds.slice(0, 10) };
 }
 
 function groupLeadsByNormalizedValue(leads: any[], getValue: (lead: any) => string | null) {
@@ -3384,52 +3149,48 @@ function isBlank(value: unknown) {
 
 async function listTenantUsers(user: TenantUser) {
   if (!user.tenantId) return [];
-  return pgQuery('select id, name, email, "managerId", "teamId" from "User" where "tenantId" = $1', [user.tenantId]);
+  return pgQuery<any>(
+    `select u.id, u.name, u.email, u."managerId", u."teamId"::text as "teamId", t.name as "teamName"
+     from "User" u left join "Team" t on t.id::text = u."teamId"::text and t."tenantId"::text = u."tenantId"
+     where u."tenantId" = $1`,
+    [user.tenantId],
+  );
 }
 
-async function listAssignmentEventsForTenant(user: TenantUser) {
+// Every assignment is written twice, to AssignmentLog and to the audit log, and counting both made
+// each one look like a reassignment. AssignmentLog is the record; an audit entry counts only where
+// it has no partner there (older data).
+const ASSIGNMENTS_SQL = `select "entityType", "entityId", "assignedToId", "assignedAt" from "AssignmentLog" where "tenantId" = $1
+     union all
+     select audit."entityType", audit."entityId", coalesce(audit.diff -> 'after' ->> 'ownerId', audit."userId"), audit."createdAt"
+     from "AuditLog" audit
+     where audit."tenantId" = $1 and audit.action = 'ASSIGN'
+       and not exists (
+         select 1 from "AssignmentLog" log
+         where log."tenantId" = $1 and log."entityId" = audit."entityId"
+           and log."assignedAt" between audit."createdAt" - interval '1 minute' and audit."createdAt" + interval '1 minute')`;
+
+async function listAssignmentEventsForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS) {
   if (!user.tenantId) return [];
-
-  const [assignmentLogs, auditLogs] = await Promise.all([
-    pgQuery<any>(
-      `select id, "entityType", "entityId", "assignedToId", "assignedById", reason, "assignedAt"
-       from "AssignmentLog"
-       where "tenantId" = $1`,
-      [user.tenantId],
-    ),
-    pgQuery<any>(
-      `select id, "entityType", "entityId", "userId", diff, "createdAt"
-       from "AuditLog"
-       where "tenantId" = $1 and action = 'ASSIGN'`,
-      [user.tenantId],
-    ),
-  ]);
-
-  return [
-    ...assignmentLogs.map((row: any) => ({
-      id: row.id,
-      entityType: row.entityType,
-      entityId: row.entityId,
-      assignedToId: row.assignedToId,
-      assignedById: row.assignedById,
-      reason: row.reason,
-      assignedAt: row.assignedAt,
-      source: "AssignmentLog",
-    })),
-    ...auditLogs.map((row: any) => ({
-      id: row.id,
-      entityType: row.entityType,
-      entityId: row.entityId,
-      assignedToId: row.userId,
-      assignedById: null,
-      reason: row.diff?.reason ?? null,
-      assignedAt: row.createdAt,
-      source: "AuditLog",
-    })),
-  ].sort((a, b) => new Date(a.assignedAt).getTime() - new Date(b.assignedAt).getTime());
+  const values: unknown[] = [user.tenantId];
+  const dates = andWhere(values, await dateRangeWhere(user, filters, '"assignedAt"'));
+  return reportRows<{ entityType: string; entityId: string; assignedToId: string; assignedAt: Date | string }>(
+    `select * from (${ASSIGNMENTS_SQL}) assignments where true${dates}`,
+    values,
+  );
 }
 
-async function listCommissionPayoutSummaryInputs(user: TenantUser) {
+// How many times each lead was assigned, whenever that was; leads assigned once or never are left out.
+async function listReassignedLeads(user: TenantUser) {
+  if (!user.tenantId) return [];
+  return reportRows<{ entityType: string; entityId: string; count: number }>(
+    `select 'LEAD' as "entityType", "entityId", count(*)::int as count from (${ASSIGNMENTS_SQL}) assignments
+     where upper("entityType") = 'LEAD' and "entityId" is not null group by "entityId" having count(*) > 1`,
+    [user.tenantId],
+  );
+}
+
+async function listCommissionPayoutSummaryInputs(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS) {
   if (!user.tenantId) {
     return { ledgerEntries: [], payouts: [], invoices: [], cycles: [], partners: [], partnerScoped: false };
   }
@@ -3439,26 +3200,17 @@ async function listCommissionPayoutSummaryInputs(user: TenantUser) {
 
   const partnerClause = partnerId ? ' and "partnerId" = $2' : "";
   const partnerValues = partnerId ? [user.tenantId, partnerId] : [user.tenantId];
+  // Commission by the day it was earned, payouts by the day they were made, invoices by their date.
+  const inRange = async (columns: string, table: string, dateColumn: string) => {
+    const values: unknown[] = [...partnerValues];
+    const dates = andWhere(values, await dateRangeWhere(user, filters, dateColumn));
+    return pgQuery<any>(`select ${columns} from "${table}" where "tenantId" = $1${partnerClause}${dates}`, values);
+  };
   const profileClause = partnerId ? ' and "userId" = $2' : "";
   const [ledgerEntries, payouts, invoices, cycles, partners] = await Promise.all([
-    pgQuery<any>(
-      `select id, "partnerId", "entryType", "commissionAmount", "createdAt"
-       from "CommissionLedger"
-       where "tenantId" = $1${partnerClause}`,
-      partnerValues,
-    ),
-    pgQuery<any>(
-      `select id, "partnerId", "totalCommissionAmount", status, "payoutCycleId", "invoiceId", "createdAt"
-       from "Payout"
-       where "tenantId" = $1${partnerClause}`,
-      partnerValues,
-    ),
-    pgQuery<any>(
-      `select id, "partnerId", "payoutId", "totalAmount", "invoiceDate", "invoiceNumber"
-       from "PartnerInvoice"
-       where "tenantId" = $1${partnerClause}`,
-      partnerValues,
-    ),
+    inRange('id, "partnerId", "entryType", "commissionAmount", "createdAt"', "CommissionLedger", '"createdAt"'),
+    inRange('id, "partnerId", "totalCommissionAmount", status, "payoutCycleId", "invoiceId", "createdAt"', "Payout", '"createdAt"'),
+    inRange('id, "partnerId", "payoutId", "totalAmount", "invoiceDate", "invoiceNumber"', "PartnerInvoice", '"invoiceDate"'),
     pgQuery<any>(
       `select id, "cycleLabel", "startDate", "endDate", status
        from "PayoutCycle"
@@ -3499,14 +3251,15 @@ async function listOpportunityStageHistoryForTenant(user: TenantUser, opportunit
   if (!user.tenantId || opportunityIds.length === 0) return [];
 
   const rows: any[] = [];
-  for (let index = 0; index < opportunityIds.length; index += 100) {
-    const chunk = opportunityIds.slice(index, index + 100);
-    rows.push(...await pgQuery<any>(
-      `select id, "opportunityId", "fromStageId", "toStageId", "changedAt"
+  for (let index = 0; index < opportunityIds.length; index += 5000) {
+    const changes = await pgQuery<any>(
+      `select "opportunityId", "toStageId", "changedAt"
        from "OpportunityStageHistory"
        where "tenantId" = $1 and "opportunityId" = any($2::text[])`,
-      [user.tenantId, chunk],
-    ));
+      [user.tenantId, opportunityIds.slice(index, index + 5000)],
+    );
+    for (const change of changes) rows.push(change);
+    if (rows.length > REPORT_ROW_LIMIT * 2) throw new ReportTooLargeError(REPORT_ROW_LIMIT * 2);
   }
   return rows;
 }
@@ -3533,10 +3286,12 @@ async function listRequiredLeadFieldsForTenant(user: TenantUser) {
   );
 }
 
-async function listLeadCustomFieldValuesForTenant(user: TenantUser) {
+// The leads' values of these custom fields.
+async function listLeadCustomFieldValuesForTenant(user: TenantUser, fieldIds: string[]) {
   if (!user.tenantId) return [];
-
-  return listCustomFieldValuesForTenant(user.tenantId);
+  const values: any[][] = [];
+  for (const id of fieldIds) values.push(await listCustomFieldValuesForTenant(user.tenantId, id));
+  return values.flat();
 }
 
 async function listCustomFieldValuesForTenant(tenantId: string, fieldDefinitionId?: string) {
@@ -3628,9 +3383,12 @@ export type NextBestActionPerformanceReport = {
   responseImpact: { responded: { total: number; convertedOrWon: number; rate: number }; noResponse: { total: number; convertedOrWon: number; rate: number } };
 };
 
-export async function getNextBestActionPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<NextBestActionPerformanceReport> {
+export async function getNextBestActionPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<NextBestActionPerformanceReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const empty: NextBestActionPerformanceReport = {
+  assertReportAccess(user, "next_best_action_performance");
+  const period = reportPeriod(filters);
+  const empty: WithPeriod<NextBestActionPerformanceReport> = {
+    period,
     reportKey: "next_best_action_performance",
     generatedAt: new Date().toISOString(),
     totals: { totalRecommendations: 0, totalResponded: 0, acceptedCount: 0, dismissedCount: 0, notUsefulCount: 0, snoozedCount: 0, acceptedRate: 0, completedCount: 0, completionRate: 0 },
@@ -3722,15 +3480,18 @@ export async function getNextBestActionPerformanceReportForTenant(user: TenantUs
       )
     : [];
 
-  return calculateNextBestActionPerformanceReport(recommendations, owners, new Date(), {
-    teams,
-    rules,
-    leadSources,
-    leadStatuses,
-    opportunityStages,
-    opportunityWonFlags,
-    suppressionBreakdown,
-  });
+  return {
+    ...calculateNextBestActionPerformanceReport(recommendations, owners, new Date(), {
+      teams,
+      rules,
+      leadSources,
+      leadStatuses,
+      opportunityStages,
+      opportunityWonFlags,
+      suppressionBreakdown,
+    }),
+    period,
+  };
 }
 
 export function calculateNextBestActionPerformanceReport(
@@ -3883,9 +3644,11 @@ export function calculateNextBestActionPerformanceReport(
 
 // --- Marketing Journey Performance ---
 
-export async function getJourneyPerformanceReportForTenant(user: TenantUser) {
+export async function getJourneyPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const empty = { reportKey: "journey_performance" as const, generatedAt: new Date().toISOString(), journeys: [] as any[] };
+  assertReportAccess(user, "journey_performance");
+  const period = reportPeriod(filters, {});
+  const empty = { reportKey: "journey_performance" as const, generatedAt: new Date().toISOString(), period, journeys: [] as any[] };
   if (!user.tenantId) return empty;
 
   const journeys = await pgQuery<any>(`select id, name, status from "MarketingJourney" where "tenantId" = $1`, [user.tenantId]);
@@ -3910,6 +3673,7 @@ export async function getJourneyPerformanceReportForTenant(user: TenantUser) {
   return {
     reportKey: "journey_performance" as const,
     generatedAt: new Date().toISOString(),
+    period,
     journeys: journeys.map((journey) => {
       const bucket = byJourney.get(journey.id) ?? { active: 0, exited: 0, converted: 0, unsubscribed: 0, failed: 0, total: 0 };
       return {
@@ -3944,12 +3708,14 @@ export async function getMarketingAttributionSummaryReportForTenant(
     | "TIME_DECAY"
     | "CAMPAIGN_SOURCE_OVERRIDE"
     | "CUSTOM_WEIGHTED" = "FIRST_TOUCH",
-  customWeights?: Record<string, number>
+  customWeights?: Record<string, number>,
+  filters: ReportFilters = NO_REPORT_FILTERS,
 ) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "marketing_attribution_summary");
   const { getAttributionSummaryForTenant } = await import("@/lib/server/marketing-journeys");
   const summary = await getAttributionSummaryForTenant(user, model, customWeights);
-  return { reportKey: "marketing_attribution_summary" as const, generatedAt: new Date().toISOString(), ...summary };
+  return { reportKey: "marketing_attribution_summary" as const, generatedAt: new Date().toISOString(), period: reportPeriod(filters, {}), ...summary };
 }
 
 // --- Attribution Explorer (gap checklist Module 17, item 13) ---
@@ -3966,12 +3732,39 @@ export async function getAttributionExplorerReportForTenant(
     | "TIME_DECAY"
     | "CAMPAIGN_SOURCE_OVERRIDE"
     | "CUSTOM_WEIGHTED" = "LINEAR",
-  customWeights?: Record<string, number>
+  customWeights?: Record<string, number>,
+  filters: ReportFilters = NO_REPORT_FILTERS,
 ) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "attribution_explorer");
   const { getAttributionExplorerForTenant } = await import("@/lib/server/marketing-journeys");
   const explorer = await getAttributionExplorerForTenant(user, model, customWeights);
-  return { reportKey: "attribution_explorer" as const, ...explorer };
+  // Spend and return are for admins and roles that see all records; the paths list single records.
+  const showSpend = canSeeSpendFigures(user);
+  const names = await visibleRecordNames(user, explorer.touchPaths);
+  return {
+    reportKey: "attribution_explorer" as const,
+    period: reportPeriod(filters, {}),
+    spendAvailable: showSpend && explorer.byJourney.some((row) => row.costBasis !== null),
+    ...explorer,
+    byJourney: showSpend ? explorer.byJourney : explorer.byJourney.map((row) => ({ ...row, costBasis: null, roi: null })),
+    touchPaths: explorer.touchPaths
+      .filter((path) => names.has(`${path.recordType}:${path.recordId}`))
+      .map((path) => ({ ...path, recordName: names.get(`${path.recordType}:${path.recordId}`) ?? null })),
+  };
+}
+
+// Names of the leads and opportunities in a list, only for records the viewer can open.
+async function visibleRecordNames(user: TenantUser, records: Array<{ recordType: string; recordId: string }>) {
+  const names = new Map<string, string | null>();
+  for (const [type, kind, column] of [["LEAD", "lead", "name"], ["OPPORTUNITY", "opportunity", "title"]] as const) {
+    const ids = [...new Set(records.filter((record) => record.recordType === type).map((record) => record.recordId))];
+    if (!ids.length) continue;
+    const scoped = await scopedRecordsSql(user, kind, NO_REPORT_FILTERS, `id, ${column} as name${kind === "lead" ? "" : `, "opportunityTypeId" as "typeId"`}`);
+    const rows = await pgQuery<{ id: string; name: string | null; typeId?: string | null }>(`select * from (${scoped.sql}) record where id = any($${scoped.values.length + 1}::text[])`, [...scoped.values, ids]);
+    for (const row of rows) names.set(`${type}:${row.id}`, isFieldHidden(user as any, kind === "lead" ? "leads" : "opportunities", column, row.typeId ?? null) ? null : row.name);
+  }
+  return names;
 }
 
 // --- Sender Reputation (gap checklist Module 8, item 19) ---
@@ -3979,17 +3772,22 @@ export async function getAttributionExplorerReportForTenant(
 // route at /api/communications/webhooks/[channel]) with no fixed vocabulary in this codebase --
 // bounce/complaint/unsubscribe signals are detected via pattern matching on that text rather
 // than an exact-match enum, since different providers name these events differently.
-export async function getSenderReputationReportForTenant(user: TenantUser, days = 30) {
+export async function getSenderReputationReportForTenant(user: TenantUser, days = 30, filters: ReportFilters = NO_REPORT_FILTERS) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "sender_reputation");
+  const timeZone = await getTenantTimeZone(user.tenantId);
+  const window = dayKeysEndingToday(days, new Date(), timeZone);
+  const period = reportPeriod(filters, {}, { from: window[0], to: window[window.length - 1] }, `This report always covers the last ${days} days.`);
   const empty = {
     reportKey: "sender_reputation" as const,
     generatedAt: new Date().toISOString(),
     windowDays: days,
+    period,
     byChannel: [] as any[],
     topFailureReasons: [] as any[],
   };
   if (!user.tenantId) return empty;
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const since = startOfWorkspaceDay(window[0], timeZone).toISOString();
 
   const outboxStats = await pgQuery<any>(
     `select channel,
@@ -4031,6 +3829,7 @@ export async function getSenderReputationReportForTenant(user: TenantUser, days 
     reportKey: "sender_reputation" as const,
     generatedAt: new Date().toISOString(),
     windowDays: days,
+    period,
     byChannel: outboxStats.map((row: any) => {
       const events = eventsByChannel.get(row.channel) ?? { bounced: 0, complained: 0, unsubscribed: 0 };
       const sent = Number(row.sent ?? 0);
@@ -4048,7 +3847,7 @@ export async function getSenderReputationReportForTenant(user: TenantUser, days 
         complaintRate: sent > 0 ? Math.round((Number(events.complained ?? 0) / sent) * 10000) / 100 : 0,
       };
     }),
-    topFailureReasons: topFailureReasons.map((row: any) => ({ channel: row.channel, reason: row.error, count: row.count })),
+    topFailureReasons: topFailureReasons.map((row: any) => ({ channel: row.channel, reason: hideContactsInText(user as any, row.error), count: row.count })),
   };
 }
 
@@ -4056,38 +3855,31 @@ export async function getSenderReputationReportForTenant(user: TenantUser, days 
 // Cost-per-send/click/reply and ROI, sourced from MarketingCostEntry + attribution touches.
 // Deliberately NOT payout/commission-integrated -- revenue is Opportunity.amount for won deals
 // attributed to a journey, not a downstream commission calculation (see marketing-cost.ts).
-export async function getCampaignRoiReportForTenant(user: TenantUser) {
+export async function getCampaignRoiReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  assertSensitiveReportAccess(user, "campaign_roi");
-  const empty = { reportKey: "campaign_roi" as const, generatedAt: new Date().toISOString(), journeys: [] as any[] };
-  if (!user.tenantId) return empty;
+  assertReportAccess(user, "campaign_roi");
+  const period = reportPeriod(filters, {});
+  if (!user.tenantId) return { reportKey: "campaign_roi" as const, generatedAt: new Date().toISOString(), period, spendAvailable: false, journeys: [] as any[] };
   const { getScopeCostSummary } = await import("@/lib/server/marketing-cost");
 
   const journeys = await pgQuery<any>(`select id, name, status from "MarketingJourney" where "tenantId" = $1 order by "createdAt" desc`, [
     user.tenantId,
   ]);
-  const rows = [];
+  const rows: any[] = [];
   for (const journey of journeys) {
     const cost = await getScopeCostSummary(user, "JOURNEY", journey.id);
     rows.push({ journeyId: journey.id, journeyName: journey.name, status: journey.status, ...cost });
   }
-  return { reportKey: "campaign_roi" as const, generatedAt: new Date().toISOString(), journeys: rows };
+  // Nobody entered what was spent: no spend, cost or return columns rather than columns of blanks.
+  const spendAvailable = rows.some((row) => Number(row.actualSpend) > 0 || Number(row.plannedBudget) > 0);
+  if (!spendAvailable) for (const row of rows) for (const key of ["actualSpend", "plannedBudget", "costBasis", "costPerSend", "roi"]) delete row[key];
+  return { reportKey: "campaign_roi" as const, generatedAt: new Date().toISOString(), period, spendAvailable, journeys: rows };
 }
 
-// --- Telephony Call Performance ---
-// Module 15's audit found that despite TelephonyCallLog capturing real duration/status/
-// provider/direction/agent data on every call, no report anywhere used any of it -- the one
-// existing call-related report (calculateActivityCallVolumeTrendReport, above) classifies
-// "is this a call" via a substring match on the Activity type name, a time-series/volume
-// view, not a quality/performance one. This is a new, complementary report specifically for
-// answer rate, talk time, and per-agent call performance -- the metrics genuinely require
-// TelephonyCallLog's own columns and can't be derived from the Activity heuristic at all.
-
-const ANSWERED_CALL_STATUSES = new Set(["completed"]);
-const MISSED_CALL_STATUSES = new Set(["missed", "no-answer"]);
-const FAILED_CALL_STATUSES = new Set(["failed", "busy"]);
-const VOICEMAIL_CALL_STATUSES = new Set(["voicemail"]);
-const TERMINAL_CALL_STATUSES = new Set([...ANSWERED_CALL_STATUSES, ...MISSED_CALL_STATUSES, ...FAILED_CALL_STATUSES, ...VOICEMAIL_CALL_STATUSES]);
+// --- Call results ---
+// Answer rate, talk time and each person's calls, from the call log. What counts as connected is
+// decided in reports/calls/definitions.ts, for this report and the counsellor reports alike.
+// Voice bot calls are left out and given on their own.
 
 export type TelephonyCallPerformanceReport = {
   reportKey: "telephony_call_performance";
@@ -4096,16 +3888,21 @@ export type TelephonyCallPerformanceReport = {
     totalCalls: number;
     inbound: number;
     outbound: number;
-    answered: number;
+    answered: number; // connected: answered, with some talk time
+    goodConversations: number;
+    noTalkTime: number; // answered, but nobody spoke
     missed: number;
     failed: number;
     voicemail: number;
     inProgressOrUnknown: number;
-    answerRate: number;
+    botCalls: number; // not in totalCalls or any other figure here
+    answerRate: number; // connected out of the calls that have ended
     avgDurationSeconds: number;
     totalTalkTimeSeconds: number;
   };
-  byAgent: Array<{ agentId: string | null; agentName: string; totalCalls: number; answered: number; answerRate: number; avgDurationSeconds: number }>;
+  goodConversationSeconds: number;
+  talkTimeOnly: boolean; // every connected call's length is known to leave ringing out
+  byAgent: Array<{ agentId: string | null; agentName: string; totalCalls: number; answered: number; goodConversations: number; answerRate: number; avgDurationSeconds: number; talkSeconds: number }>;
   byStatus: Array<{ status: string; count: number }>;
   byProvider: Array<{ provider: string; count: number }>;
 };
@@ -4113,86 +3910,71 @@ export type TelephonyCallPerformanceReport = {
 export function calculateTelephonyCallPerformanceReport(
   callLogs: any[],
   users: any[],
-  generatedAt: Date
+  generatedAt: Date,
+  options: { botCalls?: number; goodConversationSeconds?: number } = {},
 ): TelephonyCallPerformanceReport {
   const userNameById = new Map(users.map((user) => [user.id, user.name || user.email || "Unknown"]));
-
-  let inbound = 0;
-  let outbound = 0;
-  let answered = 0;
-  let missed = 0;
-  let failed = 0;
-  let voicemail = 0;
-  let inProgressOrUnknown = 0;
-  let totalTalkTimeSeconds = 0;
-  let answeredWithDurationCount = 0;
-
+  const goodSeconds = options.goodConversationSeconds ?? DEFAULT_GOOD_CONVERSATION_SECONDS;
+  const results = { CONNECTED: 0, NO_TALK_TIME: 0, MISSED: 0, FAILED: 0, VOICEMAIL: 0, IN_PROGRESS: 0 };
+  let [inbound, finished, good, talkSeconds] = [0, 0, 0, 0];
   const statusCounts = new Map<string, number>();
   const providerCounts = new Map<string, number>();
-  const agentStats = new Map<string, { agentId: string | null; totalCalls: number; answered: number; talkTimeSeconds: number; answeredWithDuration: number }>();
+  const people = new Map<string, { agentId: string | null; totalCalls: number; finished: number; answered: number; good: number; talkSeconds: number }>();
 
   for (const log of callLogs) {
     const status = String(log.status ?? "unknown");
     statusCounts.set(status, (statusCounts.get(status) ?? 0) + 1);
     const provider = String(log.provider ?? "unknown");
     providerCounts.set(provider, (providerCounts.get(provider) ?? 0) + 1);
-
     if (String(log.direction ?? "").toUpperCase() === "INBOUND") inbound += 1;
-    else outbound += 1;
 
-    const duration = typeof log.duration === "number" ? log.duration : Number(log.duration);
-    const hasDuration = Number.isFinite(duration) && duration > 0;
-
-    if (ANSWERED_CALL_STATUSES.has(status)) {
-      answered += 1;
-      if (hasDuration) {
-        totalTalkTimeSeconds += duration;
-        answeredWithDurationCount += 1;
-      }
-    } else if (MISSED_CALL_STATUSES.has(status)) missed += 1;
-    else if (FAILED_CALL_STATUSES.has(status)) failed += 1;
-    else if (VOICEMAIL_CALL_STATUSES.has(status)) voicemail += 1;
-    else inProgressOrUnknown += 1;
-
-    const agentKey = log.agentId ? String(log.agentId) : "__unassigned";
-    const agentStat = agentStats.get(agentKey) ?? { agentId: log.agentId ?? null, totalCalls: 0, answered: 0, talkTimeSeconds: 0, answeredWithDuration: 0 };
-    agentStat.totalCalls += 1;
-    if (ANSWERED_CALL_STATUSES.has(status)) {
-      agentStat.answered += 1;
-      if (hasDuration) {
-        agentStat.talkTimeSeconds += duration;
-        agentStat.answeredWithDuration += 1;
-      }
-    }
-    agentStats.set(agentKey, agentStat);
+    const result = callResult(log);
+    results[result] += 1;
+    const person = people.get(log.agentId ?? "") ?? { agentId: log.agentId ?? null, totalCalls: 0, finished: 0, answered: 0, good: 0, talkSeconds: 0 };
+    people.set(log.agentId ?? "", person);
+    person.totalCalls += 1;
+    if (isFinishedCall(log)) { finished += 1; person.finished += 1; }
+    if (result !== "CONNECTED") continue;
+    const seconds = callSeconds(log);
+    talkSeconds += seconds;
+    person.answered += 1;
+    person.talkSeconds += seconds;
+    if (seconds >= goodSeconds) { good += 1; person.good += 1; }
   }
 
-  const terminalCalls = answered + missed + failed + voicemail;
-
+  const rate = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
+  const mean = (seconds: number, calls: number) => (calls > 0 ? Math.round(seconds / calls) : 0);
   return {
     reportKey: "telephony_call_performance",
     generatedAt: generatedAt.toISOString(),
     totals: {
       totalCalls: callLogs.length,
       inbound,
-      outbound,
-      answered,
-      missed,
-      failed,
-      voicemail,
-      inProgressOrUnknown,
-      answerRate: terminalCalls > 0 ? Math.round((answered / terminalCalls) * 1000) / 10 : 0,
-      avgDurationSeconds: answeredWithDurationCount > 0 ? Math.round(totalTalkTimeSeconds / answeredWithDurationCount) : 0,
-      totalTalkTimeSeconds,
+      outbound: callLogs.length - inbound,
+      answered: results.CONNECTED,
+      goodConversations: good,
+      noTalkTime: results.NO_TALK_TIME,
+      missed: results.MISSED,
+      failed: results.FAILED,
+      voicemail: results.VOICEMAIL,
+      inProgressOrUnknown: results.IN_PROGRESS,
+      botCalls: options.botCalls ?? 0,
+      answerRate: rate(results.CONNECTED, finished),
+      avgDurationSeconds: mean(talkSeconds, results.CONNECTED),
+      totalTalkTimeSeconds: talkSeconds,
     },
-    byAgent: [...agentStats.entries()]
-      .map(([agentKey, stat]) => ({
-        agentId: stat.agentId,
-        agentName: stat.agentId ? (userNameById.get(stat.agentId) ?? "Unknown") : "Unassigned",
-        totalCalls: stat.totalCalls,
-        answered: stat.answered,
-        answerRate: stat.totalCalls > 0 ? Math.round((stat.answered / stat.totalCalls) * 1000) / 10 : 0,
-        avgDurationSeconds: stat.answeredWithDuration > 0 ? Math.round(stat.talkTimeSeconds / stat.answeredWithDuration) : 0,
+    goodConversationSeconds: goodSeconds,
+    talkTimeOnly: isTalkTimeOnly([...new Set(callLogs.filter((log) => callResult(log) === "CONNECTED").map((log) => log.provider))]),
+    byAgent: [...people.values()]
+      .map((person) => ({
+        agentId: person.agentId,
+        agentName: person.agentId ? (userNameById.get(person.agentId) ?? "Unknown") : "Unassigned",
+        totalCalls: person.totalCalls,
+        answered: person.answered,
+        goodConversations: person.good,
+        answerRate: rate(person.answered, person.finished),
+        avgDurationSeconds: mean(person.talkSeconds, person.answered),
+        talkSeconds: person.talkSeconds,
       }))
       .sort((a, b) => b.totalCalls - a.totalCalls),
     byStatus: [...statusCounts.entries()].map(([status, count]) => ({ status, count })).sort((a, b) => b.count - a.count),
@@ -4200,38 +3982,21 @@ export function calculateTelephonyCallPerformanceReport(
   };
 }
 
-async function telephonyCallLogs(user: TenantUser, filters: ReportFilters) {
-  const values: unknown[] = [user.tenantId];
-  let where = `"tenantId" = $1${andWhere(values, await dateRangeWhere(user, filters, '"startedAt"'))}`;
-  if (filters.ownerIds) {
-    values.push(filters.ownerIds);
-    where += ` and "agentId" = any($${values.length}::text[])`;
-  }
-  if (filters.teamId) {
-    values.push(filters.teamId);
-    where += ` and "agentId" in (select id from "User" where "tenantId" = $1 and "teamId"::text = $${values.length})`;
-  }
-  return pgQuery<any>(
-    `select id, provider, "callId", direction, status, duration, "agentId", "leadId", "opportunityId", "startedAt"
-     from "TelephonyCallLog" where ${where}`,
-    values,
-  );
-}
-
-export async function getTelephonyCallPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<TelephonyCallPerformanceReport> {
+export async function getTelephonyCallPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<TelephonyCallPerformanceReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  if (!user.tenantId) return calculateTelephonyCallPerformanceReport([], [], new Date());
+  assertReportAccess(user, "telephony_call_performance");
+  const period = reportPeriod(filters);
+  if (!user.tenantId) return { ...calculateTelephonyCallPerformanceReport([], [], new Date()), period };
   await assertTenantModule(user, "TELEPHONY");
-  const [callLogs, users] = await Promise.all([
-    // Every call in range (the newest 5,000, before wave 3). The call log is workspace-wide in the
-    // app, so is this report; the owner and team filters match the agent.
-    telephonyCallLogs(user, filters),
+  const [calls, users] = await Promise.all([
+    // Every call in range the viewer may count; the owner and team filters match the agent.
+    loadCallRows(user, filters),
     pgQuery<{ id: string; name: string | null; email: string | null }>(
       `select id, name, email from "User" where "tenantId" = $1`,
       [user.tenantId],
     ),
   ]);
-  return calculateTelephonyCallPerformanceReport(callLogs, users, new Date());
+  return { ...calculateTelephonyCallPerformanceReport(calls.rows, users, new Date(), calls), period };
 }
 
 function normalizedCustomFieldValue(row: any) {
@@ -4267,14 +4032,18 @@ export type CaseAnalyticsReport = {
     csatResponseCount: number;
   };
   byChannel: Array<{ channel: string; count: number }>;
-  byType: Array<{ typeId: string | null; count: number }>;
-  byPriority: Array<{ priorityId: string | null; count: number }>;
-  byStatus: Array<{ statusId: string | null; count: number }>;
+  byType: Array<{ typeId: string | null; typeName: string; count: number }>;
+  byPriority: Array<{ priorityId: string | null; priorityName: string; count: number }>;
+  byStatus: Array<{ statusId: string | null; statusName: string; count: number }>;
   backlogAging: Array<{ bucket: "0-1d" | "1-3d" | "3-7d" | "7d+"; count: number }>;
-  byQueue: Array<{ queueId: string | null; open: number; avgAgeDays: number | null }>;
+  byQueue: Array<{ queueId: string | null; queueName: string; open: number; avgAgeDays: number | null }>;
   byOwner: Array<{ ownerId: string; ownerName: string | null; resolved: number; open: number }>;
   trendByWeek: Array<{ weekStart: string; created: number; resolved: number }>;
+  // The newest customer answers (score and comment); only in the live report, never in the saved copy.
+  ratings?: Array<{ caseId: string; caseNumber: number; subject: string; score: number; comment: string | null; respondedAt: string }>;
 };
+
+export const CASE_RATINGS_SHOWN = 100;
 
 export function calculateCaseAnalyticsReport(
   cases: any[],
@@ -4282,7 +4051,11 @@ export function calculateCaseAnalyticsReport(
   surveyResponses: any[],
   users: Array<{ id: string; name: string | null }>,
   generatedAt: Date,
+  // Names of case types, priorities, statuses and queues, all by id.
+  nameById: Map<string, string> = new Map(),
+  timeZone = "UTC",
 ): CaseAnalyticsReport {
+  const nameOf = (id: string | null, none: string) => (id ? nameById.get(id) ?? "Deleted" : none);
   const userNameById = new Map(users.map((user) => [user.id, user.name]));
   const totals = {
     totalCases: cases.length,
@@ -4305,6 +4078,7 @@ export function calculateCaseAnalyticsReport(
   const queueStats = new Map<string | null, { open: number; ageDaysSum: number }>();
   const ownerStats = new Map<string, { resolved: number; open: number }>();
   const weekStats = new Map<string, { created: number; resolved: number }>();
+  const weekOf = (value: Date | string) => bucketOf(workspaceDay(value, timeZone), "week").start;
 
   let reopened = 0;
   let escalated = 0;
@@ -4352,17 +4126,21 @@ export function calculateCaseAnalyticsReport(
       ownerStats.set(caseRow.ownerId, ownerEntry);
     }
 
-    const createdWeek = weekStartIso(new Date(caseRow.createdAt));
+    const createdWeek = weekOf(caseRow.createdAt);
     const createdEntry = weekStats.get(createdWeek) ?? { created: 0, resolved: 0 };
     createdEntry.created += 1;
     weekStats.set(createdWeek, createdEntry);
     if (caseRow.resolvedAt) {
-      const resolvedWeek = weekStartIso(new Date(caseRow.resolvedAt));
+      const resolvedWeek = weekOf(caseRow.resolvedAt);
       const resolvedEntry = weekStats.get(resolvedWeek) ?? { created: 0, resolved: 0 };
       resolvedEntry.resolved += 1;
       weekStats.set(resolvedWeek, resolvedEntry);
     }
   }
+
+  // Weeks with nothing created or resolved are part of the trend too.
+  const weeks = [...weekStats.keys()].sort();
+  if (weeks.length) for (const week of bucketsBetween(weeks[0], weeks[weeks.length - 1], "week")) if (!weekStats.has(week.start)) weekStats.set(week.start, { created: 0, resolved: 0 });
 
   totals.reopenRate = cases.length > 0 ? reopened / cases.length : 0;
   totals.escalationRate = cases.length > 0 ? escalated / cases.length : 0;
@@ -4376,49 +4154,59 @@ export function calculateCaseAnalyticsReport(
     generatedAt: generatedAt.toISOString(),
     totals,
     byChannel: [...byChannel.entries()].map(([channel, count]) => ({ channel, count })),
-    byType: [...byType.entries()].map(([typeId, count]) => ({ typeId, count })),
-    byPriority: [...byPriority.entries()].map(([priorityId, count]) => ({ priorityId, count })),
-    byStatus: [...byStatus.entries()].map(([statusId, count]) => ({ statusId, count })),
+    byType: [...byType.entries()].map(([typeId, count]) => ({ typeId, typeName: nameOf(typeId, "No type"), count })),
+    byPriority: [...byPriority.entries()].map(([priorityId, count]) => ({ priorityId, priorityName: nameOf(priorityId, "No priority"), count })),
+    byStatus: [...byStatus.entries()].map(([statusId, count]) => ({ statusId, statusName: nameOf(statusId, "No status"), count })),
     backlogAging: (Object.entries(backlogBuckets) as Array<[keyof typeof backlogBuckets, number]>).map(([bucket, count]) => ({ bucket, count })),
-    byQueue: [...queueStats.entries()].map(([queueId, stats]) => ({ queueId, open: stats.open, avgAgeDays: stats.open > 0 ? stats.ageDaysSum / stats.open : null })),
+    byQueue: [...queueStats.entries()].map(([queueId, stats]) => ({ queueId, queueName: nameOf(queueId, "No queue"), open: stats.open, avgAgeDays: stats.open > 0 ? stats.ageDaysSum / stats.open : null })),
     byOwner: [...ownerStats.entries()].map(([ownerId, stats]) => ({ ownerId, ownerName: userNameById.get(ownerId) ?? null, resolved: stats.resolved, open: stats.open })),
     trendByWeek: [...weekStats.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([weekStart, stats]) => ({ weekStart, ...stats })),
   };
 }
 
-function weekStartIso(date: Date) {
-  const clone = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  const day = clone.getUTCDay();
-  clone.setUTCDate(clone.getUTCDate() - day);
-  return clone.toISOString().slice(0, 10);
-}
-
-export async function getCaseAnalyticsReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<CaseAnalyticsReport> {
+export async function getCaseAnalyticsReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<CaseAnalyticsReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  if (!user.tenantId) {
-    return calculateCaseAnalyticsReport([], new Map(), [], [], new Date());
-  }
+  assertReportAccess(user, "case_analytics");
+  const period = reportPeriod(filters);
+  if (!user.tenantId) return { ...calculateCaseAnalyticsReport([], new Map(), [], [], new Date()), period };
 
-  const [cases, inboundMessages, surveyResponses, users] = await Promise.all([
-    // Every case in range (the newest 5,000, before wave 3). Cases have no record-level access in
-    // the app (the case list shows the whole workspace); the filters narrow by date and owner.
+  const [cases, inboundMessages, surveyResponses, users, names, timeZone] = await Promise.all([
+    // Every case in range that the viewer can open (case-access.ts).
     scopedRecordsSql(
       user,
       "case",
       filters,
-      `id, "typeId", "priorityId", "statusId", "queueId", "ownerId", "firstResponseDueAt", "firstRespondedAt",
+      `id, "caseNumber", subject, "typeId", "priorityId", "statusId", "queueId", "ownerId", "firstResponseDueAt", "firstRespondedAt",
        "resolutionDueAt", "resolvedAt", "closedAt", "reopenedCount", "escalatedAt", "createdAt"`,
     ).then((cases) => pgQuery<any>(cases.sql, cases.values)),
     pgQuery<{ caseId: string; channel: string }>(
       `select distinct on ("caseId") "caseId", channel from "CaseInboundMessage" where "tenantId" = $1 and "caseId" is not null order by "caseId", "createdAt" asc`,
       [user.tenantId],
     ),
-    pgQuery<any>(`select score, "respondedAt" from "CaseSurveyResponse" where "tenantId" = $1`, [user.tenantId]),
+    pgQuery<any>(`select "caseId", score, comment, "respondedAt" from "CaseSurveyResponse" where "tenantId" = $1`, [user.tenantId]),
     pgQuery<{ id: string; name: string | null }>(`select id, name from "User" where "tenantId" = $1`, [user.tenantId]),
+    pgQuery<{ id: string; name: string }>(
+      ["CaseType", "CasePriority", "CaseStatus", "CaseQueue"].map((table) => `select id::text as id, name from "${table}" where "tenantId" = $1`).join(" union all "),
+      [user.tenantId],
+    ),
+    getTenantTimeZone(user.tenantId),
   ]);
 
+  const counted = new Map<string, any>(cases.map((row) => [row.id, row]));
+  const answered = surveyResponses.filter((row) => counted.has(row.caseId) && row.respondedAt && typeof row.score === "number")
+    .sort((a, b) => new Date(b.respondedAt).getTime() - new Date(a.respondedAt).getTime());
   const inboundChannelByCaseId = new Map(inboundMessages.map((row) => [row.caseId, row.channel]));
-  return calculateCaseAnalyticsReport(cases, inboundChannelByCaseId, surveyResponses, users, new Date());
+  return {
+    ...calculateCaseAnalyticsReport(
+      cases, inboundChannelByCaseId, surveyResponses.filter((row) => counted.has(row.caseId)), users, new Date(),
+      new Map(names.map((row) => [row.id, row.name])), timeZone,
+    ),
+    ratings: hideContactsInValue(user as any, answered.slice(0, CASE_RATINGS_SHOWN).map((row) => {
+      const source = counted.get(row.caseId);
+      return { caseId: row.caseId, caseNumber: source.caseNumber, subject: source.subject, score: row.score, comment: row.comment, respondedAt: new Date(row.respondedAt).toISOString() };
+    })),
+    period,
+  };
 }
 
 // Worker job (checklist item 20's "case analytics rollups") -- refreshes the single-row-per-
@@ -4451,7 +4239,8 @@ export async function refreshCaseAnalyticsSnapshots(limit = 50) {
   for (const tenant of tenants) {
     let report: CaseAnalyticsReport;
     try {
-      report = await getCaseAnalyticsReportForTenant({ id: "system", tenantId: tenant.id } as TenantUser);
+      const { ratings: _ratings, ...saved } = await getCaseAnalyticsReportForTenant({ id: "system", tenantId: tenant.id } as TenantUser);
+      report = saved;
     } catch (error) {
       console.error(`[case-analytics] snapshot refresh failed for tenant ${tenant.id}`, redactForLog(error));
       failed += 1;
@@ -4467,9 +4256,12 @@ export async function refreshCaseAnalyticsSnapshots(limit = 50) {
   return { refreshed, failed };
 }
 
+// The saved copy covers every case in the workspace, so only people who can open them all get it.
 export async function getCaseAnalyticsSnapshotForTenant(user: TenantUser) {
   if (!user.tenantId) return null;
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  assertReportAccess(user, "case_analytics");
+  if (!canOpenEveryCase(user)) return null;
   return pgQueryOne<{ tenantId: string; generatedAt: string; payload: CaseAnalyticsReport }>(
     `select "tenantId", "generatedAt", payload from "CaseAnalyticsSnapshot" where "tenantId" = $1`,
     [user.tenantId],

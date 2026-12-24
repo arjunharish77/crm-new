@@ -1,3 +1,5 @@
+import { COMMUNICATION_MODULE_KEYS } from "@/lib/communication-gates/registry";
+import { moduleStatusWhenNoRow } from "@/lib/module-availability";
 import { type TenantProvisioningInput, resolveTenantProvisioning, effectiveTenantFeatures, type PlatformModuleOption } from "@/lib/tenant-provisioning";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import type { AppUserContext } from "@/lib/db/context";
@@ -298,7 +300,7 @@ export async function bootstrapPlatformAdmin(input: { name: string; email: strin
 // function returns, and every query anywhere else in the app runs after that point.
 export async function getCurrentUserById(userId: string) {
   const userRecord = await queryOneAsSystem<any>(
-    'select id, email, name, phone, "tenantId", "roleId", "permissionTemplateId", "mfaEnabled", "teamId", status, "deletedAt", "mustChangePassword" from "User" where id::text = $1 limit 1',
+    'select id, email, name, phone, "tenantId", "roleId", "permissionTemplateId", "mfaEnabled", "teamId", status, "deletedAt", "mustChangePassword", exists (select 1 from "User" report where report."tenantId" = "User"."tenantId" and report."managerId" = "User".id) as "hasReports" from "User" where id::text = $1 limit 1',
     [userId],
   );
   if (!userRecord) return null;
@@ -340,7 +342,10 @@ export async function getCurrentUserById(userId: string) {
     : [];
   // Unbuilt and platform-off modules read as DISABLED everywhere (module-availability.ts).
   const moduleAvailability = platformUnavailableModules();
+  // The Communications modules are the other way round: no row means off (moduleStatusWhenNoRow), so the
+  // browser is told, or it would offer pages the server refuses.
   const moduleEntitlements = {
+    ...Object.fromEntries(COMMUNICATION_MODULE_KEYS.map((key) => [key, moduleStatusWhenNoRow(key)])),
     ...Object.fromEntries(moduleEntitlementRows.map((row) => [row.moduleKey, row.status])),
     ...Object.fromEntries(Object.keys(moduleAvailability).map((key) => [key, "DISABLED"])),
   };
@@ -379,6 +384,9 @@ export async function getCurrentUserById(userId: string) {
     // previously unused here, so a role configured as "TEAM" in the Roles UI silently behaved
     // like "ALL" (no team-membership context was ever available to check against).
     teamId: userRecord.teamId ?? null,
+    // Someone reports to them: they see those people's records too (record-scope.ts), so lists offer
+    // the owner filter and reports count them as a manager.
+    hasReports: userRecord.hasReports === true,
     permissionTemplateId: userRecord.permissionTemplateId ?? null,
     role: roleRecord,
     permissionTemplates: permissionTemplates.sort((a, b) => templateIds.indexOf(a.id) - templateIds.indexOf(b.id)),
@@ -433,11 +441,29 @@ export async function listTenantUsers(tenantId: string | null) {
   }));
 }
 
+// Managers see the records of everyone below them (record-scope.ts), so nobody may end up managing
+// someone above them, or themselves: in a loop, staff would see their own manager's records.
+async function assertNoManagerLoop(tenantId: string, userId: string, managerId: string, client?: Queryable) {
+  // One manager change at a time in a workspace, held until the save commits: two saves checked side by
+  // side could each pass and close a loop between them.
+  if (client) await queryOne("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`user-managers:${tenantId}`], client);
+  const loop = await queryOne(
+    `with recursive above(id, "managerId") as (
+       select id, "managerId" from "User" where "tenantId"::text = $1 and id::text = $2
+       union
+       select boss.id, boss."managerId" from "User" boss join above on boss.id = above."managerId" where boss."tenantId"::text = $1
+     ) select id from above where id::text = $3 limit 1`,
+    [tenantId, managerId, userId],
+    client,
+  );
+  if (loop) throw new Error("MANAGER_LOOP");
+}
+
 // F02 fix (WP03): a tenant admin (or, before that fix, any internal user) could previously
 // assign a roleId/teamId/managerId/permissionTemplateId belonging to a DIFFERENT tenant to a
 // user -- the User row's own update was tenant-scoped, but the referenced ids never were.
 // Every reference actually supplied in the input is checked here before the write proceeds.
-async function assertUserReferencesBelongToTenant(tenantId: string, input: { roleId?: string; teamId?: string; managerId?: string; permissionTemplateId?: string }, client?: Queryable) {
+async function assertUserReferencesBelongToTenant(tenantId: string, input: { roleId?: string; teamId?: string; managerId?: string; permissionTemplateId?: string }, client?: Queryable, userId?: string) {
   const checks: Promise<void>[] = [];
   if (input.roleId) {
     checks.push(
@@ -460,6 +486,7 @@ async function assertUserReferencesBelongToTenant(tenantId: string, input: { rol
       }),
     );
   }
+  if (input.managerId && userId) checks.push(assertNoManagerLoop(tenantId, userId, input.managerId, client));
   const templateId = asUuidOrNull(input.permissionTemplateId);
   if (templateId) {
     checks.push(
@@ -553,7 +580,7 @@ export async function updateTenantScopedUser(tenantId: string, userId: string, i
     try {
       const updated = await runUserWrite(context, unit, async (tx) => {
         if (changesSeat) await lockTenantSeats(tx, tenantId);
-        await assertUserReferencesBelongToTenant(tenantId, input, tx);
+        await assertUserReferencesBelongToTenant(tenantId, input, tx, userId);
         if (input.phone !== undefined) Object.assign(patch, await tenantPhoneColumns(tenantId, input.phone, tx));
         const previous = (await tx.query<{ roleId: string | null; status: string | null; deletedAt: string | null }>(
           'select "roleId", status, "deletedAt" from "User" where "tenantId"::text = $1 and id::text = $2 for update',
@@ -691,16 +718,18 @@ export async function deletePermissionTemplateForTenant(tenantId: string, templa
 // platform admin's own (typically null) tenantId, which could never legitimately scope a
 // multi-tenant aggregate like this even if entered.
 export async function listTenants() {
-  const tenants = await queryAsSystem<any>('select id, name, status, plan, "createdAt" from "Tenant" order by "createdAt" desc');
-  const [users, leads] = await Promise.all([
-    queryAsSystem<{ tenantId: string | null }>('select "tenantId" from "User"'),
-    queryAsSystem<{ tenantId: string | null }>('select "tenantId" from "Lead"'),
+  // Counted in the database: this used to load one row per user and lead of every workspace.
+  const [tenants, users, leads] = await Promise.all([
+    queryAsSystem<any>('select id, name, status, plan, environment, "createdAt" from "Tenant" order by "createdAt" desc'),
+    queryAsSystem<{ tenantId: string | null; count: number }>('select "tenantId", count(*)::int as count from "User" group by "tenantId"'),
+    queryAsSystem<{ tenantId: string | null; count: number }>('select "tenantId", count(*)::int as count from "Lead" group by "tenantId"'),
   ]);
+  const countFor = (rows: Array<{ tenantId: string | null; count: number }>, id: string) => rows.find((row) => row.tenantId === id)?.count ?? 0;
   return tenants.map((tenant) => ({
     ...tenant,
     _count: {
-      users: users.filter((user) => user.tenantId === tenant.id).length,
-      leads: leads.filter((lead) => lead.tenantId === tenant.id).length,
+      users: countFor(users, tenant.id),
+      leads: countFor(leads, tenant.id),
     },
   }));
 }

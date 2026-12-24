@@ -5,9 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AudioLines, BellOff, Eye, Filter as FilterIcon, ListPlus, MoreHorizontal, Pencil, Phone, Tag, Trash2, UserCog } from "lucide-react";
+import { AudioLines, BellOff, Eye, Filter as FilterIcon, ListPlus, Mail, MoreHorizontal, Pencil, Phone, PhoneCall, Tag, Trash2, UserCog } from "lucide-react";
 import { Lead } from "@/types/leads";
 import { PaginatedResponse } from "@/types/common";
+import { useTeams } from "@/components/records/use-teams";
+import { canFilterByOwnerTeam, OWNER_TEAM_FIELD } from "@/lib/owner-team-filter";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { DataTable } from "@/components/ui/data-table";
@@ -18,28 +20,34 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { StandardDialog } from "@/components/common/standard-dialog";
-import { RecordPreview } from "@/components/common/record-preview";
+import { lazyWindow, useOpenedOnce } from "@/components/common/lazy-window";
 import { RecordPicker } from "@/components/common/record-picker";
 import { ListToolbar } from "@/components/common/list-toolbar";
 import { SelectionBar } from "@/components/common/selection-bar";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { LeadStatusBadge, LeadStatusSelect } from "@/components/leads/lead-status";
 import { AdvancedFilterDrawer, FilterGroup } from "@/components/filters/advanced-filter-drawer";
-import { FilterConfig } from "@/types/filters";
-import { chipsFromGroups, EMPTY_FILTERS, groupsToFilterConfig, groupsToQuery, parseGroups } from "@/lib/filter-groups";
+import { chipsFromGroups, groupsToFilterConfig, groupsToQuery, parseGroups } from "@/lib/filter-groups";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { ImportButton } from "@/components/imports/import-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
-import { useUrlState } from "@/hooks/use-url-state";
+import { useListScrollRestore, useListUrl } from "@/components/records/use-list-url";
+import { OwnerFilter, ownerFilterGroup, seesOthersRecords } from "@/components/records/owner-filter";
+import { useLeadSources } from "@/components/leads/use-lead-sources";
+import { shortTimeAgo } from "@/components/leads/lead-times";
+import { LogCallOutcomeDialog } from "@/components/telephony/log-call-outcome-dialog";
+import { WhatsAppMenuItem } from "@/components/leads/whatsapp-menu-item";
+import { isPartnerUser } from "@/lib/navigation-access";
+import { useAuth } from "@/providers/auth-provider";
 import { useLeadStatuses } from "@/hooks/use-lead-statuses";
 import { useRegisterShortcut } from "@/lib/keyboard-shortcuts";
 import { fetchMatchingIds, plural, reassignOwnersInBatches, showBulkResult } from "@/lib/bulk-selection";
 import { formatCount } from "@/lib/display/format";
 import { withoutModelScoreFields } from "@/lib/display/score";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
-import { formatWorkspaceRelativeTime } from "@/lib/date-format";
-import { useRecordsChanged } from "@/lib/records-events";
+import { emitRecordsChanged, useRecordsChanged } from "@/lib/records-events";
+import { CreateTaskDialog } from "@/components/tasks/create-task-dialog";
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
 import { BulkContactFlagsDialog } from "@/components/leads/bulk-contact-flags-dialog";
 import { CreateLeadDialog } from "./create-lead-dialog";
@@ -51,6 +59,10 @@ import { useRecordAccess } from "@/hooks/use-record-access";
 import { useEmailComposer } from "@/components/communications/composer/use-email-composer";
 import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
 
+// The quick preview (contact card, timeline) is downloaded when a row's preview is first opened.
+const loadRecordPreview = () => import("@/components/common/record-preview").then((loaded) => loaded.RecordPreview);
+const RecordPreview = lazyWindow(loadRecordPreview);
+
 const CATEGORY_VIEWS = ["all", "OPEN", "CONVERTED", "LOST"] as const;
 type CategoryView = (typeof CATEGORY_VIEWS)[number];
 const SORTABLE = ["name", "status", "owner", "lastActivityAt", "score", "source", "createdAt"];
@@ -60,6 +72,7 @@ const SORTABLE = ["name", "status", "owner", "lastActivityAt", "score", "source"
 // and a selection bar with status, owner, list and delete actions.
 export default function LeadsPage() {
     const router = useRouter();
+    const { user } = useAuth();
     const confirm = useConfirm();
     const nextFetchSignal = useAbortableRequest();
     const { statuses, display } = useLeadStatuses();
@@ -89,30 +102,37 @@ export default function LeadsPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [emailTarget?.at]);
 
-    const [search, setSearch] = useUrlState<string>("q", "");
-    const [categoryView, setCategoryView] = useUrlState<CategoryView>("view", "all", { allowed: CATEGORY_VIEWS });
-    const [sortParam, setSortParam] = useUrlState<string>("sort", "");
+    // Disposition from a row, under the lead page's rules.
+    const [dispositionLead, setDispositionLead] = useState<Lead | null>(null);
+
+    // Search, view, owner, filters, sort and page live in the URL, so going back from a lead returns to the same list (P1).
+    const { state: listUrl, ready: urlReady, update: updateListUrl } = useListUrl<CategoryView>(CATEGORY_VIEWS);
+    const { q: search, view: categoryView, sort: sortParam, owner, filters: urlFilters, page: pageIndex, size: pageSize } = listUrl;
+    // Only for people whose access goes past their own leads.
+    const showOwnerFilter = seesOthersRecords(user);
     const sort = useMemo(() => {
         const id = sortParam.replace(/^-/, "");
         return SORTABLE.includes(id) ? { id, desc: sortParam.startsWith("-") } : null;
     }, [sortParam]);
 
-    const [urlFilters, setUrlFilters] = useState("");
-    const [filterGroups, setFilterGroups] = useState<FilterGroup[]>([]);
-    const [filters, setFilters] = useState<FilterConfig>(EMPTY_FILTERS);
+    const filterGroups = useMemo(() => parseGroups(urlFilters), [urlFilters]);
+    const filters = useMemo(() => groupsToFilterConfig(filterGroups), [filterGroups]);
     const [data, setData] = useState<Lead[]>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [totalItems, setTotalItems] = useState(0);
-    const [paginationModel, setPaginationModel] = useState({ page: 0, pageSize: 25 });
     const [statusCounts, setStatusCounts] = useState<Array<{ status: string; count: number }>>([]);
 
     const [isAllSelected, setIsAllSelected] = useState(false);
     const [selectedRows, setSelectedRows] = useState<string[]>([]);
     const [quickViewLeadId, setQuickViewLeadId] = useState<string | null>(null);
+    const previewOpened = useOpenedOnce(!!quickViewLeadId);
     const [leadToEdit, setLeadToEdit] = useState<Lead | null>(null);
+    const [taskLead, setTaskLead] = useState<Lead | null>(null);
     const [filterOpen, setFilterOpen] = useState(false);
     const [users, setUsers] = useState<any[]>([]);
+    const teamFilterOn = canFilterByOwnerTeam(user);
+    const teams = useTeams(teamFilterOn);
 
     const [addToListOpen, setAddToListOpen] = useState(false);
     const [staticLists, setStaticLists] = useState<any[]>([]);
@@ -124,20 +144,16 @@ export default function LeadsPage() {
     const [bulkStatus, setBulkStatus] = useState("");
     const [bulkBusy, setBulkBusy] = useState(false);
 
-    useEffect(() => {
-        const raw = new URLSearchParams(window.location.search).get("filters") ?? "";
-        setUrlFilters(raw);
-        const groups = parseGroups(raw);
-        setFilterGroups(groups);
-        setFilters(groupsToFilterConfig(groups));
-    }, []);
-
-    // The quick view (All / Open / Converted / Lost) is one more filter group on top of the drawer's.
+    // The quick view (All / Open / Converted / Lost) and the owner choice are more filter groups on top of the drawer's.
     const effectiveFilters = useMemo(() => {
         const groups = parseGroups(urlFilters);
         if (categoryView !== "all") groups.push({ id: "category", logic: "AND", conditions: [{ id: "category", field: "statusCategory", operator: "equals", value: categoryView } as any] });
+        const ownerGroup = ownerFilterGroup(owner, user?.id);
+        if (ownerGroup) groups.push(ownerGroup);
         return groups.length ? JSON.stringify(groups) : "";
-    }, [urlFilters, categoryView]);
+    }, [urlFilters, categoryView, owner, user?.id]);
+    // "Me" needs the signed-in person before the list can be asked for.
+    const listReady = urlReady && (owner !== "me" || !!user?.id);
 
     const listParams = useCallback((extra: Record<string, string> = {}) => {
         const params = new URLSearchParams(extra);
@@ -147,11 +163,12 @@ export default function LeadsPage() {
     }, [effectiveFilters, search]);
 
     const fetchData = useCallback(async () => {
+        if (!listReady) return;
         setLoading(true);
         setFetchError(null);
         const signal = nextFetchSignal();
         try {
-            const params = listParams({ page: String(paginationModel.page + 1), limit: String(paginationModel.pageSize) });
+            const params = listParams({ page: String(pageIndex + 1), limit: String(pageSize) });
             if (sort) { params.set("sort", sort.id); params.set("dir", sort.desc ? "desc" : "asc"); }
             const response = await apiFetch<PaginatedResponse<Lead> | Lead[]>(`/leads?${params.toString()}`, { signal });
             if ('meta' in response && response.data) {
@@ -168,7 +185,7 @@ export default function LeadsPage() {
         } finally {
             if (!signal.aborted) setLoading(false);
         }
-    }, [listParams, paginationModel, sort, nextFetchSignal]);
+    }, [listReady, listParams, pageIndex, pageSize, sort, nextFetchSignal]);
     useEffect(() => { fetchData(); }, [fetchData]);
     // Refetch when the header's Create menu adds a lead (no full reload).
     useRecordsChanged(["lead"], fetchData);
@@ -180,8 +197,14 @@ export default function LeadsPage() {
     }, []);
     useEffect(() => { fetchCounts(); }, [fetchCounts]);
 
+    // Partners may not list the workspace's people, so they don't ask.
+    const canListUsers = !!user && !isPartnerUser(user as Parameters<typeof isPartnerUser>[0]);
     useEffect(() => {
+        if (!canListUsers) return;
         apiFetch<any[]>("/users").then((rows) => setUsers(Array.isArray(rows) ? rows : [])).catch(() => undefined);
+    }, [canListUsers]);
+
+    useEffect(() => {
         apiFetch<any[]>("/lead-lists").then((lists) => {
             const staticOnly = Array.isArray(lists) ? lists.filter((list) => list.type === "STATIC") : [];
             setStaticLists(staticOnly);
@@ -189,21 +212,15 @@ export default function LeadsPage() {
         }).catch(() => undefined);
     }, []);
 
-    // Any change to what's listed starts at page 1 and clears the selection.
-    const resetPaging = () => {
-        setPaginationModel((current) => ({ ...current, page: 0 }));
+    // Any change to what's listed starts at page 1 (updateListUrl) and clears the selection.
+    const changeList = useCallback((patch: Parameters<typeof updateListUrl>[0]) => {
+        updateListUrl(patch);
         setSelectedRows([]);
         setIsAllSelected(false);
-    };
-
-    const applyFilterGroups = useCallback((groups: FilterGroup[]) => {
-        setFilterGroups(groups);
-        setFilters(groupsToFilterConfig(groups));
-        setUrlFilters(groupsToQuery(groups));
-        setPaginationModel((current) => ({ ...current, page: 0 }));
-        setSelectedRows([]);
-        setIsAllSelected(false);
-    }, []);
+    }, [updateListUrl]);
+    const applyFilterGroups = useCallback((groups: FilterGroup[]) => changeList({ filters: groupsToQuery(groups) }), [changeList]);
+    useListScrollRestore(!loading && data.length > 0);
+    const leadSources = useLeadSources(filterOpen);
 
     const previewFilterCount = useCallback(async (groups: FilterGroup[]) => {
         const params = new URLSearchParams({ page: "1", limit: "1" });
@@ -381,26 +398,28 @@ export default function LeadsPage() {
         }
     });
 
-    const fieldLabels: Record<string, string> = { name: "Name", email: "Email", phone: "Phone", status: "Status", statusCategory: "Status type", source: "Source", ownerId: "Owner", createdAt: "Created", tags: "Tags", company: "Company", score: "Score", predictiveScoreBand: "Score band", predictiveConfidence: "Score confidence", predictiveConversionProbability: "Likelihood", predictiveStallRisk: "Stall risk" };
+    const fieldLabels: Record<string, string> = { name: "Name", email: "Email", phone: "Phone", status: "Status", statusCategory: "Status type", source: "Source", ownerId: "Owner", [OWNER_TEAM_FIELD]: "Owner's team", createdAt: "Created", tags: "Tags", company: "Company", score: "Score", predictiveScoreBand: "Score band", predictiveConfidence: "Score confidence", predictiveConversionProbability: "Likelihood", predictiveStallRisk: "Stall risk" };
     const chips = chipsFromGroups(filterGroups, applyFilterGroups, {
         field: (field) => fieldLabels[field] ?? field,
-        value: (field, value) => field === "status" ? display(value).label : field === "ownerId" ? users.find((user) => user.id === value)?.name ?? "a user" : String(value ?? ""),
+        value: (field, value) => field === "status" ? display(value).label : field === "ownerId" ? users.find((user) => user.id === value)?.name ?? "a user" : field === OWNER_TEAM_FIELD ? teams.find((team) => team.id === value)?.name ?? "a team" : String(value ?? ""),
     });
     const activeFilterCount = chips.length;
 
-    const hasNarrowing = !!search.trim() || categoryView !== "all" || activeFilterCount > 0;
+    const hasNarrowing = !!search.trim() || categoryView !== "all" || !!owner || activeFilterCount > 0;
+    // The counts beside the views are for every lead, so they are left out while one person's leads are shown.
+    const viewCount = (view: CategoryView) => (owner ? undefined : categoryCounts[view]);
 
     return (
         <div className="flex h-full w-full flex-col">
             <PageHeader
                 title="Leads"
-                meta={<span className="tabular-nums">{formatCount(categoryCounts.all)} leads</span>}
+                meta={<span className="tabular-nums">{formatCount(categoryCounts.all)} {categoryCounts.all === 1 ? "lead" : "leads"}</span>}
                 primaryAction={canCreate ? <CreateLeadDialog onSuccess={() => { fetchData(); fetchCounts(); }} /> : undefined}
                 secondaryActions={<>
                     <ImportButton module="LEAD" />
                     {canExport ? <QueueExportButton
                         moduleName="LEADS"
-                        filters={{ ...filters, urlFilters: effectiveFilters }}
+                        filters={{ ...filters, urlFilters: effectiveFilters, q: search.trim() || null }}
                         selectedIds={isAllSelected ? [] : selectedRows}
                         currentPageIds={data.map((lead) => lead.id)}
                         totalItems={totalItems}
@@ -422,6 +441,7 @@ export default function LeadsPage() {
                 initialGroups={filterGroups}
                 storageKey="leads"
                 previewCount={previewFilterCount}
+                suggestions={{ source: leadSources }}
                 fields={withoutModelScoreFields([
                     { label: 'Name', key: 'name', type: 'text' },
                     { label: 'Email', key: 'email', type: 'text' },
@@ -431,6 +451,7 @@ export default function LeadsPage() {
                     { label: 'Status type', key: 'statusCategory', type: 'select', options: [{ label: 'Open', value: 'OPEN' }, { label: 'Converted', value: 'CONVERTED' }, { label: 'Lost', value: 'LOST' }] },
                     { label: 'Source', key: 'source', type: 'text' },
                     { label: 'Owner', key: 'ownerId', type: 'user', options: users.map((u) => ({ label: u.name || u.email, value: u.id })) },
+                    ...(teamFilterOn ? [{ label: "Owner's team", key: OWNER_TEAM_FIELD, type: 'select' as const, options: teams.map((team) => ({ label: team.name, value: team.id })) }] : []),
                     { label: 'Created', key: 'createdAt', type: 'date' },
                     { label: 'Tags', key: 'tags', type: 'tags' },
                     { label: 'Score', key: 'score', type: 'number' },
@@ -445,6 +466,7 @@ export default function LeadsPage() {
 
             <DataTable
                 storageKey="leads-table"
+                fixedLayout
                 data={data}
                 columns={allColumns}
                 defaultColumnVisibility={columnDefaults}
@@ -454,7 +476,7 @@ export default function LeadsPage() {
                 getRowId={(row) => row.id}
                 onRowClick={(row) => router.push(`/dashboard/leads/${row.id}`)}
                 sort={sort}
-                onSortChange={(next) => { setSortParam(next ? `${next.desc ? "-" : ""}${next.id}` : ""); resetPaging(); }}
+                onSortChange={(next) => changeList({ sort: next ? `${next.desc ? "-" : ""}${next.id}` : "" })}
                 enableRowSelection
                 rowSelectionIds={selectedRows}
                 onRowSelectionIdsChange={(ids) => {
@@ -465,21 +487,22 @@ export default function LeadsPage() {
                 isAllSelected={isAllSelected}
                 onSelectAllFiltered={handleSelectAllFiltered}
                 onClearSelection={clearSelection}
-                pageIndex={paginationModel.page}
-                pageSize={paginationModel.pageSize}
+                pageIndex={pageIndex}
+                pageSize={pageSize}
                 pageSizeOptions={[25, 50, 100]}
-                onPaginationChange={({ pageIndex, pageSize }) => setPaginationModel({ page: pageIndex, pageSize })}
+                onPaginationChange={(next) => updateListUrl({ page: next.pageIndex, size: next.pageSize })}
                 toolbarActions={
                     <ListToolbar
-                        search={{ value: search, onChange: (value) => { setSearch(value); resetPaging(); }, placeholder: "Search name, email, phone, company", label: "Search leads", inputId: "leads-search" }}
+                        search={{ value: search, onChange: (value) => changeList({ q: value }), placeholder: "Search name, email, phone, company", label: "Search leads", inputId: "leads-search", wide: true }}
                         quickFilters={[
-                            { value: "all", label: "All", count: categoryCounts.all },
-                            { value: "OPEN", label: "Open", count: categoryCounts.OPEN },
-                            { value: "CONVERTED", label: "Converted", count: categoryCounts.CONVERTED },
-                            { value: "LOST", label: "Lost", count: categoryCounts.LOST },
+                            { value: "all", label: "All", count: viewCount("all") },
+                            { value: "OPEN", label: "Open", count: viewCount("OPEN") },
+                            { value: "CONVERTED", label: "Converted", count: viewCount("CONVERTED") },
+                            { value: "LOST", label: "Lost", count: viewCount("LOST") },
                         ]}
                         quickFilter={categoryView}
-                        onQuickFilterChange={(value) => { setCategoryView(value as CategoryView); resetPaging(); }}
+                        onQuickFilterChange={(value) => changeList({ view: value as CategoryView })}
+                        besideQuickFilters={showOwnerFilter ? <OwnerFilter value={owner} onChange={(value) => changeList({ owner: value })} users={users} currentUserId={user?.id} /> : null}
                         chips={chips}
                         onClearAll={() => applyFilterGroups([])}
                         actions={<Button variant="outline" size="sm" onClick={() => setFilterOpen(true)}><FilterIcon className="size-4" />Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}</Button>}
@@ -495,7 +518,11 @@ export default function LeadsPage() {
                             <DropdownMenuContent align="end">
                                 {canEdit ? <DropdownMenuItem onSelect={() => setLeadToEdit(lead)}><Pencil className="size-4" />Edit</DropdownMenuItem> : null}
                                 {telephonyEnabled && !lead.phoneReviewReason && (lead.phone || lead.phoneHidden) ? <DropdownMenuItem onSelect={() => callLead(lead)}><Phone className="size-4" />Call</DropdownMenuItem> : null}
-                                <DropdownMenuItem asChild><Link href={`/dashboard/tasks?create=1&leadId=${lead.id}`}><ListPlus className="size-4" />Add task</Link></DropdownMenuItem>
+                                {telephonyEnabled ? <DropdownMenuItem onSelect={() => setDispositionLead(lead)}><PhoneCall className="size-4" />Disposition</DropdownMenuItem> : null}
+                                {/* The composer re-checks the address and Do not Email and says why when the lead can't be emailed. */}
+                                <DropdownMenuItem onSelect={() => setEmailTarget({ lead, at: Date.now() })}><Mail className="size-4" />Send email</DropdownMenuItem>
+                                <WhatsAppMenuItem lead={lead} />
+                                <DropdownMenuItem onSelect={() => setTaskLead(lead)}><ListPlus className="size-4" />Add task</DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>
                     </>
@@ -508,7 +535,7 @@ export default function LeadsPage() {
                         </div>
                         <div className="truncate text-sm text-muted-foreground">{lead.company || lead.phone ? <>{lead.company}{lead.company && lead.phone ? " · " : ""}{lead.phone ? <PhoneText value={lead.phone} /> : null}{lead.phone && lead.phoneReviewReason ? <span className="text-status-warning-foreground"> · Needs review</span> : null}</> : lead.email}</div>
                         <div className="text-xs text-muted-foreground">
-                            {lead.ownerName ?? "Unassigned"}{lead.lastActivityAt ? ` · ${formatWorkspaceRelativeTime(lead.lastActivityAt)}` : ""}
+                            {lead.ownerName ?? "Unassigned"}{lead.lastActivityAt ? ` · ${shortTimeAgo(lead.lastActivityAt)}` : ""}
                         </div>
                     </div>
                 )}
@@ -516,7 +543,7 @@ export default function LeadsPage() {
                     title: "No leads match",
                     description: "Try another search, view or filter.",
                     kind: "no-match",
-                    action: <Button variant="outline" onClick={() => { setSearch(""); setCategoryView("all"); applyFilterGroups([]); }}>Clear search and filters</Button>,
+                    action: <Button variant="outline" onClick={() => changeList({ q: "", view: "all", owner: "", filters: "" })}>Clear search and filters</Button>,
                 } : {
                     title: "No leads yet",
                     description: "Add your first lead, or connect a form or integration to bring them in.",
@@ -525,6 +552,8 @@ export default function LeadsPage() {
             />
 
             <SelectionBar
+                // Leaves the bottom right corner to the WhatsApp chat button.
+                className="max-md:in-data-[chat-button=on]:bottom-36 md:in-data-[chat-button=on]:max-w-[calc(100vw-176px)]"
                 count={selectedCount}
                 totalMatching={totalItems}
                 allMatchingSelected={isAllSelected}
@@ -629,10 +658,12 @@ export default function LeadsPage() {
                 </div>
             </StandardDialog>
 
-            <EmailComposerDialog composer={listComposer} recordLabel={emailTarget?.lead.name || "Lead"} />
+            <EmailComposerDialog composer={listComposer} recordLabel={emailTarget?.lead.name || "Lead"} onSent={fetchData} />
+            {telephonyEnabled ? <LogCallOutcomeDialog open={!!dispositionLead} onClose={() => setDispositionLead(null)} leadId={dispositionLead?.id} onLogged={() => { fetchData(); fetchCounts(); }} /> : null}
 
-            <RecordPreview entityId={quickViewLeadId} isOpen={!!quickViewLeadId} onClose={() => setQuickViewLeadId(null)} onEdit={canEdit ? (lead) => { setQuickViewLeadId(null); setLeadToEdit(lead); } : undefined} />
+            {previewOpened ? <RecordPreview entityId={quickViewLeadId} isOpen={!!quickViewLeadId} onClose={() => setQuickViewLeadId(null)} onEdit={canEdit ? (lead) => { setQuickViewLeadId(null); setLeadToEdit(lead); } : undefined} /> : null}
 
+            <CreateTaskDialog open={!!taskLead} onClose={() => setTaskLead(null)} leadId={taskLead?.id} recordName={taskLead?.name || "Lead"} onCreated={() => emitRecordsChanged("task")} />
             {leadToEdit && (
                 <EditLeadDialog open={!!leadToEdit} onOpenChange={(open) => { if (!open) setLeadToEdit(null); }} lead={leadToEdit} onSuccess={() => { setLeadToEdit(null); fetchData(); }} />
             )}

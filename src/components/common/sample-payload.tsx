@@ -38,7 +38,7 @@ function CopyBlock({ label, text, copyText }: { label: string; text: string; cop
 // The data comes from the server code that builds real requests; this only displays it.
 export function SamplePayload({ sample, loading, error }: { sample: SamplePayloadData | null; loading?: boolean; error?: string | null }) {
   if (error) return <p role="alert" className="text-sm text-destructive">{error}</p>;
-  if (loading && !sample) return <div className="flex justify-center py-6"><Loader2 className="size-5 animate-spin text-primary" aria-label="Loading sample" /></div>;
+  if (loading && !sample) return <div className="flex justify-center py-4"><Loader2 className="size-5 animate-spin text-primary" aria-label="Loading sample" /></div>;
   if (!sample) return null;
   const headerText = Object.entries(sample.headers).map(([name, value]) => `${name}: ${value}`).join("\n");
   return (

@@ -9,12 +9,16 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { PAGE_WIDE } from "@/components/layout/page-width";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
+import { isPartnerUser } from "@/lib/navigation-access";
 import { useUrlState } from "@/hooks/use-url-state";
+import { taskTimingLabel } from "@/components/tasks/task-overdue";
 import { humanizeEnum } from "@/lib/display/status";
 import { EmptyState } from "@/components/common/empty-state";
 import { TableSkeleton } from "@/components/common/skeletons";
+import { plural } from "@/lib/bulk-selection";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { Inbox, Scale, Timer, TriangleAlert, UserCheck, UserMinus } from "lucide-react";
 
@@ -50,6 +54,7 @@ function formatAge(minutes: number) {
 
 export default function TaskQueuesPage() {
     const { user } = useAuth();
+    const isPartner = isPartnerUser(user as any);
     const [teams, setTeams] = useState<Team[]>([]);
     const [users, setUsers] = useState<UserOption[]>([]);
     const [health, setHealth] = useState<QueueHealth[]>([]);
@@ -76,7 +81,7 @@ export default function TaskQueuesPage() {
             .catch(() => setLoadError(true))
             .finally(() => setLoading(false));
     }, []);
-    useEffect(() => { loadQueues(); }, [loadQueues]);
+    useEffect(() => { if (user && !isPartner) loadQueues(); }, [user, isPartner, loadQueues]);
 
     const fetchQueueTasks = useCallback((queueId: string) => {
         setLoadingTasks(true);
@@ -103,17 +108,17 @@ export default function TaskQueuesPage() {
             toast.success("Task claimed");
             if (selectedQueueId) fetchQueueTasks(selectedQueueId);
         } catch (error: any) {
-            toast.error(error?.message || "Failed to claim task");
+            toast.error(error?.message || "The task couldn't be claimed");
         }
     };
 
     const unclaim = async (taskId: string) => {
         try {
             await apiFetch(`/tasks/${taskId}/unclaim`, { method: "POST" });
-            toast.success("Task unclaimed");
+            toast.success("Task released");
             if (selectedQueueId) fetchQueueTasks(selectedQueueId);
         } catch (error: any) {
-            toast.error(error?.message || "Failed to unclaim task");
+            toast.error(error?.message || "The task couldn't be released");
         }
     };
 
@@ -123,7 +128,7 @@ export default function TaskQueuesPage() {
             toast.success("Task reassigned");
             if (selectedQueueId) fetchQueueTasks(selectedQueueId);
         } catch (error: any) {
-            toast.error(error?.message || "Failed to reassign task");
+            toast.error(error?.message || "The task couldn't be reassigned");
         }
     };
 
@@ -132,25 +137,25 @@ export default function TaskQueuesPage() {
         setAutoBalancing(true);
         try {
             const result = await apiFetch(`/task-queues/${selectedQueueId}/auto-assign`, { method: "POST" });
-            toast.success(`Assigned ${result.assigned?.length ?? 0} task(s)${result.remainingUnclaimed ? `, ${result.remainingUnclaimed} left unclaimed (no active team members)` : ""}`);
+            toast.success(`${plural(result.assigned?.length ?? 0, "task", "tasks")} assigned${result.remainingUnclaimed ? `, ${result.remainingUnclaimed} left unclaimed (no active team members)` : ""}`);
             fetchQueueTasks(selectedQueueId);
         } catch (error: any) {
-            toast.error(error?.message || "Failed to auto-assign queue");
+            toast.error(error?.message || "The queue couldn't be shared out");
         } finally {
             setAutoBalancing(false);
         }
     };
 
     return (
-        <div className="space-y-4">
+        <div className={`${PAGE_WIDE} space-y-4`}>
             <PageHeader
                 title="Team queues"
-                description="Shared task backlogs any team member can claim from."
+                description="Tasks waiting for a team. Anyone in the team can claim one."
                 backHref="/dashboard/tasks"
                 backLabel="Tasks"
             />
 
-            {loading ? (
+            {isPartner ? <ErrorState kind="permission" description="Team queues are for the workspace's own teams." /> : loading ? (
                 <TableSkeleton rows={3} columns={4} />
             ) : loadError ? (
                 <ErrorState description="The team queues couldn't be loaded." onRetry={loadQueues} />
@@ -163,15 +168,15 @@ export default function TaskQueuesPage() {
                                     <div className="flex items-center justify-between">
                                         <p className="font-semibold">{stat.teamName}</p>
                                         {stat.unclaimed > 0 && (
-                                            <Badge variant="secondary" className="rounded-md text-xs">{stat.unclaimed} unclaimed</Badge>
+                                            <Badge tone="info">{stat.unclaimed} unclaimed</Badge>
                                         )}
                                     </div>
                                     <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
                                         <span className="inline-flex items-center gap-1"><Inbox className="size-3" />{stat.totalQueued} queued</span>
-                                        <span className="inline-flex items-center gap-1"><Timer className="size-3" />avg age {formatAge(stat.avgAgeMinutes)}</span>
-                                        <span className="inline-flex items-center gap-1"><Timer className="size-3" />oldest {formatAge(stat.oldestAgeMinutes)}</span>
+                                        <span className="inline-flex items-center gap-1"><Timer className="size-3" />average wait {formatAge(stat.avgAgeMinutes)}</span>
+                                        <span className="inline-flex items-center gap-1"><Timer className="size-3" />longest wait {formatAge(stat.oldestAgeMinutes)}</span>
                                         {stat.slaBreaches > 0 && (
-                                            <span className="inline-flex items-center gap-1 text-destructive"><TriangleAlert className="size-3" />{stat.slaBreaches} SLA breached</span>
+                                            <span className="inline-flex items-center gap-1 text-destructive"><TriangleAlert className="size-3" />{stat.slaBreaches} past target time</span>
                                         )}
                                     </div>
                                 </Card>
@@ -191,7 +196,7 @@ export default function TaskQueuesPage() {
                         {selectedQueueId && isSupervisor && (
                             <Button variant="outline" size="sm" disabled={autoBalancing} onClick={autoBalance}>
                                 <Scale className="size-4" />
-                                {autoBalancing ? "Balancing..." : "Auto-balance"}
+                                {autoBalancing ? "Sharing out…" : "Share out unclaimed tasks"}
                             </Button>
                         )}
                     </div>
@@ -213,18 +218,13 @@ export default function TaskQueuesPage() {
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <Link href={`/dashboard/tasks?taskId=${task.id}`} className="text-sm font-medium hover:underline">{task.title}</Link>
                                                 <Badge tone="neutral">{humanizeEnum(task.status)}</Badge>
-                                                <Badge tone={task.priority === "HIGH" || task.priority === "URGENT" ? "danger" : "neutral"}>{humanizeEnum(task.priority)}</Badge>
+                                                <Badge tone="neutral">{humanizeEnum(task.priority)} priority</Badge>
                                                 {task.claimedBy ? (
-                                                    <Badge variant="outline" className="rounded-md text-xs">Claimed by {task.owner?.name || task.owner?.email || "someone"}</Badge>
+                                                    <Badge tone="neutral">Claimed by {task.owner?.name || task.owner?.email || "someone"}</Badge>
                                                 ) : (
-                                                    <Badge variant="secondary" className="rounded-md text-xs">Unclaimed</Badge>
+                                                    <Badge tone="info">Unclaimed</Badge>
                                                 )}
-                                                {task.slaStatus === "BREACHED" && (
-                                                    <Badge variant="destructive" className="rounded-md text-xs font-semibold">
-                                                        <TriangleAlert className="size-3" />
-                                                        SLA Breached
-                                                    </Badge>
-                                                )}
+                                                {taskTimingLabel(task) ? <Badge tone="danger">{taskTimingLabel(task)}</Badge> : null}
                                             </div>
                                             <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
                                                 {task.queuedAt ? <span>In queue {formatAge((Date.now() - new Date(task.queuedAt).getTime()) / 60000)}</span> : null}
@@ -236,7 +236,7 @@ export default function TaskQueuesPage() {
                                                 (task.claimedBy === user?.id || isSupervisor) && (
                                                     <Button size="sm" variant="outline" onClick={() => unclaim(task.id)}>
                                                         <UserMinus className="size-4" />
-                                                        Unclaim
+                                                        Release
                                                     </Button>
                                                 )
                                             ) : (

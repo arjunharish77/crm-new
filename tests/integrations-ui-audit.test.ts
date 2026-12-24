@@ -71,7 +71,9 @@ describe("Connection health tab (IN-11)", () => {
     });
     it("links each connector a workspace sets up to its tab", () => {
         const out = render(createElement(ConnectionHealthSection, { s: settings({ connectorHealth: checks }) }));
-        expect(out).toContain('href="/dashboard/settings/integrations?section=messaging"');
+        // A channel's provider has its own page since 24 Dec 2026 (the old screen only lists the three pages).
+        expect(out).toContain('href="/dashboard/settings/messaging/email?section=own-server"');
+        expect(out).not.toContain("section=messaging");
         expect(out).toContain('href="/dashboard/settings/integrations?section=phone-system"');
         expect(out).not.toContain("section=health");
     });

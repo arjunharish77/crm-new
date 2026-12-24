@@ -178,8 +178,9 @@ export function NotesPanel({ entityType, entityId, currentUserId }: NotesPanelPr
         }
     };
 
+    const cancelEdit = () => { if (canDismissEdit(cancelEdit)) setEditingNote(null); };
     const startEdit = (note: Note) => {
-        if (!canDismissEdit()) return;
+        if (!canDismissEdit(() => startEdit(note))) return;
         setActionError('');
         setEditingNote(note);
         setEditContent(note.content);
@@ -232,11 +233,11 @@ export function NotesPanel({ entityType, entityId, currentUserId }: NotesPanelPr
             {pendingAction && <p role="status" className="text-sm text-muted-foreground">Updating note…</p>}
             {/* Notes List */}
             {loading ? (
-                <div className="flex justify-center py-6">
+                <div className="flex justify-center py-4">
                     <Loader2 className="size-6 animate-spin text-muted-foreground" />
                 </div>
             ) : loadError ? <ErrorState description="Notes could not be loaded." onRetry={() => setAttempt(value => value + 1)} /> : notes.length === 0 ? (
-                <div className="py-6 text-center text-muted-foreground/60">
+                <div className="py-4 text-center text-muted-foreground/60">
                     <StickyNote className="mx-auto mb-2 size-8" />
                     <p className="text-sm">No notes yet. Add one above!</p>
                 </div>
@@ -333,7 +334,7 @@ export function NotesPanel({ entityType, entityId, currentUserId }: NotesPanelPr
                                                 <Button
                                                     size="icon-sm"
                                                     variant="ghost"
-                                                    aria-label="Cancel note editing" disabled={pendingAction || submitting} onClick={() => { if (canDismissEdit()) setEditingNote(null); }}
+                                                    aria-label="Cancel note editing" disabled={pendingAction || submitting} onClick={cancelEdit}
                                                 >
                                                     <X className="size-4" />
                                                 </Button>

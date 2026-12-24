@@ -143,7 +143,7 @@ export default function FormsPage() {
             header: "Name",
             size: 320,
             cell: ({ row }) => (
-                <div className="min-w-0 py-1">
+                <div className="min-w-0">
                     <Link href={`/dashboard/forms/${row.original.id}`} className="font-medium hover:underline" onClick={(event) => event.stopPropagation()}>
                         {row.original.name}
                     </Link>
@@ -156,10 +156,10 @@ export default function FormsPage() {
             header: "Status",
             size: 100,
             cell: ({ row }) => row.original.deletedAt
-                ? <span className="flex flex-col gap-0.5"><Badge tone="warning">Archived</Badge><span className="text-xs text-muted-foreground">Deleted on {purgeDate(row.original.deletedAt)}</span></span>
+                ? <span className="flex items-center gap-1.5"><Badge tone="warning">Archived</Badge><span className="text-xs text-muted-foreground">Deleted on {purgeDate(row.original.deletedAt)}</span></span>
                 : !row.original.publishedVersion
                     ? <Badge tone="info">Draft</Badge>
-                    : <span className="flex flex-col gap-0.5">
+                    : <span className="flex items-center gap-1.5">
                         <Badge tone={row.original.isActive ? "success" : "neutral"}>{row.original.isActive ? "Live" : "Off"}</Badge>
                         {row.original.draft ? <span className="text-xs text-muted-foreground">Unpublished changes</span> : null}
                     </span>,
@@ -182,7 +182,7 @@ export default function FormsPage() {
     const narrowed = !!search.trim() || status !== "all";
 
     return (
-        <div className="mx-auto min-w-0 max-w-[1600px]">
+        <div className="mx-auto min-w-0 max-w-[1680px]">
             <PageHeader
                 title="Forms"
                 description="Lead capture forms for your website and campaigns."

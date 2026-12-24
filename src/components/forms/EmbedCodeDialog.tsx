@@ -37,11 +37,14 @@ export function EmbedCodeDialog({ open, onOpenChange, formId, formName }: EmbedC
 
     const publicPath = `${baseUrl}/f/${formId}`;
 
+    // The referrer policy lets the form record which page of the website it was filled in on; without
+    // it browsers pass on only the website.
     const iframeCode = `<iframe
   src="${publicPath}"
   width="100%"
   height="600"
   frameborder="0"
+  referrerpolicy="no-referrer-when-downgrade"
   style="border: 1px solid #e5e7eb; border-radius: 8px;">
 </iframe>`;
 
@@ -49,6 +52,7 @@ export function EmbedCodeDialog({ open, onOpenChange, formId, formName }: EmbedC
 <script>
   (function() {
     var iframe = document.createElement('iframe');
+    iframe.referrerPolicy = 'no-referrer-when-downgrade';
     iframe.src = '${publicPath}';
     iframe.width = '100%';
     iframe.height = '600';
@@ -66,7 +70,7 @@ export function EmbedCodeDialog({ open, onOpenChange, formId, formName }: EmbedC
 <?php
 function crm_form_shortcode($atts) {
     $atts = shortcode_atts(array('id' => ''), $atts);
-    return '<iframe src="${baseUrl}/f/' . $atts['id'] . '" width="100%" height="600" frameborder="0" style="border: 1px solid #e5e7eb; border-radius: 8px;"></iframe>';
+    return '<iframe src="${baseUrl}/f/' . $atts['id'] . '" width="100%" height="600" frameborder="0" referrerpolicy="no-referrer-when-downgrade" style="border: 1px solid #e5e7eb; border-radius: 8px;"></iframe>';
 }
 add_shortcode('crm_form', 'crm_form_shortcode');
 ?>`;
@@ -87,7 +91,7 @@ add_shortcode('crm_form', 'crm_form_shortcode');
         <StandardDialog
             open={open}
             onClose={() => onOpenChange(false)}
-            title="Embed Form"
+            title="Embed form"
             subtitle={formName}
             icon={<CodeIcon className="size-4" />}
             maxWidth="md"
@@ -102,7 +106,7 @@ add_shortcode('crm_form', 'crm_form_shortcode');
                     </TabsTrigger>
                     <TabsTrigger value="wordpress">WordPress</TabsTrigger>
                     <TabsTrigger value="link">
-                        <LinkIcon className="size-3.5" /> Direct Link
+                        <LinkIcon className="size-3.5" /> Direct link
                     </TabsTrigger>
                 </TabsList>
 
@@ -113,7 +117,7 @@ add_shortcode('crm_form', 'crm_form_shortcode');
                     <CodeBlock code={iframeCode} />
                     <Button onClick={() => copyToClipboard(iframeCode, 'iframe')}>
                         {copiedTab === 'iframe' ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-                        {copiedTab === 'iframe' ? 'Copied!' : 'Copy Code'}
+                        {copiedTab === 'iframe' ? 'Copied!' : 'Copy code'}
                     </Button>
                 </TabsContent>
 
@@ -124,7 +128,7 @@ add_shortcode('crm_form', 'crm_form_shortcode');
                     <CodeBlock code={javascriptCode} />
                     <Button onClick={() => copyToClipboard(javascriptCode, 'javascript')}>
                         {copiedTab === 'javascript' ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-                        {copiedTab === 'javascript' ? 'Copied!' : 'Copy Code'}
+                        {copiedTab === 'javascript' ? 'Copied!' : 'Copy code'}
                     </Button>
                 </TabsContent>
 
@@ -135,7 +139,7 @@ add_shortcode('crm_form', 'crm_form_shortcode');
                     <CodeBlock code={wordpressCode} />
                     <Button onClick={() => copyToClipboard(wordpressCode, 'wordpress')}>
                         {copiedTab === 'wordpress' ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-                        {copiedTab === 'wordpress' ? 'Copied!' : 'Copy Code'}
+                        {copiedTab === 'wordpress' ? 'Copied!' : 'Copy code'}
                     </Button>
                 </TabsContent>
 
@@ -149,17 +153,17 @@ add_shortcode('crm_form', 'crm_form_shortcode');
                     <div className="flex gap-2">
                         <Button onClick={() => copyToClipboard(directLink, 'link')}>
                             {copiedTab === 'link' ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-                            {copiedTab === 'link' ? 'Copied!' : 'Copy Link'}
+                            {copiedTab === 'link' ? 'Copied!' : 'Copy link'}
                         </Button>
                         <Button variant="outline" onClick={() => window.open(directLink, '_blank')}>
                             <LinkIcon className="size-4" />
-                            Open Preview
+                            Open preview
                         </Button>
                     </div>
                 </TabsContent>
             </Tabs>
 
-            <Alert variant="info" className="mt-6">
+            <Alert variant="info" className="mt-4">
                 <ExternalLinkIcon />
                 <AlertTitle>Tips</AlertTitle>
                 <AlertDescription>

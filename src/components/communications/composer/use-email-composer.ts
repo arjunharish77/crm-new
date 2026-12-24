@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { sendEmailBlockedReason, type ComposerRecordType, type EmailComposerContext } from "@/components/communications/composer/types";
+import { preloadRichTextEditor } from "@/components/communications/templates/builder/rich-text-editor-lazy";
 
 // Record email composer (piece 2): the record page's one source of truth for "Send email". Loads what
 // the composer needs once (and again when the record's email or its do-not-contact flags change, and
@@ -57,6 +58,8 @@ export function useEmailComposer(entityType: ComposerRecordType, entityId: strin
 
   /** Re-checks first: opens only when the record can still be emailed; otherwise returns the reason. */
   const openComposer = useCallback(async (): Promise<string | null> => {
+    // The editor's code downloads while the record is re-checked, so it's ready when the window opens.
+    preloadRichTextEditor();
     const fresh = await load();
     const reason = sendEmailBlockedReason({ context: fresh, loading: false, error: fresh ? null : "Email isn't available for this record." });
     if (!reason) setOpen(true);

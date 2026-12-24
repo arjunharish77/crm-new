@@ -54,7 +54,7 @@ describe("Send email button", () => {
     expect(html).toContain('data-send-email="blocked"');
     expect(html).toMatch(/aria-describedby="[^"]+"/);
     expect(html).toContain('class="sr-only">This record has no email address you can see.</span>');
-    expect(html).toContain("Send email");
+    expect(html).toContain("</svg>Email</button>");
     expect(html).not.toMatch(/<button[^>]*\sdisabled=""/);
   });
 

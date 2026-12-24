@@ -2,154 +2,128 @@
 
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
+import { SaveBar } from "@/components/common/save-bar";
+import { StatusBadge } from "@/components/common/status-badge";
 
-import { useEffect, useState } from "react";
-import { TimerReset } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Card } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { statusDisplay } from "@/lib/display/status";
 
 type Priority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
-
-interface PolicyRow {
-    priority: Priority;
-    firstActionMinutes: string;
-    completionMinutes: string;
-    isActive: boolean;
-    saving: boolean;
-}
+type PolicyRow = { firstActionMinutes: string; completionMinutes: string; isActive: boolean };
+type Rows = Record<Priority, PolicyRow>;
 
 const PRIORITIES: Priority[] = ["URGENT", "HIGH", "MEDIUM", "LOW"];
 
-const PRIORITY_LABELS: Record<Priority, string> = {
-    URGENT: "Urgent",
-    HIGH: "High",
-    MEDIUM: "Medium",
-    LOW: "Low",
-};
+function toRow(policy?: any): PolicyRow {
+    return {
+        firstActionMinutes: policy?.firstActionMinutes != null ? String(policy.firstActionMinutes) : "",
+        completionMinutes: policy?.completionMinutes != null ? String(policy.completionMinutes) : "",
+        isActive: policy?.isActive ?? true,
+    };
+}
 
-function emptyRow(priority: Priority): PolicyRow {
-    return { priority, firstActionMinutes: "", completionMinutes: "", isActive: true, saving: false };
+function toRows(policies: any[]): Rows {
+    return Object.fromEntries(PRIORITIES.map((priority) => [priority, toRow(policies.find((policy) => policy.priority === priority))])) as Rows;
 }
 
 export default function TaskSlaPoliciesSettingsPage() {
-    const [rows, setRows] = useState<Record<Priority, PolicyRow>>(() => {
-        const initial = {} as Record<Priority, PolicyRow>;
-        for (const priority of PRIORITIES) initial[priority] = emptyRow(priority);
-        return initial;
-    });
+    const [saved, setSaved] = useState<Rows>(() => toRows([]));
+    const [draft, setDraft] = useState<Rows>(() => toRows([]));
     const [loading, setLoading] = useState(true);
-    const [loadError, setLoadError] = useState<string | null>(null);
+    const [saving, setSaving] = useState(false);
+    const [loadError, setLoadError] = useState(false);
     const [retryKey, setRetryKey] = useState(0);
 
     useEffect(() => {
         setLoading(true);
-        setLoadError(null);
+        setLoadError(false);
         apiFetch("/settings/task-sla-policies")
-            .then((data: any[]) => {
-                setRows((current) => {
-                    const next = { ...current };
-                    for (const policy of Array.isArray(data) ? data : []) {
-                        next[policy.priority as Priority] = {
-                            priority: policy.priority,
-                            firstActionMinutes: policy.firstActionMinutes != null ? String(policy.firstActionMinutes) : "",
-                            completionMinutes: policy.completionMinutes != null ? String(policy.completionMinutes) : "",
-                            isActive: policy.isActive,
-                            saving: false,
-                        };
-                    }
-                    return next;
-                });
-            })
-            .catch(() => setLoadError("Failed to load SLA policies. Existing targets could not be retrieved."))
+            .then((data) => { const rows = toRows(Array.isArray(data) ? data : []); setSaved(rows); setDraft(rows); })
+            .catch(() => setLoadError(true))
             .finally(() => setLoading(false));
     }, [retryKey]);
 
-    const updateRow = (priority: Priority, patch: Partial<PolicyRow>) => {
-        setRows((current) => ({ ...current, [priority]: { ...current[priority], ...patch } }));
-    };
+    const changed = useMemo(() => PRIORITIES.filter((priority) => JSON.stringify(saved[priority]) !== JSON.stringify(draft[priority])), [saved, draft]);
+    const updateRow = (priority: Priority, patch: Partial<PolicyRow>) => setDraft((current) => ({ ...current, [priority]: { ...current[priority], ...patch } }));
 
-    const saveRow = async (priority: Priority) => {
-        const row = rows[priority];
-        updateRow(priority, { saving: true });
-        try {
-            const saved = await apiFetch("/settings/task-sla-policies", {
-                method: "POST",
-                body: JSON.stringify({
-                    priority,
-                    firstActionMinutes: row.firstActionMinutes ? Number(row.firstActionMinutes) : null,
-                    completionMinutes: row.completionMinutes ? Number(row.completionMinutes) : null,
-                    isActive: row.isActive,
-                }),
-            });
-            updateRow(priority, {
-                firstActionMinutes: saved.firstActionMinutes != null ? String(saved.firstActionMinutes) : "",
-                completionMinutes: saved.completionMinutes != null ? String(saved.completionMinutes) : "",
-                isActive: saved.isActive,
-                saving: false,
-            });
-            toast.success(`${PRIORITY_LABELS[priority]} SLA policy saved`);
-        } catch (error: any) {
-            toast.error(error?.message || "Failed to save SLA policy");
-            updateRow(priority, { saving: false });
+    // One save for the page; only the priorities that changed are sent.
+    const save = async () => {
+        setSaving(true);
+        const failed: string[] = [];
+        for (const priority of changed) {
+            const row = draft[priority];
+            try {
+                const result = await apiFetch("/settings/task-sla-policies", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        priority,
+                        firstActionMinutes: row.firstActionMinutes ? Number(row.firstActionMinutes) : null,
+                        completionMinutes: row.completionMinutes ? Number(row.completionMinutes) : null,
+                        isActive: row.isActive,
+                    }),
+                });
+                const next = toRow(result);
+                setSaved((current) => ({ ...current, [priority]: next }));
+                setDraft((current) => ({ ...current, [priority]: next }));
+            } catch (error: any) {
+                failed.push(`${statusDisplay("priority", priority).label}: ${error?.message || "couldn't be saved"}`);
+            }
         }
+        setSaving(false);
+        if (failed.length) toast.error(failed.join(" "));
+        else toast.success("Task deadlines saved");
     };
 
     return (
-        <div className="space-y-4">
-            <PageHeader title="Service levels" description="Set first-action and completion targets for each task priority." />
+        <div className="min-w-0">
+            <PageHeader title="Task deadlines" description="How soon a task of each priority should be started and finished." />
 
             {loading ? (
-                <p className="text-sm text-muted-foreground">Loading...</p>
-            ) : loadError ? <ErrorState description={loadError} onRetry={() => setRetryKey(current => current + 1)} /> : (
-                <Card className="overflow-hidden py-0">
-                    <div className="divide-y">
-                        {PRIORITIES.map((priority) => {
-                            const row = rows[priority];
-                            return (
-                                <div key={priority} className="flex flex-wrap items-end gap-3 p-4">
-                                    <div className="flex min-w-[7rem] items-center gap-2">
-                                        <TimerReset className="size-4 text-primary" />
-                                        <span className="font-medium">{PRIORITY_LABELS[priority]}</span>
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label htmlFor={`sla-first-${priority}`} className="text-xs">First action within (minutes)</Label>
-                                        <Input
-                                            type="number"
-                                            min={0}
-                                            className="w-40"
-                                            placeholder="Not tracked"
-                                            id={`sla-first-${priority}`} value={row.firstActionMinutes}
-                                            onChange={(e) => updateRow(priority, { firstActionMinutes: e.target.value })}
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label htmlFor={`sla-complete-${priority}`} className="text-xs">Complete within (minutes)</Label>
-                                        <Input
-                                            type="number"
-                                            min={0}
-                                            className="w-40"
-                                            placeholder="Falls back to due date"
-                                            id={`sla-complete-${priority}`} value={row.completionMinutes}
-                                            onChange={(e) => updateRow(priority, { completionMinutes: e.target.value })}
-                                        />
-                                    </div>
-                                    <div className="flex items-center gap-2 pb-1.5">
-                                        <Switch aria-label={`${PRIORITY_LABELS[priority]} SLA enabled`} checked={row.isActive} onCheckedChange={(checked) => updateRow(priority, { isActive: checked })} />
-                                        <Label className="text-xs">Enabled</Label>
-                                    </div>
-                                    <Button size="sm" disabled={row.saving} onClick={() => saveRow(priority)}>
-                                        {row.saving ? "Saving..." : "Save"}
-                                    </Button>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </Card>
+                <Skeleton className="h-44 w-full max-w-2xl" />
+            ) : loadError ? <ErrorState description="The service levels couldn't be loaded." onRetry={() => setRetryKey((current) => current + 1)} /> : (
+                <>
+                    <Card className="max-w-2xl gap-0 overflow-hidden py-0">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>Priority</TableHead>
+                                    <TableHead>Start within (minutes)</TableHead>
+                                    <TableHead>Finish within (minutes)</TableHead>
+                                    <TableHead>On</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {PRIORITIES.map((priority) => {
+                                    const row = draft[priority];
+                                    const shown = statusDisplay("priority", priority);
+                                    return (
+                                        <TableRow key={priority} aria-label={`${shown.label} priority`}>
+                                            <TableCell><StatusBadge tone={shown.tone} label={shown.label} /></TableCell>
+                                            <TableCell className="py-1">
+                                                <Input type="number" min={0} className="w-24" placeholder="Not tracked" value={row.firstActionMinutes} aria-label={`${shown.label}: start within (minutes)`} onChange={(event) => updateRow(priority, { firstActionMinutes: event.target.value })} />
+                                            </TableCell>
+                                            <TableCell className="py-1">
+                                                <Input type="number" min={0} className="w-24" placeholder="Due date" value={row.completionMinutes} aria-label={`${shown.label}: finish within (minutes)`} onChange={(event) => updateRow(priority, { completionMinutes: event.target.value })} />
+                                            </TableCell>
+                                            <TableCell>
+                                                <Switch checked={row.isActive} onCheckedChange={(checked) => updateRow(priority, { isActive: checked })} aria-label={`Use the ${shown.label.toLowerCase()} priority deadlines`} />
+                                            </TableCell>
+                                        </TableRow>
+                                    );
+                                })}
+                            </TableBody>
+                        </Table>
+                    </Card>
+                    <p className="mt-2 text-xs text-muted-foreground">An empty start box means the start isn&apos;t tracked. An empty finish box means the task&apos;s own due date is used.</p>
+                    <SaveBar dirty={changed.length > 0} saving={saving} onSave={save} onDiscard={() => setDraft(saved)} className="max-w-2xl" />
+                </>
             )}
         </div>
     );

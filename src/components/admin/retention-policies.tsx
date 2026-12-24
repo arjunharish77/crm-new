@@ -106,7 +106,7 @@ export function RetentionPolicies() {
         try {
             const result = await apiFetch<Record<CountKey, number> & { tenantsProcessed: number; tenantsFailed: number }>("/platform-admin/retention/enforce", { method: "POST" });
             const changed = FIELDS.filter((field) => result[field.count]).map((field) => `${result[field.count].toLocaleString()} ${field.verb}`);
-            toast.success(`Enforced for ${result.tenantsProcessed} tenant${result.tenantsProcessed === 1 ? "" : "s"}${changed.length ? `: ${changed.join(", ")}` : "; nothing to change"}${result.tenantsFailed ? ` (${result.tenantsFailed} failed — see server logs)` : ""}`);
+            toast.success(`Enforced for ${result.tenantsProcessed} workspace${result.tenantsProcessed === 1 ? "" : "s"}${changed.length ? `: ${changed.join(", ")}` : "; nothing to change"}${result.tenantsFailed ? ` (${result.tenantsFailed} failed — see server logs)` : ""}`);
             setPreviewOpen(false);
             await load();
         } catch (error: any) {
@@ -126,16 +126,16 @@ export function RetentionPolicies() {
         <div className="min-w-0 space-y-4">
             <PageHeader
                 title="Data retention"
-                description="Nothing is anonymized or deleted unless a period is set for that tenant. Only closed records are anonymized; open leads and opportunities are never touched, however old. Policies are enforced once a day."
+                description="Nothing is anonymized or deleted unless a period is set for that workspace. Only closed records are anonymized; open leads and opportunities are never touched, however old. Policies are enforced once a day."
                 actions={policies.length > 0 ? <Button className="h-auto min-h-9 max-w-full whitespace-normal" onClick={openPreview}>Enforce now…</Button> : undefined}
             />
 
             {withoutPolicy.length > 0 && (
-                <section aria-label="Add a tenant policy" className="flex min-w-0 flex-wrap items-end gap-3 rounded-xl border p-3">
+                <section aria-label="Add a workspace policy" className="flex min-w-0 flex-wrap items-end gap-3 rounded-xl border p-3">
                     <div className="min-w-0 flex-1 basis-56 space-y-1">
                         <Label htmlFor="retention-add-tenant">Add a policy for</Label>
                         <Select value={adding} onValueChange={setAdding}>
-                            <SelectTrigger id="retention-add-tenant" className="w-full min-w-0 whitespace-normal text-left data-[size=default]:h-auto min-h-9 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:[overflow-wrap:anywhere]"><SelectValue placeholder="Choose a tenant" /></SelectTrigger>
+                            <SelectTrigger id="retention-add-tenant" className="w-full min-w-0 whitespace-normal text-left data-[size=default]:h-auto min-h-9 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:[overflow-wrap:anywhere]"><SelectValue placeholder="Choose a workspace" /></SelectTrigger>
                             <SelectContent>{withoutPolicy.map((tenant) => <SelectItem key={tenant.id} value={tenant.id}>{tenant.name}</SelectItem>)}</SelectContent>
                         </Select>
                     </div>
@@ -146,7 +146,7 @@ export function RetentionPolicies() {
             {saveError && !editing && <p role="alert" className="break-words text-sm text-destructive">{saveError}</p>}
 
             {policies.length === 0 ? (
-                <p className="rounded-xl border p-4 text-sm text-muted-foreground">No tenant has a retention policy, so all data is kept.</p>
+                <p className="rounded-xl border p-4 text-sm text-muted-foreground">No workspace has a retention policy, so all data is kept.</p>
             ) : (
                 <ul aria-label="Retention policies" className="min-w-0 space-y-3">
                     {policies.map((policy) => (
@@ -225,7 +225,7 @@ export function RetentionPolicies() {
                             )}
                             {previewHasChanges && (
                                 <details>
-                                    <summary className="cursor-pointer">By tenant</summary>
+                                    <summary className="cursor-pointer">By workspace</summary>
                                     <ul className="mt-2 space-y-1">
                                         {preview.tenants.filter((tenant) => FIELDS.some((field) => tenant[field.count] > 0)).map((tenant) => (
                                             <li key={tenant.tenantId} className="break-words">

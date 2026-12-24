@@ -60,7 +60,7 @@ export function DuplicatesStep({ module, mode, onChange, matchFieldsMapped, rule
     const entity = module === "LEAD" ? "Lead" : "Opportunity";
     const activeRules = (rules ?? []).filter((rule) => rule.enabled && rule.entity === entity);
     return (
-        <div className="min-w-0 space-y-5">
+        <div className="min-w-0 space-y-4">
             <div>
                 <h2 id={groupId} className="text-lg font-semibold">When a row matches an existing {MODULE_NOUN[module].one}</h2>
                 <p className="mt-1 text-sm text-muted-foreground">{match.text} {match.missing}</p>

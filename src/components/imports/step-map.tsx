@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { mappedCount, MODULE_NOUN, type ColumnMappings, type ImportFieldOption, type ParsedCsvFile, type WizardModule } from "./import-mapping";
 
@@ -15,7 +16,58 @@ export interface SavedMapping {
     module: string;
 }
 
-const SELECT_CLASS = "h-10 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+// The shared pick list can't hold an empty value, so "Don't import" travels as this and is mapped back to "".
+const NONE_VALUE = "__none__";
+const DONT_IMPORT = "Don’t import";
+
+/** What a field reads as in a column's pick list, and whether another column already uses it. */
+export function fieldChoice(field: ImportFieldOption, owner: string | undefined, header: string): { label: string; disabled: boolean } {
+    const takenElsewhere = !!owner && owner !== header;
+    return { label: `${field.label}${field.required ? " (required)" : ""}${takenElsewhere ? ` (used by “${owner}”)` : ""}`, disabled: takenElsewhere };
+}
+
+// One column's pick list. A file can have many columns and a workspace many fields, so the choices
+// are only built while this list is open; closed, it is just the button with the chosen field's name.
+function ColumnFieldSelect({ id, header, target, chosen, standard, custom, usedBy, onChange }: {
+    id: string;
+    header: string;
+    target: string;
+    chosen: ImportFieldOption | undefined;
+    standard: ImportFieldOption[];
+    custom: ImportFieldOption[];
+    usedBy: Map<string, string>;
+    onChange: (header: string, target: string) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const item = (field: ImportFieldOption) => {
+        const choice = fieldChoice(field, usedBy.get(field.key), header);
+        return <SelectItem key={field.key} value={field.key} disabled={choice.disabled}>{choice.label}</SelectItem>;
+    };
+    return (
+        <Select open={open} onOpenChange={setOpen} value={target || NONE_VALUE} onValueChange={(value) => onChange(header, value === NONE_VALUE ? "" : value)}>
+            <SelectTrigger id={id} className="w-full">
+                <SelectValue>{chosen ? fieldChoice(chosen, undefined, header).label : DONT_IMPORT}</SelectValue>
+            </SelectTrigger>
+            <SelectContent position="popper" className="max-h-72">
+                {open ? (
+                    <>
+                        <SelectItem value={NONE_VALUE}>{DONT_IMPORT}</SelectItem>
+                        <SelectGroup>
+                            <SelectLabel>Standard fields</SelectLabel>
+                            {standard.map(item)}
+                        </SelectGroup>
+                        {custom.length ? (
+                            <SelectGroup>
+                                <SelectLabel>Custom fields</SelectLabel>
+                                {custom.map(item)}
+                            </SelectGroup>
+                        ) : null}
+                    </>
+                ) : null}
+            </SelectContent>
+        </Select>
+    );
+}
 
 function sampleValues(file: ParsedCsvFile, header: string): string[] {
     const values: string[] = [];
@@ -57,22 +109,12 @@ export function MapStep({ module, file, fields, mappings, onChange, savedMapping
     const noun = MODULE_NOUN[module];
     const mapped = mappedCount(mappings);
 
-    const option = (field: ImportFieldOption, header: string) => {
-        const owner = usedBy.get(field.key);
-        const takenElsewhere = !!owner && owner !== header;
-        return (
-            <option key={field.key} value={field.key} disabled={takenElsewhere}>
-                {field.label}{field.required ? " (required)" : ""}{takenElsewhere ? ` (used by “${owner}”)` : ""}
-            </option>
-        );
-    };
-
     return (
-        <div className="min-w-0 space-y-5">
+        <div className="min-w-0 space-y-4">
             <div>
                 <h2 className="text-lg font-semibold">Map columns to {noun.one} fields</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                    Columns were matched to fields by their names. Check each one, choose a field, or leave it as “Don’t import”.
+                    Columns were matched to fields by their names. Check each one, choose a field, or leave it as “{DONT_IMPORT}”.
                     <span className="tabular-nums"> {mapped} of {file.headers.length} columns will be imported.</span>
                 </p>
             </div>
@@ -80,10 +122,14 @@ export function MapStep({ module, file, fields, mappings, onChange, savedMapping
             <div className="grid min-w-0 gap-3 rounded-lg border bg-card p-3 md:grid-cols-2">
                 <div className="min-w-0 space-y-1.5">
                     <Label htmlFor={loadId}>Load a saved mapping</Label>
-                    <select id={loadId} className={SELECT_CLASS} value={selectedSavedId} onChange={(event) => event.target.value && onLoadSaved(event.target.value)} disabled={savedMappings.length === 0}>
-                        <option value="">{savedMappings.length === 0 ? "No saved mappings yet" : "Choose a saved mapping"}</option>
-                        {savedMappings.map((saved) => <option key={saved.id} value={saved.id}>{saved.name}</option>)}
-                    </select>
+                    <Select value={selectedSavedId} onValueChange={(value) => value && onLoadSaved(value)} disabled={savedMappings.length === 0}>
+                        <SelectTrigger id={loadId} className="w-full">
+                            <SelectValue placeholder={savedMappings.length === 0 ? "No saved mappings yet" : "Choose a saved mapping"} />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {savedMappings.map((saved) => <SelectItem key={saved.id} value={saved.id}>{saved.name}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
                 </div>
                 <div className="min-w-0 space-y-1.5">
                     <Label htmlFor={saveId}>Save this mapping for next time</Label>
@@ -135,11 +181,7 @@ export function MapStep({ module, file, fields, mappings, onChange, savedMapping
                                     </p>
                                 </div>
                                 <div className="min-w-0 space-y-1">
-                                    <select id={selectId} className={SELECT_CLASS} value={target} onChange={(event) => onChange(header, event.target.value)}>
-                                        <option value="">Don’t import</option>
-                                        <optgroup label="Standard fields">{standard.map((item) => option(item, header))}</optgroup>
-                                        {custom.length ? <optgroup label="Custom fields">{custom.map((item) => option(item, header))}</optgroup> : null}
-                                    </select>
+                                    <ColumnFieldSelect id={selectId} header={header} target={target} chosen={field} standard={standard} custom={custom} usedBy={usedBy} onChange={onChange} />
                                     {field ? (
                                         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                             <Badge variant="outline" data-field-type>{field.type}</Badge>

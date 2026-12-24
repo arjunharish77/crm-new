@@ -11,16 +11,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Card } from "@/components/ui/card";
+import { IconButton } from "@/components/ui/icon-button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Section } from "@/components/common/section";
+import { StatusBadge } from "@/components/common/status-badge";
+import { SettingsSections } from "@/components/layout/settings-sections";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { ConditionBuilder, type ConditionFieldOption, type CrmCondition } from "@/components/common/condition-builder";
 import { TableSkeleton } from "@/components/common/skeletons";
 import { EmptyState } from "@/components/common/empty-state";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { withoutModelScoreFields } from "@/lib/display/score";
-import { Plus, Pencil, Trash2 } from "lucide-react";
+import { Archive, Plus, Pencil } from "lucide-react";
 import { toast } from "sonner";
-import { useConfirm } from "@/components/common/dialogs-provider";
 import { useArchiveActions } from "@/hooks/use-archive-actions";
 import { ArchivedItemsSection } from "@/components/common/archived-items-section";
 
@@ -51,36 +55,36 @@ type Rule = {
 };
 
 const ACTION_TYPES = [
-    { value: "CREATE_TASK", label: "Create Task" },
-    { value: "CALL_LEAD", label: "Call Lead" },
+    { value: "CREATE_TASK", label: "Create task" },
+    { value: "CALL_LEAD", label: "Call lead" },
     { value: "SEND_EMAIL", label: "Send Email (creates a reminder task)" },
     { value: "SEND_WHATSAPP", label: "Send WhatsApp (creates a reminder task)" },
     { value: "SEND_SMS", label: "Send SMS (creates a reminder task)" },
-    { value: "ASSIGN_OWNER", label: "Reassign Owner" },
+    { value: "ASSIGN_OWNER", label: "Reassign owner" },
     { value: "ADD_TO_LIST", label: "Add to List (Lead only)" },
-    { value: "UPDATE_FIELD", label: "Update Field" },
-    { value: "SCHEDULE_ACTIVITY", label: "Schedule Activity" },
-    { value: "ESCALATE_TO_MANAGER", label: "Escalate to Manager" },
-    { value: "DO_NOTHING", label: "Do Nothing" },
+    { value: "UPDATE_FIELD", label: "Update field" },
+    { value: "SCHEDULE_ACTIVITY", label: "Schedule activity" },
+    { value: "ESCALATE_TO_MANAGER", label: "Escalate to manager" },
+    { value: "DO_NOTHING", label: "Do nothing" },
 ];
 
 const CONDITION_FIELDS: Record<Module, ConditionFieldOption[]> = {
     LEAD: [
-        { key: "status", label: "Lead Status", type: "select", options: [] },
-        { key: "source", label: "Lead Source", type: "text" },
-        { key: "predictiveScore.scoreBand", label: "Score Band", type: "select", options: ["HOT", "WARM", "COLD", "RISK"] },
-        { key: "predictiveScore.conversionProbability", label: "Conversion Probability", type: "number" },
-        { key: "predictiveScore.stallRisk", label: "Stall Risk", type: "number" },
-        { key: "ownerId", label: "Owner User Id", type: "text" },
+        { key: "status", label: "Lead status", type: "select", options: [] },
+        { key: "source", label: "Lead source", type: "text" },
+        { key: "predictiveScore.scoreBand", label: "Score band", type: "select", options: ["HOT", "WARM", "COLD", "RISK"] },
+        { key: "predictiveScore.conversionProbability", label: "Conversion probability", type: "number" },
+        { key: "predictiveScore.stallRisk", label: "Stall risk", type: "number" },
+        { key: "ownerId", label: "Owner user ID", type: "text" },
     ],
     OPPORTUNITY: [
-        { key: "stageId", label: "Stage Id", type: "text" },
+        { key: "stageId", label: "Stage ID", type: "text" },
         { key: "amount", label: "Amount", type: "number" },
         { key: "priority", label: "Priority", type: "select", options: ["LOW", "MEDIUM", "HIGH", "URGENT"] },
-        { key: "predictiveScore.scoreBand", label: "Score Band", type: "select", options: ["HOT", "WARM", "COLD", "RISK"] },
-        { key: "predictiveScore.winProbability", label: "Win Probability", type: "number" },
-        { key: "predictiveScore.stallRisk", label: "Stall Risk", type: "number" },
-        { key: "ownerId", label: "Owner User Id", type: "text" },
+        { key: "predictiveScore.scoreBand", label: "Score band", type: "select", options: ["HOT", "WARM", "COLD", "RISK"] },
+        { key: "predictiveScore.winProbability", label: "Win probability", type: "number" },
+        { key: "predictiveScore.stallRisk", label: "Stall risk", type: "number" },
+        { key: "ownerId", label: "Owner user ID", type: "text" },
     ],
 };
 
@@ -110,15 +114,15 @@ const EMPTY_RULE_FORM: {
     requiresApproval: false,
 };
 
-function ModulePanel({ module }: { module: Module }) {
-    const confirm = useConfirm();
-    const [archiveToken, setArchiveToken] = useState(0);
-    const { archive } = useArchiveActions({ basePath: "/next-best-action/rules", archiveKind: "recommended-action-rule", noun: "rule", onChange: () => { fetchAll(); setArchiveToken((token) => token + 1); } });
-    const [strategy, setStrategy] = useState<Strategy | null>(null);
+const LOAD_ERROR = (retry: () => void) => <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">Unable to load recommendation settings. <Button variant="outline" size="sm" onClick={retry}>Retry</Button></div>;
+const actionLabel = (value: string) => (ACTION_TYPES.find((option) => option.value === value)?.label ?? value).replace(/ \(.*\)$/, "");
+
+// The rules of one module as a table; a rule is added and edited in a window.
+function RulesPanel({ module, refreshToken, onArchived }: { module: Module; refreshToken: number; onArchived: () => void }) {
+    const { archive } = useArchiveActions({ basePath: "/next-best-action/rules", archiveKind: "recommended-action-rule", noun: "rule", onChange: () => { fetchRules(); onArchived(); } });
     const [rules, setRules] = useState<Rule[]>([]);
     const [loadError, setLoadError] = useState(false);
     const [loading, setLoading] = useState(true);
-    const [savingStrategy, setSavingStrategy] = useState(false);
     const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
     const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
     const [form, setForm] = useState(EMPTY_RULE_FORM);
@@ -126,15 +130,10 @@ function ModulePanel({ module }: { module: Module }) {
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const conditionFields = (module: Module) => withoutModelScoreFields(CONDITION_FIELDS[module], modelScoringOn).map((field) => (module === "LEAD" && field.key === "status" ? { ...field, options: statusOptions } : field));
 
-    const fetchAll = useCallback(async () => {
-        setLoading(true);
+    const fetchRules = useCallback(async () => {
         setLoadError(false);
         try {
-            const [strategyData, rulesData] = await Promise.all([
-                apiFetch<Strategy | null>(`/next-best-action/strategies/${module}`),
-                apiFetch<Rule[]>(`/next-best-action/strategies/${module}/rules`),
-            ]);
-            setStrategy(strategyData ?? null);
+            const rulesData = await apiFetch<Rule[]>(`/next-best-action/strategies/${module}/rules`);
             setRules(Array.isArray(rulesData) ? rulesData : []);
         } catch {
             setLoadError(true);
@@ -143,34 +142,10 @@ function ModulePanel({ module }: { module: Module }) {
         }
     }, [module]);
 
+    // Also after a rule is restored from the archive (`refreshToken`).
     useEffect(() => {
-        fetchAll();
-    }, [fetchAll]);
-
-    const strategyOrDefault: Omit<Strategy, "id" | "targetModule"> = strategy ?? {
-        name: `${module === "LEAD" ? "Lead" : "Opportunity"} Next-Best-Action Strategy`,
-        isActive: true,
-        maxVisibleRecommendationsPerUser: 5,
-        cooldownHours: 24,
-        dailyActionCapPerUser: 20,
-        suppressionConditions: DEFAULT_CONDITION_GROUP,
-    };
-
-    const saveStrategy = async (patch: Partial<Omit<Strategy, "id" | "targetModule">>) => {
-        setSavingStrategy(true);
-        try {
-            const updated = await apiFetch<Strategy>(`/next-best-action/strategies/${module}`, {
-                method: "PUT",
-                body: JSON.stringify({ ...strategyOrDefault, ...patch }),
-            });
-            setStrategy(updated);
-            toast.success("Strategy saved");
-        } catch (error: any) {
-            toast.error(error.message || "Failed to save strategy");
-        } finally {
-            setSavingStrategy(false);
-        }
-    };
+        fetchRules();
+    }, [fetchRules, refreshToken]);
 
     const openCreateRule = () => {
         setEditingRuleId(null);
@@ -207,141 +182,85 @@ function ModulePanel({ module }: { module: Module }) {
             }
             toast.success("Rule saved");
             setRuleDialogOpen(false);
-            fetchAll();
+            fetchRules();
         } catch (error: any) {
             toast.error(error.message || "Failed to save rule");
         }
     };
 
-    // Delete archives the rule (decision 31): Undo in the toast, restore from Archived for 30 days.
-    const deleteRule = async (id: string) => {
-        const rule = rules.find((item) => item.id === id);
-        if (rule) await archive({ id, name: rule.name });
-    };
+    // Archive at once (decision 31): Undo in the toast, restore from Archived rules for 30 days.
+    const archiveRule = async (rule: Rule) => { await archive({ id: rule.id, name: rule.name }); };
 
-    if (loading) return <TableSkeleton rows={4} columns={2} />;
-    if (loadError) return <div role="alert" className="rounded-lg border p-4 text-sm">Unable to load recommendation settings. <Button variant="outline" size="sm" onClick={fetchAll}>Retry</Button></div>;
+    if (loading) return <TableSkeleton rows={4} columns={4} />;
+    if (loadError) return LOAD_ERROR(() => { setLoading(true); fetchRules(); });
 
+    const addButton = <Button onClick={openCreateRule}><Plus className="size-4" />Add rule</Button>;
     return (
-        <div className="space-y-4">
-            <div className="rounded-xl border bg-card p-4">
-                <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                        <h2 className="text-sm font-bold">Strategy Settings</h2>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                            Guardrails applied across every rule for this module -- suppression, cooldown, caps.
-                        </p>
-                    </div>
-                    <label className="flex items-center gap-2 text-sm font-medium">
-                        <Switch
-                            checked={strategyOrDefault.isActive}
-                            disabled={savingStrategy}
-                            onCheckedChange={(checked) => saveStrategy({ isActive: checked })}
-                        />
-                        Active
-                    </label>
-                </div>
-                <div className="grid min-w-0 gap-3 2xl:grid-cols-3">
-                    <div className="space-y-1.5">
-                        <Label htmlFor={`nba-max-visible-recommendations-user-${module}`}>Max visible recommendations / user</Label>
-                        <Input id={`nba-max-visible-recommendations-user-${module}`}
-                            type="number"
-                            defaultValue={strategyOrDefault.maxVisibleRecommendationsPerUser}
-                            onBlur={(e) => saveStrategy({ maxVisibleRecommendationsPerUser: Number(e.target.value) || 5 })}
-                        />
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label htmlFor={`nba-cooldown-hours-${module}`}>Cooldown (hours)</Label>
-                        <Input id={`nba-cooldown-hours-${module}`}
-                            type="number"
-                            defaultValue={strategyOrDefault.cooldownHours}
-                            onBlur={(e) => saveStrategy({ cooldownHours: Number(e.target.value) || 0 })}
-                        />
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label htmlFor={`nba-daily-action-cap-user-${module}`}>Daily action cap / user</Label>
-                        <Input id={`nba-daily-action-cap-user-${module}`}
-                            type="number"
-                            defaultValue={strategyOrDefault.dailyActionCapPerUser}
-                            onBlur={(e) => saveStrategy({ dailyActionCapPerUser: Number(e.target.value) || 1 })}
-                        />
-                    </div>
-                </div>
-                <div className="mt-4">
-                    <ConditionBuilder
-                        title="Suppression Conditions"
-                        description="Records matching these conditions never get a recommendation (compliance/consent/do-not-contact)."
-                        fields={conditionFields(module)}
-                        conditions={strategyOrDefault.suppressionConditions?.conditions ?? []}
-                        logic={strategyOrDefault.suppressionConditions?.conditionLogic ?? "AND"}
-                        onLogicChange={(conditionLogic) =>
-                            saveStrategy({ suppressionConditions: { conditions: strategyOrDefault.suppressionConditions?.conditions ?? [], conditionLogic } })
-                        }
-                        onChange={(conditions) =>
-                            saveStrategy({ suppressionConditions: { conditions, conditionLogic: strategyOrDefault.suppressionConditions?.conditionLogic ?? "AND" } })
-                        }
-                    />
-                </div>
+        <div className="min-w-0">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="min-w-0 text-sm text-muted-foreground">Each rule recommends one action for {module === "LEAD" ? "leads" : "opportunities"} that match its conditions. The highest priority is shown first.</p>
+                {addButton}
             </div>
-
-            <div className="rounded-xl border bg-card p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="text-sm font-bold">Rules</h2>
-                    <Button size="sm" onClick={openCreateRule}>
-                        <Plus className="size-4" />
-                        Add Rule
-                    </Button>
-                </div>
-                {rules.length === 0 ? (
-                    <EmptyState title="No rules yet" description="Add a rule to start generating recommendations for this module." />
-                ) : (
-                    <div className="space-y-2">
-                        {rules.map((rule) => (
-                            <div key={rule.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface-container-low p-3">
-                                <div>
-                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                        <span className="min-w-0 break-all text-sm font-semibold">{rule.name}</span>
-                                        <Badge variant="outline" className="rounded-md text-xs">{rule.actionType}</Badge>
-                                        {!rule.isActive && <Badge variant="outline" className="rounded-md text-xs text-muted-foreground">Inactive</Badge>}
-                                        {rule.requiresApproval && <Badge variant="secondary" className="rounded-md text-xs">Needs manager approval</Badge>}
-                                    </div>
-                                    <p className="mt-0.5 text-xs text-muted-foreground">
-                                        Base priority {rule.basePriority} · Business value {rule.businessValue}
-                                    </p>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                    <Button size="icon-sm" variant="ghost" aria-label={`Edit ${rule.name}`} onClick={() => openEditRule(rule)}>
-                                        <Pencil className="size-4" />
-                                    </Button>
-                                    <Button size="icon-sm" variant="ghost" className="text-destructive" aria-label={`Delete ${rule.name}`} onClick={() => deleteRule(rule.id)}>
-                                        <Trash2 className="size-4" />
-                                    </Button>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </div>
+            {rules.length === 0 ? (
+                <EmptyState variant="inline" title="No rules yet" description={`Add a rule to start recommending actions for ${module === "LEAD" ? "leads" : "opportunities"}.`} />
+            ) : (
+                <Card className="gap-0 overflow-hidden py-0">
+                    <Table>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Rule</TableHead>
+                                <TableHead>Action</TableHead>
+                                <TableHead className="text-right">Base priority</TableHead>
+                                <TableHead className="text-right">Business value</TableHead>
+                                <TableHead>State</TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {rules.map((rule) => (
+                                <TableRow key={rule.id}>
+                                    <TableCell className="w-full max-w-0">
+                                        <div className="flex min-w-0 items-center gap-2">
+                                            <span className="min-w-0 truncate font-medium">{rule.name}</span>
+                                            {rule.requiresApproval ? <Badge tone="warning">Needs manager approval</Badge> : null}
+                                        </div>
+                                    </TableCell>
+                                    <TableCell>{actionLabel(rule.actionType)}</TableCell>
+                                    <TableCell className="text-right">{rule.basePriority}</TableCell>
+                                    <TableCell className="text-right">{rule.businessValue}</TableCell>
+                                    <TableCell><StatusBadge tone={rule.isActive ? "success" : "neutral"} label={rule.isActive ? "Active" : "Inactive"} /></TableCell>
+                                    <TableCell className="py-0.5">
+                                        <div className="flex items-center justify-end gap-0.5">
+                                            <IconButton label={`Edit ${rule.name}`} onClick={() => openEditRule(rule)}><Pencil className="size-4" /></IconButton>
+                                            <IconButton label={`Archive ${rule.name}`} onClick={() => archiveRule(rule)} className="text-muted-foreground"><Archive className="size-4" /></IconButton>
+                                        </div>
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </Card>
+            )}
 
             <StandardDialog
                 open={ruleDialogOpen}
                 onClose={() => setRuleDialogOpen(false)}
-                title={editingRuleId ? "Edit Rule" : "Add Rule"}
+                title={editingRuleId ? "Edit rule" : "Add rule"}
                 maxWidth="sm"
                 actions={
                     <>
                         <Button variant="ghost" onClick={() => setRuleDialogOpen(false)}>Cancel</Button>
-                        <Button onClick={saveRule}>Save Rule</Button>
+                        <Button onClick={saveRule}>Save rule</Button>
                     </>
                 }
             >
                 <div className="space-y-4">
                     <div className="space-y-1.5">
-                        <Label htmlFor={`nba-rule-name-${module}`}>Rule Name</Label>
+                        <Label htmlFor={`nba-rule-name-${module}`}>Rule name</Label>
                         <Input id={`nba-rule-name-${module}`} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
                     </div>
                     <div className="space-y-1.5">
-                        <Label htmlFor={`nba-action-type-${module}`}>Action Type</Label>
+                        <Label htmlFor={`nba-action-type-${module}`}>Action type</Label>
                         <Select value={form.actionType} onValueChange={(value) => setForm((f) => ({ ...f, actionType: value }))}>
                             <SelectTrigger id={`nba-action-type-${module}`} className="w-full"><SelectValue /></SelectTrigger>
                             <SelectContent>
@@ -352,7 +271,7 @@ function ModulePanel({ module }: { module: Module }) {
                         </Select>
                     </div>
                     <ConditionBuilder
-                        title="Eligibility Conditions"
+                        title="Eligibility conditions"
                         description="A record must match these to be considered for this rule."
                         fields={conditionFields(module)}
                         conditions={form.eligibilityConditions.conditions}
@@ -360,13 +279,13 @@ function ModulePanel({ module }: { module: Module }) {
                         onLogicChange={(conditionLogic) => setForm((f) => ({ ...f, eligibilityConditions: { ...f.eligibilityConditions, conditionLogic } }))}
                         onChange={(conditions) => setForm((f) => ({ ...f, eligibilityConditions: { ...f.eligibilityConditions, conditions } }))}
                     />
-                    <div className="grid min-w-0 gap-3 2xl:grid-cols-3">
+                    <div className="grid min-w-0 gap-3 sm:grid-cols-3">
                         <div className="space-y-1.5">
-                            <Label htmlFor={`nba-base-priority-${module}`}>Base Priority (0-100)</Label>
+                            <Label htmlFor={`nba-base-priority-${module}`}>Base priority (0-100)</Label>
                             <Input id={`nba-base-priority-${module}`} type="number" value={form.basePriority} onChange={(e) => setForm((f) => ({ ...f, basePriority: Number(e.target.value) || 0 }))} />
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor={`nba-business-value-${module}`}>Business Value</Label>
+                            <Label htmlFor={`nba-business-value-${module}`}>Business value</Label>
                             <Input id={`nba-business-value-${module}`} type="number" value={form.businessValue} onChange={(e) => setForm((f) => ({ ...f, businessValue: Number(e.target.value) || 0 }))} />
                         </div>
                         <div className="space-y-1.5">
@@ -377,7 +296,7 @@ function ModulePanel({ module }: { module: Module }) {
                     {(form.actionType === "CREATE_TASK" || form.actionType === "SCHEDULE_ACTIVITY") && (
                         <div className="space-y-1.5">
                             <Label>{form.actionType === "CREATE_TASK" ? "Task Title (optional)" : "Notes (optional)"}</Label>
-                            <Input
+                            <Input aria-label={form.actionType === "CREATE_TASK" ? "Task Title (optional)" : "Notes (optional)"}
                                 value={(form.actionConfig.taskTitle as string) || (form.actionConfig.notes as string) || ""}
                                 onChange={(e) =>
                                     setForm((f) => ({
@@ -391,14 +310,14 @@ function ModulePanel({ module }: { module: Module }) {
                     {form.actionType === "UPDATE_FIELD" && (
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1.5">
-                                <Label htmlFor={`nba-field-key-${module}`}>Field Key</Label>
+                                <Label htmlFor={`nba-field-key-${module}`}>Field key</Label>
                                 <Input id={`nba-field-key-${module}`}
                                     value={(form.actionConfig.fieldKey as string) || ""}
                                     onChange={(e) => setForm((f) => ({ ...f, actionConfig: { ...f.actionConfig, fieldKey: e.target.value } }))}
                                 />
                             </div>
                             <div className="space-y-1.5">
-                                <Label htmlFor={`nba-field-value-${module}`}>Field Value</Label>
+                                <Label htmlFor={`nba-field-value-${module}`}>Field value</Label>
                                 <Input id={`nba-field-value-${module}`}
                                     value={(form.actionConfig.fieldValue as string) || ""}
                                     onChange={(e) => setForm((f) => ({ ...f, actionConfig: { ...f.actionConfig, fieldValue: e.target.value } }))}
@@ -408,7 +327,7 @@ function ModulePanel({ module }: { module: Module }) {
                     )}
                     {form.actionType === "ADD_TO_LIST" && (
                         <div className="space-y-1.5">
-                            <Label htmlFor={`nba-list-id-${module}`}>List Id</Label>
+                            <Label htmlFor={`nba-list-id-${module}`}>List ID</Label>
                             <Input id={`nba-list-id-${module}`}
                                 value={(form.actionConfig.listId as string) || ""}
                                 onChange={(e) => setForm((f) => ({ ...f, actionConfig: { ...f.actionConfig, listId: e.target.value } }))}
@@ -433,34 +352,157 @@ function ModulePanel({ module }: { module: Module }) {
                     </div>
                 </div>
             </StandardDialog>
-            <ArchivedItemsSection kind="recommended-action-rule" basePath="/next-best-action/rules" noun="rule" title="Archived rules" refreshToken={archiveToken} onChange={() => fetchAll()} />
         </div>
     );
 }
 
+// What applies to every rule of a module: whether recommendations run, how many, how often, and who is left out.
+// Each value saves as it is changed, as before.
+function LimitsPanel({ module }: { module: Module }) {
+    const [strategy, setStrategy] = useState<Strategy | null>(null);
+    const [loadError, setLoadError] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [savingStrategy, setSavingStrategy] = useState(false);
+    const statusOptions = useLeadStatusOptions(strategy?.suppressionConditions ?? null);
+    const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
+    const conditionFields = withoutModelScoreFields(CONDITION_FIELDS[module], modelScoringOn).map((field) => (module === "LEAD" && field.key === "status" ? { ...field, options: statusOptions } : field));
+    const noun = module === "LEAD" ? "leads" : "opportunities";
+
+    const fetchStrategy = useCallback(async () => {
+        setLoadError(false);
+        try {
+            setStrategy((await apiFetch<Strategy | null>(`/next-best-action/strategies/${module}`)) ?? null);
+        } catch {
+            setLoadError(true);
+        } finally {
+            setLoading(false);
+        }
+    }, [module]);
+
+    useEffect(() => {
+        fetchStrategy();
+    }, [fetchStrategy]);
+
+    const strategyOrDefault: Omit<Strategy, "id" | "targetModule"> = strategy ?? {
+        name: `${module === "LEAD" ? "Lead" : "Opportunity"} Next-Best-Action Strategy`,
+        isActive: true,
+        maxVisibleRecommendationsPerUser: 5,
+        cooldownHours: 24,
+        dailyActionCapPerUser: 20,
+        suppressionConditions: DEFAULT_CONDITION_GROUP,
+    };
+
+    const saveStrategy = async (patch: Partial<Omit<Strategy, "id" | "targetModule">>) => {
+        setSavingStrategy(true);
+        try {
+            const updated = await apiFetch<Strategy>(`/next-best-action/strategies/${module}`, {
+                method: "PUT",
+                body: JSON.stringify({ ...strategyOrDefault, ...patch }),
+            });
+            setStrategy(updated);
+            toast.success("Strategy saved");
+        } catch (error: any) {
+            toast.error(error.message || "Failed to save strategy");
+        } finally {
+            setSavingStrategy(false);
+        }
+    };
+
+    if (loading) return <TableSkeleton rows={3} columns={2} />;
+    if (loadError) return LOAD_ERROR(() => { setLoading(true); fetchStrategy(); });
+
+    return (
+        <Section
+            layout="split"
+            title={module === "LEAD" ? "Leads" : "Opportunities"}
+            description={`For every ${module === "LEAD" ? "lead" : "opportunity"} rule. A change is saved at once.`}
+        >
+            <label className="flex items-center gap-2 text-sm font-medium">
+                <Switch
+                    checked={strategyOrDefault.isActive}
+                    disabled={savingStrategy}
+                    onCheckedChange={(checked) => saveStrategy({ isActive: checked })}
+                />
+                Recommend actions for {noun}
+            </label>
+            <div className="flex flex-wrap gap-x-5 gap-y-3">
+                <div className="space-y-1">
+                    <Label htmlFor={`nba-max-visible-recommendations-user-${module}`}>Shown at once, per person</Label>
+                    <Input id={`nba-max-visible-recommendations-user-${module}`}
+                        type="number"
+                        className="w-24"
+                        defaultValue={strategyOrDefault.maxVisibleRecommendationsPerUser}
+                        onBlur={(e) => saveStrategy({ maxVisibleRecommendationsPerUser: Number(e.target.value) || 5 })}
+                    />
+                </div>
+                <div className="space-y-1">
+                    <Label htmlFor={`nba-cooldown-hours-${module}`}>Cooldown (hours)</Label>
+                    <Input id={`nba-cooldown-hours-${module}`}
+                        type="number"
+                        className="w-24"
+                        defaultValue={strategyOrDefault.cooldownHours}
+                        onBlur={(e) => saveStrategy({ cooldownHours: Number(e.target.value) || 0 })}
+                    />
+                </div>
+                <div className="space-y-1">
+                    <Label htmlFor={`nba-daily-action-cap-user-${module}`}>Actions a day, per person</Label>
+                    <Input id={`nba-daily-action-cap-user-${module}`}
+                        type="number"
+                        className="w-24"
+                        defaultValue={strategyOrDefault.dailyActionCapPerUser}
+                        onBlur={(e) => saveStrategy({ dailyActionCapPerUser: Number(e.target.value) || 1 })}
+                    />
+                </div>
+            </div>
+            <ConditionBuilder
+                title="Never recommend when"
+                description="For example, people who asked not to be contacted."
+                fields={conditionFields}
+                conditions={strategyOrDefault.suppressionConditions?.conditions ?? []}
+                logic={strategyOrDefault.suppressionConditions?.conditionLogic ?? "AND"}
+                onLogicChange={(conditionLogic) =>
+                    saveStrategy({ suppressionConditions: { conditions: strategyOrDefault.suppressionConditions?.conditions ?? [], conditionLogic } })
+                }
+                onChange={(conditions) =>
+                    saveStrategy({ suppressionConditions: { conditions, conditionLogic: strategyOrDefault.suppressionConditions?.conditionLogic ?? "AND" } })
+                }
+            />
+        </Section>
+    );
+}
+
+// One topic at a time (settings standard, 24 Dec 2026): the lead rules, the opportunity rules, or the limits.
+// The archived rules of both modules are one list, shown once under the rules.
 export default function NextBestActionAdminPage() {
     const moduleEnabled = useModuleEnabled("NEXT_BEST_ACTION");
+    const [archiveToken, setArchiveToken] = useState(0);
+    const [restoreToken, setRestoreToken] = useState(0);
+    const [section, setSection] = useState("lead-rules");
 
     if (!moduleEnabled) {
         return (
             <div className="min-w-0">
-                <EmptyState title="Next-Best-Action isn't enabled" description="Ask a platform admin to enable this module for your tenant." />
+                <EmptyState title="Recommended actions aren't turned on" description="Ask Unnatify to turn them on for this workspace." />
             </div>
         );
     }
 
+    const archived = () => setArchiveToken((token) => token + 1);
     return (
         <div className="min-w-0">
-            <PageHeader title="Recommended actions" description="Configure recommendations for leads and opportunities, including priorities, cooldowns and workload limits." />
-
-            <Tabs defaultValue="LEAD" className="mt-4 space-y-4">
-                <TabsList>
-                    <TabsTrigger value="LEAD">Leads</TabsTrigger>
-                    <TabsTrigger value="OPPORTUNITY">Opportunities</TabsTrigger>
-                </TabsList>
-                <TabsContent value="LEAD"><ModulePanel module="LEAD" /></TabsContent>
-                <TabsContent value="OPPORTUNITY"><ModulePanel module="OPPORTUNITY" /></TabsContent>
-            </Tabs>
+            <PageHeader title="Recommended actions" description="Rules that suggest the next thing to do on a lead or an opportunity, and how many suggestions people get." />
+            <SettingsSections
+                label="Recommended actions"
+                onValueChange={setSection}
+                sections={[
+                    { id: "lead-rules", label: "Lead rules", content: <RulesPanel module="LEAD" refreshToken={restoreToken} onArchived={archived} /> },
+                    { id: "opportunity-rules", label: "Opportunity rules", content: <RulesPanel module="OPPORTUNITY" refreshToken={restoreToken} onArchived={archived} /> },
+                    { id: "limits", label: "Limits", content: <Card className="gap-0 px-4 py-1"><LimitsPanel module="LEAD" /><LimitsPanel module="OPPORTUNITY" /></Card> },
+                ]}
+            />
+            <div className="mt-4" hidden={section === "limits"}>
+                <ArchivedItemsSection kind="recommended-action-rule" basePath="/next-best-action/rules" noun="rule" title="Archived rules" refreshToken={archiveToken} onChange={() => setRestoreToken((token) => token + 1)} />
+            </div>
         </div>
     );
 }

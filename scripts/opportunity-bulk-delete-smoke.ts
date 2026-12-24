@@ -6,7 +6,9 @@
  *   - an opportunity still linked to a task can't be deleted: the others in the batch still are,
  *     and that one is reported with its reason (a single delete of it fails with the foreign-key
  *     code, which the route turns into a 409 instead of a 500);
- *   - more than 1,000 ids at once is refused.
+ *   - more than 1,000 ids at once is refused;
+ *   - every deleted opportunity and lead leaves its own line in the audit log, and a kept one none;
+ *   - two duplicate opportunities can be compared before a merge, with names for stage and owner.
  * Temporary tenant, removed afterwards.
  * Run: tsx scripts/opportunity-bulk-delete-smoke.ts
  */
@@ -16,6 +18,8 @@ import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
 import { listStagesForType } from "../src/lib/repositories/stages-postgres";
 import { createOpportunityTypeConfigForTenant } from "../src/lib/server/admin-modules";
+import { compareDedupeMatchForTenant } from "../src/lib/repositories/dedupe-postgres";
+import { deleteLeadsForTenant } from "../src/lib/repositories/leads-postgres";
 import { deleteOpportunitiesForTenant, deleteOpportunityForTenant } from "../src/lib/repositories/opportunities-postgres";
 
 const require = createRequire(import.meta.url);
@@ -45,7 +49,8 @@ async function main() {
     }
     const objectId = (name: string) => q(`select id from "ObjectDefinition" where "tenantId" = $1 and name = $2`, [tenantId, name]).then((r) => r.rows[0].id as string);
     const type = await createOpportunityTypeConfigForTenant(admin, { name: "Smoke type" });
-    const stageId = (await listStagesForType(admin, type.id))[0].id;
+    const stages = await listStagesForType(admin, type.id);
+    const stageId = stages[0].id;
     const leadId = randomUUID();
     await q(`insert into "Lead" (id, "tenantId", "objectId", name, "createdBy", "updatedAt", tags) values ($1, $2, $3, 'Bulk smoke lead', $4, now(), '{}')`, [leadId, tenantId, await objectId("lead"), admin.id]);
     const opportunityObjectId = await objectId("opportunity");
@@ -76,6 +81,25 @@ async function main() {
 
     await assert.rejects(() => deleteOpportunitiesForTenant(admin, Array.from({ length: 1001 }, () => randomUUID())), (error: any) => error?.message === "BULK_LIMIT_EXCEEDED", "more than 1,000 at once is refused");
     checks++;
+
+    const lines = async (type: string) => (await q(`select "entityId", "userId", before, flagged from "AuditLog" where "tenantId" = $1 and action = 'DELETE' and "entityType" = $2`, [tenantId, type])).rows;
+    const opportunityLines = await lines("OPPORTUNITY");
+    check(JSON.stringify(opportunityLines.map((row) => row.entityId).sort()) === JSON.stringify([repsA, repsB, adminsE].sort()), "each deleted opportunity has one audit line; the refused ones have none");
+    const leads = Array.from({ length: 21 }, () => randomUUID());
+    for (const id of leads) await q(`insert into "Lead" (id, "tenantId", "objectId", name, email, "createdBy", "updatedAt", tags) values ($1, $2, $3, 'Gone', 'gone@smoke.invalid', $4, now(), '{}')`, [id, tenantId, await objectId("lead"), admin.id]);
+    await deleteLeadsForTenant(admin, leads);
+    const leadLines = await lines("LEAD");
+    check(leadLines.length === 21 && leadLines.every((row) => row.userId === admin.id && row.before?.name === "Gone") && !JSON.stringify(leadLines).includes("smoke.invalid"), "each deleted lead has one audit line, with its name and no contact details");
+    check(leadLines.filter((row) => row.flagged).length === 1, "a large delete is flagged for review once");
+
+    const twins = [await opportunity("Twin one", admin.id), await opportunity("Twin two", rep.id)];
+    await q(`update "Opportunity" set "stageId" = $2 where id = $1`, [twins[1], stages[1].id]);
+    const matchId = randomUUID();
+    await q(`insert into "DedupeMatch" (id, "tenantId", "entityType", "recordIds", "matchedRuleType", status) values ($1, $2, 'OPPORTUNITY', $3, 'FUZZY_NAME', 'PENDING')`, [matchId, tenantId, twins]);
+    const compared = await compareDedupeMatchForTenant(admin, { matchId, survivorId: twins[0], loserId: twins[1] });
+    const field = (key: string) => compared.fields.find((item) => item.key === key);
+    check(field("stageId")?.values[twins[0]] === stages[0].name && field("stageId")?.values[twins[1]] === stages[1].name && !field("stageId")?.fixed, "a comparison names both stages, and either can be kept within one type");
+    check(field("ownerId")?.values[twins[0]] === "Smoke" && !compared.fields.some((item) => Object.values(item.values).includes("No longer there")), "and the owners by name");
 
     console.log(`opportunity-bulk-delete-smoke: ${checks} checks passed`);
   } finally {

@@ -6,7 +6,7 @@ import { AccountNav } from "@/components/account/account-nav";
 export default function AccountLayout({ children }: { children: React.ReactNode }) {
     return (
         <div className="mx-auto min-w-0 max-w-[1200px]">
-            <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-[200px_minmax(0,1fr)]">
+            <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[200px_minmax(0,1fr)]">
                 <AccountNav />
                 <div className="min-w-0">{children}</div>
             </div>

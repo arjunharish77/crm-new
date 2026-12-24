@@ -123,7 +123,7 @@ export function BulkAddTagsDialog({
                         Cancel
                     </Button>
                     <Button onClick={handleSubmit} disabled={loading || tags.length === 0}>
-                        {loading ? "Updating..." : "Update Tags"}
+                        {loading ? "Updating…" : "Update Tags"}
                     </Button>
                 </DialogFooter>
             </DialogContent>

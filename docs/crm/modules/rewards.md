@@ -30,7 +30,7 @@ Migrations 0001–0011, 0013, 0034 (partner profile, commission rule, commission
 - MH-17 partner lead registration (G6) with duplicate check, and partner performance (phase C/G) (audit §7.2; round-2 Q12).
 - Student referral programme built on points and payouts (audit §7.3).
 - Wording/acceptance for partner roles with real accounts (UX-10) (UI review).
-- Old checklist (verified 22 Dec 2026): payout risk controls (#23), reconciliation (#24), gamification economy/analytics/governance (#25, #251–#253), Partner Portal 2.0 rest (#60–#79, mostly not built; partner self-service payouts #70 done) — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md), gaps in [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
+- Old checklist (verified 22 Dec 2026): payout risk controls (#23), reconciliation (#24), gamification economy and governance (#25, #252, #253), Partner Portal 2.0 rest (#60–#79, mostly not built; partner self-service payouts #70 done) — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md), gaps in [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 
 ## Known issues / risks
 

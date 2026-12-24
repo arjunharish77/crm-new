@@ -9,7 +9,10 @@ import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterValueKind } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { deniedTypeIds } from "@/lib/template-actions";
+import { fieldPermissionMap } from "@/lib/field-permission-map";
 import { isLeadPhoneHiddenFor, maskCustomFieldsForUser, maskFieldsForUser, restoreCallNumberLines, sanitizeWritePayload, stripCallNumberLines } from "@/lib/server/field-permissions";
+import { freeTextFilters, hideFilterColumns, mayBeHiddenNumber, searchableText, searchClause } from "@/lib/server/list-filters";
+import { hideContactsInText, isFieldHidden, maskHistoryValue, restoreContactsInText } from "@/lib/server/record-privacy";
 import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { appendWhere } from "@/lib/repositories/leads-postgres";
 import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
@@ -41,7 +44,19 @@ export function maskActivityForUser(user: TenantUser, item: any) {
   if (masked.lead) masked.lead = maskFieldsForUser(user, "leads", masked.lead);
   if (masked.opportunity) masked.opportunity = maskFieldsForUser(user, "opportunities", masked.opportunity, masked.opportunity.opportunityTypeId);
   // A call activity's notes carry the From/To numbers; hidden with the lead phone field.
+  // A disposition's own outcome (outcomeLabel) follows the Outcome field's permission.
+  if (masked.outcomeHidden || (masked.outcomeLabel && fieldPermissionMap(user, "activities", item.typeId).outcome === "hidden")) delete masked.outcomeLabel;
   if (isLeadPhoneHiddenFor(user) && typeof masked.notes === "string") masked.notes = stripCallNumberLines(masked.notes);
+  // Numbers and addresses someone typed, and the saved changes of this activity (23 Dec 2026).
+  if (typeof masked.notes === "string") masked.notes = hideContactsInText(user, masked.notes);
+  if (Array.isArray(masked.auditEvents)) {
+    masked.auditEvents = masked.auditEvents.map((event: any) => ({
+      ...event,
+      before: maskHistoryValue(user, "ACTIVITY", event.before, item.typeId ?? null),
+      after: maskHistoryValue(user, "ACTIVITY", event.after, item.typeId ?? null),
+      diff: maskHistoryValue(user, "ACTIVITY", event.diff, item.typeId ?? null),
+    }));
+  }
   return masked;
 }
 
@@ -152,7 +167,9 @@ export function buildWhere(user: TenantUser, filters: ActivityFilterInput[] | Ac
   const values: unknown[] = [];
   const clauses = [tenantWhere(user, values)];
   applyActivityScopeClause(clauses, values, user, user.tenantId ? values.length : null);
-  buildGroupedFilterClause(clauses, values, filters as ActivityFilterInput[] | null, ACTIVITY_FILTER_COLUMNS);
+  // Notes are free text: a filter on them follows the search box's rules for hidden numbers and emails.
+  const shown = freeTextFilters(user, hideFilterColumns(user, "activities", ACTIVITY_FILTER_COLUMNS), filters, { notes: {} });
+  buildGroupedFilterClause(clauses, values, shown.groups, shown.columns);
   return { sql: `where ${clauses.join(" and ")}`, values };
 }
 
@@ -281,6 +298,29 @@ async function rowsByIds(table: string, columns: string, ids: string[], tenantId
   );
 }
 
+// What a logged disposition's activity says as its outcome: "Follow up › Call back later". Read from the
+// disposition itself, so rows logged before this existed show it too; when its outcome has since been
+// deleted, from the "Outcome:" line its notes start with. Not stored in the activity's own `outcome`,
+// which holds call and message results that reports count.
+export async function loadDispositionOutcomes(tenantId: string | null, activities: Array<{ id: string; notes?: string | null }>): Promise<Map<string, string>> {
+  const labels = new Map<string, string>();
+  if (!activities.length) return labels;
+  for (const activity of activities) {
+    const line = /^Outcome: (.+)$/m.exec(activity.notes ?? "")?.[1]?.trim();
+    if (line) labels.set(activity.id, line.replace(" > ", " › "));
+  }
+  const rows = await query<{ activityId: string; name: string; parentName: string | null }>(
+    `select cd."dispositionActivityId" as "activityId", o.name, parent.name as "parentName"
+       from "CallDisposition" cd
+       join "DispositionOutcome" o on o.id = cd."dispositionOutcomeId"
+       left join "DispositionOutcome" parent on parent.id = o."parentOutcomeId"
+      where cd."dispositionActivityId" = any($1::text[]) and cd."tenantId" is not distinct from $2`,
+    [activities.map((activity) => activity.id), tenantId],
+  );
+  for (const row of rows ?? []) labels.set(row.activityId, row.parentName ? `${row.parentName} › ${row.name}` : row.name);
+  return labels;
+}
+
 async function hydrateActivities(user: TenantUser, activities: any[]) {
   const leadIds = [...new Set(activities.map((item) => item.leadId).filter(Boolean))];
   const opportunityIds = [...new Set(activities.map((item) => item.opportunityId).filter(Boolean))];
@@ -310,6 +350,7 @@ async function hydrateActivities(user: TenantUser, activities: any[]) {
   const knownIds = new Set(userMap.keys());
   const otherAuthorIds = [...new Set([...activities.map((item) => item.updatedBy), ...audits.map((entry: any) => entry.userId)].filter((id) => id && !knownIds.has(id)))] as string[];
   for (const record of await rowsByIds("User", "id, name, email", otherAuthorIds, user.tenantId)) userMap.set(record.id, record);
+  const dispositionOutcomes = await loadDispositionOutcomes(user.tenantId, activities.filter((item) => (typeMap.get(item.typeId) as any)?.systemKey === "CALL_DISPOSITION"));
   const leadMap = new Map(leads.map((record: any) => [record.id, record]));
   const stageMap = new Map(opportunityTypes.flatMap((type: any) => (type.stages ?? []).map((stage: any) => [stage.id, stage])));
   const typeById = new Map(opportunityTypes.map((type: any) => [type.id, type]));
@@ -327,6 +368,7 @@ async function hydrateActivities(user: TenantUser, activities: any[]) {
 
   return activities.map((item) => ({
     ...item,
+    ...(dispositionOutcomes.has(item.id) ? { outcomeLabel: dispositionOutcomes.get(item.id) } : {}),
     duration: null,
     customFields: customValues.get(item.id) ?? {},
     customFieldLabels: Object.fromEntries(Object.keys(customValues.get(item.id) ?? {}).map((key) => [key, customValues.labels[key] ?? key])),
@@ -373,12 +415,16 @@ const ACTIVITY_SORTS: Record<string, string> = {
 };
 
 // Notes, or the linked lead's name.
-function applyActivitySearch(where: { sql: string; values: unknown[] }, search?: string | null) {
+export function applyActivitySearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser) {
   const term = typeof search === "string" ? search.trim() : "";
   if (!term) return where;
   const values = [...where.values, `%${term}%`];
   const param = `$${values.length}`;
-  const clause = `(notes ilike ${param} or exists (select 1 from "Lead" l where l.id = "Activity"."leadId" and l.name ilike ${param}))`;
+  const clause = searchClause([
+    `${param}::text is null`, // never true: keeps the term's type known when every searched field is hidden
+    !isFieldHidden(user, "activities", "notes") && !mayBeHiddenNumber(user, term) && `${searchableText(user, "notes")} ilike ${param}`,
+    !isFieldHidden(user, "leads", "name") && `exists (select 1 from "Lead" l where l.id = "Activity"."leadId" and l.name ilike ${param})`,
+  ]);
   return { sql: where.sql ? `${where.sql} and ${clause}` : `where ${clause}`, values };
 }
 
@@ -390,8 +436,8 @@ export async function listActivitiesForTenant(user: TenantUser, limit: number, f
   // listLeadsForTenant.
   const resolvedFilters = await substituteUserTokens(normalizeFilterGroups(filters) as ActivityFilterInput[], user);
   if (options.strictFilters) assertFilterGroupsSupported(resolvedFilters, ACTIVITY_FILTER_COLUMNS);
-  const where = appendWhere(applyActivitySearch(buildWhere(user, resolvedFilters), options.search), options.extraWhere);
-  const sortExpression = options.sort?.id ? ACTIVITY_SORTS[options.sort.id] : undefined;
+  const where = appendWhere(applyActivitySearch(buildWhere(user, resolvedFilters), options.search, user), options.extraWhere);
+  const sortExpression = options.sort?.id && !isFieldHidden(user, "activities", options.sort.id) ? ACTIVITY_SORTS[options.sort.id] : undefined;
   const orderBy = sortExpression ? `${sortExpression} ${options.sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc` : '"createdAt" desc';
   const [countRow, activities] = await Promise.all([
     queryOne<{ count: number }>(`select count(*)::int as count from "Activity" ${where.sql}`, where.values),
@@ -525,7 +571,11 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
   const { sanitized } = sanitizeWritePayload(user, "activities", payload, (payload.typeId as string | undefined) ?? existing.typeId);
   // A user who can't see phone numbers got the notes without the call's From/To lines; their edit
   // keeps the stored lines instead of erasing them for everyone (review, 21 Dec 2026).
-  if (typeof sanitized.notes === "string" && isLeadPhoneHiddenFor(user)) sanitized.notes = restoreCallNumberLines(existing.notes, sanitized.notes);
+  if (typeof sanitized.notes === "string") {
+    const phoneHidden = isLeadPhoneHiddenFor(user);
+    const restored = restoreContactsInText(user, phoneHidden ? stripCallNumberLines(existing.notes) : existing.notes, sanitized.notes);
+    sanitized.notes = phoneHidden ? restoreCallNumberLines(existing.notes, restored) : restored;
+  }
 
   const patch: Record<string, unknown> = {};
   for (const key of ["typeId", "leadId", "opportunityId", "outcome", "notes", "dueAt", "completedAt", "slaStatus", "slaTarget"]) {
@@ -666,9 +716,10 @@ export async function applyActivitySystemChange(
 
 // Round-2 plan wave 3 (B1): counted in SQL over every activity the user can see (the newest 1,000
 // before). Days are the workspace's calendar days, labelled as formatTenantDate does (DD/MM/YYYY).
-export async function getActivityStatsForTenant(user: TenantUser) {
+// `extraWhere`: a dashboard's dates, person and team (report-scope.ts), placeholders from $1.
+export async function getActivityStatsForTenant(user: TenantUser, extraWhere: { sql: string; values: unknown[] } | null = null) {
   const timeZone = await getTenantTimeZone(user.tenantId);
-  const scoped = buildWhere(user, null);
+  const scoped = appendWhere(buildWhere(user, null), extraWhere);
   const tz = scoped.values.length + 1;
   const [typeRows, dayRows, types] = await Promise.all([
     query<{ typeId: string | null; count: number }>(

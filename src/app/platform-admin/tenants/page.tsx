@@ -17,12 +17,14 @@ import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDate } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
 import { CreateTenantDialog } from "./create-tenant-dialog";
+import { countOf, plainStatus } from "@/lib/display/labels";
+import { humanizeEnum } from "@/lib/display/status";
 
 type Tenant = { id: string; name: string; status: string; plan?: string | null; environment?: string | null; createdAt: string; _count?: { users?: number } };
 
 const STATUS_TONE: Record<string, "success" | "danger" | "warning" | "neutral"> = { ACTIVE: "success", SUSPENDED: "danger", TRIAL: "warning" };
 
-// Platform admin › Tenants (UI/UX plan §11.5): each row opens the tenant's page, and Suspend says
+// Platform admin › Workspaces (UI/UX plan §11.5): each row opens the tenant's page, and Suspend says
 // what it does and goes through approval when that's switched on. The selection bar had no
 // actions, so the list no longer offers selection.
 export default function TenantsPage() {
@@ -63,6 +65,8 @@ export default function TenantsPage() {
         }
     }, [askText, fetchTenants]);
 
+    // The picker for which columns to show reads a column's id when its heading isn't plain text,
+    // so the right-aligned "Users" column carries a readable id (it used to say "users").
     const columns = useMemo<ColumnDef<Tenant, any>[]>(() => [
         {
             accessorKey: "name", header: "Workspace", size: 260,
@@ -73,9 +77,9 @@ export default function TenantsPage() {
                 </div>
             ),
         },
-        { accessorKey: "status", header: "Status", size: 120, cell: ({ row }) => <StatusBadge tone={STATUS_TONE[row.original.status] ?? "neutral"} label={row.original.status === "SUSPENDED" ? "Suspended" : row.original.status === "ACTIVE" ? "Active" : row.original.status} /> },
-        { accessorKey: "environment", header: "Environment", size: 130, cell: ({ row }) => <span className="text-muted-foreground">{row.original.environment ? row.original.environment.charAt(0) + row.original.environment.slice(1).toLowerCase() : "—"}</span> },
-        { id: "users", header: () => <span className="block text-right">Users</span>, size: 90, cell: ({ row }) => <span className="block text-right tabular-nums">{formatCount(row.original._count?.users ?? 0)}</span> },
+        { accessorKey: "status", header: "Status", size: 120, cell: ({ row }) => <StatusBadge tone={STATUS_TONE[row.original.status] ?? "neutral"} label={plainStatus(row.original.status)} /> },
+        { accessorKey: "environment", header: "Environment", size: 130, cell: ({ row }) => <span className="text-muted-foreground">{row.original.environment ? humanizeEnum(row.original.environment) : "Not known"}</span> },
+        { id: "Users", accessorFn: (row) => row._count?.users ?? 0, header: () => <span className="block text-right">Users</span>, size: 90, cell: ({ row }) => <span className="block text-right tabular-nums">{formatCount(row.original._count?.users ?? 0)}</span> },
         { accessorKey: "createdAt", header: "Created", size: 120, cell: ({ row }) => <span className="text-muted-foreground">{formatWorkspaceDate(row.original.createdAt)}</span> },
     ], []);
 
@@ -83,9 +87,9 @@ export default function TenantsPage() {
 
     return (
         <div className="min-w-0">
-            <PageHeader title="Tenants" meta={loading ? undefined : <span className="tabular-nums">{formatCount(tenants.length)} workspaces</span>} primaryAction={<CreateTenantDialog onSuccess={fetchTenants} />} />
+            <PageHeader title="Workspaces" meta={loading ? undefined : <span className="tabular-nums">{countOf(tenants.length, "workspace")}</span>} primaryAction={<CreateTenantDialog onSuccess={fetchTenants} />} />
             {loadError ? <ErrorState description="The workspaces couldn't be loaded." onRetry={fetchTenants} /> : (
-                <DataTable
+                <DataTable exportName="Workspaces"
                     storageKey="platform-admin-tenants-table"
                     data={visible}
                     columns={columns}
@@ -93,7 +97,7 @@ export default function TenantsPage() {
                     getRowId={(row) => row.id}
                     onRowClick={(row) => router.push(`/platform-admin/tenants/${row.id}`)}
                     clientSort
-                    toolbarActions={<ListToolbar search={{ value: search, onChange: setSearch, placeholder: "Search by name or id", label: "Search workspaces", inputId: "tenants-search" }} />}
+                    toolbarActions={<ListToolbar search={{ value: search, onChange: setSearch, placeholder: "Search by name or ID", label: "Search workspaces", inputId: "tenants-search" }} />}
                     rowActions={(tenant) => (
                         <IconButton
                             label={tenant.status === "SUSPENDED" ? `Unsuspend ${tenant.name}` : `Suspend ${tenant.name}`}
@@ -105,12 +109,12 @@ export default function TenantsPage() {
                     )}
                     mobileCard={(tenant) => (
                         <div className="space-y-1">
-                            <div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{tenant.name}</span><StatusBadge tone={STATUS_TONE[tenant.status] ?? "neutral"} label={tenant.status === "SUSPENDED" ? "Suspended" : "Active"} /></div>
-                            <div className="text-xs text-muted-foreground">{formatCount(tenant._count?.users ?? 0)} users · created {formatWorkspaceDate(tenant.createdAt)}</div>
+                            <div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{tenant.name}</span><StatusBadge tone={STATUS_TONE[tenant.status] ?? "neutral"} label={plainStatus(tenant.status)} /></div>
+                            <div className="text-xs text-muted-foreground">{countOf(tenant._count?.users ?? 0, "user")}{tenant.environment ? ` · ${humanizeEnum(tenant.environment)}` : ""} · created {formatWorkspaceDate(tenant.createdAt)}</div>
                         </div>
                     )}
                     emptyState={search.trim()
-                        ? { title: "No workspaces match", description: "Try another name or id.", kind: "no-match" }
+                        ? { title: "No workspaces match", description: "Try another name or ID.", kind: "no-match" }
                         : { icon: <Building2 />, title: "No workspaces yet", description: "Create a workspace to get started.", action: <CreateTenantDialog onSuccess={fetchTenants} /> }}
                 />
             )}

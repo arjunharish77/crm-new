@@ -2,16 +2,20 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { currencySymbol, formatMoney } from "@/lib/display/format";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { IconButton } from "@/components/ui/icon-button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { StatusBadge } from "@/components/common/status-badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StandardDialog } from "@/components/common/standard-dialog";
-import { Plus, Pencil, Trash2 } from "lucide-react";
+import { Archive, Plus, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { TableSkeleton } from "@/components/common/skeletons";
 import { EmptyState } from "@/components/common/empty-state";
@@ -147,32 +151,32 @@ export default function CommissionRulesPage() {
     const typeName = (typeId: string | null) => opportunityTypes.find((t) => t.id === typeId)?.name ?? typeId;
     const stageOptions = opportunityTypes.flatMap((type) => (type.stages ?? []).map((stage: any) => ({ value: stage.id, label: `${type.name}: ${stage.name}` })));
     const conditionFields: ConditionFieldOption[] = [
-        { key: "amount", label: "Opportunity Amount", type: "number" },
-        { key: "stageId", label: "Opportunity Stage", type: "select", options: stageOptions },
-        { key: "priority", label: "Opportunity Priority", type: "select", options: ["LOW", "MEDIUM", "HIGH"] },
-        { key: "opportunityTypeId", label: "Opportunity Product", type: "select", options: opportunityTypes.map((type) => ({ value: type.id, label: type.name })) },
+        { key: "amount", label: "Opportunity amount", type: "number" },
+        { key: "stageId", label: "Opportunity stage", type: "select", options: stageOptions },
+        { key: "priority", label: "Opportunity priority", type: "select", options: ["LOW", "MEDIUM", "HIGH"] },
+        { key: "opportunityTypeId", label: "Opportunity product", type: "select", options: opportunityTypes.map((type) => ({ value: type.id, label: type.name })) },
         { key: "ownerId", label: "Opportunity Owner / Partner", type: "select", options: partners.map((partner) => ({ value: partner.userId, label: partner.legalBusinessName })) },
-        { key: "lead.source", label: "Lead Source", type: "select", options: ["Partner", "Google Ads", "Website", "Referral", "Direct", "Portal", "FORM"] },
-        { key: "lead.status", label: "Lead Status", type: "select", options: statusOptions },
-        { key: "lead.company", label: "Lead Company", type: "text" },
-        { key: "lead.score", label: "Lead Score", type: "number" },
-        { key: "createdAt", label: "Opportunity Created Date", type: "date" },
-        { key: "expectedCloseDate", label: "Expected Close Date", type: "date" },
+        { key: "lead.source", label: "Lead source", type: "select", options: ["Partner", "Google Ads", "Website", "Referral", "Direct", "Portal", "FORM"] },
+        { key: "lead.status", label: "Lead status", type: "select", options: statusOptions },
+        { key: "lead.company", label: "Lead company", type: "text" },
+        { key: "lead.score", label: "Lead score", type: "number" },
+        { key: "createdAt", label: "Opportunity created date", type: "date" },
+        { key: "expectedCloseDate", label: "Expected close date", type: "date" },
     ];
 
     if (!payoutsEnabled) {
         return (
             <div className="@container/finance min-w-0">
-                <EmptyState title="Payouts isn't enabled" description="Enable the Payouts feature flag for this tenant to configure commission rules." />
+                <EmptyState title="Payouts aren't turned on" description="Ask Unnatify to turn them on for this workspace." />
             </div>
         );
     }
 
     if (loadError) return <><PageHeader title="Commission rules" /><ErrorState description="Commission Rules data could not be loaded." onRetry={fetchAll} /></>;
-    if (loading) return <><PageHeader title="Commission Rules" /><TableSkeleton rows={4} columns={3} /></>;
+    if (loading) return <><PageHeader title="Commission rules" /><TableSkeleton rows={4} columns={3} /></>;
     return (
         <div className="@container/finance min-w-0">
-            <PageHeader title="Commission Rules" description="Rules run in priority order; the first match determines commission." actions={<Button onClick={openCreate}><Plus className="size-4" />Add Rule</Button>} />
+            <PageHeader title="Commission rules" description="Rules are tried in priority order; the first one that matches sets the commission." primaryAction={<Button onClick={openCreate}><Plus className="size-4" />Add rule</Button>} />
 
             {loading ? (
                 <TableSkeleton rows={4} columns={3} />
@@ -183,61 +187,58 @@ export default function CommissionRulesPage() {
                     action={
                         <Button variant="outline" onClick={openCreate}>
                             <Plus className="size-4" />
-                            Add Rule
+                            Add rule
                         </Button>
                     }
                 />
             ) : (
-                <div className="space-y-3">
-                    {rules.map((rule) => (
-                        <div key={rule.id} className="rounded-xl border bg-card p-4">
-                            <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
-                                <div className="min-w-0 flex-1 basis-60 break-words">
-                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                        <span className="min-w-0 break-words text-sm font-bold">{rule.name}</span>
-                                        <Badge variant="outline" className="rounded-md text-xs font-semibold">
-                                            priority {rule.priority}
-                                        </Badge>
-                                        {!rule.isActive && (
-                                            <Badge variant="secondary" className="rounded-md text-xs font-semibold">
-                                                inactive
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    <p className="mt-0.5 text-xs text-muted-foreground">
-                                        {rule.partnerId ? `Partner: ${partnerName(rule.partnerId)}` : "Any partner"}
-                                        {" · "}
-                                        {rule.opportunityTypeId ? `Product: ${typeName(rule.opportunityTypeId)}` : "Any product"}
-                                        {rule.conditions?.conditions?.length ? ` · ${rule.conditions.conditions.length} condition(s)` : ""}
-                                    </p>
-                                </div>
-                                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                    <span className="text-sm font-bold">
-                                        {rule.ruleType === "FLAT" ? `₹${rule.value}` : `${rule.value}%`}
-                                    </span>
-                                    <Button variant="ghost" size="icon-sm" onClick={() => openEdit(rule)} aria-label={`Edit ${rule.name}`}>
-                                        <Pencil className="size-4" />
-                                    </Button>
-                                    <Button variant="ghost" size="icon-sm" onClick={() => handleDelete(rule.id)} aria-label={`Delete ${rule.name}`}>
-                                        <Trash2 className="size-4" />
-                                    </Button>
-                                </div>
-                            </div>
-                        </div>
-                    ))}
-                </div>
+                <Card className="gap-0 overflow-hidden py-0">
+                    <Table data-phone-cards>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Rule</TableHead>
+                                <TableHead className="text-right">Priority</TableHead>
+                                <TableHead>Partner</TableHead>
+                                <TableHead>Product</TableHead>
+                                <TableHead>Conditions</TableHead>
+                                <TableHead className="text-right">Commission</TableHead>
+                                <TableHead>State</TableHead>
+                                <TableHead><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {rules.map((rule) => (
+                                <TableRow key={rule.id}>
+                                    <TableCell className="w-full max-w-0 truncate font-medium" title={rule.name}>{rule.name}</TableCell>
+                                    <TableCell className="text-right">{rule.priority}</TableCell>
+                                    <TableCell className="max-w-48 truncate">{rule.partnerId ? partnerName(rule.partnerId) : <span className="text-muted-foreground">Any</span>}</TableCell>
+                                    <TableCell className="max-w-48 truncate">{rule.opportunityTypeId ? typeName(rule.opportunityTypeId) : <span className="text-muted-foreground">Any</span>}</TableCell>
+                                    <TableCell className="text-muted-foreground">{rule.conditions?.conditions?.length ? (rule.conditions.conditions.length === 1 ? "1 condition" : `${rule.conditions.conditions.length} conditions`) : "—"}</TableCell>
+                                    <TableCell className="text-right font-medium">{rule.ruleType === "FLAT" ? formatMoney(rule.value) : `${rule.value}%`}</TableCell>
+                                    <TableCell><StatusBadge tone={rule.isActive ? "success" : "neutral"} label={rule.isActive ? "Active" : "Inactive"} /></TableCell>
+                                    <TableCell className="py-0.5">
+                                        <div className="flex items-center justify-end gap-0.5">
+                                            <IconButton label={`Edit ${rule.name}`} onClick={() => openEdit(rule)}><Pencil className="size-4" /></IconButton>
+                                            <IconButton label={`Archive ${rule.name}`} onClick={() => handleDelete(rule.id)} className="text-muted-foreground"><Archive className="size-4" /></IconButton>
+                                        </div>
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </Card>
             )}
 
             <StandardDialog
                 open={dialogOpen}
                 onClose={() => setDialogOpen(false)}
-                title={editing ? "Edit Commission Rule" : "Add Commission Rule"}
+                title={editing ? "Edit commission rule" : "Add commission rule"}
                 maxWidth="sm"
                 actions={
                     <>
                         <Button variant="ghost" onClick={() => setDialogOpen(false)}>Cancel</Button>
                         <Button onClick={handleSave} disabled={saving || !form.name}>
-                            {saving ? "Saving..." : "Save"}
+                            {saving ? "Saving…" : "Save"}
                         </Button>
                     </>
                 }
@@ -297,12 +298,12 @@ export default function CommissionRulesPage() {
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="PERCENTAGE">Percentage</SelectItem>
-                                    <SelectItem value="FLAT">Flat Amount</SelectItem>
+                                    <SelectItem value="FLAT">Flat amount</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="commission-rules-field-5">{form.ruleType === "PERCENTAGE" ? "Percentage (%)" : "Flat Amount (₹)"}</Label>
+                            <Label htmlFor="commission-rules-field-5">{form.ruleType === "PERCENTAGE" ? "Percentage (%)" : `Flat amount (${currencySymbol()})`}</Label>
                             <Input id="commission-rules-field-5"
                                 type="number"
                                 value={form.value}
@@ -321,7 +322,7 @@ export default function CommissionRulesPage() {
                     </div>
 
                     <ConditionBuilder
-                        title="Eligibility Conditions"
+                        title="Eligibility conditions"
                         description="Use dropdown-backed CRM fields so payout rules are reliable and auditable."
                         fields={conditionFields}
                         conditions={form.conditions}
@@ -340,7 +341,9 @@ export default function CommissionRulesPage() {
                     </div>
                 </div>
             </StandardDialog>
-            <ArchivedItemsSection kind="commission-rule" basePath="/commission-rules" noun="commission rule" title="Archived rules" refreshToken={archiveToken} onChange={() => fetchAll()} />
+            <div className="mt-4">
+                <ArchivedItemsSection kind="commission-rule" basePath="/commission-rules" noun="commission rule" title="Archived rules" refreshToken={archiveToken} onChange={() => fetchAll()} />
+            </div>
         </div>
     );
 }

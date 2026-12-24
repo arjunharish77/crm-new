@@ -17,8 +17,29 @@ describe("titleForPath (UI/UX plan G2)", () => {
     ["/dashboard/tasks/queues", undefined, "Task queues · Tasks · Unnatify"],
     ["/dashboard/automations-v2", undefined, "Automations · Unnatify"],
     ["/platform-admin", undefined, "Platform admin · Unnatify"],
-    ["/platform-admin/tenants/3f2b9c1e-1111-4222-8333-944455556666", "Demo University", "Demo University · Tenants · Platform admin · Unnatify"],
+    ["/platform-admin/tenants", undefined, "Workspaces · Platform admin · Unnatify"],
+    ["/platform-admin/tenants/3f2b9c1e-1111-4222-8333-944455556666", "Demo University", "Demo University · Workspaces · Platform admin · Unnatify"],
+    ["/platform-admin/tenants/3f2b9c1e-1111-4222-8333-944455556666", undefined, "Workspace · Workspaces · Platform admin · Unnatify"],
+    // Named by the Super Admin menu, not by the address.
+    ["/platform-admin/communications/health", undefined, "Email health · Platform admin · Unnatify"],
+    ["/platform-admin/communications/credits", undefined, "Email credits · Platform admin · Unnatify"],
+    ["/platform-admin/jobs", undefined, "Failed jobs · Platform admin · Unnatify"],
+    ["/platform-admin/privileged-actions", undefined, "Approvals · Platform admin · Unnatify"],
+    ["/platform-admin/retention", undefined, "Data retention · Platform admin · Unnatify"],
+    ["/platform-admin/schema-status", undefined, "Schema · Platform admin · Unnatify"],
   ])("%s -> %s", (path, record, expected) => {
     expect(titleForPath(path, record)).toBe(expected);
+  });
+});
+
+describe("Super Admin tab titles", () => {
+  it("never use the old word for a workspace", async () => {
+    const { PLATFORM_NAV_GROUPS } = await import("@/components/layout/platform-nav");
+    for (const item of PLATFORM_NAV_GROUPS.flatMap((group) => group.items)) {
+      const title = titleForPath(item.href);
+      expect(title, item.href).not.toMatch(/tenant/i);
+      // The tab names the page the way the menu does.
+      if (item.href !== "/platform-admin") expect(title, item.href).toBe(`${item.label} · Platform admin · Unnatify`);
+    }
   });
 });

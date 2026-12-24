@@ -1,5 +1,6 @@
 import { humanizeEnum } from "@/lib/display/status";
 import { settingsPageFor } from "@/lib/settings-pages";
+import { PLATFORM_NAV_GROUPS } from "@/components/layout/platform-nav";
 
 // Browser tab titles (UI/UX plan G2, WCAG 2.4.2): "Aarav Rao · Leads · Unnatify". Built from the
 // route; record pages add the record's name through useRecordTitle.
@@ -18,7 +19,7 @@ const SECTIONS: Record<string, string> = {
   leaderboard: "Leaderboard",
   leads: "Leads",
   lists: "Lists",
-  marketing: "Marketing",
+  marketing: "Marketing & automation",
   "my-points": "My points",
   notifications: "Notifications",
   opportunities: "Opportunities",
@@ -42,7 +43,7 @@ const RECORD_NOUNS: Record<string, string> = {
   "automations-v2": "Automation",
   partners: "Partner",
   teams: "Team",
-  tenants: "Tenant",
+  tenants: "Workspace",
   campaigns: "Campaign",
 };
 
@@ -57,7 +58,7 @@ const PAGE_NAMES: Record<string, string> = {
   "next-best-action": "Next best action",
   "privileged-actions": "Privileged actions",
   "impersonation-review": "Impersonation review",
-  "schema-status": "Schema status",
+  "schema-status": "Schema",
   "module-health": "Module health",
   "module-bundles": "Module bundles",
   dedupe: "Duplicate merge",
@@ -75,6 +76,16 @@ function pageName(segment: string) {
   return PAGE_NAMES[segment] ?? humanizeEnum(segment.replace(/-/g, "_"));
 }
 
+// Super Admin pages are named by their menu, so the tab says what the menu says ("Workspaces", never
+// "Tenants"; "Email health", not "Communications" for all seven email pages). Longest address first.
+const PLATFORM_PAGES = PLATFORM_NAV_GROUPS.flatMap((group) => group.items)
+  .filter((item) => item.href !== "/platform-admin")
+  .sort((a, b) => b.href.length - a.href.length);
+
+function platformPageName(path: string) {
+  return PLATFORM_PAGES.find((item) => path === item.href || path.startsWith(`${item.href}/`))?.label ?? null;
+}
+
 export function titleForPath(pathname: string, recordName?: string | null): string {
   const segments = pathname.split("?")[0].split("/").filter(Boolean);
   const parts: string[] = [];
@@ -83,7 +94,9 @@ export function titleForPath(pathname: string, recordName?: string | null): stri
     const page = rest.find((segment) => !isId(segment));
     const idIndex = rest.findIndex(isId);
     if (idIndex >= 0) parts.push(recordName || RECORD_NOUNS[rest[idIndex - 1]] || "Details");
-    if (page) parts.push(pageName(page));
+    const named = platformPageName(`/${segments.join("/")}`);
+    if (named) parts.push(named);
+    else if (page) parts.push(pageName(page));
     parts.push("Platform admin");
   } else if (segments[0] === "dashboard") {
     const [section, ...rest] = segments.slice(1);

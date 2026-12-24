@@ -1,5 +1,5 @@
 // Final telephony review minors TR-M3 (panel switch bound to the draft), TR-M5 (import cycle)
-// and TR-M6 (one name for the Recent call logs card; sentence case since UI audit IN-12).
+// and TR-M6 (one name for the Recent call logs tab; sentence case since UI audit IN-12).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
@@ -46,9 +46,11 @@ describe("TR-M5: no import cycle between telephony-draft and panel-teams-helpers
   });
 });
 
-describe("TR-M6: the outcome-push note names the card as titled", () => {
-  it("says Recent call logs, matching the card title", () => {
-    expect(source("recent-calls.tsx")).toContain("<CardTitle>Recent call logs</CardTitle>");
+describe("TR-M6: the outcome-push note names the call log as titled", () => {
+  // Since 24 Dec 2026 the call log is the last tab of the phone system, so the tab carries the name.
+  it("says Recent call logs, matching the tab's name", () => {
+    expect(readFileSync(path.join(dir, "..", "section-phone-system.tsx"), "utf8")).toContain('label: "Recent call logs"');
+    expect(source("recent-calls.tsx")).not.toContain("<CardTitle>");
     expect(source("custom-request-editor.tsx")).toContain("Recent call logs");
     expect(source("custom-request-editor.tsx")).not.toMatch(/Recent calls/);
   });

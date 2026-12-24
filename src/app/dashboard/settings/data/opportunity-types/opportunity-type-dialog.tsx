@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import { Check, Loader2, Search } from 'lucide-react';
-import * as Icons from 'lucide-react';
+import { COMMON_ICONS, OpportunityTypeIcon } from './opportunity-type-icons';
 import { toast } from 'sonner';
 import { StandardDialog } from '@/components/common/standard-dialog';
 import { Button } from '@/components/ui/button';
@@ -22,15 +22,6 @@ interface OpportunityTypeDialogProps {
     opportunityType?: OpportunityType | null;
     onSuccess: () => void;
 }
-
-const COMMON_ICONS = [
-    'GraduationCap', 'Building2', 'Briefcase', 'Users', 'Target', 'Trophy',
-    'DollarSign', 'Star', 'Zap', 'Rocket', 'TrendingUp', 'Award',
-    'BookOpen', 'Calendar', 'CheckCircle', 'Clock', 'Compass', 'CreditCard',
-    'Database', 'FileText', 'Flag', 'Folder', 'Globe', 'Grid',
-    'Headphones', 'Home', 'Inbox', 'Layers', 'Layout', 'Lightbulb',
-    'Mail', 'MapPin', 'MessageCircle', 'Phone', 'School', 'Sparkles',
-];
 
 const COLOR_PALETTE = [
     '#3b82f6', '#2563eb', '#0ea5e9', '#06b6d4',
@@ -128,14 +119,13 @@ export function OpportunityTypeDialog({
         }
     };
 
-    const SelectedIcon = formData.icon ? (Icons as unknown as Record<string, React.ElementType>)[formData.icon] : null;
     const filteredIcons = COMMON_ICONS.filter((icon) => icon.toLowerCase().includes(iconSearch.toLowerCase()));
 
     return (
         <StandardDialog
             open={open}
             onClose={() => onOpenChange(false)}
-            title={opportunityType ? 'Edit Opportunity Type' : 'Create Opportunity Type'}
+            title={opportunityType ? 'Edit opportunity type' : 'Add opportunity type'}
             maxWidth="sm"
             actions={
                 <>
@@ -144,7 +134,7 @@ export function OpportunityTypeDialog({
                     </Button>
                     <Button onClick={() => handleSubmit()} disabled={loading}>
                         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                        {loading ? 'Saving...' : opportunityType ? 'Update' : 'Create'}
+                        {loading ? 'Saving…' : opportunityType ? 'Save changes' : 'Add type'}
                     </Button>
                 </>
             }
@@ -178,7 +168,7 @@ export function OpportunityTypeDialog({
                         value={formData.programId ?? '__none__'}
                         onValueChange={(value) => setFormData({ ...formData, programId: value === '__none__' ? null : value })}
                     >
-                        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectTrigger aria-label="Program" className="w-full"><SelectValue /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value="__none__">No linked program</SelectItem>
                             {programs.map((program) => (
@@ -189,7 +179,7 @@ export function OpportunityTypeDialog({
                         </SelectContent>
                     </Select>
                     <p className="text-xs text-muted-foreground">
-                        Optional -- link this opportunity type (e.g. &quot;University 1&quot;) to a specific catalog program so its course, fee plan, and required-document values can come from that program.
+                        Optional. Link this type to a product catalog program, so its course, fee plan and required documents come from there.
                         {programs.length === 0 ? ' No programs exist yet in the catalog.' : null}
                     </p>
                 </div>
@@ -204,20 +194,19 @@ export function OpportunityTypeDialog({
                                         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
                                         style={iconPreviewStyles(formData.color)}
                                     >
-                                        {SelectedIcon ? <SelectedIcon size={16} /> : <Search size={16} />}
+                                        {formData.icon ? <OpportunityTypeIcon name={formData.icon} fallback={Search} size={16} /> : <Search size={16} />}
                                     </span>
                                     <span className="truncate font-semibold">{formData.icon || 'Select icon'}</span>
                                 </Button>
                             </PopoverTrigger>
                             <PopoverContent align="start" className="w-[330px] space-y-3">
-                                <Input
+                                <Input aria-label="Icon"
                                     placeholder="Search icons"
                                     value={iconSearch}
                                     onChange={(event) => setIconSearch(event.target.value)}
                                 />
                                 <div className="grid max-h-[220px] grid-cols-6 gap-1.5 overflow-y-auto pr-1">
                                     {filteredIcons.map((iconName) => {
-                                        const Icon = (Icons as unknown as Record<string, React.ElementType>)[iconName];
                                         const isSelected = formData.icon === iconName;
                                         return (
                                             <Button
@@ -235,7 +224,7 @@ export function OpportunityTypeDialog({
                                                     setIconPickerOpen(false);
                                                 }}
                                             >
-                                                <Icon size={18} />
+                                                <OpportunityTypeIcon name={iconName} size={18} />
                                             </Button>
                                         );
                                     })}

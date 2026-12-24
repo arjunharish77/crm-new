@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Section } from "@/components/common/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RecordFieldsPicker } from "@/components/admin/record-fields-picker";
 import { forgetRecordLayout } from "@/components/records/record-details";
@@ -48,26 +48,28 @@ export function DispositionContextSettings() {
 
     if (failed) return <ErrorState description="Couldn't load the settings." onRetry={load} />;
     if (!saved) return <Skeleton className="h-64 w-full" />;
+    // The picker stacks "Shown" above "Not shown"; here they sit side by side, and the long
+    // "Not shown" list scrolls inside its own box, so each object fits one screen.
+    const sideBySide = "[&>div]:grid [&>div]:gap-x-6 [&>div]:gap-y-3 md:[&>div]:grid-cols-2 [&>div>section]:!m-0 [&>div>section]:min-w-0 [&>div>section:last-child_ul]:max-h-72 [&>div>section:last-child_ul]:overflow-y-auto";
     return (
-        <div className="space-y-3">
-            <Card className="gap-4 p-4">
-                <div>
-                    <h2 className="font-bold">Lead fields</h2>
-                    <p className="text-sm text-muted-foreground">Shown read-only above Outcome, so the agent sees them while recording the call. Agents still see only the fields their permissions allow.</p>
+        <div className="min-w-0">
+            <div className="mb-1 flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <p className="min-w-0 flex-1 basis-72 text-sm text-muted-foreground">Fields the agent sees, read-only, above Outcome while recording a call. Agents still see only the fields their permissions allow.</p>
+                <div className="flex shrink-0 items-center gap-2">
+                    {changed ? <span className="text-sm text-muted-foreground">Unsaved changes</span> : null}
+                    <Button size="sm" onClick={save} disabled={saving || !changed}>{saving ? "Saving…" : "Save"}</Button>
                 </div>
-                <RecordFieldsPicker objectType="LEAD" value={lead} onChange={setLead} allowPageOnly={false} label="Lead fields above the outcome" />
-            </Card>
-            <Card className="gap-4 p-4">
-                <div>
-                    <h2 className="font-bold">Opportunity fields</h2>
-                    <p className="text-sm text-muted-foreground">Shown when the disposition is for an opportunity, above its lead&apos;s fields.</p>
-                </div>
-                <RecordFieldsPicker objectType="OPPORTUNITY" value={opportunity} onChange={setOpportunity} allowPageOnly={false} label="Opportunity fields above the outcome" />
-            </Card>
-            <div className="flex flex-wrap items-center gap-2">
-                <Button onClick={save} disabled={saving || !changed}>{saving ? "Saving…" : "Save"}</Button>
-                {changed ? <span className="text-sm text-muted-foreground">Unsaved changes</span> : null}
             </div>
+            <Section layout="split" title="Lead fields" description="Shown on every disposition.">
+                <div className={sideBySide}>
+                    <RecordFieldsPicker objectType="LEAD" value={lead} onChange={setLead} allowPageOnly={false} label="Lead fields above the outcome" />
+                </div>
+            </Section>
+            <Section layout="split" title="Opportunity fields" description="Shown when the disposition is for an opportunity, above its lead's fields.">
+                <div className={sideBySide}>
+                    <RecordFieldsPicker objectType="OPPORTUNITY" value={opportunity} onChange={setOpportunity} allowPageOnly={false} label="Opportunity fields above the outcome" />
+                </div>
+            </Section>
         </div>
     );
 }

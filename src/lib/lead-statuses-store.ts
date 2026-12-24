@@ -59,6 +59,15 @@ export function subscribeLeadStatuses(listener: () => void): () => void {
 export function loadLeadStatuses(force = false): Promise<void> {
     const scope = getLeadStatusesSnapshot().scope;
     if (inflight && inflight.scope === scope && !force) return inflight.promise;
+    // A Super Admin outside a workspace has no lead statuses, and the server would refuse the request
+    // (UI review 23 Dec 2026, B10): the built-in ones are used without asking.
+    if (scope.startsWith("platform:")) {
+        if (!snapshot.loaded) {
+            snapshot = { ...snapshot, loaded: true };
+            emit();
+        }
+        return Promise.resolve();
+    }
     const promise = apiFetch<LeadStatus[]>("/lead-statuses")
         .then((rows) => {
             if (sessionCacheScope() !== scope) return;

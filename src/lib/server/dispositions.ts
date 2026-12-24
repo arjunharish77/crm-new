@@ -13,6 +13,7 @@ import { getCallLogForUser } from "@/lib/server/call-log-access";
 import { logEvent } from "@/lib/server/logger";
 import { mergeDispositionWithCall } from "@/lib/telephony-call-status";
 import { BUILT_IN_KEYS, DISPOSITION_TARGET_FIELDS, dispositionFormFields, displayDispositionValue, effectiveFieldModes, effectiveLeadStatus, effectiveOpportunityStage, normalizeDispositionValue, type DispositionFieldMode } from "@/lib/call-disposition-fields";
+import { hideContactsInText, hideContactsInValue, maskLinkedColumns } from "@/lib/server/record-privacy";
 
 type TenantUser = {
   id: string;
@@ -480,9 +481,9 @@ export async function listCallDispositionsForTenant(
     conditions.push(`cd."createdBy" = $${values.length + 1}`);
     values.push(filter.createdBy);
   }
-  return query<any>(
+  const rows = await query<any>(
     `select cd.*, o.name as "outcomeName", parent.name as "parentOutcomeName", g.name as "groupName",
-            l.name as "leadName", op.title as "opportunityTitle"
+            l.name as "leadName", op.title as "opportunityTitle", op."opportunityTypeId"
      from "CallDisposition" cd
      left join "DispositionOutcome" o on o.id = cd."dispositionOutcomeId"
      left join "DispositionOutcome" parent on parent.id = o."parentOutcomeId"
@@ -494,6 +495,9 @@ export async function listCallDispositionsForTenant(
      limit 100`,
     values,
   );
+  // The lead's name, the opportunity's title and typed numbers follow the field rules (23 Dec 2026).
+  return maskLinkedColumns(user as any, rows, { lead: { leadName: "name" }, opportunity: { opportunityTitle: "title" }, opportunityType: "opportunityTypeId" })
+    .map((row) => ({ ...row, notes: hideContactsInText(user as any, row.notes), nextAction: hideContactsInText(user as any, row.nextAction), fieldValues: hideContactsInValue(user as any, row.fieldValues) }));
 }
 
 // Logging an outcome (the "Disposition" button). Owner decisions, 16 Dec 2026:
@@ -589,7 +593,7 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
     `Outcome: ${outcomeLabel}`,
     ...formFields
       .filter((field) => values[field.key] !== undefined)
-      .map((field) => `${field.label}: ${displayDispositionValue(field, values[field.key], (iso) => `${new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`)}`),
+      .map((field) => `${field.label}: ${displayDispositionValue(field, values[field.key], (iso) => `${new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).replace(/\b[ap]m\b/, (half) => half.toUpperCase())} IST`)}`),
   ];
   const now = new Date().toISOString();
   const row = await queryOne<any>(

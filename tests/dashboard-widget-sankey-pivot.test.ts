@@ -67,6 +67,19 @@ describe("getDashboardWidgetDataForTenant -- SANKEY and PIVOT", () => {
     });
   });
 
+  describe("SANKEY for someone whose permissions hide the lead Source", () => {
+    it("counts every source as Unknown, as the bar widget does", async () => {
+      const viewer = { ...user, permissionTemplates: [{ permissions: { fieldPermissions: { lead: { source: "hidden" } } } }] };
+      getDashboardWidgetForTenantMock.mockResolvedValue({ id: "w1", type: "SANKEY", config: {} });
+      queryMock.mockResolvedValue([{ source: "Unknown", stage: "Application", value: 3, lastAt: "2026-10-20T10:00:00Z" }]);
+
+      await getDashboardWidgetDataForTenant(viewer as any, "w1");
+      const sql = String(queryMock.mock.calls[0][0]);
+      expect(sql).toContain(`coalesce(null::text, 'Unknown') as source`);
+      expect(sql).not.toContain("l.source");
+    });
+  });
+
   describe("PIVOT", () => {
     it("resolves the referenced metric's own groupBy as the row dimension and delegates to executePivotQueryForTenant", async () => {
       getDashboardWidgetForTenantMock.mockResolvedValue({
@@ -89,7 +102,7 @@ describe("getDashboardWidgetDataForTenant -- SANKEY and PIVOT", () => {
         rowGroupBy: { object: "lead", field: "source" },
         columnGroupBy: { object: "lead", field: "status" },
       });
-      expect(result).toEqual({ rowLabels: ["Website"], columnLabels: ["NEW"], cells: { Website: { NEW: 5 } } });
+      expect(result).toEqual({ rowLabels: ["Website"], columnLabels: ["NEW"], cells: { Website: { NEW: 5 } }, rowField: "lead.source" });
     });
 
     it("returns an empty pivot when the referenced metric has no group-by dimension", async () => {

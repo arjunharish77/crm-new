@@ -14,10 +14,10 @@ export default function PlatformCommunicationsPage() {
     if (!user?.isPlatformAdmin) return <ErrorState kind="permission" title="Only Super Admins can see this page" />;
     return (
         <div className="min-w-0 space-y-4">
-            <PageHeader title="Platform email" description="Sign-in and security emails: which route sends them, the SES canary, delivery and suppressions." />
+            <PageHeader title="Platform email" description="Sign-in and security emails: which route sends them, the SES trial, delivery and suppressions." />
             <Tabs defaultValue="route" className="min-w-0">
                 <TabsList>
-                    <TabsTrigger value="route">Route & canary</TabsTrigger>
+                    <TabsTrigger value="route">Route and trial</TabsTrigger>
                     <TabsTrigger value="messages">Messages</TabsTrigger>
                     <TabsTrigger value="quarantine">Quarantined events</TabsTrigger>
                     <TabsTrigger value="suppressions">Suppressions</TabsTrigger>

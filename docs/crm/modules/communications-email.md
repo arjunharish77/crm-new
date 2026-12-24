@@ -9,6 +9,7 @@ The "Unnatify CRM — Communications platform" specification (approved Dec 2026,
 - a durable send intent + outbox in the CRM (`CommunicationOutbox`, platform `PlatformMessageIntent`), claimed by the service over a signed internal API (`/api/internal/communications/*`, HMAC, nonce, claim fence);
 - automated SES tenant provisioning per workspace (SES tenant, verified domain identities, MAIL FROM, two configuration sets per workspace);
 - a credits ledger, consent/do-not-contact checks, suppression, reputation guards, templates and a drag-and-drop builder, and full email campaigns.
+- **Template builder, design view** (built 23 Dec 2026, not released): the block builder shows the email drawn from its blocks; click a block to edit it, drag it to move it, drag a new block in from the list, or start from one of six ready-made designs. The Preview tab still shows the exact email in its locked frame. Details in [../UI_REVIEW_2_2026-12-23.md](../UI_REVIEW_2_2026-12-23.md#build-status).
 
 **Owner launch line (12 Dec 2026):** customer go-live waits for spec phases P0–P3; WhatsApp (P4–P5) follows after launch.
 
@@ -94,6 +95,8 @@ The "Unnatify CRM — Communications platform" specification (approved Dec 2026,
 | Piece 1 External push URL sealed + masked; Piece 2 Send email composer (+ DB e2e `comm-composer-email-e2e` in CI); Piece 3 Batches A+B (codes in words, shared OptionSelect/RowActionsMenu/FormSkeleton, stale copy, AI assistant load bug) and Batch C (builder approval bar, Insert field menu, three-pane layout, unsaved guard, versions dialog, list toolbar); Integrations follow-up IN-06…IN-12 | deployed | `sha-1a09c6a` (16 Dec); rewrap done after release |
 | MF-02 wording, X-06 Settings sub-headings | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 | Piece 3 Batch C leftovers + Batch D (+ CA-20, DO-04 from the Batch A/B report), migration 0207 template rename | production accepted (`05c5c97`, 22 Dec), 21–22 Dec | — |
+| **Campaign form, compact (23–24 Dec 2026):** Name and Subject, Template and Sender side by side; Tracking and A/B test fold to one line each; the checklist is a column that stays in view (a one-line strip below 1,280 px); 1.8 → 1.2 screens. Cancel and Reject on a campaign are outlined. No validation or saving behaviour changed | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status) |
+| **Email settings in one place (24 Dec 2026):** Settings › Messaging & AI › Email holds Setup, Domains, Senders, Routing, Approvals, Preferences, Suppression list, Credits, Alerts and Own mail server as tabs; the old addresses (`/dashboard/communications/setup`, `/domains`, `/settings/messaging/email-routing`, `-credits`, `-alerts`, `-approvals`, `-preferences`, `frequency-limits`) redirect to the right tab; `/dashboard/communications/senders` stays for people who are not admins. A tab reloads when reopened; add and edit are windows that ask before discarding typed text. Gates per tab are unchanged (`settings/messaging/gates.ts`) | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status), [DESIGN_SYSTEM](../DESIGN_SYSTEM.md) |
 
 ## Pending
 
@@ -129,7 +132,7 @@ See [../BACKLOG.md](../BACKLOG.md) for priorities. Every item, with its source:
 - CAMPAIGN sender principal (today needs `AUTOMATION:WORKFLOW`) (WP-3F).
 - Message reference in the unsubscribe token so unsubscribe triggers carry campaign/link context (WP-3N, WP-H).
 - Form builder and marketplace app endpoints don't map the four contact flags; API-keys page has no `contactFlags` switch (WP-3M).
-- Scheduled email reports not wired into `report-schedules-postgres.ts` (WP-M).
+- Scheduled email reports: locally tested, 23 Dec 2026 (closes WP-M); wait for the release.
 - Refuse intents with `TENANT_SEND_DISABLED` while tenant dispatch is off, and show the flag in WP-N readiness; "reputation inputs incomplete" notice on Email health; native concurrent-budget race test (P2/P3 review fixes "Open (later)").
 - Approval requests not bound to the snapshot membership hash + inbox record count; role/team/template approval conditions not built (WP-3H; exit evidence P3-6).
 - BLOCKED routing state is final: Super Admin break-glass reopen not built (G-W5, WP-N); journey throttle/quiet hours/delayed fallback on the routed legacy path (WP-N follow-up; partly built in WP-3N).
@@ -158,8 +161,10 @@ See [../BACKLOG.md](../BACKLOG.md) for priorities. Every item, with its source:
 - Concurrent-request isolation harness across API/worker/export/file/realtime paths (G-W18).
 - Uploaded files are not malware-scanned (raise at every release review) — see [security-secrets.md](security-secrets.md).
 
+- **Settings pages of modules that were never switched on (implemented locally, locally tested, 23 Dec 2026):** the browser treated a Communications module without a saved row as on, while the server treated it as off. Email credits, Email alerts and Email campaign approvals no longer show in Settings for such workspaces.
+
 **Later phases**
-- **WhatsApp owner decisions (22 Dec 2026, P4/P5 brought forward):** W1 providers first: **Meta directly and Engati** ("1 and 2"); W2 first release: approved templates from a lead and automations with delivery/read status, replies on the lead's timeline, answering within 24 hours, **plus a small chat button in the bottom-right corner of every page** with unread counts and notifications, opening a two-way chat with templates, free text, number selection, file upload and the 24-hour timer (our own design). Team inbox with assignment and bulk campaigns come after. W3 chat access same as the lead, only the owner is notified (admins when there's no owner); W4 unknown numbers: admin chooses per workspace, starts on a list; W5 no test accounts yet; W6 templates written in Meta or Engati and synced or registered here. Design (proposed, not approved): [../WHATSAPP_DESIGN.md](../WHATSAPP_DESIGN.md).
+- **WhatsApp owner decisions (22 Dec 2026, P4/P5 brought forward):** W1 providers first: **Meta directly and Engati** ("1 and 2"); W2 first release: approved templates from a lead and automations with delivery/read status, replies on the lead's timeline, answering within 24 hours, **plus a small chat button in the bottom-right corner of every page** with unread counts and notifications, opening a two-way chat with templates, free text, number selection, file upload and the 24-hour timer (our own design). Team inbox with assignment and bulk campaigns come after. W3 chat access same as the lead, only the owner is notified (admins when there's no owner); W4 unknown numbers: admin chooses per workspace, starts on a list; W5 no test accounts yet; W6 templates written in Meta or Engati and synced or registered here. Design approved 22 Dec 2026; the Meta part is implemented locally and locally tested (23 Dec): [whatsapp.md](whatsapp.md).
 - **P4** customer-owned WhatsApp outbound: common adapters, Meta Direct + Engati, generic connector, template lifecycle, routing and metering (planned, after launch).
 - **P5** WhatsApp inbound tracking, two-way inbox, handover, multi-channel campaigns and fallback, unified analytics (planned).
 - **P6** hardening, full acceptance, performance and recovery evidence, gradual rollout (planned).

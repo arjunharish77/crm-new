@@ -46,7 +46,7 @@ function zonedStartOfDay(reference: Date, timeZone: string): Date {
   return zonedMidnightUTC(year, month, day, timeZone);
 }
 
-const RELATIVE_DATE_LABELS: Record<string, string> = {
+export const RELATIVE_DATE_LABELS: Record<string, string> = {
   "@today": "Today",
   "@yesterday": "Yesterday",
   "@tomorrow": "Tomorrow",
@@ -303,6 +303,9 @@ export type FilterColumnEntry = {
   // A fixed SQL expression from code (never user input) used instead of the quoted column,
   // e.g. the lead status category (UI/UX plan decision 6).
   expression?: string;
+  // The value is hidden from this person: a condition that would test it matches nothing. Empty /
+  // not empty is still allowed (the screens show that a hidden field has a value).
+  hidden?: boolean;
   subquery?: {
     table: string; // already-quoted, e.g. `"RecordScore"`
     matchColumn: string; // already-quoted, e.g. `"recordId"`
@@ -349,6 +352,10 @@ export function buildGroupedFilterClause(
       if (!condition?.field) continue;
       const entry = columnMap.get(condition.field);
       if (!entry) continue;
+      if (entry.hidden && !["is_empty", "is_not_empty"].includes(condition.operator ?? "")) {
+        groupClauses.push("false");
+        continue;
+      }
       if (entry.subquery) {
         if (entry.subquery.enabled && !entry.subquery.enabled()) {
           groupClauses.push("false");

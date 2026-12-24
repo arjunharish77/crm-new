@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StandardDialog } from "@/components/common/standard-dialog";
@@ -23,6 +23,9 @@ export function CreateOpportunityDialog({ onSuccess, defaultLeadId, trigger, ope
     const isControlled = controlledOpen !== undefined;
     const open = isControlled ? controlledOpen : internalOpen;
     const setOpen = isControlled ? setControlledOpen! : setInternalOpen;
+
+    // The same object while the dialog is open: the form resets whenever its starting data changes.
+    const initialData = useMemo(() => (defaultLeadId ? { leadId: defaultLeadId } : {}), [defaultLeadId]);
 
     const handleOpen = () => setOpen(true);
     const handleClose = () => setOpen(false);
@@ -59,7 +62,7 @@ export function CreateOpportunityDialog({ onSuccess, defaultLeadId, trigger, ope
                         />
                     </div>
                     <OpportunityForm
-                        initialData={defaultLeadId ? { leadId: defaultLeadId } : {}}
+                        initialData={initialData}
                         onSuccess={() => {
                             handleClose();
                             onSuccess();

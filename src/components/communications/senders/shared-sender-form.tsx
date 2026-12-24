@@ -11,6 +11,8 @@ import { CategoryCheckboxes } from "./category-checkboxes";
 import { PrincipalPicker } from "./principal-picker";
 import { OptionSelect } from "@/components/communications/shared/option-select";
 import type { SenderPrincipal, SendersAdminView, SenderView } from "./types";
+import { emailSettingsHref } from "@/components/communications/email-settings-links";
+import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
 
 export type SharedSenderInput = {
     name: string;
@@ -21,7 +23,7 @@ export type SharedSenderInput = {
     permissions: SenderPrincipal[];
 };
 
-// Add or edit a shared sender. New senders use only domains verified for sending; the address and
+// Add or edit a shared sender, in a window (Email › Senders). New senders use only domains verified for sending; the address and
 // domain can't change later (archive and add a new one instead).
 export function SharedSenderForm({ data, sender, saving, error, onSubmit, onCancel }: {
     data: SendersAdminView;
@@ -41,9 +43,14 @@ export function SharedSenderForm({ data, sender, saving, error, onSubmit, onCanc
     const [permissions, setPermissions] = useState<SenderPrincipal[]>(sender?.permissions ?? []);
     const domainLabel = verified.find((d) => d.id === domainId)?.displayDomain ?? "";
     const canSubmit = !!name.trim() && categories.length > 0 && (sender ? true : !!localPart.trim() && !!domainId);
+    // The form sits in a window: with something changed, Escape, a click outside and the close button
+    // ask before closing, and nothing closes the window while the sender saves.
+    const fieldsNow = JSON.stringify([name, localPart, domainId, categories, replyTo, permissions]);
+    const [openedWith] = useState(fieldsNow);
+    useEditorDismissGuard(fieldsNow !== openedWith, !!saving);
 
     if (!sender && !verified.length) {
-        return <p className="text-sm text-muted-foreground">Verify a domain under <Link className="underline underline-offset-2" href="/dashboard/communications/domains">Email domains</Link> first. Shared senders can only use domains that are verified for sending.</p>;
+        return <p className="text-sm text-muted-foreground">Verify a domain in <Link className="underline underline-offset-2" href={emailSettingsHref("domains")}>Domains</Link> first. Shared senders can only use domains that are verified for sending.</p>;
     }
     return (
         <form
@@ -87,7 +94,7 @@ export function SharedSenderForm({ data, sender, saving, error, onSubmit, onCanc
             <div className="space-y-1.5">
                 <Label htmlFor={`${idPrefix}-reply`}>Reply-To (optional)</Label>
                 <Input id={`${idPrefix}-reply`} type="email" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="sales@acme.com" autoComplete="off" spellCheck={false} aria-describedby={`${idPrefix}-reply-help`} />
-                <p id={`${idPrefix}-reply-help`} className="text-xs text-muted-foreground">An address on one of your verified domains, or an outside mailbox confirmed below.</p>
+                <p id={`${idPrefix}-reply-help`} className="text-xs text-muted-foreground">An address on one of your verified domains, or an outside mailbox confirmed under Outside Reply-To addresses.</p>
             </div>
             <div className="space-y-2">
                 <span className="text-sm font-medium">Who can use this sender</span>
@@ -95,7 +102,7 @@ export function SharedSenderForm({ data, sender, saving, error, onSubmit, onCanc
                 <PrincipalPicker idPrefix={idPrefix} principals={data.principals} value={permissions} onChange={setPermissions} />
             </div>
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-row-reverse flex-wrap gap-2">
                 <Button type="submit" disabled={!canSubmit || saving}>
                     {saving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
                     {sender ? "Save sender" : "Add sender"}

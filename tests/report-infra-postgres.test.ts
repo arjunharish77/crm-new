@@ -4,6 +4,7 @@ const queryMock = vi.fn();
 const queryOneMock = vi.fn();
 const executeMock = vi.fn();
 
+vi.mock("@/lib/server/date-format", async (original) => ({ ...(await original<typeof import("@/lib/server/date-format")>()), getTenantTimeZone: vi.fn(async () => "Asia/Kolkata") }));
 vi.mock("@/lib/db/query", () => ({
   query: queryMock,
   queryOne: queryOneMock,
@@ -23,7 +24,7 @@ vi.mock("@/lib/server/inbuilt-reports", () => ({
 
 describe("direct Postgres report infrastructure", () => {
   beforeEach(() => {
-    queryMock.mockReset();
+    queryMock.mockReset().mockResolvedValue([]);
     queryOneMock.mockReset();
     executeMock.mockReset();
   });

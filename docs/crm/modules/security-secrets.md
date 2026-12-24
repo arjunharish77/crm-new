@@ -45,7 +45,7 @@ The G5 secret keyring and sealed values, database roles and RLS, hardening, secu
 - `SECRET_REJECT_PLAINTEXT` is not set (optional hardening, safe now that the rewrap is clean) (P1 ledger).
 - **Uploaded files are not malware-scanned** (the storage placeholder reports "clean"); raise at every release review; image uploads in campaigns wait for a scanner (P0 group 5; P3-Q6).
 - App-files bucket retention/lifecycle rules (P0 group 5) — unverified.
-- Phase F: RLS enforcement only after a full staging test; prerequisites F2, `processDueAutomationJobs` context, MfaBackupCode bypass (phase A finding) (audit; P2/P3 handoffs).
+- Phase F: RLS enforcement only after a full staging test; prerequisites F2, `processDueAutomationJobs` context, MfaBackupCode bypass (phase A finding), platform-admin 2FA enrolment (found 23 Dec 2026, review B11) (audit; P2/P3 handoffs).
 - Wider worker effects, full IdP/ingress and broader credential-transition review (P0 checklist, still unchecked).
 - Optional: call-update and routing-lookup URLs shown to admins on each load (later sealed with masked URLs and audited reveal — likely closed; verify) (phase-a ledger).
 - `CommunicationProviderConfig.webhookToken` stored in plain text (phase A messaging M-13; may be covered by G5 secret locations — unverified).

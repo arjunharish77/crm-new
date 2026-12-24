@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, ChevronUp, ListPlus, Pencil, PhoneCall, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, ListPlus, Pencil, PhoneCall, Plus, Trash2 } from "lucide-react";
 import { ModuleGate } from "@/components/common/module-gate";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { moveRadio } from "@/components/common/page-tabs";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
@@ -22,13 +23,15 @@ import {
 } from "@/lib/call-disposition-fields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EmptyState } from "@/components/common/empty-state";
+import { SettingsSections } from "@/components/layout/settings-sections";
 import { DispositionContextSettings } from "@/components/admin/disposition-context-settings";
 
 // Settings › Calling › Outcomes (owner decisions, 16 Dec 2026): groups of outcomes, each outcome with
@@ -45,6 +48,7 @@ type OpportunityType = { id: string; name: string; isActive?: boolean; stages?: 
 type CustomField = { key: string; label: string; objectType: string };
 
 const MODE_LABEL: Record<DispositionFieldMode, string> = { HIDDEN: "Hidden", SHOWN: "Shown", REQUIRED: "Mandatory" };
+const FIELD_MODES: DispositionFieldMode[] = ["HIDDEN", "SHOWN", "REQUIRED"];
 const NO_CHANGE = "__no_change__";
 const SAME_AS_OUTCOME = "__same__";
 const NONE = "__none__";
@@ -63,7 +67,8 @@ function CallOutcomesSettings() {
     const [mappingEnabled, setMappingEnabled] = useState(false);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+    // The group whose outcomes show on the right; the first one until another is chosen.
+    const [groupId, setGroupId] = useState<string | null>(null);
     const [groupDialog, setGroupDialog] = useState<{ open: boolean; group: Group | null }>({ open: false, group: null });
     const [outcomeDialog, setOutcomeDialog] = useState<{ groupId: string; outcome: Outcome | null; parent: Outcome | null } | null>(null);
     const [fieldDialog, setFieldDialog] = useState<{ field: AddedField | null } | null>(null);
@@ -189,7 +194,7 @@ function CallOutcomesSettings() {
             const exists = g.outcomes.some((o) => o.id === saved.id);
             return { ...g, outcomes: exists ? g.outcomes.map((o) => (o.id === saved.id ? saved : o)) : [...g.outcomes, saved] };
         }));
-        setExpanded((current) => ({ ...current, [saved.groupId]: true, ...(saved.parentOutcomeId ? { [saved.parentOutcomeId]: true } : {}) }));
+        setGroupId(saved.groupId);
         setOutcomeDialog(null);
     };
 
@@ -200,150 +205,171 @@ function CallOutcomesSettings() {
         return `${field.targetEntity === "LEAD" ? "Lead" : "Opportunity"} › ${base ?? custom ?? field.targetField}`;
     };
 
+    const sortedGroups = sortByOrder(groups);
+    const group = sortedGroups.find((item) => item.id === groupId) ?? sortedGroups[0] ?? null;
+    const groupIndex = group ? sortedGroups.findIndex((item) => item.id === group.id) : -1;
+    const topLevel = group ? sortByOrder(group.outcomes.filter((o) => !o.parentOutcomeId)) : [];
+    const sortedFields = sortByOrder(fields);
+
+    // Outcomes tab: the groups on the left, the chosen group's outcomes on the right, so nothing
+    // opens further down the page. Sub-outcomes sit under their outcome, indented.
+    const outcomesTab = (
+        <div className="grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+            <div className="min-w-0">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold">Groups</h2>
+                    <Button size="sm" variant="outline" onClick={() => setGroupDialog({ open: true, group: null })}><Plus className="size-4" />Add group</Button>
+                </div>
+                {sortedGroups.length === 0 ? (
+                    <p className="rounded-lg border bg-card p-3 text-sm text-muted-foreground">No outcome groups yet. Add one so agents can record what happened on their calls.</p>
+                ) : (
+                    <ul className="divide-y overflow-hidden rounded-lg border bg-card" aria-label="Outcome groups">
+                        {sortedGroups.map((item) => {
+                            const count = item.outcomes.filter((o) => !o.parentOutcomeId).length;
+                            const selected = item.id === group?.id;
+                            return (
+                                <li key={item.id}>
+                                    <button type="button" aria-current={selected ? "true" : undefined} onClick={() => setGroupId(item.id)}
+                                        className={cn("flex min-h-8 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", selected ? "bg-selected font-medium" : "hover:bg-muted")}>
+                                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                                        {!item.isActive && <Badge variant="outline">Inactive</Badge>}
+                                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{count}</span>
+                                    </button>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+            </div>
+            {group ? (
+                <div className="min-w-0">
+                    <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                            <PhoneCall className="size-4 shrink-0 text-primary" aria-hidden />
+                            <h2 className="truncate text-sm font-semibold">{group.name}</h2>
+                            <span className="shrink-0 text-xs text-muted-foreground">{topLevel.length} outcome{topLevel.length === 1 ? "" : "s"}</span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                            <IconButton label={`Move ${group.name} up`} disabled={groupIndex === 0} onClick={() => moveGroup(group, -1)}><ChevronUp className="size-4" /></IconButton>
+                            <IconButton label={`Move ${group.name} down`} disabled={groupIndex === sortedGroups.length - 1} onClick={() => moveGroup(group, 1)}><ChevronDown className="size-4" /></IconButton>
+                            <IconButton label={`Edit ${group.name}`} onClick={() => setGroupDialog({ open: true, group })}><Pencil className="size-4" /></IconButton>
+                            <IconButton label={`Delete ${group.name}`} onClick={() => deleteGroup(group)}><Trash2 className="size-4" /></IconButton>
+                            <Button size="sm" onClick={() => setOutcomeDialog({ groupId: group.id, outcome: null, parent: null })}><Plus className="size-4" />Add outcome</Button>
+                        </div>
+                    </div>
+                    {topLevel.length === 0 ? (
+                        <div className="rounded-lg border bg-card">
+                            <EmptyState variant="inline" title="No outcomes in this group yet" action={<Button size="sm" variant="outline" onClick={() => setOutcomeDialog({ groupId: group.id, outcome: null, parent: null })}><Plus className="size-4" />Add outcome</Button>} />
+                        </div>
+                    ) : (
+                        <div className="divide-y overflow-hidden rounded-lg border bg-card">
+                            {topLevel.map((outcome, outcomeIndex) => {
+                                const subs = sortByOrder(group.outcomes.filter((o) => o.parentOutcomeId === outcome.id));
+                                return (
+                                    <div key={outcome.id} className="divide-y">
+                                        <OutcomeRow
+                                            outcome={outcome}
+                                            statuses={statuses}
+                                            first={outcomeIndex === 0}
+                                            last={outcomeIndex === topLevel.length - 1}
+                                            onMove={(direction) => moveOutcome(outcome, direction)}
+                                            onAddSub={() => setOutcomeDialog({ groupId: group.id, outcome: null, parent: outcome })}
+                                            onEdit={() => setOutcomeDialog({ groupId: group.id, outcome, parent: null })}
+                                            onDelete={() => deleteOutcome(outcome)}
+                                        />
+                                        {subs.map((sub, subIndex) => (
+                                            <OutcomeRow
+                                                key={sub.id}
+                                                outcome={sub}
+                                                statuses={statuses}
+                                                first={subIndex === 0}
+                                                last={subIndex === subs.length - 1}
+                                                onMove={(direction) => moveOutcome(sub, direction)}
+                                                onEdit={() => setOutcomeDialog({ groupId: group.id, outcome: sub, parent: outcome })}
+                                                onDelete={() => deleteOutcome(sub)}
+                                            />
+                                        ))}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
+            ) : null}
+        </div>
+    );
+
+    const fieldsTab = (
+        <div className="min-w-0">
+            <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <p className="min-w-0 flex-1 basis-72 text-sm text-muted-foreground">Interest level, Next action, Callback, Reason lost and Notes are built in. Add your own here, then choose on each outcome which ones show and which are mandatory.</p>
+                <Button size="sm" onClick={() => setFieldDialog({ field: null })}><Plus className="size-4" />Add field</Button>
+            </div>
+            {sortedFields.length === 0 ? (
+                <div className="rounded-lg border bg-card">
+                    <EmptyState variant="inline" title="No fields added yet" action={<Button size="sm" variant="outline" onClick={() => setFieldDialog({ field: null })}><Plus className="size-4" />Add field</Button>} />
+                </div>
+            ) : (
+                <div className="overflow-hidden rounded-lg border bg-card">
+                    <Table exportName="Disposition fields">
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Field</TableHead>
+                                <TableHead>Type</TableHead>
+                                <TableHead>Options</TableHead>
+                                <TableHead>Also writes into</TableHead>
+                                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {sortedFields.map((field, index) => (
+                                <TableRow key={field.id}>
+                                    <TableCell className="font-medium">{field.label}{!field.isActive && <Badge variant="outline" className="ml-2">Inactive</Badge>}</TableCell>
+                                    <TableCell>{DISPOSITION_FIELD_TYPES.find((type) => type.value === field.type)?.label ?? field.type}</TableCell>
+                                    <TableCell className="max-w-0 w-full truncate text-muted-foreground" title={field.options.join(", ") || undefined}>{field.options.length ? field.options.join(", ") : "—"}</TableCell>
+                                    <TableCell>{targetLabel(field) ?? "—"}</TableCell>
+                                    <TableCell>
+                                        <div className="flex items-center justify-end gap-1">
+                                            <IconButton label={`Move ${field.label} up`} disabled={index === 0} onClick={() => moveField(field, -1)}><ChevronUp className="size-4" /></IconButton>
+                                            <IconButton label={`Move ${field.label} down`} disabled={index === sortedFields.length - 1} onClick={() => moveField(field, 1)}><ChevronDown className="size-4" /></IconButton>
+                                            <IconButton label={`Edit ${field.label}`} onClick={() => setFieldDialog({ field })}><Pencil className="size-4" /></IconButton>
+                                            <IconButton label={`Delete ${field.label}`} onClick={() => deleteField(field)}><Trash2 className="size-4" /></IconButton>
+                                        </div>
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </div>
+            )}
+        </div>
+    );
+
     return (
-        <div className="min-w-0 space-y-4">
-            <PageHeader
-                title="Call outcomes"
-                description="The outcomes agents pick with Disposition, the fields each one asks for, and what it updates."
-                actions={<Button onClick={() => setGroupDialog({ open: true, group: null })}><Plus className="size-4" />Add group</Button>}
-            />
+        <div className="min-w-0">
+            <PageHeader title="Call outcomes" description="The outcomes agents pick with Disposition, the fields each one asks for, and what it updates." />
 
             {loading ? (
                 <p className="text-sm text-muted-foreground">Loading…</p>
             ) : loadError ? (
                 <ErrorState description={loadError} onRetry={load} />
             ) : (
-                <>
-                    <Card className="flex flex-wrap items-start justify-between gap-3 p-4">
-                        <div className="min-w-0 max-w-2xl space-y-1">
-                            <Label htmlFor="disposition-mapping" className="text-base">Update leads and opportunities from outcomes</Label>
-                            <p className="text-sm text-muted-foreground">
-                                When on, saving a disposition sets the lead status and opportunity stage chosen for that outcome, and writes fields linked to a lead or opportunity field. Fields the agent may not edit are left alone. When off, outcomes are only recorded.
-                            </p>
+                <div className="space-y-3">
+                    {/* The workspace switch: one row, the switch at the right. */}
+                    <div className="flex min-w-0 items-center justify-between gap-4 rounded-lg border bg-card px-3 py-2">
+                        <div className="min-w-0">
+                            <Label htmlFor="disposition-mapping">Update leads and opportunities from outcomes</Label>
+                            <p className="text-xs text-muted-foreground">On: saving a disposition sets the lead status and opportunity stage chosen for that outcome and writes fields linked to a lead or opportunity field (fields the agent may not edit are left alone). Off: outcomes are only recorded.</p>
                         </div>
-                        <Switch id="disposition-mapping" checked={mappingEnabled} onCheckedChange={saveMapping} />
-                    </Card>
+                        <Switch id="disposition-mapping" className="shrink-0" checked={mappingEnabled} onCheckedChange={saveMapping} />
+                    </div>
 
-                    <Tabs defaultValue="outcomes">
-                        <TabsList>
-                            <TabsTrigger value="outcomes">Outcomes</TabsTrigger>
-                            <TabsTrigger value="fields">Fields ({fields.length})</TabsTrigger>
-                            <TabsTrigger value="context">Shown above the outcome</TabsTrigger>
-                        </TabsList>
-
-                        <TabsContent value="context" className="mt-3">
-                            <DispositionContextSettings />
-                        </TabsContent>
-
-                        <TabsContent value="outcomes" className="mt-3 space-y-3">
-                            {groups.length === 0 ? (
-                                <Card className="p-6 text-center text-sm text-muted-foreground">No outcome groups yet. Add one so agents can record what happened on their calls.</Card>
-                            ) : sortByOrder(groups).map((group, groupIndex, sortedGroups) => {
-                                const topLevel = sortByOrder(group.outcomes.filter((o) => !o.parentOutcomeId));
-                                return (
-                                    <Card key={group.id} className="overflow-hidden py-0">
-                                        <div className="flex flex-wrap items-center justify-between gap-2 border-b p-3">
-                                            <button type="button" className="flex min-w-0 items-center gap-2 text-left" onClick={() => setExpanded((current) => ({ ...current, [group.id]: !current[group.id] }))} aria-expanded={!!expanded[group.id]}>
-                                                <ChevronRight className={cn("size-4 shrink-0 transition-transform", expanded[group.id] && "rotate-90")} aria-hidden />
-                                                <PhoneCall className="size-4 shrink-0 text-primary" aria-hidden />
-                                                <span className="truncate font-bold">{group.name}</span>
-                                                {!group.isActive && <Badge variant="outline">Inactive</Badge>}
-                                                <span className="text-xs text-muted-foreground">{topLevel.length} outcome{topLevel.length === 1 ? "" : "s"}</span>
-                                            </button>
-                                            <div className="flex shrink-0 items-center gap-1">
-                                                <Button variant="ghost" size="icon" aria-label={`Move ${group.name} up`} disabled={groupIndex === 0} onClick={() => moveGroup(group, -1)}><ChevronUp className="size-4" /></Button>
-                                                <Button variant="ghost" size="icon" aria-label={`Move ${group.name} down`} disabled={groupIndex === sortedGroups.length - 1} onClick={() => moveGroup(group, 1)}><ChevronDown className="size-4" /></Button>
-                                                <Button variant="outline" size="sm" onClick={() => setOutcomeDialog({ groupId: group.id, outcome: null, parent: null })}><Plus className="size-4" />Outcome</Button>
-                                                <Button variant="ghost" size="icon" aria-label={`Edit ${group.name}`} onClick={() => setGroupDialog({ open: true, group })}><Pencil className="size-4" /></Button>
-                                                <Button variant="ghost" size="icon" aria-label={`Delete ${group.name}`} onClick={() => deleteGroup(group)}><Trash2 className="size-4" /></Button>
-                                            </div>
-                                        </div>
-                                        {expanded[group.id] && (
-                                            <div className="divide-y">
-                                                {topLevel.length === 0 ? (
-                                                    <p className="p-3 text-sm text-muted-foreground">No outcomes in this group yet.</p>
-                                                ) : topLevel.map((outcome, outcomeIndex) => {
-                                                    const subs = sortByOrder(group.outcomes.filter((o) => o.parentOutcomeId === outcome.id));
-                                                    return (
-                                                        <div key={outcome.id}>
-                                                            <OutcomeRow
-                                                                outcome={outcome}
-                                                                statuses={statuses}
-                                                                detail={subs.length ? `${subs.length} sub-outcome${subs.length === 1 ? "" : "s"}` : null}
-                                                                expanded={!!expanded[outcome.id]}
-                                                                onToggle={subs.length ? () => setExpanded((current) => ({ ...current, [outcome.id]: !current[outcome.id] })) : undefined}
-                                                                first={outcomeIndex === 0}
-                                                                last={outcomeIndex === topLevel.length - 1}
-                                                                onMove={(direction) => moveOutcome(outcome, direction)}
-                                                                onAddSub={() => setOutcomeDialog({ groupId: group.id, outcome: null, parent: outcome })}
-                                                                onEdit={() => setOutcomeDialog({ groupId: group.id, outcome, parent: null })}
-                                                                onDelete={() => deleteOutcome(outcome)}
-                                                                indent="pl-9"
-                                                            />
-                                                            {expanded[outcome.id] && subs.map((sub, subIndex) => (
-                                                                <OutcomeRow
-                                                                    key={sub.id}
-                                                                    outcome={sub}
-                                                                    statuses={statuses}
-                                                                    first={subIndex === 0}
-                                                                    last={subIndex === subs.length - 1}
-                                                                    onMove={(direction) => moveOutcome(sub, direction)}
-                                                                    onEdit={() => setOutcomeDialog({ groupId: group.id, outcome: sub, parent: outcome })}
-                                                                    onDelete={() => deleteOutcome(sub)}
-                                                                    indent="pl-16 bg-muted/30"
-                                                                />
-                                                            ))}
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
-                                    </Card>
-                                );
-                            })}
-                        </TabsContent>
-
-                        <TabsContent value="fields" className="mt-3 space-y-3">
-                            <Card className="overflow-hidden py-0">
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-b p-3">
-                                    <div className="min-w-0">
-                                        <h2 className="font-bold">Fields on the Disposition form</h2>
-                                        <p className="text-xs text-muted-foreground">Interest level, Next action, Callback, Reason lost and Notes are built in. Add your own here, then choose per outcome which ones show and which are mandatory.</p>
-                                    </div>
-                                    <Button size="sm" onClick={() => setFieldDialog({ field: null })}><Plus className="size-4" />Add field</Button>
-                                </div>
-                                {fields.length === 0 ? (
-                                    <p className="p-3 text-sm text-muted-foreground">No fields added yet.</p>
-                                ) : (
-                                    <div className="divide-y">
-                                        {sortByOrder(fields).map((field, index, sorted) => (
-                                            <div key={field.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
-                                                <div className="min-w-0 space-y-0.5">
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <span className="font-medium">{field.label}</span>
-                                                        <Badge variant="outline">{DISPOSITION_FIELD_TYPES.find((type) => type.value === field.type)?.label ?? field.type}</Badge>
-                                                        {!field.isActive && <Badge variant="outline">Inactive</Badge>}
-                                                    </div>
-                                                    <p className="text-xs text-muted-foreground">
-                                                        {field.options.length ? `Options: ${field.options.join(", ")}` : null}
-                                                        {field.options.length && targetLabel(field) ? " · " : null}
-                                                        {targetLabel(field) ? `Writes into ${targetLabel(field)}` : null}
-                                                    </p>
-                                                </div>
-                                                <div className="flex shrink-0 items-center gap-1">
-                                                    <Button variant="ghost" size="icon" aria-label={`Move ${field.label} up`} disabled={index === 0} onClick={() => moveField(field, -1)}><ChevronUp className="size-4" /></Button>
-                                                    <Button variant="ghost" size="icon" aria-label={`Move ${field.label} down`} disabled={index === sorted.length - 1} onClick={() => moveField(field, 1)}><ChevronDown className="size-4" /></Button>
-                                                    <Button variant="ghost" size="icon" aria-label={`Edit ${field.label}`} onClick={() => setFieldDialog({ field })}><Pencil className="size-4" /></Button>
-                                                    <Button variant="ghost" size="icon" aria-label={`Delete ${field.label}`} onClick={() => deleteField(field)}><Trash2 className="size-4" /></Button>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </Card>
-                        </TabsContent>
-                    </Tabs>
-                </>
+                    <SettingsSections label="Call outcomes section" sections={[
+                        { id: "outcomes", label: "Outcomes", content: outcomesTab },
+                        { id: "fields", label: `Fields (${fields.length})`, content: fieldsTab },
+                        { id: "context", label: "Shown above the outcome", content: <DispositionContextSettings /> },
+                    ]} />
+                </div>
             )}
 
             {groupDialog.open && (
@@ -352,6 +378,7 @@ function CallOutcomesSettings() {
                     onClose={() => setGroupDialog({ open: false, group: null })}
                     onSaved={(saved) => {
                         setGroups((current) => (current.some((g) => g.id === saved.id) ? current.map((g) => (g.id === saved.id ? { ...g, ...saved } : g)) : [...current, { ...saved, outcomes: [] }]));
+                        setGroupId(saved.id);
                         setGroupDialog({ open: false, group: null });
                     }}
                 />
@@ -387,42 +414,32 @@ function CallOutcomesSettings() {
     );
 }
 
-function OutcomeRow({ outcome, statuses, detail, expanded, onToggle, first, last, onMove, onAddSub, onEdit, onDelete, indent }: {
+function OutcomeRow({ outcome, statuses, first, last, onMove, onAddSub, onEdit, onDelete }: {
     outcome: Outcome;
     statuses: LeadStatus[];
-    detail?: string | null;
-    expanded?: boolean;
-    onToggle?: () => void;
     first: boolean;
     last: boolean;
     onMove: (direction: -1 | 1) => void;
     onAddSub?: () => void;
     onEdit: () => void;
     onDelete: () => void;
-    indent: string;
 }) {
     const isSub = !!outcome.parentOutcomeId;
     const status = outcome.leadStatusKey ? statuses.find((item) => item.key === outcome.leadStatusKey)?.label ?? outcome.leadStatusKey : null;
     return (
-        <div className={cn("flex flex-wrap items-center justify-between gap-2 p-3", indent)}>
+        <div className={cn("flex min-h-8 min-w-0 items-center justify-between gap-2 py-0.5 pr-2 text-sm", isSub ? "bg-muted/30 pl-9" : "pl-3")}>
             <div className="flex min-w-0 items-center gap-2">
-                {onToggle ? (
-                    <button type="button" onClick={onToggle} aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} sub-outcomes of ${outcome.name}`} className="rounded-sm">
-                        <ChevronRight className={cn("size-4 transition-transform", expanded && "rotate-90")} aria-hidden />
-                    </button>
-                ) : <span className="size-4 shrink-0" aria-hidden />}
-                <span className="truncate font-medium">{outcome.name}</span>
+                <span className={cn("truncate", !isSub && "font-medium")}>{outcome.name}</span>
                 {isSub && <Badge variant="outline">Sub-outcome</Badge>}
                 {!outcome.isActive && <Badge variant="outline">Inactive</Badge>}
-                {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
-                {status && <span className="text-xs text-muted-foreground">· Lead status → {status}</span>}
+                {status && <span className="truncate text-xs text-muted-foreground">Lead status → {status}</span>}
             </div>
             <div className="flex shrink-0 items-center gap-1">
-                <Button variant="ghost" size="icon" aria-label={`Move ${outcome.name} up`} disabled={first} onClick={() => onMove(-1)}><ChevronUp className="size-4" /></Button>
-                <Button variant="ghost" size="icon" aria-label={`Move ${outcome.name} down`} disabled={last} onClick={() => onMove(1)}><ChevronDown className="size-4" /></Button>
-                {onAddSub && <Button variant="ghost" size="sm" onClick={onAddSub}><ListPlus className="size-4" />Sub-outcome</Button>}
-                <Button variant="ghost" size="icon" aria-label={`Edit ${outcome.name}`} onClick={onEdit}><Pencil className="size-4" /></Button>
-                <Button variant="ghost" size="icon" aria-label={`Delete ${outcome.name}`} onClick={onDelete}><Trash2 className="size-4" /></Button>
+                {onAddSub && <Button variant="ghost" size="xs" onClick={onAddSub} aria-label={`Add a sub-outcome to ${outcome.name}`}><ListPlus className="size-3.5" />Sub-outcome</Button>}
+                <IconButton size="icon-xs" label={`Move ${outcome.name} up`} disabled={first} onClick={() => onMove(-1)}><ChevronUp className="size-4" /></IconButton>
+                <IconButton size="icon-xs" label={`Move ${outcome.name} down`} disabled={last} onClick={() => onMove(1)}><ChevronDown className="size-4" /></IconButton>
+                <IconButton size="icon-xs" label={`Edit ${outcome.name}`} onClick={onEdit}><Pencil className="size-4" /></IconButton>
+                <IconButton size="icon-xs" label={`Delete ${outcome.name}`} onClick={onDelete}><Trash2 className="size-4" /></IconButton>
             </div>
         </div>
     );
@@ -526,19 +543,22 @@ function OutcomeDialog({ groupId, outcome, parent, fields, statuses, types, mapp
     return (
         <StandardDialog open onClose={onClose} title={title} maxWidth="md" fullWidth
             actions={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={saving} onClick={save}>{saving ? "Saving…" : "Save"}</Button></>}>
-            <div className="space-y-5">
-                <div className="space-y-3">
+            {/* Name and switches in one row, then the form's fields beside what the outcome updates, so the
+                whole window shows at once on a wide screen (UI review 23 Dec 2026, W4). */}
+            <div className="space-y-3">
+                <div className="grid gap-x-6 gap-y-2 md:grid-cols-2 md:items-end">
                     <div className="space-y-1.5">
                         <Label htmlFor="disposition-outcome-name">Name</Label>
                         <Input id="disposition-outcome-name" value={name} onChange={(event) => setName(event.target.value)} placeholder={isSub ? "e.g. Wants fee details" : "e.g. Interested"} />
                     </div>
-                    <div className="flex flex-wrap items-center gap-4">
+                    <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
                         <div className="flex items-center gap-2"><Switch id="disposition-outcome-active" checked={isActive} onCheckedChange={setIsActive} /><Label htmlFor="disposition-outcome-active">Active</Label></div>
                         {!isSub && <div className="flex items-center gap-2"><Switch id="disposition-sub-required" checked={subOutcomeRequired} onCheckedChange={setSubOutcomeRequired} /><Label htmlFor="disposition-sub-required">Agents must pick a sub-outcome (when it has any)</Label></div>}
                     </div>
                 </div>
 
-                <section className="space-y-2" aria-labelledby="disposition-fields-heading">
+                <div className="grid gap-x-6 gap-y-4 md:grid-cols-2">
+                <section className="min-w-0 space-y-2" aria-labelledby="disposition-fields-heading">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 id="disposition-fields-heading" className="text-sm font-semibold">Fields on the Disposition form</h3>
                         {isSub && <div className="flex items-center gap-2"><Switch id="disposition-own-fields" checked={ownFields} onCheckedChange={(checked) => { setOwnFields(checked); if (checked && parent) setModes(effectiveFieldModes(parent, null, keys)); }} /><Label htmlFor="disposition-own-fields">Own field settings</Label></div>}
@@ -548,17 +568,19 @@ function OutcomeDialog({ groupId, outcome, parent, fields, statuses, types, mapp
                     ) : (
                         <div className="divide-y rounded-md border">
                             {formFields.map((field) => (
-                                <div key={field.key} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                                    <span className="text-sm">{field.label}{field.builtIn ? "" : " "}{!field.builtIn && <Badge variant="outline" className="ml-1">Added</Badge>}</span>
+                                <div key={field.key} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1">
+                                    <span className="min-w-0 text-sm">{field.label}{field.builtIn ? "" : " "}{!field.builtIn && <Badge variant="outline" className="ml-1">Added</Badge>}</span>
                                     <div role="radiogroup" aria-label={`${field.label} on this outcome`} className="inline-flex overflow-hidden rounded-md border">
-                                        {(["HIDDEN", "SHOWN", "REQUIRED"] as DispositionFieldMode[]).map((mode) => (
+                                        {FIELD_MODES.map((mode, index) => (
                                             <button
                                                 key={mode}
                                                 type="button"
                                                 role="radio"
                                                 aria-checked={modes[field.key] === mode}
+                                                tabIndex={modes[field.key] === mode || (!FIELD_MODES.includes(modes[field.key]) && index === 0) ? 0 : -1}
                                                 onClick={() => setModes((current) => ({ ...current, [field.key]: mode }))}
-                                                className={cn("px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", modes[field.key] === mode ? "bg-primary text-primary-foreground" : "bg-background hover:bg-muted")}
+                                                onKeyDown={(event) => moveRadio(event, index, FIELD_MODES.length, (next) => setModes((current) => ({ ...current, [field.key]: FIELD_MODES[next] })))}
+                                                className={cn("px-2 py-0.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", modes[field.key] === mode ? "bg-primary text-primary-foreground" : "bg-background hover:bg-muted")}
                                             >
                                                 {MODE_LABEL[mode]}
                                             </button>
@@ -570,7 +592,7 @@ function OutcomeDialog({ groupId, outcome, parent, fields, statuses, types, mapp
                     )}
                 </section>
 
-                <section className="space-y-3" aria-labelledby="disposition-mapping-heading">
+                <section className="min-w-0 space-y-3" aria-labelledby="disposition-mapping-heading">
                     <div>
                         <h3 id="disposition-mapping-heading" className="text-sm font-semibold">What this {isSub ? "sub-outcome" : "outcome"} updates</h3>
                         {!mappingEnabled && <p className="text-xs text-status-warning-foreground">Updates are switched off for this workspace (switch at the top of the page). These choices are kept and apply once it&apos;s on.</p>}
@@ -611,6 +633,7 @@ function OutcomeDialog({ groupId, outcome, parent, fields, statuses, types, mapp
                     )}
                     <p className="text-xs text-muted-foreground">Fields linked to a lead or opportunity field (Fields tab) are written too.</p>
                 </section>
+                </div>
             </div>
         </StandardDialog>
     );

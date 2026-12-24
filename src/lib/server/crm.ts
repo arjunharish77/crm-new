@@ -1,6 +1,8 @@
+import { leadStatusKey } from "@/lib/lead-status-options";
 import { redactForLog } from "@/lib/log-redaction";
+import { mentionIdsFrom, saveMentions } from "@/lib/server/note-mentions";
 import { assertCanWriteNotes, assertLeadAction, assertTypedAction, canReadRecordModule } from "@/lib/server/template-access";
-import { AccessDeniedError } from "@/lib/server/module-access-error";
+import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access-error";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { csvQuotedCell } from "@/lib/csv-safe";
 import { sealSecret, type SecretContext } from "@/lib/server/secret-encryption";
@@ -11,7 +13,8 @@ import { recordCredentialChange } from "@/lib/server/secret-access";
 function webhookSecretContext(tenantId: string | null, subscriptionId: string): SecretContext {
   return { purpose: "webhook_subscription.secret", tenantId, ref: credentialRef("webhook_subscription.secret", subscriptionId) };
 }
-import { assertTenantModule } from "@/lib/server/module-entitlements";
+import { assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
+import { canUseApplications } from "@/lib/application-access";
 import { tenantPhoneColumns, getTenantPhoneCountry } from "@/lib/server/phone";
 import { phonePartsOfStored, phonePartExportText, phoneExportText, phoneForImport, isPhoneCountry, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
@@ -36,11 +39,15 @@ import { MAX_TRANSFER_ATTEMPTS, TRANSFER_LEASE_MS } from "@/lib/server/transfer-
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
 import { createUserNotification } from "@/lib/server/notifications";
 import { DatabaseError } from "@/lib/db/errors";
-import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
+import { applyRecordScopeClause, applyTaskScopeClause } from "@/lib/server/record-scope";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { fieldPermissionMap, maskFieldsForUser } from "@/lib/server/field-permissions";
 import { canUseModule } from "@/lib/module-access";
-import { NO_REPORT_FILTERS, scopedRecordsSql, type ReportRecordKind } from "@/lib/server/report-scope";
+import { hasReportFilters, NO_REPORT_FILTERS, reportFilterWhere, scopedRecordsSql, timeZoneBucketSql, type ReportFilters, type ReportRecordKind } from "@/lib/server/report-scope";
+import { plainLabel } from "@/lib/report-format";
+import { datasetName, datasetStatus, widgetDataset } from "@/lib/report-datasets";
+import { isLeadStatusWidget, limitWidgetData, trendBuckets, trendRange, unfilteredNote, WIDGET_TIMEOUT_MS, widgetFilterSupport } from "@/lib/report-widget";
+import { isNotAdditive, reportFigure, topBars, widgetBars, widgetRowValue, widgetTotal } from "@/lib/server/widget-metrics";
 import { cleanSource, userIdForWrite, type ChangeSource } from "@/lib/change-source";
 import { withTransaction } from "@/lib/db/transaction";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
@@ -48,6 +55,8 @@ import { flagNoteTexts, hasFlagCells, invalidFlagReason, planFlagIntake, takeFla
 import { applyFlagIntakeToLead, flagAccessForUser, type FlagIntake, type FlagIntakeResult } from "@/lib/server/contact-flag-intake";
 import { applySuppressedAddressToLead, type FlagChangeContext } from "@/lib/server/contact-flags";
 import { buildImportReportCsv, importRowFailureReason, reportEntry, type ImportReportEntry } from "@/lib/server/import-report";
+import { hideContactsInText, hideLeadInText, isFieldHidden, maskHistoryValue, restoreContactsInText } from "@/lib/server/record-privacy";
+import { mayBeHiddenNumber, searchableText, searchClause } from "@/lib/server/list-filters";
 
 export type TenantUser = {
   id: string;
@@ -162,11 +171,31 @@ type WebhookInput = {
 
 type GlobalSearchResults = {
   leads: Array<{ id: string; type: "lead"; name: string; company: string | null; email: string | null; phone: string | null }>;
-  opportunities: Array<{ id: string; type: "opportunity"; title: string; amount: number | null }>;
+  opportunities: Array<{ id: string; type: "opportunity"; title: string; amount: number | null; leadName: string | null }>;
   activities: Array<{ id: string; type: "activity"; notes: string | null; leadId: string | null; opportunityId: string | null }>;
   tasks: Array<{ id: string; type: "task"; title: string }>;
   partners: Array<{ id: string; type: "partner"; name: string; company: string | null }>;
+  cases: Array<{ id: string; type: "case"; number: number; title: string; name: string | null }>;
+  applications: Array<{ id: string; type: "application"; number: string; name: string | null; program: string | null }>;
 };
+
+const SEARCH_RESULTS_PER_KIND = 8;
+
+// Cases and applications in the global search are their own lists' search: the same record access,
+// hidden fields and module rules. Someone without the module simply gets none.
+async function searchCases(user: TenantUser, term: string): Promise<GlobalSearchResults["cases"]> {
+  if (!user.tenantId || (user as any).isPartner || !(await isModuleEnabledForTenant(user.tenantId, "SERVICE_DESK"))) return [];
+  const { listCasesForTenant } = await import("@/lib/repositories/cases-postgres");
+  const { data } = await listCasesForTenant(user, { q: term, limit: SEARCH_RESULTS_PER_KIND });
+  return data.map((item: any) => ({ id: item.id, type: "case" as const, number: Number(item.caseNumber), title: item.subject, name: item.requesterName ?? null }));
+}
+
+async function searchApplications(user: TenantUser, term: string): Promise<GlobalSearchResults["applications"]> {
+  if (!canUseApplications(user as any, "read") || !(await isModuleEnabledForTenant(user.tenantId, "PRODUCT_CATALOG"))) return [];
+  const { listApplications } = await import("@/lib/repositories/applications-postgres");
+  const { data } = await listApplications(user as any, term, 1, { limit: SEARCH_RESULTS_PER_KIND });
+  return data.map((item: any) => ({ id: item.id, type: "application" as const, number: item.applicationNumber, name: item.applicantName ?? null, program: item.programName ?? null }));
+}
 
 export async function createAuditLog(
   user: TenantUser,
@@ -437,6 +466,16 @@ export async function getActivityStatsForTenant(user: TenantUser) {
   return pgActivities.getActivityStatsForTenant(user);
 }
 
+// The lead a saved change is about. Where lead names are hidden, its name is taken out of the change's
+// text too (a task's title often has it).
+const historyLeadId = (item: any): string => String(item.after?.leadId ?? item.before?.leadId ?? "");
+
+async function leadNamesInHistory(user: TenantUser, items: any[]) {
+  const ids = isFieldHidden(user as any, "leads", "name") ? [...new Set(items.map(historyLeadId).filter(Boolean))] : [];
+  const rows = ids.length && user.tenantId ? await query<{ id: string; name: string | null }>('select id, name from "Lead" where "tenantId" = $1 and id = any($2::text[])', [user.tenantId, ids]) : [];
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
 export async function getGovernanceHistoryForTenant(
   user: TenantUser,
   entityType: string,
@@ -452,25 +491,6 @@ export async function getGovernanceHistoryForTenant(
     throw new Error("HISTORY_NOT_FOUND");
   }
   const historyTypeId = normalizedType === "OPPORTUNITY" ? ((await getOpportunityForTenant(user, entityId)) as any)?.opportunityTypeId ?? null : null;
-  // Fields hidden from this user by field permissions stay hidden in the history too.
-  const historyModule = normalizedType === "LEAD" ? "leads" : normalizedType === "OPPORTUNITY" ? "opportunities" : null;
-  const hiddenFields = historyModule
-    ? Object.entries(fieldPermissionMap(user, historyModule, historyTypeId)).filter(([, access]) => access === "hidden").map(([field]) => field)
-    : [];
-  const stripHidden = (value: any) => {
-    if (!hiddenFields.length || !value || typeof value !== "object" || Array.isArray(value)) return value;
-    const copy = { ...value };
-    for (const field of hiddenFields) {
-      delete copy[field];
-      delete copy[`customFields.${field}`];
-    }
-    if (copy.customFields && typeof copy.customFields === "object" && !Array.isArray(copy.customFields)) {
-      const custom = { ...copy.customFields };
-      for (const field of hiddenFields) delete custom[field];
-      copy.customFields = custom;
-    }
-    return copy;
-  };
   const data = await query<any>(
     `select id, action, before, after, diff, "createdAt", "userId", metadata->'source' as source
      from "AuditLog"
@@ -479,6 +499,9 @@ export async function getGovernanceHistoryForTenant(
     user.tenantId ? [normalizedType, entityId, user.tenantId] : [normalizedType, entityId],
   );
 
+  const leadNames = await leadNamesInHistory(user, data);
+  // Fields hidden from this user by field permissions stay hidden in the history too.
+  const stripHidden = (item: any, value: any) => maskHistoryValue(user as any, normalizedType, value, historyTypeId, leadNames.get(historyLeadId(item)));
   const userIds = [...new Set(data.map((item) => item.userId).filter(Boolean))];
   const users = userIds.length
     ? await query<any>(
@@ -510,9 +533,9 @@ export async function getGovernanceHistoryForTenant(
       activityTypes: Object.fromEntries(activityTypeMap),
     },
     changes: {
-      before: stripHidden(item.before),
-      after: stripHidden(item.after),
-      diff: stripHidden(item.diff),
+      before: stripHidden(item, item.before),
+      after: stripHidden(item, item.after),
+      diff: stripHidden(item, item.diff),
     },
   }));
 }
@@ -601,6 +624,7 @@ export async function listAuditLogsForTenant(
      limit 200`,
     values,
   );
+  const leadNames = await leadNamesInHistory(user, data);
   const userIds = [...new Set(data.flatMap((item: any) => [item.userId, item.reviewerId, item.reviewedBy]).filter(Boolean))];
   const users = userIds.length
     ? await query<any>(
@@ -618,11 +642,11 @@ export async function listAuditLogsForTenant(
     createdAt: item.createdAt,
     user: userMap.get(item.userId) ?? { name: "Unknown User", email: "" },
     changes: {
-      before: item.before,
-      after: item.after,
-      diff: item.diff,
+      before: maskHistoryValue(user as any, item.entityType, item.before, undefined, leadNames.get(historyLeadId(item))),
+      after: maskHistoryValue(user as any, item.entityType, item.after, undefined, leadNames.get(historyLeadId(item))),
+      diff: maskHistoryValue(user as any, item.entityType, item.diff, undefined, leadNames.get(historyLeadId(item))),
     },
-    metadata: item.metadata,
+    metadata: maskHistoryValue(user as any, item.entityType, item.metadata, undefined, leadNames.get(historyLeadId(item))),
     reviewStatus: item.reviewStatus,
     reviewer: item.reviewerId ? (userMap.get(item.reviewerId) ?? null) : null,
     reviewedBy: item.reviewedBy ? (userMap.get(item.reviewedBy) ?? null) : null,
@@ -677,7 +701,7 @@ export async function listNotesForTenant(
 
   return data.map((item: any) => ({
     id: item.id,
-    content: item.content,
+    content: hideContactsInText(user as any, item.content),
     isPinned: item.isPinned ?? false,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
@@ -689,7 +713,8 @@ export async function createNoteForTenant(
   user: TenantUser,
   entityType: string,
   entityId: string,
-  content: string
+  content: string,
+  mentions?: unknown,
 ) {
   const normalizedType = normalizeEntityType(entityType);
   await assertRecordVisibleForUser(user, normalizedType, entityId);
@@ -706,11 +731,29 @@ export async function createNoteForTenant(
   if (!data) throw new Error("NOTE_CREATE_FAILED");
 
   await createAuditLog(user, "CREATE", "NOTE", data.id, null, data, null);
+  const told = await tellMentioned(user, data.id, normalizedType, entityId, mentions);
 
   return {
     ...data,
+    ...told,
     author: { id: user.id, name: user.name ?? "Unknown User", email: user.email ?? "" },
   };
+}
+
+// Tells the people a note names. The note is saved by then, so a failure here never loses it.
+async function tellMentioned(user: TenantUser, noteId: string, entityType: string, entityId: string, mentions: unknown): Promise<{ notTold: string[] }> {
+  if (mentions === undefined || (entityType !== "LEAD" && entityType !== "OPPORTUNITY")) return { notTold: [] };
+  return saveMentions({
+    author: user, noteId, entityType, entityId, ids: mentionIdsFrom(mentions, user.id),
+    open: async (viewer) => {
+      await assertRecordVisibleForUser(viewer, entityType, entityId);
+      const record: any = entityType === "LEAD" ? await getLeadForTenant(viewer, entityId) : await getOpportunityForTenant(viewer, entityId);
+      return String((entityType === "LEAD" ? record?.name : record?.title) ?? "");
+    },
+  }).catch((error) => {
+    console.error("NOTE_MENTIONS_FAILED", redactForLog(error));
+    return { notTold: [] };
+  });
 }
 
 // The record type a note belongs to, for the "View only roles can't change notes" rule.
@@ -722,11 +765,14 @@ async function assertNoteWritable(user: TenantUser, noteId: string) {
   if (note) assertCanWriteNotes(user as any, note.entityType);
 }
 
-export async function updateNoteForTenant(user: TenantUser, noteId: string, content: string) {
+export async function updateNoteForTenant(user: TenantUser, noteId: string, content: string, mentions?: unknown) {
   await assertNoteWritable(user, noteId);
-  const data = await pgNotes.updateNoteContent(user, noteId, content);
+  const data = await pgNotes.updateNoteContent(user, noteId, (stored) => restoreContactsInText(user as any, stored, content));
+  const told = await tellMentioned(user, noteId, data.entityType, data.entityId, mentions);
   return {
     ...data,
+    ...told,
+    content: hideContactsInText(user as any, data.content),
     author: { id: user.id, name: user.name ?? "Unknown User", email: user.email ?? "" },
   };
 }
@@ -756,6 +802,7 @@ export async function toggleNotePinForTenant(user: TenantUser, noteId: string) {
 
   return {
     ...data,
+    content: hideContactsInText(user as any, data.content),
     author: { id: user.id, name: user.name ?? "Unknown User", email: user.email ?? "" },
   };
 }
@@ -813,16 +860,45 @@ export async function getDashboardWidgetForTenant(user: TenantUser, id: string) 
 // promise of universal drill-down.
 export type DashboardCrossFilter = { module: "LEADS" | "OPPORTUNITIES"; field: string; value: string } | null;
 
-export async function getDashboardWidgetDataForTenant(user: TenantUser, id: string, crossFilter: DashboardCrossFilter = null) {
+// `requested`: the dashboard's own dates, owner and team (#289). A widget uses the ones it can follow
+// (lib/report-widget.ts widgetFilterSupport) and says on screen when it can't.
+export async function getDashboardWidgetDataForTenant(user: TenantUser, id: string, crossFilter: DashboardCrossFilter = null, requested: ReportFilters = NO_REPORT_FILTERS) {
   const widget = await getDashboardWidgetForTenant(user, id);
 
   if (!widget) {
     return null;
   }
 
+  // Records of a switched-off module, or of one this person's role can't open (#174).
+  const dataset = widgetDataset(widget);
+  const status = dataset ? datasetStatus(user as any, dataset) : "open";
+  if (dataset && status !== "open") {
+    const name = datasetName(dataset);
+    throw new AccessDeniedError(status === "off" ? `${name[0].toUpperCase()}${name.slice(1)} are switched off in this workspace.` : `Your role can't open ${name}.`, "WIDGET_DATASET_CLOSED");
+  }
+
+  const support = widgetFilterSupport(widget);
+  const filters: ReportFilters = {
+    ...(support.dates ? { from: requested.from, to: requested.to } : { from: null, to: null }),
+    ...(support.owner ? { ownerIds: requested.ownerIds, teamId: requested.teamId } : { ownerIds: null, teamId: null }),
+  };
+  return limitWidgetData(widget.type, await withWidgetTimeout(readWidgetData(user, widget, crossFilter, filters)));
+}
+
+// One slow widget gives up on its own (#294); the database stops its query soon after.
+async function withWidgetTimeout<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("WIDGET_TIMEOUT")), WIDGET_TIMEOUT_MS); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readWidgetData(user: TenantUser, widget: any, crossFilter: DashboardCrossFilter, filters: ReportFilters): Promise<any> {
   const reportKey = String((widget.config as any)?.reportKey ?? "");
   if (reportKey) {
-    return getReportBackedWidgetData(user, widget);
+    return getReportBackedWidgetData(user, widget, filters);
   }
 
   // Gap checklist Module 16's app-backed reports, "expose ... through ... widgets" half --
@@ -841,14 +917,14 @@ export async function getDashboardWidgetDataForTenant(user: TenantUser, id: stri
 
   if (widget.type === "STAT") {
     if (moduleName === "LEADS") {
-      if (!activeFilter) return countWidgetRecords(user, "lead");
+      if (!activeFilter) return countWidgetRecords(user, "lead", filters);
       const field = leadWidgetField(user, activeFilter.field);
-      return countWidgetRecords(user, "lead", (bind) => `coalesce(${field}, 'Unknown') = ${bind(activeFilter.value)}`);
+      return countWidgetRecords(user, "lead", filters, (bind) => `coalesce(${field}, 'Unknown') = ${bind(activeFilter.value)}`);
     }
 
     if (moduleName === "OPPORTUNITIES") {
       const stageFilters = (widget.config as any)?.filters?.stage;
-      return countWidgetRecords(user, "opportunity", (bind) => {
+      return countWidgetRecords(user, "opportunity", filters, (bind) => {
         const conditions = ["true"];
         if (stageFilters?.isWon === false) conditions.push(`not coalesce(sd."isWon", false)`);
         if (stageFilters?.isLost === false) conditions.push(`not (coalesce(sd."isClosed", false) and not coalesce(sd."isWon", false))`);
@@ -857,14 +933,14 @@ export async function getDashboardWidgetDataForTenant(user: TenantUser, id: stri
       });
     }
 
-    if (moduleName === "ACTIVITIES") return countWidgetRecords(user, "activity");
+    if (moduleName === "ACTIVITIES") return countWidgetRecords(user, "activity", filters);
 
     return 0;
   }
 
   if (widget.type === "FUNNEL") {
-    const stats = await getOpportunityStatsForTenant(user);
-    return stats.map((item) => ({ stage: item.stage, count: item.count, value: item.value }));
+    const stats = await pgOpportunities.getOpportunityStatsForTenant(user, await reportFilterWhere(user, "opportunity", filters));
+    return stats.map(({ stage, count, value, isWon, isClosed, isLost }) => ({ stage, count, value, isWon, isClosed, isLost }));
   }
 
   // Gap checklist Module 17's chart-library expansion, "sankey diagram" sub-item -- visualizing
@@ -877,9 +953,11 @@ export async function getDashboardWidgetDataForTenant(user: TenantUser, id: stri
   if (widget.type === "SANKEY") {
     // Counted in SQL over every visible opportunity (wave 3, B1); nodes keep their old order (most
     // recent first).
-    const scoped = await scopedRecordsSql(user, "opportunity", NO_REPORT_FILTERS, `"leadId", "stageId", "createdAt"`);
+    const scoped = await scopedRecordsSql(user, "opportunity", filters, `"leadId", "stageId", "createdAt"`);
+    // A hidden Source counts as empty ("Unknown"), as in the bar widget (leadWidgetField).
+    const source = isFieldHidden(user as any, "leads", "source") ? "null::text" : "l.source";
     const flows = await query<{ source: string; stage: string; value: number; lastAt: string }>(
-      `select coalesce(l.source, 'Unknown') as source, coalesce(sd.name, 'Unassigned') as stage, count(*)::int as value, max(o."createdAt") as "lastAt"
+      `select coalesce(${source}, 'Unknown') as source, coalesce(sd.name, 'Unassigned') as stage, count(*)::int as value, max(o."createdAt") as "lastAt"
        from (${scoped.sql}) o
        left join "Lead" l on l.id = o."leadId"
        left join "StageDefinition" sd on sd.id = o."stageId"
@@ -910,41 +988,33 @@ export async function getDashboardWidgetDataForTenant(user: TenantUser, id: stri
     const { executePivotQueryForTenant } = await import("@/lib/server/reporting-query");
     const metric = await getMetricForTenant(user, pivotConfig.metricId);
     if (!metric?.groupBy) return { rowLabels: [], columnLabels: [], cells: {} };
-    return executePivotQueryForTenant(user, {
+    const definition = {
       root: metric.root,
       aggregation: metric.aggregation,
       aggregateField: metric.aggregateField,
       filters: metric.filters,
       rowGroupBy: metric.groupBy,
       columnGroupBy: pivotConfig.columnGroupBy,
-    });
+    };
+    const result = await (hasReportFilters(filters) ? executePivotQueryForTenant(user, definition, filters) : executePivotQueryForTenant(user, definition));
+    return { ...result, rowField: `${metric.groupBy.object}.${metric.groupBy.field}` };
   }
 
   if (widget.type === "TREND") {
+    const kind = ({ LEADS: "lead", OPPORTUNITIES: "opportunity", ACTIVITIES: "activity" } as const)[moduleName];
+    if (!kind) return [];
+    // The dashboard's dates, or else the last 7 days, in the workspace's time zone, counted in SQL
+    // over every visible record by the day it was created.
     const timeZone = await getTenantTimeZone(user.tenantId);
-    if (moduleName === "ACTIVITIES") {
-      const activityStats = await getActivityStatsForTenant(user);
-      return activityStats.trend.map((item) => ({ group: item.date, value: item.count }));
-    }
-
-    // The last 7 days in the workspace's time zone (the server's local date arithmetic picked the
-    // days before), counted in SQL over every visible record (the newest 500 before).
-    const today = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())}T12:00:00Z`);
-    const days = Array.from({ length: 7 }).map((_, index) => formatTenantDate(new Date(today.getTime() - (6 - index) * 86_400_000), "UTC"));
-
-    if (moduleName === "LEADS" || moduleName === "OPPORTUNITIES") {
-      const scoped = await scopedRecordsSql(user, moduleName === "LEADS" ? "lead" : "opportunity", NO_REPORT_FILTERS, '"createdAt"');
-      const tz = scoped.values.length + 1;
-      const rows = await query<{ day: string; count: number }>(
-        `select to_char(("createdAt" at time zone $${tz})::date, 'DD/MM/YYYY') as day, count(*)::int as count
-         from (${scoped.sql}) r
-         where "createdAt" >= ((now() at time zone $${tz})::date - 6)::timestamp at time zone $${tz}
-         group by 1`,
-        [...scoped.values, timeZone],
-      );
-      const counts = new Map(rows.map((row) => [row.day, row.count]));
-      return days.map((day) => ({ group: day, value: counts.get(day) ?? 0 }));
-    }
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const range = trendRange(filters, today);
+    const scoped = await scopedRecordsSql(user, kind, { ...filters, from: range.from, to: range.to }, '"createdAt"', { dateExpression: '"createdAt"', timeZone });
+    const rows = await query<{ day: string; count: number }>(
+      `select ${timeZoneBucketSql('"createdAt"', range.grain, `$${scoped.values.length + 1}`)} as day, count(*)::int as count from (${scoped.sql}) r group by 1`,
+      [...scoped.values, timeZone],
+    );
+    const counts = new Map(rows.map((row) => [row.day, row.count]));
+    return trendBuckets(range).map((day) => ({ group: day.split("-").reverse().join("/"), value: counts.get(day) ?? 0 }));
   }
 
   if (widget.type === "NBA") {
@@ -979,7 +1049,7 @@ export async function getDashboardWidgetDataForTenant(user: TenantUser, id: stri
     if (moduleName === "LEADS") {
       // Counted in SQL over every visible lead (the newest 500 before), most recent group first.
       const groupField = leadWidgetField(user, String((widget.config as any)?.groupBy ?? "status") === "source" ? "source" : "status");
-      const scoped = await scopedRecordsSql(user, "lead", NO_REPORT_FILTERS, `status, source, "createdAt"`);
+      const scoped = await scopedRecordsSql(user, "lead", filters, `status, source, "createdAt"`);
       const values = [...scoped.values];
       const filter = activeFilter ? ` where coalesce(${leadWidgetField(user, activeFilter.field)}, 'Unknown') = $${values.push(activeFilter.value)}` : "";
       return query<{ group: string; value: number }>(
@@ -993,7 +1063,7 @@ export async function getDashboardWidgetDataForTenant(user: TenantUser, id: stri
       // before) so the active cross-filter can narrow the same raw rows STAT uses -- the result
       // is identical to before when no filter is active, since BAR only ever consumed `.count`.
       // Counted in SQL over every visible opportunity (the newest 500 before), in stage order.
-      const scoped = await scopedRecordsSql(user, "opportunity", NO_REPORT_FILTERS, '"stageId"');
+      const scoped = await scopedRecordsSql(user, "opportunity", filters, '"stageId"');
       const values = [...scoped.values];
       const filter = activeFilter ? ` where coalesce(sd.name, 'Unassigned') = $${values.push(activeFilter.value)}` : "";
       const rows = await query<{ group: string; value: number; order: number }>(
@@ -1006,7 +1076,7 @@ export async function getDashboardWidgetDataForTenant(user: TenantUser, id: stri
     }
 
     if (moduleName === "ACTIVITIES") {
-      const activityStats = await getActivityStatsForTenant(user);
+      const activityStats = await pgActivities.getActivityStatsForTenant(user, await reportFilterWhere(user, "activity", filters));
       return activityStats.byType.map((item) => ({ group: item.type, value: item.count }));
     }
   }
@@ -1030,6 +1100,9 @@ async function getAppReportBackedWidgetData(user: TenantUser, widget: any) {
   if (widget.type === "STAT") {
     const metric = String(widget.config?.metric ?? "__count__");
     if (metric === "__count__") return rows.length;
+    // A column the app marks as a rate or percentage, or that is named like one, has no total.
+    const column = (Array.isArray(result.columnSchema) ? result.columnSchema : []).find((item: any) => item?.key === metric) as { type?: string } | undefined;
+    if (isNotAdditive(metric, column?.type)) return rows.length === 1 && Number.isFinite(Number(rows[0][metric] ?? NaN)) ? Number(rows[0][metric]) : null;
     return rows.reduce((sum, row) => sum + (Number(row[metric]) || 0), 0);
   }
 
@@ -1045,55 +1118,64 @@ async function getAppReportBackedWidgetData(user: TenantUser, widget: any) {
   return rows;
 }
 
-async function getReportBackedWidgetData(user: TenantUser, widget: any) {
+// The workspace's own first-response limit applies. Widgets made before it existed all carry the old
+// fixed 24 hours, which no screen ever let anyone choose, so that isn't a choice to keep.
+function widgetResponseHours(widget: any): number | undefined {
+  const hours = Number(widget.config?.thresholdHours);
+  return hours > 0 && hours !== 24 ? hours : undefined;
+}
+
+async function getReportBackedWidgetData(user: TenantUser, widget: any, filters: ReportFilters): Promise<any> {
   const reports = await import("@/lib/server/inbuilt-reports");
   const reportKey = String(widget.config?.reportKey ?? "");
   const metric = String(widget.config?.metric ?? "count");
 
   if (reportKey === "sla_response_breaches") {
-    const report = await reports.getSlaResponseBreachReportForTenant(user, Number(widget.config?.thresholdHours ?? 24));
-    if (widget.type === "STAT") return readPath(report, metric) ?? 0;
-    return report.rows.map((row: any) => ({ group: row.ownerName, value: readPath(row, metric) ?? 0 }));
+    const report = await reports.getSlaResponseBreachReportForTenant(user, widgetResponseHours(widget), filters);
+    if (widget.type === "STAT") return reportFigure(reportKey, report, report.rows, metric);
+    return widgetBars(report.rows, metric, (row) => row.ownerName);
   }
 
   if (reportKey === "rep_performance") {
-    const report = await reports.getRepPerformanceReportForTenant(user);
-    if (widget.type === "STAT") return sumMetric(report.rows, metric);
-    return report.rows.slice(0, Number(widget.config?.limit ?? 5)).map((row: any) => ({
-      group: row.repName,
-      value: readPath(row, metric) ?? 0,
-    }));
+    const report = await reports.getRepPerformanceReportForTenant(user, filters);
+    if (widget.type === "STAT") return widgetTotal(reportKey, report.rows, metric);
+    // The highest by the measure shown (the report's own order is by won deals).
+    return topBars(widgetBars(report.rows, metric, (row) => row.repName), Number(widget.config?.limit ?? 5));
   }
 
   if (reportKey === "reassignment_impact") {
-    const report = await reports.getReassignmentImpactReportForTenant(user, Number(widget.config?.thresholdHours ?? 24));
-    if (widget.type === "STAT") return readPath(report, metric) ?? sumMetric(report.rows, metric);
-    return report.rows.map((row: any) => ({ group: row.bucket, value: readPath(row, metric) ?? 0 }));
+    const report = await reports.getReassignmentImpactReportForTenant(user, widgetResponseHours(widget), filters);
+    if (widget.type === "STAT") return reportFigure(reportKey, report, report.rows, metric);
+    return widgetBars(report.rows, metric, (row) => row.bucket);
   }
 
   if (reportKey === "activity_call_volume_trends") {
-    const report = await reports.getActivityCallVolumeTrendReportForTenant(user, "day", null, null);
-    if (widget.type === "STAT") return sumMetric(report.rows, metric);
-    return report.rows.map((row: any) => ({ group: row.periodStart.slice(0, 10), value: readPath(row, metric) ?? 0 }));
+    const report = await reports.getActivityCallVolumeTrendReportForTenant(user, filters.from ? trendRange(filters, new Date().toISOString().slice(0, 10)).grain : "day", null, null, filters);
+    if (widget.type === "STAT") return reportFigure(reportKey, report, report.rows, metric);
+    return widgetBars(report.rows, metric, (row) => String(row.periodStart).slice(0, 10));
   }
 
   if (reportKey === "commission_payout_summary") {
-    const report = await reports.getCommissionPayoutSummaryReportForTenant(user);
-    if (widget.type === "STAT") return readPath(report, metric) ?? 0;
+    // A partner's own widgets show only their own rows; the report itself stays closed to partners.
+    const { getOwnCommissionSummary, isPartnerLogin } = await import("@/lib/server/partner-own-commission");
+    const report = isPartnerLogin(user) ? await getOwnCommissionSummary(user) : await reports.getCommissionPayoutSummaryReportForTenant(user);
     if (metric === "payoutStatusCounts") {
-      return Object.entries(report.payoutStatusCounts).map(([group, value]) => ({ group, value }));
+      const counts = Object.entries(report.payoutStatusCounts).map(([group, value]) => ({ group, value }));
+      return widget.type === "STAT" ? counts.reduce((sum, item) => sum + item.value, 0) : counts;
     }
-    return report.rows.map((row: any) => ({ group: row.partnerName, value: readPath(row, metric) ?? 0 }));
+    if (widget.type === "STAT") return reportFigure(reportKey, report, report.rows, metric);
+    return widgetBars(report.rows, metric, (row) => row.partnerName);
   }
 
   if (reportKey === "data_quality") {
-    const report = await reports.getDataQualityReportForTenant(user, Number(widget.config?.staleDays ?? 30));
-    if (widget.type === "STAT") return readPath(report, metric) ?? 0;
+    const report = await reports.getDataQualityReportForTenant(user, Number(widget.config?.staleDays ?? 30), filters);
+    // One lead can have several problems, so the list of problems has no total of its own.
+    if (widget.type === "STAT") return widgetRowValue(report.totals, metric);
     return report.issues.map((issue: any) => ({ group: issue.label, value: issue.count }));
   }
 
   if (reportKey === "predictive_scoring") {
-    return getPredictiveScoringWidgetData(user, widget.type, metric);
+    return getPredictiveScoringWidgetData(user, widget.type, metric, filters);
   }
 
   // Gap checklist Module 17, item 4/25 (new chart types + embedded analytics surfaces): wires
@@ -1108,16 +1190,16 @@ async function getReportBackedWidgetData(user: TenantUser, widget: any) {
 
   if (reportKey === "sender_reputation") {
     const report = await reports.getSenderReputationReportForTenant(user, Number(widget.config?.days ?? 30));
-    if (widget.type === "STAT") return readPath(report, metric) ?? 0;
+    if (widget.type === "STAT") return reportFigure(reportKey, report, report.byChannel, metric);
     return report.byChannel.map((row: any) => ({ group: row.channel, sent: row.sent, failed: row.failed, bounced: row.bounced }));
   }
 
   if (reportKey === "funnel_explorer") {
     const { getFunnelExplorerForTenant } = reports;
-    const report = await getFunnelExplorerForTenant(user, String(widget.config?.segment ?? "SOURCE").toUpperCase() as any);
+    const report = await getFunnelExplorerForTenant(user, String(widget.config?.segment ?? "SOURCE").toUpperCase() as any, filters);
     if (widget.type === "STAT") return report.reEntryCount;
     if (widget.type === "TABLE") return report.segments;
-    return report.stageAging.map((row: any) => ({ stage: row.stageName, count: row.openCount }));
+    return report.stageAging.map((row: any) => ({ stage: row.stageName, count: row.openCount, isWon: false, isClosed: false, isLost: false })); // open ones only
   }
 
   if (reportKey === "campaign_roi") {
@@ -1127,14 +1209,14 @@ async function getReportBackedWidgetData(user: TenantUser, widget: any) {
   }
 
   if (reportKey === "cohort_funnel_progression") {
-    const report = await reports.getCohortReportForTenant(user, "month", String(widget.config?.dimension ?? "CREATED_DATE").toUpperCase() as any);
+    const report = await reports.getCohortReportForTenant(user, "month", String(widget.config?.dimension ?? "CREATED_DATE").toUpperCase() as any, filters);
     if (widget.type === "STAT") return report.rows.length;
     // Heatmap grid: cohort (row) x stage (col), cell value = reach rate percent.
     return report.rows.flatMap((cohortRow: any) =>
       cohortRow.stages.map((stage: any) => ({
         row: cohortRow.cohortLabel,
         col: stage.stageName,
-        value: Math.round((stage.reachRate ?? 0) * 100),
+        value: stage.reachRate === null || stage.reachRate === undefined ? null : Math.round(stage.reachRate * 100),
       })),
     );
   }
@@ -1152,8 +1234,8 @@ function leadWidgetField(user: TenantUser, field: string) {
   return `"${field}"`;
 }
 
-async function countWidgetRecords(user: TenantUser, kind: ReportRecordKind, condition?: (bind: (value: unknown) => string) => string) {
-  const scoped = await scopedRecordsSql(user, kind, NO_REPORT_FILTERS, kind === "opportunity" ? '"stageId"' : "id");
+async function countWidgetRecords(user: TenantUser, kind: ReportRecordKind, filters: ReportFilters, condition?: (bind: (value: unknown) => string) => string) {
+  const scoped = await scopedRecordsSql(user, kind, filters, kind === "opportunity" ? '"stageId"' : "id");
   const values = [...scoped.values];
   const bind = (value: unknown) => `$${values.push(value)}`;
   const where = condition ? ` where ${condition(bind)}` : "";
@@ -1162,8 +1244,8 @@ async function countWidgetRecords(user: TenantUser, kind: ReportRecordKind, cond
   return row?.count ?? 0;
 }
 
-async function visibleRecordScores(user: TenantUser, kind: "lead" | "opportunity") {
-  const scoped = await scopedRecordsSql(user, kind, NO_REPORT_FILTERS, "id");
+async function visibleRecordScores(user: TenantUser, kind: "lead" | "opportunity", filters: ReportFilters) {
+  const scoped = await scopedRecordsSql(user, kind, filters, "id");
   const recordType = kind === "lead" ? "LEAD" : "OPPORTUNITY";
   return query<any>(
     `select rs."scoreBand", rs."fitScore", rs."stallRisk", rs."conversionProbability"
@@ -1172,12 +1254,17 @@ async function visibleRecordScores(user: TenantUser, kind: "lead" | "opportunity
   );
 }
 
-async function getPredictiveScoringWidgetData(user: TenantUser, widgetType: string, metric: string) {
+async function getPredictiveScoringWidgetData(user: TenantUser, widgetType: string, metric: string, filters: ReportFilters) {
   // Model scoring is off: the widget renders empty (a number for STAT, no rows otherwise).
   if (!isModelScoringEnabled()) return widgetType === "STAT" ? 0 : [];
   // Every visible record's score (it asked for 5,000 records and got 1,000 before wave 3).
-  const [leadScores, opportunityScores] = await Promise.all([visibleRecordScores(user, "lead"), visibleRecordScores(user, "opportunity")]);
+  const [leadScores, opportunityScores] = await Promise.all([visibleRecordScores(user, "lead", filters), visibleRecordScores(user, "opportunity", filters)]);
   const allScores = [...leadScores, ...opportunityScores];
+  // The average over the leads that have a chance to convert; none of them means no average.
+  const averageOf = (scores: any[]) => {
+    const known = scores.map((score) => score.conversionProbability).filter((value) => value !== null && value !== undefined).map(Number);
+    return known.length ? Math.round(known.reduce((sum, value) => sum + value, 0) / known.length) : null;
+  };
 
   const countByBand = (scores: any[]) => {
     const counts = new Map<string, number>([
@@ -1197,7 +1284,7 @@ async function getPredictiveScoringWidgetData(user: TenantUser, widgetType: stri
       return leadScores.filter((score: any) => Number(score.fitScore ?? 0) >= 70 && Number(score.stallRisk ?? 0) >= 60).length;
     }
     if (metric === "avgConversionProbability") {
-      return Math.round(leadScores.reduce((sum: number, score: any) => sum + Number(score.conversionProbability ?? 0), 0) / Math.max(1, leadScores.length));
+      return averageOf(leadScores);
     }
     return allScores.length;
   }
@@ -1205,20 +1292,10 @@ async function getPredictiveScoringWidgetData(user: TenantUser, widgetType: stri
   if (metric === "opportunityScoreDistribution") return countByBand(opportunityScores);
   if (metric === "scoreToConversionPerformance") {
     return countByBand(leadScores).map((bucket) => {
-      const scores = leadScores.filter((score: any) => score.scoreBand === bucket.group);
-      const average = scores.reduce((sum: number, score: any) => sum + Number(score.conversionProbability ?? 0), 0) / Math.max(1, scores.length);
-      return { group: bucket.group, value: Math.round(average) };
+      return { group: bucket.group, value: averageOf(leadScores.filter((score: any) => score.scoreBand === bucket.group)) };
     });
   }
   return countByBand(leadScores);
-}
-
-function readPath(source: any, path: string) {
-  return path.split(".").reduce((current, key) => current?.[key], source);
-}
-
-function sumMetric(rows: any[], metric: string) {
-  return rows.reduce((sum, row) => sum + Number(readPath(row, metric) ?? 0), 0);
 }
 
 // Gap checklist Module 17's advanced dashboard builder, "export/schedule for a whole dashboard"
@@ -1227,7 +1304,7 @@ function sumMetric(rows: any[], metric: string) {
 // widgets, matching the exact tab-membership rule the client itself already uses:
 // `(widget.tabId ?? defaultTabId) === tabId`), rendering each widget's already-computed data
 // through `getDashboardWidgetDataForTenant` unchanged -- no second data-fetching path.
-export async function exportDashboardTabPdfForTenant(user: TenantUser, tabId: string): Promise<{ tabName: string; buffer: Buffer }> {
+export async function exportDashboardTabPdfForTenant(user: TenantUser, tabId: string, filters: ReportFilters = NO_REPORT_FILTERS): Promise<{ tabName: string; buffer: Buffer }> {
   const { listDashboardTabsForTenant } = await import("@/lib/repositories/dashboard-tabs-postgres");
   const { renderDashboardTabPdf } = await import("@/lib/server/report-pdf");
 
@@ -1239,16 +1316,55 @@ export async function exportDashboardTabPdfForTenant(user: TenantUser, tabId: st
   const allWidgets = await listDashboardWidgetsForTenant(user);
   const tabWidgets = allWidgets.filter((widget: any) => widget.isOwner !== false && (widget.tabId ?? defaultTabId) === tabId);
 
-  const widgets = await Promise.all(
-    tabWidgets.map(async (widget: any) => ({
-      title: widget.title,
-      type: widget.type,
-      data: await getDashboardWidgetDataForTenant(user, widget.id),
-    })),
-  );
+  // A widget this person can't see, or that takes too long, keeps its place with one line; the others
+  // are still exported. Four at a time, as on screen.
+  const active = { dates: Boolean(filters.from || filters.to), people: Boolean(filters.ownerIds || filters.teamId) };
+  const read = async (widget: any) => {
+    const note = unfilteredNote(widget, active);
+    const item = { title: note ? `${widget.title} (${note.toLowerCase()})` : widget.title, type: widget.type, config: widget.config ?? null };
+    try {
+      return { ...item, data: await getDashboardWidgetDataForTenant(user, widget.id, null, filters) };
+    } catch (error) {
+      if (error instanceof Error && error.message === "WIDGET_TIMEOUT") return { ...item, data: null, unavailable: "This took too long to work out." };
+      if (!isRefusal(error)) throw error;
+      return { ...item, data: null, unavailable: true };
+    }
+  };
+  const widgets: Awaited<ReturnType<typeof read>>[] = [];
+  for (let at = 0; at < tabWidgets.length; at += 4) widgets.push(...await Promise.all(tabWidgets.slice(at, at + 4).map(read)));
 
-  const buffer = await renderDashboardTabPdf({ tabName: tab.name, generatedAt: new Date().toISOString(), widgets });
+  const buffer = await renderDashboardTabPdf({
+    tabName: tab.name, generatedAt: new Date().toISOString(), timeZone: await getTenantTimeZone(user.tenantId), widgets,
+    filters: await filtersInWords(user, filters),
+    leadStatus: tabWidgets.some((widget: any) => isLeadStatusWidget(widget)) ? await leadStatusNames(user) : undefined,
+  });
   return { tabName: tab.name, buffer };
+}
+
+// "01/12/2026 to 23/12/2026, Asha Rao, North team", for the top of a printed dashboard.
+async function filtersInWords(user: TenantUser, filters: ReportFilters): Promise<string | null> {
+  if (!hasReportFilters(filters)) return null;
+  const day = (value: string) => value.split("-").reverse().join("/");
+  const names = async (table: "User" | "Team", ids: string[]) =>
+    (await query<{ name: string | null }>(`select name from "${table}" where "tenantId" = $1 and id::text = any($2::text[]) order by name`, [user.tenantId, ids])).map((row) => row.name || "Unnamed");
+  return [
+    filters.from && filters.to ? `${day(filters.from)} to ${day(filters.to)}` : filters.from ? `From ${day(filters.from)}` : filters.to ? `Until ${day(filters.to)}` : null,
+    ...(filters.ownerIds ? await names("User", filters.ownerIds) : []),
+    ...(filters.teamId ? (await names("Team", [filters.teamId])).map((name) => `Team: ${name}`) : []),
+  ].filter(Boolean).join(", ") || null;
+}
+
+// What the workspace calls its lead statuses, for text made on the server.
+export async function leadStatusNames(user: TenantUser): Promise<(value: string) => string> {
+  const { listLeadStatusesForTenant } = await import("@/lib/repositories/lead-statuses-postgres");
+  const names = new Map((await listLeadStatusesForTenant(user as any, { includeInactive: true })).map((status) => [status.key, status.label]));
+  return (value) => names.get(leadStatusKey(value)) ?? plainLabel(value.toLowerCase());
+}
+
+// Refused because of the person's role or a module that is off, not because something broke.
+function isRefusal(error: unknown) {
+  return error instanceof AccessDeniedError || error instanceof ModuleAccessError
+    || (error instanceof Error && /^(?:FORBIDDEN$|FEATURE_DISABLED:|MODULE_DISABLED)/.test(error.message));
 }
 
 function normalizeDashboardPersona(user: TenantUser, persona?: string | null) {
@@ -1268,7 +1384,7 @@ function getDashboardPresetWidgets(persona: string): DashboardWidgetInput[] {
     admin: [
       { title: "Org-wide Funnel", type: "FUNNEL", config: { opportunityTypeId: null }, layout: { x: 0, y: 0, w: 6, h: 8 } },
       { title: "Source-wise Lead Volume", type: "BAR", config: { module: "LEADS", metric: "COUNT", groupBy: "source" }, layout: { x: 6, y: 0, w: 6, h: 8 } },
-      { title: "SLA Breaches", type: "STAT", config: { reportKey: "sla_response_breaches", metric: "totals.responseBreaches", thresholdHours: 24 }, layout: { x: 0, y: 16, w: 4, h: 4 } },
+      { title: "SLA Breaches", type: "STAT", config: { reportKey: "sla_response_breaches", metric: "totals.responseBreaches" }, layout: { x: 0, y: 16, w: 4, h: 4 } },
       { title: "Rep Wins", type: "BAR", config: { reportKey: "rep_performance", metric: "wonOpportunities", limit: 5 }, layout: { x: 0, y: 8, w: 6, h: 8 } },
       { title: "Data Quality Flags", type: "BAR", config: { reportKey: "data_quality", metric: "issues", staleDays: 14 }, layout: { x: 6, y: 8, w: 6, h: 8 } },
       { title: "Reassignment Impact", type: "BAR", config: { reportKey: "reassignment_impact", metric: "wonConversionRate" }, layout: { x: 4, y: 16, w: 8, h: 8 } },
@@ -1344,7 +1460,7 @@ export async function getPublicForm(identifier: string) {
   return pgForms.getPublicForm(identifier);
 }
 
-export async function submitPublicForm(identifier: string, payload: Record<string, unknown>, meta: { ip?: string | null } = {}) {
+export async function submitPublicForm(identifier: string, payload: Record<string, unknown>, meta: { ip?: string | null; userAgent?: string | null } = {}) {
   return pgForms.submitPublicForm(identifier, payload, meta);
 }
 
@@ -1436,6 +1552,11 @@ export async function deleteCustomReportForTenant(user: TenantUser, reportId: st
 }
 
 export async function exportCustomReportForTenant(user: TenantUser, reportId: string) {
+  return (await exportCustomReportFileForTenant(user, reportId)).csv;
+}
+
+/** The file, and whether it was worked out from the newest records only (REPORT_ROW_CAP). */
+export async function exportCustomReportFileForTenant(user: TenantUser, reportId: string): Promise<{ csv: string; partial: boolean }> {
   const data = await pgReportsDashboards.getCustomReportForTenant(user, reportId);
   // A report that's gone or not shared with this person fails the export instead of producing
   // an empty file that looks like a report with no rows.
@@ -1448,27 +1569,32 @@ export async function exportCustomReportForTenant(user: TenantUser, reportId: st
   const queryDefinition = (data.config as any)?.queryDefinition;
   if (queryDefinition?.root && Array.isArray(queryDefinition?.fields)) {
     const { executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
-    const result = await executeReportQueryForTenant(user, queryDefinition);
+    const result = await executeReportQueryForTenant(user, queryDefinition, { everyRow: Number(queryDefinition.limit) >= 1000 });
     // Phone columns carry their calling code and national number beside them; the report builder's
     // own field list never offers those two.
     const phoneColumns = new Set(["lead.phone", "telephonyCall.fromNumber", "telephonyCall.toNumber"]);
     const output: Array<{ header: string; value: (row: Record<string, unknown>) => unknown }> = [];
+    // As on screen: what the workspace calls its lead statuses, not their stored codes.
+    const isLeadStatus = (column: { object?: string; field?: string }) => column.object === "lead" && column.field === "status";
+    const leadStatus = result.columns.some(isLeadStatus) ? await leadStatusNames(user) : null;
     for (const column of result.columns) {
       const header = column.label || column.key;
       const isPhone = phoneColumns.has(`${column.object}.${column.field}`);
-      output.push({ header, value: (row) => (isPhone ? phoneExportText(row[column.key]) : row[column.key]) });
+      if (leadStatus && isLeadStatus(column)) output.push({ header, value: (row) => (typeof row[column.key] === "string" && row[column.key] ? leadStatus(row[column.key] as string) : row[column.key]) });
+      else output.push({ header, value: (row) => (isPhone ? phoneExportText(row[column.key]) : row[column.key]) });
       if (isPhone) {
         output.push({ header: `${header} Country Code`, value: (row) => phonePartExportText(phonePartsOfStored(row[column.key])?.phoneCountryCode) });
         output.push({ header: `${header} National Number`, value: (row) => phonePartExportText(phonePartsOfStored(row[column.key])?.phoneNational) });
       }
     }
-    return [
+    const csv = [
       output.map((item) => csvValue(item.header, timeZone)).join(","),
       ...result.rows.map((row) => output.map((item) => csvValue(item.value(row), timeZone)).join(",")),
     ].join("\n");
+    return { csv, partial: result.meta.partial };
   }
 
-  return exportSummaryReportRows(user, data.module, timeZone);
+  return { csv: await exportSummaryReportRows(user, data.module, timeZone), partial: false };
 }
 
 async function exportSummaryReportRows(user: TenantUser, module: string, timeZone: string) {
@@ -2392,7 +2518,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   const normalized = term.trim();
 
   if (!normalized) {
-    return { leads: [], opportunities: [], activities: [], tasks: [], partners: [] };
+    return { leads: [], opportunities: [], activities: [], tasks: [], partners: [], cases: [], applications: [] };
   }
 
   // Global search applies the same record access as each record's own list (step 0,
@@ -2415,7 +2541,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
     if (table === "Lead") { clauses.push('"mergedIntoId" is null'); applyRecordScopeClause(clauses, values, user, "LEAD", tenantIdParam); }
     if (table === "Opportunity") { clauses.push('"mergedIntoId" is null'); applyRecordScopeClause(clauses, values, user, "OPPORTUNITY", tenantIdParam); }
     if (table === "Activity") pgActivities.applyActivityScopeClause(clauses, values, user, tenantIdParam);
-    if (table === "Task" && (recordAccessLevel(user) === "OWN")) { values.push(user.id); clauses.push(`"ownerId" = $${values.length}`); }
+    if (table === "Task") applyTaskScopeClause(clauses, values, user, tenantIdParam);
     return { where: clauses.join(" and "), values };
   };
   // Phone too (UI/UX plan §11.6 M): reps search by the number on their screen. Digits-only
@@ -2429,19 +2555,26 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
     : "";
   const leadMatchColumns = ["name", "email", "company"].filter((column) => !leadHidden.has(column)).map((column) => `${column} ilike $1`);
   const leadMatch = [...leadMatchColumns, ...(phoneMatch ? [phoneMatch.replace(/^ or /, "")] : [])];
-  const leadQuery = scoped("Lead", leadMatch.length ? `(${leadMatch.join(" or ")})` : "false");
+  // "$1::text is null" is never true; it keeps the term's type known when a hidden field isn't searched.
+  const only = (...conditions: Array<string | false>) => searchClause(["$1::text is null", ...conditions]);
+  const digitsHidden = mayBeHiddenNumber(user as any, normalized);
+  const leadQuery = scoped("Lead", only(...leadMatch));
   const canSearch = (module: string) => !!(user.isTenantAdmin || user.isPlatformAdmin) || canUseModule(user as any, module, "read");
-  const opportunityQuery = scoped("Opportunity", "title ilike $1");
-  const activityQuery = scoped("Activity", "notes ilike $1");
-  const taskQuery = scoped("Task", "title ilike $1");
+  // By title or by its lead's name, email, company or phone, as in the opportunity list.
+  const opportunityQuery = scoped("Opportunity", only(
+    !isFieldHidden(user as any, "opportunities", "title") && "title ilike $1",
+    leadMatch.length > 0 && `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${searchClause(leadMatch.map((clause) => clause.replace(/^(name|email|company) /, "l.$1 ").replace("coalesce(phone,", "coalesce(l.phone,")))})`,
+  ));
+  const activityQuery = scoped("Activity", only(!isFieldHidden(user as any, "activities", "notes") && !digitsHidden && `${searchableText(user as any, "notes")} ilike $1`));
+  const taskQuery = scoped("Task", only(!digitsHidden && `${searchableText(user as any, "title", '"Task"."leadId"')} ilike $1`));
   const canSearchPartners = !!(user.isTenantAdmin || user.isPlatformAdmin);
   const partnerTenantWhere = user.tenantId ? '"PartnerProfile"."tenantId" = $2' : '"PartnerProfile"."tenantId" is null';
   const partnerValues = user.tenantId ? [pattern, user.tenantId] : [pattern];
-  const [leads, opportunities, activities, tasks, partners] = await Promise.all([
+  const [leads, opportunities, activities, tasks, partners, cases, applications] = await Promise.all([
     canSearch("leads") ? query<any>(`select id, name, company, email, phone from "Lead" where ${leadQuery.where} order by "updatedAt" desc limit 8`, leadQuery.values) : Promise.resolve([]),
-    canSearch("opportunities") ? query<any>(`select id, title, amount, "opportunityTypeId" from "Opportunity" where ${opportunityQuery.where} order by "updatedAt" desc limit 8`, opportunityQuery.values) : Promise.resolve([]),
+    canSearch("opportunities") ? query<any>(`select id, title, amount, "opportunityTypeId", (select l.name from "Lead" l where l.id = "Opportunity"."leadId") as "leadName" from "Opportunity" where ${opportunityQuery.where} order by "updatedAt" desc limit 8`, opportunityQuery.values) : Promise.resolve([]),
     canSearch("activities") ? query<any>(`select id, notes, "leadId", "opportunityId", "typeId" from "Activity" where ${activityQuery.where} order by "updatedAt" desc limit 8`, activityQuery.values) : Promise.resolve([]),
-    canSearch("tasks") ? query<any>(`select id, title from "Task" where ${taskQuery.where} order by "updatedAt" desc limit 8`, taskQuery.values) : Promise.resolve([]),
+    canSearch("tasks") ? query<any>(`select id, title, (select l.name from "Lead" l where l.id = "Task"."leadId") as "leadName" from "Task" where ${taskQuery.where} order by "updatedAt" desc limit 8`, taskQuery.values) : Promise.resolve([]),
     canSearchPartners
       ? query<any>(
           `select "PartnerProfile".id, "PartnerProfile"."legalBusinessName", "User".name, "User".email
@@ -2457,6 +2590,8 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
           partnerValues,
         )
       : Promise.resolve([]),
+    searchCases(user, normalized),
+    searchApplications(user, normalized),
   ]);
 
   // Results follow the field rules too: hidden lead fields, opportunity fields and activity notes are left out.
@@ -2477,6 +2612,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
       type: "opportunity" as const,
       title: item.title,
       amount: item.amount == null ? null : Number(item.amount),
+      leadName: leadHidden.has("name") ? null : item.leadName ?? null,
     })),
     activities: visibleActivities.map((item: any) => ({
       id: item.id,
@@ -2488,7 +2624,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
     tasks: tasks.map((item: any) => ({
       id: item.id,
       type: "task" as const,
-      title: item.title,
+      title: hideLeadInText(user as any, item.title, item.leadName),
     })),
     partners: partners.map((item: any) => ({
       id: item.id,
@@ -2496,6 +2632,8 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
       name: item.name ?? item.legalBusinessName,
       company: item.legalBusinessName ?? null,
     })),
+    cases,
+    applications,
   };
 }
 

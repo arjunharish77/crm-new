@@ -17,7 +17,38 @@ function createNetworkError(endpoint: string) {
     return error;
 }
 
+// Several parts of one page often ask for the same thing at the same moment (the lead, the unread
+// count, the email composer's options). Plain GETs that start within a second of each other share one
+// request; each caller still gets its own copy of the answer. Any change sent to the server ends the
+// sharing, so a reload after a save never gets an answer from before it.
+const SHARE_WINDOW_MS = 1000;
+const inFlight = new Map<string, { startedAt: number; answer: Promise<unknown> }>();
+
 export async function apiFetch<T = any>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    if (typeof window === 'undefined') return requestApi<T>(endpoint, options);
+    const isGet = (options.method ?? 'GET').toUpperCase() === 'GET';
+    if (!isGet) {
+        inFlight.clear();
+        try {
+            return await requestApi<T>(endpoint, options);
+        } finally {
+            inFlight.clear();
+        }
+    }
+    // A caller that can cancel, or that sends its own headers, gets its own request.
+    if (Object.keys(options).some((key) => key !== 'method')) return requestApi<T>(endpoint, options);
+    const shared = inFlight.get(endpoint);
+    if (shared && Date.now() - shared.startedAt < SHARE_WINDOW_MS) return structuredClone(await shared.answer) as T;
+    const entry = { startedAt: Date.now(), answer: requestApi<T>(endpoint, options) as Promise<unknown> };
+    inFlight.set(endpoint, entry);
+    try {
+        return await entry.answer as T;
+    } finally {
+        if (inFlight.get(endpoint) === entry) inFlight.delete(endpoint);
+    }
+}
+
+async function requestApi<T>(endpoint: string, options: RequestInit): Promise<T> {
     const requestId = Math.random().toString(36).substring(7);
     const startTime = Date.now();
     // Gap checklist Module 10's "performance UX polish" item, "request cancellation on
@@ -101,7 +132,8 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
             try {
                 const contentType = response.headers.get('content-type');
                 if (contentType?.includes('application/json')) {
-                    errorData = await response.json();
+                    // Some routes answer a missing record with a bare `null`.
+                    errorData = (await response.json()) ?? {};
                     const rawMessage = errorData.message || errorData.error || response.statusText;
                     errorMessage = Array.isArray(rawMessage) ? rawMessage.join(', ') : rawMessage;
                 } else {

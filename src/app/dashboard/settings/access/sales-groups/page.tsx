@@ -6,7 +6,7 @@ import { useEffect, useState, useCallback, useMemo } from "react";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { ColumnDef } from "@tanstack/react-table";
-import { Settings, Trash2, Users } from "lucide-react";
+import { Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { SalesGroupDialog } from "./sales-group-dialog";
 import { ManageMembersDialog } from "./manage-members-dialog";
@@ -15,9 +15,8 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { motion } from "framer-motion";
-import { fadeInUp } from "@/lib/motion";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { ErrorState } from "@/components/common/error-state";
 
 const NO_TEMPLATE_VALUE = "__none__";
 
@@ -63,7 +62,7 @@ export default function SalesGroupsPage() {
             toast.success("Permission template updated");
             fetchGroups();
         } catch (error: any) {
-            toast.error(error.message || "Failed to update permission template");
+            toast.error(error.message || "The permission template couldn't be changed");
         }
     };
 
@@ -74,7 +73,7 @@ export default function SalesGroupsPage() {
             toast.success("Sales group deleted");
             fetchGroups();
         } catch (error) {
-            toast.error("Failed to delete group");
+            toast.error("The group couldn't be deleted");
         }
     };
 
@@ -86,11 +85,11 @@ export default function SalesGroupsPage() {
     const columns = useMemo<ColumnDef<any, any>[]>(() => [
         {
             accessorKey: 'name',
-            header: 'Group Name',
+            header: 'Group name',
             size: 280,
             cell: ({ row }) => (
-                <div className="flex flex-col gap-0.5 py-1">
-                    <span className="text-sm font-bold">{row.original.name}</span>
+                <div className="flex min-w-0 flex-col">
+                    <span className="text-sm font-medium">{row.original.name}</span>
                     {row.original.description && (
                         <span className="max-w-[300px] truncate text-xs text-muted-foreground">
                             {row.original.description}
@@ -114,7 +113,7 @@ export default function SalesGroupsPage() {
                             {visibleMembers.map((member: any) => (
                                 <Tooltip key={member.id}>
                                     <TooltipTrigger asChild>
-                                        <Avatar className="size-7 border-2 border-background bg-primary/20 text-xs font-bold text-primary">
+                                        <Avatar className="size-6 border-2 border-background bg-primary/20 text-[11px] font-semibold text-primary">
                                             <AvatarFallback>{member.user.name?.charAt(0) ?? "U"}</AvatarFallback>
                                         </Avatar>
                                     </TooltipTrigger>
@@ -122,14 +121,14 @@ export default function SalesGroupsPage() {
                                 </Tooltip>
                             ))}
                         </div>
-                        <span className="text-xs font-semibold text-muted-foreground">{count} total</span>
+                        <span className="text-xs text-muted-foreground">{count} {count === 1 ? "member" : "members"}</span>
                     </div>
                 )
             }
         },
         {
             accessorKey: 'permissionTemplateId',
-            header: 'Permission Template',
+            header: 'Permission template',
             size: 240,
             cell: ({ row }) => (
                 <div onClick={(event) => event.stopPropagation()}>
@@ -137,7 +136,7 @@ export default function SalesGroupsPage() {
                         value={row.original.permissionTemplateId ?? NO_TEMPLATE_VALUE}
                         onValueChange={(value) => updateGroupTemplate(row.original, value === NO_TEMPLATE_VALUE ? "" : value)}
                     >
-                        <SelectTrigger size="sm" className="w-full min-w-[210px]">
+                        <SelectTrigger aria-label={`Permission template for ${row.original.name}`} size="sm" className="w-full min-w-[210px]">
                             <SelectValue placeholder="No template" />
                         </SelectTrigger>
                         <SelectContent>
@@ -159,68 +158,45 @@ export default function SalesGroupsPage() {
                     {formatWorkspaceRelativeTime(row.original.createdAt)}
                 </span>
             )
-        },
-        {
-            id: 'actions',
-            header: 'Actions',
-            size: 170,
-            cell: ({ row }) => (
-                <div className="flex justify-end gap-1">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            handleManageMembers(row.original);
-                        }}
-                        className="border-dashed"
-                    >
-                        <Settings className="size-4" />
-                        Members
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            handleDelete(row.original.id);
-                        }}
-                    >
-                        <Trash2 className="size-4" />
-                    </Button>
-                </div>
-            )
         }
-    ], [templates, updateGroupTemplate, handleManageMembers, handleDelete]);
+    ], [templates, updateGroupTemplate]);
 
     return (
-        <motion.div
-            variants={fadeInUp}
-            initial="initial"
-            animate="animate"
-            className="min-w-0"
-        >
-            <PageHeader title="Sales groups" description="Organize users for routing and reporting." actions={<SalesGroupDialog onSuccess={fetchGroups} />} />
-            {loadError && <div role="alert" className="mb-4 rounded-lg border p-4 text-sm">Unable to load sales groups. <Button variant="outline" size="sm" onClick={fetchGroups}>Retry</Button></div>}
+        <div className="min-w-0">
+            <PageHeader title="Sales groups" description="Extra groupings across teams, for assignment rules, permission templates and reports." primaryAction={<SalesGroupDialog onSuccess={fetchGroups} />} />
+            {loadError && <ErrorState variant="inline" description="The sales groups couldn't be loaded." onRetry={fetchGroups} />}
 
             <div hidden={loadError} className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
-                <div className="flex items-center gap-3 border-b border-border bg-primary/5 p-4">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        <Users className="size-5" />
-                    </div>
-                    <h2 className="text-sm font-semibold">Sales Organization</h2>
-                </div>
-                <DataTable
+                <DataTable exportName="Sales groups"
                     storageKey="sales-groups-table"
                     data={groups}
                     columns={columns}
                     loading={loading}
                     getRowId={(row) => row.id}
+                    rowActions={(group) => (
+                        <div className="flex justify-end gap-1">
+                            <Button variant="ghost" size="sm" onClick={() => handleManageMembers(group)}>
+                                <Users className="size-4" />
+                                Members
+                            </Button>
+                            <Button aria-label={`Delete ${group.name}`} variant="ghost" size="icon-sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => handleDelete(group.id)}>
+                                <Trash2 className="size-4" />
+                            </Button>
+                        </div>
+                    )}
+                    mobileCard={(group) => (
+                        <div className="space-y-0.5">
+                            <p className="break-words font-medium">{group.name}</p>
+                            {group.description ? <p className="line-clamp-2 text-sm text-muted-foreground">{group.description}</p> : null}
+                            <p className="text-xs text-muted-foreground">
+                                {group._count?.members || 0} member{group._count?.members === 1 ? "" : "s"} · {templates.find((template) => template.id === group.permissionTemplateId)?.name ?? "No template"}
+                            </p>
+                        </div>
+                    )}
                     emptyState={{
                         icon: <Users className="size-10 text-muted-foreground opacity-50" />,
-                        title: "No sales groups found",
-                        description: "Create a group to organize users for routing and reporting.",
+                        title: "No sales groups yet",
+                        description: "A sales group pools people across teams for assignment rules and reports.",
                     }}
                 />
             </div>
@@ -233,6 +209,6 @@ export default function SalesGroupsPage() {
                     onSuccess={fetchGroups}
                 />
             )}
-        </motion.div>
+        </div>
     );
 }

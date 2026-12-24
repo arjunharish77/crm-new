@@ -286,7 +286,7 @@ export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormP
     };
 
     if (coreLoading && !mergedMetadata) {
-        return <p className="text-sm text-muted-foreground">Loading activity form...</p>;
+        return <p className="text-sm text-muted-foreground">Loading activity form…</p>;
     }
 
     return (

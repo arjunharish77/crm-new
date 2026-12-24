@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/providers/auth-provider";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { registerSessionCache, sessionCacheScope } from "@/lib/session-cache-registry";
 import {
   NO_COMMUNICATIONS_ACCESS,
   communicationsAccess,
@@ -12,23 +13,30 @@ import {
 
 // Communications P3 WP-3O: which Communications sections this person may open, from
 // GET /api/communications/entitlements (feature keys + their actions; any internal user of the workspace,
-// never partners). Asked once per workspace per page load and shared by the navigation and the section
+// never partners). Asked once per person per page load and shared by the navigation and the section
 // layout; any error means nothing is shown (the APIs refuse anyway).
-let cached: { tenantId: string; entitlements: CommunicationsEntitlements | null } | null = null;
-let inflight: { tenantId: string; promise: Promise<CommunicationsEntitlements | null> } | null = null;
+// The answer names what THIS person may do, so it is kept per workspace and person (the session
+// scope, which also changes when impersonation starts or ends) and dropped on sign-out. A request
+// that fails outright (no network, a server error) isn't kept, so the next page asks again.
+let cached: { scope: string; entitlements: CommunicationsEntitlements | null } | null = null;
+let inflight: { scope: string; promise: Promise<CommunicationsEntitlements | null> } | null = null;
+registerSessionCache(() => { cached = null; inflight = null; });
 
-function loadEntitlements(tenantId: string): Promise<CommunicationsEntitlements | null> {
-  if (cached && cached.tenantId === tenantId) return Promise.resolve(cached.entitlements);
-  if (inflight && inflight.tenantId === tenantId) return inflight.promise;
-  const promise = fetch("/api/communications/entitlements", { credentials: "same-origin" })
-    .then((response) => (response.ok ? response.json() : null))
+export function loadCommunicationsEntitlements(): Promise<CommunicationsEntitlements | null> {
+  const scope = sessionCacheScope();
+  if (cached && cached.scope === scope) return Promise.resolve(cached.entitlements);
+  if (inflight && inflight.scope === scope) return inflight.promise;
+  const promise: Promise<CommunicationsEntitlements | null> = fetch("/api/communications/entitlements", { credentials: "same-origin" })
+    .then(async (response) => {
+      const body: unknown = response.ok ? await response.json() : null;
+      const entitlements = body && typeof body === "object" ? body as CommunicationsEntitlements : null;
+      // An answer that arrives after the person changed is not kept for the next one.
+      if (response.status < 500 && sessionCacheScope() === scope) cached = { scope, entitlements };
+      return entitlements;
+    })
     .catch(() => null)
-    .then((body: CommunicationsEntitlements | null) => {
-      cached = { tenantId, entitlements: body && typeof body === "object" ? body : null };
-      inflight = null;
-      return cached.entitlements;
-    });
-  inflight = { tenantId, promise };
+    .finally(() => { if (inflight?.promise === promise) inflight = null; });
+  inflight = { scope, promise };
   return promise;
 }
 
@@ -38,19 +46,21 @@ export function useCommunicationsAccess(): { access: CommunicationsAccess; entit
   const isPartner = !!(user?.role as { permissions?: { isPartnerRole?: boolean } } | undefined)?.permissions?.isPartnerRole;
   const isTenantAdmin = !!(user as { isTenantAdmin?: boolean } | null)?.isTenantAdmin;
   const marketingEnabled = useModuleEnabled("MARKETING");
-  const [state, setState] = useState<{ tenantId: string | null; entitlements: CommunicationsEntitlements | null; loaded: boolean }>(() => (
-    cached && cached.tenantId === tenantId ? { tenantId, entitlements: cached.entitlements, loaded: true } : { tenantId, entitlements: null, loaded: false }
+  // AuthProvider sets the scope while it renders, so it already names this person here.
+  const scope = sessionCacheScope();
+  const [state, setState] = useState<{ scope: string; entitlements: CommunicationsEntitlements | null; loaded: boolean }>(() => (
+    cached && cached.scope === scope ? { scope, entitlements: cached.entitlements, loaded: true } : { scope, entitlements: null, loaded: false }
   ));
   useEffect(() => {
-    if (!tenantId || isPartner) { setState({ tenantId, entitlements: null, loaded: true }); return; }
+    if (!tenantId || isPartner) { setState({ scope, entitlements: null, loaded: true }); return; }
     let active = true;
-    void loadEntitlements(tenantId).then((entitlements) => { if (active) setState({ tenantId, entitlements, loaded: true }); });
+    void loadCommunicationsEntitlements().then((entitlements) => { if (active) setState({ scope, entitlements, loaded: true }); });
     return () => { active = false; };
-  }, [tenantId, isPartner]);
-  const entitlements = state.tenantId === tenantId ? state.entitlements : null;
+  }, [scope, tenantId, isPartner]);
+  const entitlements = state.scope === scope ? state.entitlements : null;
   return {
     access: entitlements ? communicationsAccess(entitlements, { isTenantAdmin, marketingEnabled }) : NO_COMMUNICATIONS_ACCESS,
     entitlements,
-    loaded: state.loaded && state.tenantId === tenantId,
+    loaded: state.loaded && state.scope === scope,
   };
 }

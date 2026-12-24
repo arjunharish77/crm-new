@@ -5,6 +5,7 @@ import { query } from "@/lib/db/query";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { isLeadPhoneHiddenFor, maskFieldsForUser, stripCallNumberLines } from "@/lib/server/field-permissions";
+import { maskLinkedActivity } from "@/lib/server/record-privacy";
 
 type TenantUser = {
   id: string;
@@ -78,7 +79,7 @@ export async function getInboundCallerContextForTenant(user: TenantUser, phoneNu
   const opportunityIds = opportunityMatches.map((opportunity) => opportunity.id);
   const recentActivities = leadIds.length || opportunityIds.length
     ? await query<any>(
-        `select id, "leadId", "opportunityId", outcome, notes, "createdAt"
+        `select id, "leadId", "opportunityId", "typeId", outcome, notes, "createdAt"
          from "Activity"
          where "tenantId" = $1 and "deletedAt" is null
            and ("leadId" = any($2::text[]) or "opportunityId" = any($3::text[]))
@@ -143,7 +144,7 @@ export async function scopeInboundCallerContext(viewer: PopupViewer, context: In
     leadMatches,
     opportunityMatches,
     partnerMatches: (viewer.isTenantAdmin || viewer.isPlatformAdmin) && !numberHidden ? context.partnerMatches : [],
-    recentActivities: numberHidden ? recentActivities.map((activity) => ({ ...activity, notes: stripCallNumberLines(activity.notes) })) : recentActivities,
+    recentActivities: recentActivities.map((activity) => maskLinkedActivity(viewer as any, { ...activity, notes: numberHidden ? stripCallNumberLines(activity.notes) : activity.notes })),
     // A call with no record says only "this number called"; one linked to a hidden record is dropped.
     recentCalls: context.recentCalls.filter((call) => (!call.leadId && !call.opportunityId) || visibleRecord(call)),
   };

@@ -62,7 +62,7 @@ export function ConditionalLogicBuilder({ fields, currentFieldId, value, onChang
 
     if (!value && !rule.fieldId) {
         return (
-            <div className="rounded-lg border border-dashed bg-muted/40 p-6 text-center">
+            <div className="rounded-lg border border-dashed bg-muted/40 p-4 text-center">
                 <p className="mb-2 text-sm text-muted-foreground">
                     No conditional logic applied.
                 </p>
@@ -73,7 +73,7 @@ export function ConditionalLogicBuilder({ fields, currentFieldId, value, onChang
                     onClick={() => updateRule({ fieldId: sourceFields[0]?.id || "" })}
                 >
                     <PlusIcon className="size-4" />
-                    Add Rule
+                    Add rule
                 </Button>
             </div>
         );
@@ -85,7 +85,7 @@ export function ConditionalLogicBuilder({ fields, currentFieldId, value, onChang
                 <p className="flex items-center gap-1.5 text-sm font-semibold text-primary">
                     <ArrowRightIcon className="size-3.5" /> Condition
                 </p>
-                <Button
+                <Button aria-label="Remove"
                     size="icon-sm"
                     variant="ghost"
                     className="text-destructive hover:bg-destructive/10 hover:text-destructive"
@@ -99,7 +99,7 @@ export function ConditionalLogicBuilder({ fields, currentFieldId, value, onChang
                 <div className="flex items-center gap-2 text-sm">
                     <span>Then</span>
                     <Select value={rule.action} onValueChange={(v) => updateRule({ action: v as LogicRule["action"] })}>
-                        <SelectTrigger size="sm" className="w-[100px]">
+                        <SelectTrigger aria-label="Show or hide" size="sm" className="w-[100px]">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -111,7 +111,7 @@ export function ConditionalLogicBuilder({ fields, currentFieldId, value, onChang
                 </div>
 
                 <Select value={rule.fieldId} onValueChange={(v) => updateRule({ fieldId: v })}>
-                    <SelectTrigger size="sm" className="w-full">
+                    <SelectTrigger aria-label="Field" size="sm" className="w-full">
                         <SelectValue placeholder="Field" />
                     </SelectTrigger>
                     <SelectContent>
@@ -125,18 +125,18 @@ export function ConditionalLogicBuilder({ fields, currentFieldId, value, onChang
 
                 <div className="flex gap-2">
                     <Select value={rule.operator} onValueChange={(v) => updateRule({ operator: v as LogicRule["operator"] })}>
-                        <SelectTrigger size="sm" className="w-[40%]">
+                        <SelectTrigger aria-label="Operator" size="sm" className="w-[40%]">
                             <SelectValue placeholder="Operator" />
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="equals">Equals</SelectItem>
-                            <SelectItem value="not_equals">Not Equals</SelectItem>
+                            <SelectItem value="not_equals">Not equals</SelectItem>
                             <SelectItem value="contains">Contains</SelectItem>
-                            <SelectItem value="gt">Greater Than</SelectItem>
-                            <SelectItem value="lt">Less Than</SelectItem>
+                            <SelectItem value="gt">Greater than</SelectItem>
+                            <SelectItem value="lt">Less than</SelectItem>
                         </SelectContent>
                     </Select>
-                    <Input
+                    <Input aria-label="Value"
                         placeholder="Value"
                         className="h-8 flex-1"
                         value={rule.value}

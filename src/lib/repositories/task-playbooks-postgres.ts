@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
+import { maskLinkedColumns } from "@/lib/server/record-privacy";
 import { createTaskForTenant } from "@/lib/repositories/tasks-postgres";
 
 type TenantUser = {
@@ -267,7 +268,7 @@ export async function getTaskPlaybookUsageForTenant(user: TenantUser, playbookId
   );
   const recent = await query<any>(
     `select app.id, app."createdAt" as "appliedAt", app.source, app."leadId", app."opportunityId",
-            l.name as "leadName", o.title as "opportunityTitle", coalesce(u.name, u.email) as "appliedByName",
+            l.name as "leadName", o.title as "opportunityTitle", o."opportunityTypeId", coalesce(u.name, u.email) as "appliedByName",
             jsonb_array_length(app."taskIds")::int as "taskCount",
             (select count(*)::int from "Task" t
               where t."tenantId" = app."tenantId" and t.id in (select jsonb_array_elements_text(app."taskIds")) and t.status = 'COMPLETED') as "completedCount"
@@ -280,5 +281,5 @@ export async function getTaskPlaybookUsageForTenant(user: TenantUser, playbookId
      limit 20`,
     [user.tenantId, playbookId],
   );
-  return { playbook, ...(summary ?? { total: 0, last30: 0, manual: 0, automatic: 0, lastAppliedAt: null }), recent };
+  return { playbook, ...(summary ?? { total: 0, last30: 0, manual: 0, automatic: 0, lastAppliedAt: null }), recent: maskLinkedColumns(user as any, recent, { lead: { leadName: "name" }, opportunity: { opportunityTitle: "title" }, opportunityType: "opportunityTypeId" }) };
 }
