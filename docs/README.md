@@ -43,6 +43,7 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | [reports-analytics.md](crm/modules/reports-analytics.md) | Reports, dashboards, schedules, email/campaign analytics |
 | [data-import-export.md](crm/modules/data-import-export.md) | CSV import and wizard, exports, privacy exports |
 | [integrations-api.md](crm/modules/integrations-api.md) | API v1, API keys, SCIM, webhooks, forms, external push, marketplace, website push |
+| [mcp.md](crm/modules/mcp.md) | MCP server for AI apps (Claude, ChatGPT) and automated agents: implemented locally 26 Dec 2026, not deployed |
 | [platform-admin.md](crm/modules/platform-admin.md) | Tenants, modules, Super Admin, health, emergency suspension, demo workspace |
 | [security-secrets.md](crm/modules/security-secrets.md) | G5 keyring, DB roles, RLS, audits, scanning, privacy and legal (DPDP) |
 | [branding-domains.md](crm/modules/branding-domains.md) | Tenant branding, custom CRM subdomains, on-demand TLS |

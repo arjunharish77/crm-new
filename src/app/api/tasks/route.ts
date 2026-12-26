@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { bulkUpdateTasksForTenant, createTaskForTenant, listTasksForTenant, listTasksPageForTenant } from "@/lib/server/tasks";
+import { assertTaskLinksAllowed } from "@/lib/server/task-links";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
 
 export async function GET(request: Request) {
@@ -47,6 +48,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser(request);
     const body = await request.json().catch(() => ({}));
+    await assertTaskLinksAllowed(user, body);
     const task = await createTaskForTenant(user, body);
     return NextResponse.json(task);
   } catch (error) {
@@ -60,6 +62,7 @@ export async function PATCH(request: Request) {
   try {
     const user = await requireCurrentUser(request);
     const body = await request.json().catch(() => ({}));
+    await assertTaskLinksAllowed(user, { ownerId: body?.ownerId });
     const result = await bulkUpdateTasksForTenant(user, body);
     return NextResponse.json(result);
   } catch (error) {

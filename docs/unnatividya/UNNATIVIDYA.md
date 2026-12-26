@@ -48,7 +48,7 @@ The independent public website **unnatividya.com** (Next.js app in `apps/unnativ
 ## Pending
 
 **Owner actions after the 2 Dec deploy**
-- Publish the facts in the CMS: Fees & eligibility → Load 30 updates into drafts → Courses "Has a draft" → Publish; then Check sources and Mark verified. **Six fee corrections still need to go live:** MUJ BBA, BCA, MCA, B.Com, MSc Maths, and Amity MA JMC. Amity publishes no international fees; the 8 Amity courses with held fee tables need tables entered by hand if wanted (memory; CMS_PUBLISHING_DEPLOYMENT).
+- Publish the facts in the CMS: Fees & eligibility → Load 30 updates into drafts → Courses "Has a draft" → Publish; then Check sources and Mark verified. **Six fee corrections still need to go live (owner, 26 Dec 2026: later):** checked on the live site 26 Dec, all six old fees are too low: MUJ BBA and BCA ₹1,39,500 (should be ₹1,44,000), MCA ₹1,58,000 (₹1,64,000), B.Com ₹99,000 (₹1,05,000), MSc Maths ₹80,000 (₹84,000), Amity MA JMC ₹1,30,000 (₹1,90,000). The right fees are from 30 Nov: open the official pages again before publishing. Amity publishes no international fees; the 8 Amity courses with held fee tables need tables entered by hand if wanted (memory; CMS_PUBLISHING_DEPLOYMENT).
 - Live tool check with real ZeptoMail, Groq (production `GROQ_API_KEY`/`GROQ_MODEL` in `deploy/vps/.env`) and the CRM, one step at a time with the owner's own test details (facts plan Wave 3 item 5).
 - Start the `unnatividya-crm-worker` profile once "Send leads to the CRM" is set (today it restart-loops because `UNNATIVIDYA_CRM_SYNC_WORKER_ENABLED` isn't true) (P1 ledger 15 Dec; memory).
 - Review weekly source-check evidence items in the CMS; Amity facts are checked by hand.

@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { cleanSource } from "@/lib/change-source";
 import { query, queryOne, execute, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { withPlatformAdminTransaction, writePlatformAuditRow } from "@/lib/server/platform-audit";
 import { createAuditLog } from "@/lib/server/crm";
@@ -150,8 +151,8 @@ async function executeApprovedAction(row: PrivilegedActionRequestRow, approver: 
       // here would be circular -- matches this session's established pattern for this exact
       // shape of dependency.
       const { executeReassignment } = await import("@/lib/server/distribution-engine");
-      const payload = row.payload as { entityType: string; entityId: string; newOwnerId: string; reason: string; tellPreviousOwner?: boolean };
-      await executeReassignment({ id: row.requestedBy, tenantId: row.tenantId }, payload.entityType, payload.entityId, payload.newOwnerId, payload.reason, payload.tellPreviousOwner);
+      const payload = row.payload as { entityType: string; entityId: string; newOwnerId: string; reason: string; tellPreviousOwner?: boolean; changeSource?: unknown };
+      await executeReassignment({ id: row.requestedBy, tenantId: row.tenantId, changeSource: cleanSource(payload.changeSource) }, payload.entityType, payload.entityId, payload.newOwnerId, payload.reason, payload.tellPreviousOwner);
       return;
     }
     case "AI_EXTERNAL_SEND": {

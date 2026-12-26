@@ -139,6 +139,12 @@ sudo $DC exec -T worker node_modules/.bin/tsx scripts/ops/whatsapp-waiting-repai
 
 It prints one line: how many workspaces it looked at and how many chats it corrected. It works the column `waitingSince` out again from each chat's own messages; it reads out, sends and changes no message, and can be run as often as wanted. **Run it again after any rollback and roll-forward:** an older version stores messages without keeping that column.
 
+**The release with migration 0213** (MCP server, built 26 Dec 2026; 0213 needs the owner's own yes first).
+
+- The migration must be in the database before the new version starts, as the deploy script does it. Password changes, deactivating a person and signing out a device write to its tables and fail without them.
+- Nothing opens by itself: the module is off for every workspace until the Super Admin switches it on ([mcp](../crm/modules/mcp.md)).
+- On a rollback, also remove the job schedule `mcp.upkeep` by hand. The tables can stay.
+
 ### Communications containers
 Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f99273c` (22 Dec 2026; previous `sha-f0458a2`). Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Kill switches (T1–T13 in the archived P2/P3 runbook) include `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.
 

@@ -28,17 +28,7 @@ export type TaskInput = {
   queueId?: string | null;
 };
 
-type TaskFilters = {
-  status?: string | null;
-  priority?: string | null;
-  ownerId?: string | null;
-  leadId?: string | null;
-  opportunityId?: string | null;
-  activityId?: string | null;
-  due?: "overdue" | "today" | "upcoming" | "completed" | null;
-  open?: boolean;
-  q?: string | null;
-};
+type TaskFilters = NonNullable<Parameters<typeof pgTasks.listTasksPageForTenant>[1]>;
 
 export async function listTasksForTenant(user: TenantUser, filters: TaskFilters = {}) {
   return pgTasks.listTasksForTenant(user, filters);

@@ -59,7 +59,8 @@ import { buildImportReportCsv, groupImportFailures, importRowFailureReason, repo
 import { importFieldChecker } from "@/lib/server/import-field-check";
 import { findDuplicateForImport, findDuplicatesForImport, type ImportDuplicateAnswer } from "@/lib/server/import-duplicates";
 import { hideContactsInText, hideLeadInText, isFieldHidden, maskHistoryValue, restoreContactsInText } from "@/lib/server/record-privacy";
-import { mayBeHiddenNumber, searchableText, searchClause } from "@/lib/server/list-filters";
+import { escapeLike } from "@/lib/query-filters";
+import { mayBeHiddenNumber, searchableName, searchableText, searchClause } from "@/lib/server/list-filters";
 
 export type TenantUser = {
   id: string;
@@ -193,10 +194,10 @@ async function searchCases(user: TenantUser, term: string): Promise<GlobalSearch
   return data.map((item: any) => ({ id: item.id, type: "case" as const, number: Number(item.caseNumber), title: item.subject, name: item.requesterName ?? null }));
 }
 
-async function searchApplications(user: TenantUser, term: string): Promise<GlobalSearchResults["applications"]> {
+async function searchApplications(user: TenantUser, term: string, onlyOpenLeads: boolean): Promise<GlobalSearchResults["applications"]> {
   if (!canUseApplications(user as any, "read") || !(await isModuleEnabledForTenant(user.tenantId, "PRODUCT_CATALOG"))) return [];
   const { listApplications } = await import("@/lib/repositories/applications-postgres");
-  const { data } = await listApplications(user as any, term, 1, { limit: SEARCH_RESULTS_PER_KIND });
+  const { data } = await listApplications(user as any, term, 1, { limit: SEARCH_RESULTS_PER_KIND, onlyOpenLeads });
   return data.map((item: any) => ({ id: item.id, type: "application" as const, number: item.applicationNumber, name: item.applicantName ?? null, program: item.programName ?? null }));
 }
 
@@ -2572,7 +2573,8 @@ export async function deleteWebhookForTenant(user: TenantUser, id: string) {
 export { getTelephonySettingsForTenant, saveTelephonySettingsForTenant, listTelephonyCallLogsForTenant, createTelephonyCallLogForTenant, getAgentPopupContextForTenant } from "@/lib/server/telephony-settings";
 export { buildClickToCallPayloadForTenant } from "@/lib/server/telephony-click-to-call";
 
-export async function searchTenantData(user: TenantUser, term: string): Promise<GlobalSearchResults> {
+/** `onlyOpenLeads`: also an application is found by its applicant, and names them, only where the lead is open to this person. */
+export async function searchTenantData(user: TenantUser, term: string, options: { onlyOpenLeads?: boolean } = {}): Promise<GlobalSearchResults> {
   const normalized = term.trim();
 
   if (!normalized) {
@@ -2584,10 +2586,16 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   // read the name of any lead or opportunity by typing it. Merged-away leads/opportunities are
   // excluded like everywhere else; partner results link to an admin-only page, so only admins
   // get them.
-  const pattern = `%${normalized}%`;
-  const scoped = (table: "Lead" | "Opportunity" | "Activity" | "Task", match: string) => {
+  const pattern = `%${escapeLike(normalized)}%`;
+  const openLead = (values: unknown[], tenantIdParam: number | null) => {
+    if (!canUseModule(user as any, "leads", "read")) return ["false"];
+    const clauses: string[] = [];
+    applyRecordScopeClause(clauses, values, user, "LEAD", tenantIdParam, "l");
+    return clauses;
+  };
+  const scoped = (table: "Lead" | "Opportunity" | "Activity" | "Task", match: string | ((values: unknown[], tenantIdParam: number | null) => string)) => {
     const values: unknown[] = [pattern];
-    const clauses = [match];
+    const clauses: string[] = [];
     let tenantIdParam: number | null = null;
     if (user.tenantId) {
       values.push(user.tenantId);
@@ -2596,6 +2604,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
     } else {
       clauses.push('"tenantId" is null');
     }
+    clauses.unshift(typeof match === "string" ? match : match(values, tenantIdParam));
     if (table === "Lead") { clauses.push('"mergedIntoId" is null'); applyRecordScopeClause(clauses, values, user, "LEAD", tenantIdParam); }
     if (table === "Opportunity") { clauses.push('"mergedIntoId" is null'); applyRecordScopeClause(clauses, values, user, "OPPORTUNITY", tenantIdParam); }
     if (table === "Activity") pgActivities.applyActivityScopeClause(clauses, values, user, tenantIdParam);
@@ -2608,21 +2617,24 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   // Audit (16 Dec 2026): only fields the user may see are matched (a hidden phone or email can't be
   // probed by searching for it), and only modules the role and templates let them view are searched.
   const leadHidden = new Set(Object.entries(fieldPermissionMap(user, "leads", null)).filter(([, access]) => access === "hidden").map(([field]) => field));
-  const phoneMatch = !leadHidden.has("phone") && normalized.replace(/\D/g, "").length >= 4
-    ? ` or regexp_replace(coalesce(phone, ''), '\\D', '', 'g') like '%' || regexp_replace($1, '\\D', '', 'g') || '%'`
-    : "";
-  const leadMatchColumns = ["name", "email", "company"].filter((column) => !leadHidden.has(column)).map((column) => `${column} ilike $1`);
-  const leadMatch = [...leadMatchColumns, ...(phoneMatch ? [phoneMatch.replace(/^ or /, "")] : [])];
+  const matchPhone = !leadHidden.has("phone") && normalized.replace(/\D/g, "").length >= 4;
+  const leadMatchOn = (row: "" | "l.") => [
+    ...["name", "email", "company"].filter((column) => !leadHidden.has(column)).map((column) => `${column === "email" ? `${row}email` : searchableName(user as any, `${row}${column}`)} ilike $1`),
+    ...(matchPhone ? [`regexp_replace(coalesce(${row}phone, ''), '\\D', '', 'g') like '%' || regexp_replace($1, '\\D', '', 'g') || '%'`] : []),
+  ];
+  const leadMatch = leadMatchOn("");
   // "$1::text is null" is never true; it keeps the term's type known when a hidden field isn't searched.
   const only = (...conditions: Array<string | false>) => searchClause(["$1::text is null", ...conditions]);
   const digitsHidden = mayBeHiddenNumber(user as any, normalized);
   const leadQuery = scoped("Lead", only(...leadMatch));
   const canSearch = (module: string) => !!(user.isTenantAdmin || user.isPlatformAdmin) || canUseModule(user as any, module, "read");
   // By title or by its lead's name, email, company or phone, as in the opportunity list.
-  const opportunityQuery = scoped("Opportunity", only(
-    !isFieldHidden(user as any, "opportunities", "title") && "title ilike $1",
-    leadMatch.length > 0 && `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${searchClause(leadMatch.map((clause) => clause.replace(/^(name|email|company) /, "l.$1 ").replace("coalesce(phone,", "coalesce(l.phone,")))})`,
+  // Only through a lead this person can open, and only such a lead is named.
+  const opportunityQuery = scoped("Opportunity", (values, tenantIdParam) => only(
+    !isFieldHidden(user as any, "opportunities", "title") && `${searchableName(user as any, "title")} ilike $1`,
+    leadMatch.length > 0 && `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${[searchClause(leadMatchOn("l.")), ...openLead(values, tenantIdParam)].join(" and ")})`,
   ));
+  const opportunityLead = `(select l.name from "Lead" l where ${['l.id = "Opportunity"."leadId"', ...openLead(opportunityQuery.values, user.tenantId ? 2 : null)].join(" and ")})`;
   const activityQuery = scoped("Activity", only(!isFieldHidden(user as any, "activities", "notes") && !digitsHidden && `${searchableText(user as any, "notes")} ilike $1`));
   const taskQuery = scoped("Task", only(!digitsHidden && `${searchableText(user as any, "title", '"Task"."leadId"')} ilike $1`));
   const canSearchPartners = !!(user.isTenantAdmin || user.isPlatformAdmin);
@@ -2630,7 +2642,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   const partnerValues = user.tenantId ? [pattern, user.tenantId] : [pattern];
   const [leads, opportunities, activities, tasks, partners, cases, applications] = await Promise.all([
     canSearch("leads") ? query<any>(`select id, name, company, email, phone, "phoneReviewReason" from "Lead" where ${leadQuery.where} order by "updatedAt" desc limit 8`, leadQuery.values) : Promise.resolve([]),
-    canSearch("opportunities") ? query<any>(`select id, title, amount, "opportunityTypeId", (select l.name from "Lead" l where l.id = "Opportunity"."leadId") as "leadName" from "Opportunity" where ${opportunityQuery.where} order by "updatedAt" desc limit 8`, opportunityQuery.values) : Promise.resolve([]),
+    canSearch("opportunities") ? query<any>(`select id, title, amount, "opportunityTypeId", ${opportunityLead} as "leadName" from "Opportunity" where ${opportunityQuery.where} order by "updatedAt" desc limit 8`, opportunityQuery.values) : Promise.resolve([]),
     canSearch("activities") ? query<any>(`select id, notes, "leadId", "opportunityId", "typeId" from "Activity" where ${activityQuery.where} order by "updatedAt" desc limit 8`, activityQuery.values) : Promise.resolve([]),
     canSearch("tasks") ? query<any>(`select id, title, (select l.name from "Lead" l where l.id = "Task"."leadId") as "leadName" from "Task" where ${taskQuery.where} order by "updatedAt" desc limit 8`, taskQuery.values) : Promise.resolve([]),
     canSearchPartners
@@ -2649,7 +2661,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
         )
       : Promise.resolve([]),
     searchCases(user, normalized),
-    searchApplications(user, normalized),
+    searchApplications(user, normalized, options.onlyOpenLeads === true),
   ]);
 
   // Results follow the field rules too: hidden lead fields, opportunity fields and activity notes are left out.

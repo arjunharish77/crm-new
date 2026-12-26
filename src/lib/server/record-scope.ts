@@ -4,6 +4,7 @@
 // "TEAM Records" ("Can see team members' data"), silently behaved exactly like "ALL" (full
 // tenant-wide visibility). This is the shared, single implementation of all three levels, used
 // by both leads-postgres.ts and opportunities-postgres.ts so the same bug can't recur per-module.
+import { canUseModule } from "@/lib/module-access";
 import { deniedTypeIds } from "@/lib/template-actions";
 
 export type RecordAccessLevel = "OWN" | "TEAM" | "ALL";
@@ -146,4 +147,16 @@ export function applyTaskScopeClause(
   const teamIdParam = values.length;
   const tenantFilter = tenantIdParam ? `"tenantId" = $${tenantIdParam} and ` : "";
   clauses.push(`(${owner} = $${userIdParam} or ${owner} in (select id from "User" where ${tenantFilter}"teamId"::text = $${teamIdParam})${reportsClause})`);
+}
+
+/**
+ * For a query that reaches a lead through another record: only a lead this person may open. Adds nothing
+ * for someone who sees every lead, and closes it for a role without the Leads module.
+ */
+export function addOpenLeadClause(clauses: string[], values: unknown[], user: ScopedUser & { tenantId?: string | null }, alias: string) {
+  if (!canUseModule(user as Parameters<typeof canUseModule>[0], "leads", "read")) { clauses.push("false"); return; }
+  if (recordAccessLevel(user) === "ALL") return;
+  let tenantIdParam: number | null = null;
+  if (user.tenantId) { values.push(user.tenantId); tenantIdParam = values.length; }
+  applyRecordScopeClause(clauses, values, user, "LEAD", tenantIdParam, alias);
 }

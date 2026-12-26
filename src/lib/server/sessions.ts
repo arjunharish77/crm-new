@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
+import { closeMcpConnectionsOfSession, closeMcpConnectionsOfUser } from "@/lib/server/mcp/close-on-sign-out";
 import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 
 const ABSOLUTE_SESSION_DAYS = 7;
@@ -153,7 +154,10 @@ export async function revokeSession(userId: string, sessionId: string, revokedBy
     [new Date().toISOString(), revokedBy, reason, sessionId, userId],
     client,
   );
-  if (!updated) throw new Error("SESSION_NOT_FOUND");
+  // "Sign out this device", not the person's own normal sign-out or the end of a visit by an admin. Also when the
+  // session had ended already: whoever used it may have signed out normally and left an AI app connected.
+  const closed = reason === "USER_REVOKED" && await closeMcpConnectionsOfSession(userId, sessionId, client);
+  if (!updated && !closed) throw new Error("SESSION_NOT_FOUND");
 }
 
 export async function revokeAllOtherSessions(userId: string, currentSessionId: string, revokedBy: string, client?: Queryable) {
@@ -163,6 +167,7 @@ export async function revokeAllOtherSessions(userId: string, currentSessionId: s
     [new Date().toISOString(), revokedBy, userId, currentSessionId],
     ...(client ? [client] as const : []),
   );
+  await closeMcpConnectionsOfUser(userId, client);
   return { revoked: result };
 }
 
@@ -185,7 +190,8 @@ export async function revokeSessionAsAdmin(tenantId: string, userId: string, ses
      returning id`,
     [new Date().toISOString(), revokedBy, reason, sessionId, userId, tenantId],
   );
-  if (!updated) throw new Error("SESSION_NOT_FOUND");
+  const closed = await closeMcpConnectionsOfSession(userId, sessionId, undefined, tenantId);
+  if (!updated && !closed) throw new Error("SESSION_NOT_FOUND");
 }
 
 // Used by password-reset-via-token (password-policy.ts) -- unlike revokeAllOtherSessions,
@@ -201,6 +207,7 @@ export async function revokeAllSessionsForUser(userId: string, reason: string, c
     [new Date().toISOString(), userId, reason, ...(tenantId ? [tenantId] : [])],
     ...(client ? [client] as const : []),
   );
+  await closeMcpConnectionsOfUser(userId, client);
 }
 
 // Login history: every session row IS a successful-login record (createdAt = login time,

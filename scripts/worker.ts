@@ -54,6 +54,7 @@ import { computeDueMetricGrainSnapshots } from "@/lib/server/metrics";
 import { dispatchCaseSurveys } from "@/lib/repositories/case-survey-postgres";
 import { refreshCaseAnalyticsSnapshots } from "@/lib/server/inbuilt-reports";
 import { runHousekeeping } from "@/lib/server/housekeeping";
+import { runMcpUpkeep } from "@/lib/server/mcp/daily";
 import { refreshDueKnowledge } from "@/lib/server/voice-bot-knowledge";
 import { dispatchVoiceBotCalls } from "@/lib/server/voice-bot-calls";
 import { enforceSettingsAtStartup } from "@/lib/server/settings-check";
@@ -146,6 +147,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   // The recycle bin's 30 days end here too. Decision 31: archived automations, forms, views, reports, rules and templates are kept for 30
   // days, then removed.
   "archive.purge": async () => ({ automations: await purgeArchivedAutomations(200), forms: await purgeArchivedForms(200), ...(await purgeArchivedItems(200)), recycleBin: await purgeExpiredRecycleBin() }),
+  "mcp.upkeep": () => runMcpUpkeep(),
   "housekeeping.run": () => runHousekeeping(5000),
   "voiceBots.refreshKnowledge": () => refreshDueKnowledge(50),
   "voiceBots.dispatchCalls": () => dispatchVoiceBotCalls(),

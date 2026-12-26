@@ -49,6 +49,12 @@ describe("VPS compose limits (OPS-7)", () => {
   });
 });
 
+describe("the address for AI apps (MCP, 26 Dec 2026)", () => {
+  it("is given to the web service, at the API domain", () => {
+    expect(serviceBlock("web")).toContain("      MCP_PUBLIC_URL: https://${API_DOMAIN}/mcp\n");
+  });
+});
+
 describe("pinned images and baseline numbers (B2-2, 22 Dec 2026 baseline)", () => {
   it("pins every third-party image to the exact version running on 22 Dec", () => {
     expect(serviceBlock("postgres")).toContain("image: postgres:16.14-alpine");

@@ -235,6 +235,7 @@ export const DIRECT_DOWNLOADS = {
     PARTNER_INVOICE: { entityType: "PARTNER_INVOICE", action: "DOWNLOAD", format: "PDF", label: "Partner invoices", holds: "One partner invoice" },
     IMPORT_REPORT: { entityType: "IMPORT_JOB", action: "DOWNLOAD", format: "CSV", label: "Import reports", holds: "One import's report, row by row" },
     APP_DELIVERIES: { entityType: "MARKETPLACE_APP", action: "EXPORT", format: "CSV", label: "App delivery logs", holds: "One app's delivery log" },
+    MCP_ACTIVITY: { entityType: "MCP_ACTIVITY", action: "EXPORT", format: "CSV", label: "AI app activity", holds: null },
 } as const satisfies Record<string, DirectDownload>;
 export type DirectDownloadKey = keyof typeof DIRECT_DOWNLOADS;
 const directDownload = (key: string): DirectDownload | undefined => (Object.prototype.hasOwnProperty.call(DIRECT_DOWNLOADS, key) ? DIRECT_DOWNLOADS[key as DirectDownloadKey] : undefined);

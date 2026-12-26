@@ -35,13 +35,13 @@ const RULE_FREE_WRITERS = new Set<ChangeSourceKind>([
 ]);
 
 // Outside writers that send values with nobody at a form (owner's answer 32, 25 Dec 2026): an
-// import, the public API, a connected app, an inbound webhook. When one of them changes a parent
+// import, the public API, a connected app, an inbound webhook, an AI app or agent. When one of them changes a parent
 // dropdown without its dependent dropdown and the record's stored choice wouldn't belong to the
 // new value, the write is refused with the reason; nothing is cleared for them. A person's own
 // edits are not held to this: every screen clears the child or sends the pair (the server leaves
 // the child as it is for them, as before). A bulk change of one field asks for it itself
 // (`holdPairs`), because nobody looks at each record there either.
-const PAIR_HELD_WRITERS = new Set<ChangeSourceKind>(["IMPORT", "API_KEY", "APP", "INBOUND_WEBHOOK"]);
+const PAIR_HELD_WRITERS = new Set<ChangeSourceKind>(["IMPORT", "API_KEY", "APP", "INBOUND_WEBHOOK", "AI_APP", "AI_AGENT"]);
 
 /** How this writer is held to the field rules of a record type (and opportunity / activity type). */
 export function fieldRuleModeFor(

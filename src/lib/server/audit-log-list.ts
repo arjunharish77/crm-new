@@ -70,6 +70,9 @@ const RECORD_NAME = `case upper(p."entityType")
     when 'USER' then ${LOOKUP(`p."entityId"`, "User")}
     when 'USER_PERMISSIONS' then ${LOOKUP(`p."entityId"`, "User")}
     when 'AGENT_AVAILABILITY' then ${LOOKUP(`p."entityId"`, "User")}
+    when 'MCP_ACCESS' then ${LOOKUP(`p."entityId"`, "User")}
+    when 'MCP_AGENT' then ${LOOKUP(`p."entityId"`, "McpAgent")}
+    when 'MCP_CONNECTION' then (select x.name from "McpConnection" c join "McpApp" x on x.id = c."appId" where c.id = p."entityId" and c."tenantId" = p."tenantId")
     when 'ROLE' then ${LOOKUP(`p."entityId"`, "Role")}
     when 'BADGE' then ${LOOKUP(`p."entityId"`, "Badge")}
     when 'CUSTOM_REPORT' then ${LOOKUP(`p."entityId"`, "CustomReport")}

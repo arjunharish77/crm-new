@@ -1,5 +1,6 @@
 import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { randomUUID } from "crypto";
+import { auditMetadataFor } from "@/lib/change-source";
 import { query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { createUserNotification } from "@/lib/server/notifications";
@@ -298,8 +299,8 @@ async function auditSavedView(user: TenantUser, action: string, viewId: string, 
   try {
     await query(
       `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
-       values ($1, $2, $3, $4, 'SAVED_VIEW', $5, $6, $7, null, null, $8)`,
-      [randomUUID(), user.tenantId, user.id, action, viewId, before, after, new Date().toISOString()],
+       values ($1, $2, $3, $4, 'SAVED_VIEW', $5, $6, $7, null, $8, $9)`,
+      [randomUUID(), user.tenantId, user.id, action, viewId, before, after, auditMetadataFor(user as any), new Date().toISOString()],
       client,
     );
   } catch {

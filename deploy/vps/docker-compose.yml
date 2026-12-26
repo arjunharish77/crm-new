@@ -132,6 +132,8 @@ services:
       NODE_OPTIONS: --max-old-space-size=1536
       HOSTNAME: 0.0.0.0
       APP_URL: https://${APP_DOMAIN}
+      # The address AI apps and agents connect to (docs/crm/modules/mcp.md). Sign-in stays at APP_URL.
+      MCP_PUBLIC_URL: https://${API_DOMAIN}/mcp
       VOICE_BOT_SERVICE_URL: http://voice-bot:8765
       # G5 secret files (see the top-level `secrets:` below). Each is set only when its host file is
       # configured in .env; otherwise it is an empty string, which means "not configured".

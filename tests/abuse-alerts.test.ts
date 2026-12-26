@@ -27,6 +27,32 @@ describe("rate-limit abuse alerts", () => {
     expect(sent.data).toMatchObject({ type: "abuse.rateLimitThreshold", category: "GENERAL_USER", detail: "user u-1", userId: "u-1", userName: "Nikhil Behera" });
   });
 
+  it("says which screens and requests were busiest, and doesn't claim it happened several times (26 Dec 2026)", async () => {
+    mocks.queryOne.mockResolvedValueOnce({ id: "owner" }).mockResolvedValueOnce({ name: "Anisha Acharya" });
+    const activity = {
+      counted: 900,
+      pages: [
+        { page: "/dashboard/leads/:id", label: "Leads record pages", requests: 828, share: 92, different: 40 },
+        { page: "/dashboard/tasks", label: "Tasks", requests: 72, share: 8, different: 1 },
+      ],
+      actions: [{ action: "GET /api/leads/:id", requests: 270, share: 30 }],
+    };
+    await alertAbuseThresholdCrossed("tenant-a", "GENERAL_USER", "user u-1", { userId: "u-1", limitPerMinute: 1200, activity });
+    const sent = mocks.notify.mock.calls[0][0];
+    expect(sent.message).toBe(
+      "Anisha Acharya made more than 1,200 requests in a minute, so some of them were refused for up to a minute. Busiest screens: Leads record pages (92%, 40 different records), Tasks (8%). Busiest requests: GET /api/leads/:id (30%). This usually means many pages were opened at once. A screen that keeps loading by itself, a browser add-on or a script can also cause it.",
+    );
+    expect(sent.data).toMatchObject({ userId: "u-1", activity });
+  });
+
+  it("leaves the busiest list out when nothing was counted", async () => {
+    mocks.queryOne.mockResolvedValueOnce({ id: "owner" }).mockResolvedValueOnce({ name: "Anisha Acharya" });
+    await alertAbuseThresholdCrossed("tenant-a", "GENERAL_USER", "user u-1", { userId: "u-1", limitPerMinute: 1200 });
+    const { message } = mocks.notify.mock.calls[0][0];
+    expect(message).not.toContain("Busiest");
+    expect(message).not.toContain("several times");
+  });
+
   it("still alerts, without a name, when the person can't be found", async () => {
     mocks.queryOne.mockResolvedValueOnce({ id: "owner" }).mockResolvedValueOnce(null);
     await alertAbuseThresholdCrossed("tenant-a", "GENERAL_USER", "user u-2", { userId: "u-2", limitPerMinute: 1200 });

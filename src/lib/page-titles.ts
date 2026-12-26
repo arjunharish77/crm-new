@@ -9,6 +9,7 @@ const APP = "Unnatify";
 
 const SECTIONS: Record<string, string> = {
   activities: "Activities",
+  "ai-requests": "AI requests",
   applications: "Applications",
   approvals: "Approvals",
   "automations-v2": "Automations",
@@ -50,6 +51,7 @@ const RECORD_NOUNS: Record<string, string> = {
 const PAGE_NAMES: Record<string, string> = {
   "api-keys": "API keys",
   "ai-assistant": "AI assistant",
+  "ai-apps": "AI apps",
   mfa: "Two-step verification",
   scim: "SCIM provisioning",
   gdpr: "Data privacy requests",

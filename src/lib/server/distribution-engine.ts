@@ -27,6 +27,7 @@ type TenantUser = {
 // narrow because withTransaction elsewhere expects its own AppUserContext shape, whose `role`
 // is a plain string (an unrelated concept), and widening the shared type would conflict with it.
 type ScopedActor = TenantUser & {
+  changeSource?: ChangeSource | null;
   teamId?: string | null;
   role?: { permissions?: any } | string | null;
 };
@@ -935,6 +936,8 @@ export async function executeReassignment(
     assignedById: actor.id,
     actorId: actor.id,
     previousOwnerId,
+    // A person's own change has none; an AI app, an API key or an automation is named in the history.
+    source: actor.changeSource ?? null,
   });
 
   if (tellPreviousOwner && previousOwnerId && previousOwnerId !== newOwner.id && previousOwnerId !== actor.id) {
@@ -995,7 +998,7 @@ export async function reassignRecordOwner(
       actionType: "DISTRIBUTION_REASSIGNMENT",
       targetType: entityType,
       targetId: entityId,
-      payload: { entityType, entityId, newOwnerId: input.newOwnerId, reason, ...(input.tellPreviousOwner === false ? { tellPreviousOwner: false } : {}) },
+      payload: { entityType, entityId, newOwnerId: input.newOwnerId, reason, ...(input.tellPreviousOwner === false ? { tellPreviousOwner: false } : {}), ...(user.changeSource ? { changeSource: user.changeSource } : {}) },
       reason,
     });
     return { pendingApproval: true as const, requestId };

@@ -38,6 +38,19 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-require-imports": "off",
     },
   },
+  // Tools for AI apps (docs/crm/modules/mcp.md) go through the CRM's own functions, where record access,
+  // field rules and the audit log are. A direct query here would skip all three.
+  {
+    files: ["src/mcp/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          group: ["@/lib/db", "@/lib/db/*", "@/lib/repositories/*", "pg", "next", "next/*", "../**/lib/db/*", "../**/lib/repositories/*"],
+          message: "An AI app's tool may not reach the database or a repository itself. Use or add a function in src/lib/server that checks access.",
+        }],
+      }],
+    },
+  },
   // Communications P1 (p1-1 Task P1-1.3, D01): the communications service and the shared
   // contracts package never import the CRM graph, Next.js or React. The contracts package also
   // stays free of database, queue and AWS clients. tests/communications-service/import-boundary

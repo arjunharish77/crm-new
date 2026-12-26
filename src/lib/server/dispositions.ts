@@ -14,6 +14,9 @@ import { logEvent } from "@/lib/server/logger";
 import { mergeDispositionWithCall } from "@/lib/telephony-call-status";
 import { BUILT_IN_KEYS, DISPOSITION_TARGET_FIELDS, dispositionFormFields, displayDispositionValue, effectiveFieldModes, effectiveLeadStatus, effectiveOpportunityStage, normalizeDispositionValue, type DispositionFieldMode } from "@/lib/call-disposition-fields";
 import { hideContactsInText, hideContactsInValue, maskLinkedColumns } from "@/lib/server/record-privacy";
+import { applyRecordScopeClause, orReportsClause } from "@/lib/server/record-scope";
+import { canReadRecordModule } from "@/lib/server/template-access";
+import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 
 type TenantUser = {
   id: string;
@@ -457,6 +460,35 @@ export type LogCallDispositionInput = {
   fieldValues?: Record<string, unknown> | null;
 };
 
+// Who may read a logged outcome: the person who logged it, their managers, and anyone who can open its lead
+// or opportunity (26 Dec 2026; before that, anyone in the workspace could read the latest 100). Someone who
+// can open every record sees every outcome, also one logged on a call without a record, and so does an admin
+// (the call centre's team list; the same rule as call logs). An outcome reached through one of its records
+// doesn't name the other one when the person can't open that.
+function callOutcomeScope(user: TenantUser, values: unknown[]): { where: string | null; leadName: string; opportunityTitle: string } {
+  const permissions = user.role && typeof user.role === "object" ? user.role.permissions : null;
+  const { isTenantAdmin, isPlatformAdmin } = user as { isTenantAdmin?: boolean; isPlatformAdmin?: boolean };
+  if (isTenantAdmin || isPlatformAdmin || isTenantAdminPermissions(permissions)) return { where: null, leadName: "l.name", opportunityTitle: "op.title" };
+  const readsLeads = canReadRecordModule(user as any, "LEAD");
+  const readsOpportunities = canReadRecordModule(user as any, "OPPORTUNITY");
+  const lead: string[] = [];
+  const opportunity: string[] = [];
+  if (readsLeads) applyRecordScopeClause(lead, values, user, "LEAD", 1, "l");
+  if (readsOpportunities) applyRecordScopeClause(opportunity, values, user, "OPPORTUNITY", 1, "op");
+  if (readsLeads && readsOpportunities && !lead.length && !opportunity.length) return { where: null, leadName: "l.name", opportunityTitle: "op.title" };
+
+  values.push((user as { recordScopeActorId?: string | null }).recordScopeActorId ?? user.id);
+  const me = values.length;
+  const author = `(cd."createdBy" = $${me}${orReportsClause(user, 'cd."createdBy"', me, 1)})`;
+  const leadOpen = readsLeads ? `(${["l.id is not null", ...lead].join(" and ")})` : "false";
+  const opportunityOpen = readsOpportunities ? `(${["op.id is not null", ...opportunity].join(" and ")})` : "false";
+  return {
+    where: `(${author} or ${leadOpen} or ${opportunityOpen})`,
+    leadName: `case when ${author} or ${leadOpen} then l.name end`,
+    opportunityTitle: `case when ${author} or ${opportunityOpen} then op.title end`,
+  };
+}
+
 export async function listCallDispositionsForTenant(
   user: TenantUser,
   filter: { leadId?: string | null; opportunityId?: string | null; callLogId?: string | null; createdBy?: string | null } = {},
@@ -481,9 +513,11 @@ export async function listCallDispositionsForTenant(
     conditions.push(`cd."createdBy" = $${values.length + 1}`);
     values.push(filter.createdBy);
   }
+  const scope = callOutcomeScope(user, values);
+  if (scope.where) conditions.push(scope.where);
   const rows = await query<any>(
     `select cd.*, o.name as "outcomeName", parent.name as "parentOutcomeName", g.name as "groupName",
-            l.name as "leadName", op.title as "opportunityTitle", op."opportunityTypeId"
+            ${scope.leadName} as "leadName", ${scope.opportunityTitle} as "opportunityTitle", op."opportunityTypeId"
      from "CallDisposition" cd
      left join "DispositionOutcome" o on o.id = cd."dispositionOutcomeId"
      left join "DispositionOutcome" parent on parent.id = o."parentOutcomeId"

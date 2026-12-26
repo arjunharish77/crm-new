@@ -28,7 +28,7 @@ import { getFavoriteRecords, getRecentRecords, type FavoriteRecord, type RecentR
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useVisibleSettingsPages } from "@/hooks/use-settings-pages";
 import { settingsGroupTitle } from "@/lib/settings-pages";
-import { ACCOUNT_PAGES } from "@/components/account/account-nav";
+import { useAccountPages } from "@/components/account/account-nav";
 
 // Extra words that find a My account page ("password" finds Sign-in & security).
 const ACCOUNT_KEYWORDS: Record<string, string[]> = {
@@ -37,6 +37,7 @@ const ACCOUNT_KEYWORDS: Record<string, string[]> = {
     "/dashboard/account/notifications": ["mute", "alerts"],
     "/dashboard/account/security": ["password", "two-factor", "2fa", "mfa", "sessions", "sign out", "devices"],
     "/dashboard/account/activity": ["audit", "history"],
+    "/dashboard/account/ai-apps": ["claude", "chatgpt", "ai", "connect", "connections"],
 };
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useClickToCall } from "@/hooks/use-click-to-call";
@@ -244,6 +245,7 @@ export function GlobalSearch({
     const isAdmin = !!user?.isTenantAdmin || !!user?.isPlatformAdmin;
     // Asked only once the box is open, so a page that never searches doesn't make the request.
     const settingsPages = useVisibleSettingsPages(open);
+    const accountPages = useAccountPages(open);
 
     const commands = useMemo<CommandDef[]>(() => {
         const list: CommandDef[] = [];
@@ -276,7 +278,7 @@ export function GlobalSearch({
         }
 
         if (visible.has("account-pages")) {
-            for (const page of ACCOUNT_PAGES) {
+            for (const page of accountPages) {
                 list.push({ id: `account:${page.href}`, label: page.title, keywords: ["my account", ...(ACCOUNT_KEYWORDS[page.href] ?? [])], icon: page.icon, group: "My account", perform: () => go(page.href) });
             }
         }
@@ -290,7 +292,7 @@ export function GlobalSearch({
         }
 
         return list;
-    }, [onCreateLead, onCreateOpportunity, onCreateActivity, onCreateTask, navigationItems, isAdmin, canAccessModule, router, onOpenChange, settingsPages, settingsItem]);
+    }, [onCreateLead, onCreateOpportunity, onCreateActivity, onCreateTask, navigationItems, isAdmin, canAccessModule, router, onOpenChange, settingsPages, settingsItem, accountPages]);
 
     // cmdk's own filter is off (shouldFilter={false} below): it kept a row's first keywords, so a
     // record found by phone after an email search was hidden. Records are already filtered by

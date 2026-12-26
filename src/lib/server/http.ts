@@ -11,6 +11,7 @@ import { RateLimitExceededError } from "@/lib/server/rate-limit";
 import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access-error";
 import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { PASSWORD_CHANGE_REQUIRED, PASSWORD_CHANGE_REQUIRED_MESSAGE, PasswordChangeRequiredError } from "@/lib/server/password-change-required";
+import { TaskLinkNotAllowedError } from "@/lib/server/task-link-error";
 import { UnsupportedFilterError } from "@/lib/query-filters";
 import { ReportTooLargeError } from "@/lib/server/report-too-large";
 
@@ -201,7 +202,7 @@ const MODULE_DISPLAY_NAMES: Record<string, string> = {
   DISTRIBUTION: "Lead distribution", PARTNERS: "Partners", PAYOUTS: "Payouts", GAMIFICATION: "Gamification",
   PRODUCT_CATALOG: "Product Catalog", COUNSELING: "Learning and Counseling Operations", TELEPHONY: "Telephony",
   SERVICE_DESK: "Service Desk", QUALITY_MANAGEMENT: "Quality Management", DATA_PLATFORM: "Data Platform",
-  MARKETPLACE: "Marketplace", DEVOPS_OPS: "DevOps & Ops",
+  MARKETPLACE: "Marketplace", DEVOPS_OPS: "DevOps & Ops", MCP: "AI apps and agents",
 };
 
 const DISPOSITION_SETTING_MESSAGES: Record<string, string> = {
@@ -237,6 +238,8 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof Error && error.message in DISPOSITION_SETTING_MESSAGES) return NextResponse.json({ code: "USER_MESSAGE", message: DISPOSITION_SETTING_MESSAGES[error.message] }, { status: error.message === "DISPOSITION_FIELD_NOT_FOUND" ? 404 : 400 });
   // Permission template actions, owner changes, notes on a view-only record (template-access.ts).
   if (error instanceof AccessDeniedError) return forbidden(error.userMessage);
+  // A task linked to a record or person the caller can't use (task-links.ts).
+  if (error instanceof TaskLinkNotAllowedError) return userMessage(error.userMessage, 400);
   // The last admin, your own account, a role in use (admin-guard.ts).
   if (error instanceof AdminChangeRefusedError) return userMessage(error.message, 409);
   // A report over more records than the server may hold at once (report-too-large.ts).

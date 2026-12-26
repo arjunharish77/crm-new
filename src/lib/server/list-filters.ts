@@ -13,7 +13,33 @@ export function listFilterColumns(user: TeamFilterViewer, table: '"Lead"' | '"Op
   const team: FilterColumnEntry = canFilterByOwnerTeam(user)
     ? { column: OWNER_TEAM_FIELD, kind: "select", expression: `(select owner."teamId"::text from "User" owner where owner.id = ${table}."ownerId")` }
     : { column: OWNER_TEAM_FIELD, kind: "select", subquery: { table, matchColumn: "id", recordType: "", enabled: () => false } };
-  return hideFilterColumns(user as FieldPermissionUser, table === '"Lead"' ? "leads" : "opportunities", new Map([...columns, [OWNER_TEAM_FIELD, team] as const, ...(customColumns ?? [])]));
+  return withoutHiddenContacts(user as FieldPermissionUser, hideFilterColumns(user as FieldPermissionUser, table === '"Lead"' ? "leads" : "opportunities", new Map([...columns, [OWNER_TEAM_FIELD, team] as const, ...(customColumns ?? [])])));
+}
+
+const NAME_FIELDS = new Set(["name", "company", "title"]);
+
+/**
+ * A phone number or email address typed into a name, a title or a custom field is shown as
+ * "[number hidden]" to someone who may not see contacts. A filter on such a field is compared without it
+ * too, or "name starts with 98" would give it away piece by piece (26 Dec 2026).
+ */
+function withoutHiddenContacts(user: FieldPermissionUser, columns: Map<string, FilterColumnEntry>): Map<string, FilterColumnEntry> {
+  const phone = isFieldHidden(user, "leads", "phone");
+  if (!phone && !isFieldHidden(user, "leads", "email")) return columns;
+  return new Map([...columns].map(([field, entry]): [string, FilterColumnEntry] => {
+    const custom = field.startsWith(CUSTOM_FIELD_PREFIX);
+    if (entry.hidden || entry.subquery || !(custom || NAME_FIELDS.has(field))) return [field, entry];
+    const column = entry.expression ?? `"${entry.column}"`;
+    if (entry.kind === "text") return [field, { ...entry, expression: searchableName(user, column) }];
+    // A number field holding a phone number: "greater than" would find it by halving.
+    if (entry.kind === "number" && phone) return [field, { ...entry, expression: `(select shown.value from (select ${column} as value) shown where abs(shown.value) < 1000000000)` }];
+    return [field, entry];
+  }));
+}
+
+/** A name, title or similar as this person may search it: without the numbers and addresses hidden from them. */
+export function searchableName(user: FieldPermissionUser, column: string) {
+  return searchableText(user, column);
 }
 
 // Fields picked from a list. Views an admin shares may filter by them ("Source is Google") for people
@@ -82,19 +108,31 @@ export function searchClause(conditions: Array<string | false | null | undefined
   return used.length ? `(${used.join(" or ")})` : "false";
 }
 
-/** A search for digits in free text finds a number that text hides, so such text isn't searched for them. */
+/**
+ * A search for digits in free text finds a number that text hides, so such text isn't searched for them.
+ * Digits of other scripts and an "@" count at once: they are only typed to find a number or an address.
+ */
 export function mayBeHiddenNumber(user: FieldPermissionUser, term: string) {
-  return isFieldHidden(user, "leads", "phone") && /\d{4}/.test(term.replace(/[\s().+-]/g, ""));
+  if (isFieldHidden(user, "leads", "phone") && (/\d{4}/.test(term.replace(/[\s().+-]/g, "")) || /(?![0-9])\p{Nd}/u.test(term))) return true;
+  return isFieldHidden(user, "leads", "email") && /[@＠]/.test(term);
 }
 
+// Ten digits or more with short gaps between them, in the scripts numbers are typed in here. Looser than
+// what is shown as hidden: a number somebody wrote in an odd way can't be found by its pieces either.
+const DIGIT = "0-9०-९০-৯੦-੯૦-૯୦-୯௦-௯౦-౯೦-೯൦-൯٠-٩۰-۹０-９";
+const NUMBER_SQL = `[${DIGIT}]([^[:alpha:]${DIGIT}]{0,5}[${DIGIT}]){9,}`;
+const EMAIL_SQL = "[[:alnum:]_.+-]+(([@＠]|[[:space:]]{0,1}[[(]at[])][[:space:]]{0,1})[[:alnum:]_-]+([.][[:alnum:]_-]+)*|[[:space:]]{0,1}[@＠][[:space:]]{0,1}[[:alnum:]_-]+([.][[:alnum:]_-]+)+)";
+
 /**
- * A free-text column as this person may search it: without the email addresses in it, and without its
- * own lead's name (`leadId` is that column), where those are hidden. Otherwise a search would confirm
- * whose address or name it is. Numbers are covered by mayBeHiddenNumber.
+ * A free-text column as this person may search it: without the phone numbers and email addresses in it,
+ * and without its own lead's name (`leadId` is that column), where those are hidden. Otherwise a search
+ * would confirm whose number, address or name it is, three digits at a time (26 Dec 2026). No question mark
+ * in the patterns: the filter builder (query-filters.ts, pushClause) puts values there.
  */
 export function searchableText(user: FieldPermissionUser, column: string, leadId?: string) {
   let text = column;
-  if (isFieldHidden(user, "leads", "email")) text = `regexp_replace(${text}, '[[:alnum:]_.+-]+@[[:alnum:]_-]+([.][[:alnum:]_-]+)+', ' ', 'g')`;
+  if (isFieldHidden(user, "leads", "email")) text = `regexp_replace(${text}, '${EMAIL_SQL}', ' ', 'gi')`;
+  if (isFieldHidden(user, "leads", "phone")) text = `regexp_replace(${text}, '${NUMBER_SQL}', ' ', 'g')`;
   if (leadId && isFieldHidden(user, "leads", "name")) text = `replace(${text}, coalesce((select btrim(named.name) from "Lead" named where named.id = ${leadId}), ''), ' ')`;
   return text;
 }

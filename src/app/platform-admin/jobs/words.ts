@@ -4,7 +4,7 @@ import { humanizeEnum } from "@/lib/display/status";
 // and error codes ("CUSTOM_REPORT_NOT_FOUND") in plain words. The stored name and code stay on screen
 // as small secondary text, because support searches the logs for them.
 
-const ACRONYMS: Record<string, string> = { sla: "SLA", sms: "SMS", api: "API", ai: "AI", ml: "ML", csv: "CSV", pdf: "PDF", id: "ID", ses: "SES", otp: "OTP", sso: "SSO" };
+const ACRONYMS: Record<string, string> = { sla: "SLA", sms: "SMS", api: "API", ai: "AI", ml: "ML", csv: "CSV", pdf: "PDF", id: "ID", ses: "SES", otp: "OTP", sso: "SSO", mcp: "MCP" };
 
 function words(value: string) {
     return value
@@ -62,6 +62,7 @@ const AREA_WORDS: Record<string, string> = {
     retention: "data retention",
     archive: "the recycle bin and archive clean-up",
     housekeeping: "clean-up",
+    mcp: "clean-up and reminders for AI apps",
     transfers: "recovery of stuck imports and exports",
     cases: "case deadlines, surveys and alerts",
     modules: "module trials and health checks",

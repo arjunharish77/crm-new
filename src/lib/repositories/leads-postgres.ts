@@ -16,8 +16,8 @@ import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { heldRecords, moveToRecycleBin } from "@/lib/server/recycle-bin";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
-import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry, type FilterValueKind } from "@/lib/query-filters";
-import { filterTimeZone, listFilterColumns, searchClause } from "@/lib/server/list-filters";
+import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, escapeLike, normalizeFilterGroups, type FilterColumnEntry, type FilterValueKind } from "@/lib/query-filters";
+import { filterTimeZone, listFilterColumns, searchableName, searchClause } from "@/lib/server/list-filters";
 import { hideLeadInText, isFieldHidden } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
@@ -373,11 +373,11 @@ export function appendWhere(where: { sql: string; values: unknown[] }, extra?: {
 export function applyLeadSearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser) {
   const term = typeof search === "string" ? search.trim() : "";
   if (!term) return where;
-  const values = [...where.values, `%${term}%`];
+  const values = [...where.values, `%${escapeLike(term)}%`];
   const n = values.length;
   const clause = searchClause([
     `$${n}::text is null`, // never true: keeps the term's type known when every searched field is hidden
-    ...["name", "email", "company"].filter((field) => !isFieldHidden(user, "leads", field)).map((field) => `${field} ilike $${n}`),
+    ...["name", "email", "company"].filter((field) => !isFieldHidden(user, "leads", field)).map((field) => `${field === "email" ? field : searchableName(user, field)} ilike $${n}`),
     term.replace(/\D/g, "").length >= 4 && !isFieldHidden(user, "leads", "phone") && `regexp_replace(coalesce(phone, ''), '\\D', '', 'g') like '%' || regexp_replace($${n}, '\\D', '', 'g') || '%'`,
   ]);
   return { sql: where.sql ? `${where.sql} and ${clause}` : `where ${clause}`, values };
@@ -395,7 +395,7 @@ const LEAD_SORTS: Record<string, string> = {
   lastActivityAt: '(select max(a."createdAt") from "Activity" a where a."leadId" = "Lead".id)',
 };
 function leadOrderBy(user: TenantUser, sort?: LeadListOptions["sort"]) {
-  const expression = sort?.id && !isFieldHidden(user, "leads", sort.id === "owner" ? "ownerId" : sort.id) ? LEAD_SORTS[sort.id] : undefined;
+  const expression = sort?.id && !isFieldHidden(user, "leads", sort.id === "owner" ? "ownerId" : sort.id) ? (sort.id === "name" ? `lower(${searchableName(user, "name")})` : LEAD_SORTS[sort.id]) : undefined;
   if (!expression) return '"createdAt" desc';
   return `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc`;
 }

@@ -52,7 +52,7 @@ Platform admins (separate `PlatformAdmin` membership, MFA required) run all work
 - UI-20: menu groups, plain words, environment and trial states, readable audit log: locally tested, browser checked, 23 Dec 2026. Open: domain and logo settings inside the workspace page.
 - Not-built modules (Counseling G4/MH-12, Quality Management, MCP server) and module-aware workers/seeders/datasets, usage telemetry, packaging and contract tests (platform-admin review 29 Sep; old checklist modules 14, 19, 21, 22 — verified 22 Dec 2026; DevOps module 20 is now mostly built: CI, deploy, rollback, Sentry, settings check).
 - Old Supabase-era admin pages `rate-limits`, `retention`, `usage`: settled 22 Dec 2026 — each now reads real API routes (`rate-limits/stats`, `retention/policy` + `retention/enforce`, `usage/overview`); a browser look is still owed.
-- Platform admins' 2FA enrolment on production (owner).
+- ~~Platform admins' 2FA enrolment on production~~ done (owner, 26 Dec 2026).
 
 ## Known issues / risks
 

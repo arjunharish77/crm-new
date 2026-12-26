@@ -310,7 +310,7 @@ export async function listCasesForTenant(user: TenantUser, filters: CaseFilters 
     const searched = [
       `$${pattern}::text is null`,
       !mayBeHiddenNumber(user as any, search) && `${searchableText(user as any, "subject")} ilike $${pattern}`,
-      !isFieldHidden(user as any, "leads", "name") && `coalesce("requesterName", '') ilike $${pattern}`,
+      !isFieldHidden(user as any, "leads", "name") && `${searchableText(user as any, `coalesce("requesterName", '')`)} ilike $${pattern}`,
       !isFieldHidden(user as any, "leads", "email") && `coalesce("requesterEmail", '') ilike $${pattern}`,
       number && `"caseNumber" = $${values.length}`,
     ].filter(Boolean);

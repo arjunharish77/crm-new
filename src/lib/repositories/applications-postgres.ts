@@ -4,12 +4,14 @@ import { query, queryOne, execute, type Queryable } from '@/lib/db/query';
 import { withTransaction } from '@/lib/db/transaction';
 import { assertModuleEnabled } from '@/lib/server/module-entitlements';
 import { assertStorageAvailable } from '@/lib/server/usage-limits';
-import { applyRecordScopeClause, orReportsClause, recordAccessLevel } from '@/lib/server/record-scope';
+import { addOpenLeadClause, applyRecordScopeClause, orReportsClause, recordAccessLevel } from '@/lib/server/record-scope';
 import { reportsTo } from '@/lib/server/reporting-line';
 import { applyLinkedRecordClause } from '@/lib/server/case-access';
 import { canUseApplications, type ApplicationActor } from '@/lib/application-access';
 import { pickApplicationOwner, type ApplicationImplied } from '@/lib/application-defaults';
 import { applicationRuleSchema, defaultApplicationRule, formatApplicationNumber } from '@/lib/application-numbering';
+import { escapeLike } from '@/lib/query-filters';
+import { searchableName } from '@/lib/server/list-filters';
 import { isFieldHidden, maskLinkedColumns, maskLinkedLead } from '@/lib/server/record-privacy';
 
 export class ApplicationError extends Error {
@@ -58,11 +60,15 @@ async function findApplication(user: ApplicationActor, applicationId: string, tx
     if (lock && !await queryOne(`select a.id from "Application" a where ${clauses.join(' and ')} for update`, values, tx)) return null;
     return queryOne<any>(`${selectApplication} where ${clauses.join(' and ')}`, values, tx);
 }
-/** `leadId` / `opportunityId`: that record's applications, with those of records merged into it. */
-export async function listApplications(user: ApplicationActor, search: string, page: number, options: { leadId?: string | null; opportunityId?: string | null; limit?: number } = {}) {
+/** `onlyOpenLeads`: an applicant is found and named only where this person can open the lead. `leadId` / `opportunityId`: that record's applications, with those of records merged into it. */
+export async function listApplications(user: ApplicationActor, search: string, page: number, options: { leadId?: string | null; opportunityId?: string | null; limit?: number; onlyOpenLeads?: boolean } = {}) {
     await assertApplicationAccess(user, 'read');
-    const values: unknown[] = [user.tenantId, `%${search.slice(0, 150)}%`];
-    const clauses = ['a."tenantId"=$1', `(a."applicationNumber" ilike $2${isFieldHidden(user as any, 'leads', 'name') ? '' : ' or l.name ilike $2'} or p.name ilike $2)`]; appScope(user, values, clauses);
+    const values: unknown[] = [user.tenantId, `%${escapeLike(search.slice(0, 150))}%`];
+    const nameHidden = isFieldHidden(user as any, 'leads', 'name');
+    const openLead: string[] = [];
+    if (options.onlyOpenLeads && !nameHidden) addOpenLeadClause(openLead, values, user, 'l');
+    const byName = nameHidden ? '' : ` or (${[`${searchableName(user as any, 'l.name')} ilike $2`, ...openLead].join(' and ')})`;
+    const clauses = ['a."tenantId"=$1', `(a."applicationNumber" ilike $2${byName} or p.name ilike $2)`]; appScope(user, values, clauses);
     if (options.leadId) applyLinkedRecordClause(clauses, values, user, 1, 'LEAD', options.leadId, 'a."leadId"');
     if (options.opportunityId) applyLinkedRecordClause(clauses, values, user, 1, 'OPPORTUNITY', options.opportunityId, 'a."opportunityId"');
     const limit = Math.min(200, Math.max(1, Math.floor(options.limit || 25)));
@@ -70,6 +76,11 @@ export async function listApplications(user: ApplicationActor, search: string, p
     const count = await queryOne<{ total: string }>(`select count(*)::text as total from (${selectApplication} where ${where}) x`, values);
     values.push(limit, (Math.max(1, page) - 1) * limit);
     const data = await query<any>(`${selectApplication} where ${where} order by a."createdAt" desc,a.id desc limit $${values.length - 1} offset $${values.length}`, values);
+    if (options.onlyOpenLeads && data.length) {
+        const leadValues: unknown[] = [user.tenantId, data.map((row) => row.leadId)]; const leadClauses = ['l."tenantId"=$1', 'l.id=any($2::text[])']; addOpenLeadClause(leadClauses, leadValues, user, 'l');
+        const open = new Set((await query<{ id: string }>(`select l.id from "Lead" l where ${leadClauses.join(' and ')}`, leadValues)).map((row) => row.id));
+        for (const row of data) if (!open.has(row.leadId)) row.applicantName = null;
+    }
     return { data: visibleApplications(user, data), total: Number(count?.total ?? 0), page, limit };
 }
 export async function applicationOptions(user: ApplicationActor, search: string, programId: string | null, leadId: string | null, opportunityId: string | null = null) {

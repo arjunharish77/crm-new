@@ -50,7 +50,7 @@ export function assertDemoPassword(urls: string[], password: { isDefault: boolea
 }
 
 // Voice bots and the catalogue modules that are not built yet stay off in the demo.
-export const DEMO_MODULES_OFF: readonly string[] = ["VOICE_BOT", ...NOT_BUILT_MODULE_KEYS];
+export const DEMO_MODULES_OFF: readonly string[] = ["VOICE_BOT", "MCP", ...NOT_BUILT_MODULE_KEYS];
 export function demoModuleSelection(catalogKeys: string[]): Record<string, boolean> {
     return Object.fromEntries(catalogKeys.map((key) => [key, !DEMO_MODULES_OFF.includes(key)]));
 }

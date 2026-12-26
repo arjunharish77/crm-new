@@ -3,11 +3,12 @@
 import * as React from "react";
 import {
     Activity, AtSign, AudioLines, BadgeDollarSign, BarChart3, BriefcaseBusiness, CheckSquare, Download, FileText, Globe, Inbox, LayoutDashboard,
-    LayoutList, LayoutTemplate, LifeBuoy, List, ListTodo, MailSearch, Megaphone, MessageCircle, MessagesSquare, Phone, Route, SlidersHorizontal, Star, Trophy, Users, WandSparkles,
+    LayoutList, LayoutTemplate, LifeBuoy, List, ListTodo, MailSearch, Megaphone, MessageCircle, MessagesSquare, Phone, Route, SlidersHorizontal, Sparkles, Star, Trophy, Users, WandSparkles,
     type LucideIcon,
 } from "lucide-react";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useWhatsAppChat } from "@/components/whatsapp/chat-provider";
+import { useAiRequests } from "@/hooks/use-ai-requests";
 import { useCommunicationsAccess } from "@/hooks/use-communications-access";
 import { useModuleAccess } from "@/hooks/use-module-access";
 import { apiFetch } from "@/lib/api";
@@ -21,7 +22,7 @@ import { useAuth } from "@/providers/auth-provider";
 
 // The pages this person can open, in menu order. The main menu and the search ("Go to") both read
 // this list, so a page has one name and one rule everywhere (UI review 23 Dec 2026, N2 and B5).
-export type NavigationItem = { name: string; href: string; icon: LucideIcon; keywords?: string[] };
+export type NavigationItem = { name: string; href: string; icon: LucideIcon; keywords?: string[]; count?: number };
 export type NavigationGroup = { title: string | null; items: NavigationItem[] };
 
 const COMMUNICATIONS_ICONS: Record<CommunicationsSectionKey, LucideIcon> = {
@@ -46,6 +47,8 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
     const { access: communications } = useCommunicationsAccess();
     // The WhatsApp inbox shows to whoever has the chat button: WhatsApp on for the workspace, and a role that may read chats.
     const { enabled: whatsAppInbox } = useWhatsAppChat();
+    // What AI apps asked this person to confirm; shown to whoever can get such requests.
+    const aiRequests = useAiRequests();
     const [partnerPayouts, setPartnerPayouts] = React.useState(true);
 
     React.useEffect(() => {
@@ -57,7 +60,7 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
 
     return React.useMemo(() => {
         const features = (user as any)?.features ?? {};
-        const visible = (entries: Entry[]): NavigationItem[] => entries.filter((entry) => entry.enabled !== false).map((entry) => ({ name: entry.name, href: entry.href, icon: entry.icon, ...(entry.keywords ? { keywords: entry.keywords } : {}) }));
+        const visible = (entries: Entry[]): NavigationItem[] => entries.filter((entry) => entry.enabled !== false).map((entry) => ({ name: entry.name, href: entry.href, icon: entry.icon, ...(entry.keywords ? { keywords: entry.keywords } : {}), ...(entry.count ? { count: entry.count } : {}) }));
 
         if (isPartner) {
             const items = visible([
@@ -85,6 +88,7 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
                 { name: "Tasks", href: "/dashboard/tasks", icon: CheckSquare, enabled: can("tasks") },
                 { name: "Activities", href: "/dashboard/activities", icon: Activity, enabled: can("activities") },
                 { name: "Approvals", href: "/dashboard/approvals", icon: Inbox, enabled: canSeeApprovals(user as any) },
+                { name: "AI requests", href: "/dashboard/ai-requests", icon: Sparkles, enabled: aiRequests.show, count: aiRequests.waiting, keywords: ["claude", "chatgpt", "ai apps", "confirm"] },
             ] },
             { title: "Sales", items: [
                 { name: "Leads", href: "/dashboard/leads", icon: Users, enabled: can("leads") },
@@ -130,5 +134,5 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
             // Settings is for admins (decision 8); everyone has My account in the account menu.
             settings: admin ? { name: "Settings", href: "/dashboard/settings", icon: SlidersHorizontal } : null,
         };
-    }, [user, isPartner, can, admin, serviceDeskEnabled, telephonyEnabled, voiceBotsEnabled, applicationsEnabled, marketingEnabled, journeysEnabled, communications, partnerPayouts, whatsAppInbox]);
+    }, [user, isPartner, can, admin, serviceDeskEnabled, telephonyEnabled, voiceBotsEnabled, applicationsEnabled, marketingEnabled, journeysEnabled, communications, partnerPayouts, whatsAppInbox, aiRequests]);
 }

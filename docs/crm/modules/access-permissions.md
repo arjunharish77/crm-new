@@ -15,6 +15,7 @@ Each user has a role (module levels per module: none / view / edit / full, plus 
   - Decide visibility with `isFieldHidden(user, module, field, typeId)` in `src/lib/server/record-privacy.ts`. Opportunity and activity fields can be hidden per type, so pass the record's type; without one, a field hidden for any type counts as hidden. Don't read `fieldPermissionMap(user, "opportunities")` without a type: it misses rules saved per type.
   - Hidden phones and emails are also taken out of free text (notes, messages, tasks, cases, notifications, history), shown as `[number hidden]` or `[email hidden]`, and put back when that person saves the edited text. A hidden lead name is taken out of that lead's own tasks. **Limit:** a name typed in any other free text can't be recognised and stays.
   - Search never uses a hidden field (`searchableText`, `mayBeHiddenNumber` in `src/lib/server/list-filters.ts`). Filters on hidden text, number and date fields match nothing, except "empty" and "not empty"; hidden pick-list fields still work inside shared views. Sorting by a hidden field falls back to the default order.
+  - Since 26 Dec 2026 (with the MCP work, implemented locally): numbers of ten digits or more are taken out of names, notes and titles before they are searched, so a piece of a hidden number finds nothing; `%` and `_` in a search box mean themselves; sorting by name or title ignores numbers in it; an opportunity is found by its lead's name, email or phone only when the person can open that lead.
   - Totals built from a hidden amount are hidden too, per opportunity type.
   - Notifications are masked when read. Search words someone typed are kept in the audit log as text, so a name there falls under the same limit. Email templates leave a hidden field empty for the sender.
   - The list of lead sources for voice bots is configuration, so it stays readable.
@@ -62,20 +63,20 @@ Each user has a role (module levels per module: none / view / edit / full, plus 
 
 ## Pending
 
-- UNext template "Sales User - Phone Masked": under enforcement that user can't create/edit/delete/import leads nor create/edit Call activities. **Owner ruling 16 Dec: "Normal sales rep"** — the owner ticks Lead View/Create/Edit and Call View/Create/Edit on the template (Delete/Import/Export as wanted); the phone-masking field rule stays. Pending: confirm the ticks were made (owner, browser).
+- UNext template "Sales User - Phone Masked": under enforcement that user can't create/edit/delete/import leads nor create/edit Call activities. **Owner ruling 16 Dec: "Normal sales rep"** — the owner ticks Lead View/Create/Edit and Call View/Create/Edit on the template (Delete/Import/Export as wanted); the phone-masking field rule stays. Confirmed by the owner 26 Dec 2026: all ticks made, the phone stays hidden.
 - Access check: some record routes have no demo record to try with (the script lists them with `--verbose`).
 - Customer-set security policy (their own MFA/password/session rules) (ADM-5; phase C).
 - One email can belong to only one workspace (adding an existing user elsewhere fails with a server error); Google/Microsoft sign-in (OIDC) then SAML (SAAS-3, MH-13; phase G) (audit §4.3, §7.2).
 - Sign-in history (B09): Account › Security lists a person's own recent sign-ins — built 23 Dec 2026, deployed 25 Dec 2026 (`b0b244f`).
 - Run the phase A plan's curl IP check before any customer enables the IP allowlist (phase-a HANDOFF §5).
-- Platform admins' 2FA enrolment on production (owner; phase-a HANDOFF, still listed as owed).
+- ~~Platform admins' 2FA enrolment on production~~ done (owner, 26 Dec 2026): on, backup codes saved; the owner is the only platform admin.
 - Background jobs rebuild the user without the MFA gate (phase A parked minor) (phase-a HANDOFF §6).
 - Case reading follows the role (review B1): built 23 Dec 2026, deployed 25 Dec 2026 (`b0b244f`). See [service-desk](service-desk.md#owner-decisions).
 - **Phase F blocker found 23 Dec 2026:** with row security enforced, platform admins can't turn on two-factor sign-in (`startMfaEnrollment` and its confirm step read `User` in a workspace scope; 401). Works in production today because row security isn't enforced (review B11).
 - Menu links and "You don't have access" messages (review B4–B6, B10): locally tested, browser checked, 23 Dec 2026; wait for the release.
 - Database row-level security enforcement (`ENFORCE_TENANT_RLS=true`, `crm_app` without BYPASSRLS) only after a full staging test (phase F; S5; D5). Known blockers: MfaBackupCode queries relying on bypass, F2 email column, `processDueAutomationJobs` context, linked-record names (phase A M5, since fixed), export downloads don't re-check access (messaging M-16, unverified).
 - Cross-module task permission scoping for partner users and case/applicant contexts (old checklist #31; verified 22 Dec 2026: not applicable until applicant/counselling contexts exist). Automated RBAC matrix test (#213) — [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
-- Browser checks: IP allowlist page, 2FA enrol (owner).
+- Browser check: IP allowlist page (owner).
 
 ## Known issues / risks
 

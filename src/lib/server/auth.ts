@@ -270,7 +270,7 @@ async function requireCurrentUserResolved(request?: Request) {
   // etc.) that fire far more often than real user actions and would make this hard to
   // calibrate without false positives. requireCurrentUser is what nearly every API route
   // actually calls to gate a real action.
-  await assertGeneralRateLimit(user);
+  await assertGeneralRateLimit(user, request);
   if (request) assertModuleAccessForRequest(user, request);
   if (request && user.isImpersonating) assertImpersonationAllowsRequest(request);
 
@@ -293,6 +293,9 @@ const IMPERSONATION_READ_ONLY_PREFIXES = [
   "/api/sessions",
   "/api/settings/api-keys",
   "/api/settings/security/networks",
+  // AI apps: who may connect, and what a person confirms for theirs.
+  "/api/settings/ai-apps",
+  "/api/ai-requests",
 ];
 
 export function impersonationBlocksRequest(method: string, pathname: string) {

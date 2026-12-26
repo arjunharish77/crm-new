@@ -190,7 +190,8 @@ describe("wiring", () => {
   });
 
   it("recent outcomes carry the lead and opportunity names", () => {
-    expect(read("src/lib/server/dispositions.ts")).toContain('l.name as "leadName", op.title as "opportunityTitle"');
+    // The names follow who may open the record (callOutcomeScope; scripts/linked-record-access-smoke.ts).
+    expect(read("src/lib/server/dispositions.ts")).toContain('${scope.leadName} as "leadName", ${scope.opportunityTitle} as "opportunityTitle"');
   });
 });
 

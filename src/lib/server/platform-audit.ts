@@ -68,6 +68,7 @@ const RETENTION_FIELDS = [
 ] as const;
 const USAGE_LIMIT_FIELDS = ["maxActiveUsers", "maxPartnerLogins", "maxStorageMb", "maxMonthlyMessages"] as const;
 const NETWORK_FIELDS = ["enforceIpRestrictions", "allowedIpRanges", "blockedIpRanges", "ipRestrictionsApplyToPartners"] as const;
+const MCP_APP_FIELDS = ["name", "clientId", "clientIdRule", "redirectUris", "loopback", "addressRanges", "isActive"] as const;
 const authEvent = (actors: readonly ActorKind[] = SELF): Rule => ({ actors, tenant: "forbidden", fields: [] });
 const tenantAdmin = (fields: readonly string[], reason = false): Rule => ({ actors: ADMIN, tenant: "required", tenantClient: true, reason, fields });
 const marketplace: Rule = { actors: ADMIN, tenant: "optional", fields: ["status", "trustLevel", "grantedPermissions", "versionStatus", "blockedTenantId"] };
@@ -140,6 +141,13 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   // queue's name is the target; a pause always has a reason.
   JOB_QUEUE_PAUSED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["paused", "heldJobs"] },
   JOB_QUEUE_RESUMED: { actors: ADMIN, tenant: "forbidden", fields: ["paused", "heldJobs"] },
+  // Super Admin › AI apps (src/lib/server/mcp/platform.ts): the emergency switch, the approved apps and the
+  // highest limits a workspace may set. Every one has a reason.
+  MCP_STOPPED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["stopped"] },
+  MCP_RESUMED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["stopped"] },
+  MCP_APP_ADDED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: MCP_APP_FIELDS },
+  MCP_APP_CHANGED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: MCP_APP_FIELDS },
+  MCP_LIMIT_CEILINGS_CHANGED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["requestsPerMinute", "recordsPerDay", "changesPerDay", "bulkRecords"] },
   // Platform-scoped approval requests (suspend, unsuspend, impersonation).
   PRIVILEGED_ACTION_REQUESTED: { actors: ADMIN, tenant: "optional", fields: ["actionType", "targetType", "targetId", "status"] },
   PRIVILEGED_ACTION_APPROVED: { actors: ADMIN, tenant: "optional", fields: ["actionType", "targetType", "targetId", "status"] },

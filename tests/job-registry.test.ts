@@ -53,6 +53,7 @@ describe("JOB_REGISTRY", () => {
         "telephony.expireRecordings",
         "retention.enforce",
         "archive.purge",
+        "mcp.upkeep",
         "housekeeping.run",
         "transfers.recoverStale",
         "communications.processSuppressionExpiry",
@@ -125,10 +126,10 @@ describe("JOB_REGISTRY", () => {
     expect(queueNames.size).toBe(4);
   });
 
-  it("totals 66 distinct job names across all four classes (62 recurring + 4 dynamic)", () => {
-    expect(Object.keys(JOB_REGISTRY)).toHaveLength(66);
+  it("totals 67 distinct job names across all four classes (63 recurring + 4 dynamic)", () => {
+    expect(Object.keys(JOB_REGISTRY)).toHaveLength(67);
     const recurringCount = Object.values(JOB_REGISTRY).filter((entry) => entry.isRecurring).length;
-    expect(recurringCount).toBe(62);
+    expect(recurringCount).toBe(63);
   });
 });
 

@@ -109,15 +109,17 @@ describe("filters can't test a hidden value", () => {
             expect(where.values).not.toContain("%+9198765%");
         }
         // Words still work, and so does everything for someone who sees phone numbers.
-        expect(activityWhere(phone, [{ field: "notes", operator: "contains", value: "fees" }] as any).sql).toContain('"notes" ilike');
+        expect(activityWhere(phone, [{ field: "notes", operator: "contains", value: "fees" }] as any).sql).toMatch(/regexp_replace\("notes", .* ilike \$2/);
         const open = activityWhere(everything, [{ field: "notes", operator: "contains", value: "+9198765" }] as any);
         expect(open.sql).toContain('"notes" ilike');
         expect(open.values).toContain("%+9198765%");
     });
 
     it("an activity's notes are compared without hidden email addresses", () => {
-        const where = activityWhere(contacts, [{ field: "notes", operator: "contains", value: "asha@mail" }] as any);
-        expect(where.sql).toContain('regexp_replace("notes"');
+        expect(activityWhere(contacts, [{ field: "notes", operator: "contains", value: "asha" }] as any).sql).toContain('regexp_replace("notes"');
+        // Typed with its "@" it can only be meant to find an address.
+        expect(activityWhere(contacts, [{ field: "notes", operator: "contains", value: "asha@mail" }] as any).sql).toMatch(/ and false$/);
+        expect(activityWhere(everything, [{ field: "notes", operator: "contains", value: "asha@mail" }] as any).sql).toContain('"notes" ilike');
     });
 
     it("a task's title follows the same rules, and its lead's hidden name is left out of the comparison", () => {

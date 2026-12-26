@@ -109,13 +109,14 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 | Platform admin, tenants, modules | [platform-admin.md](modules/platform-admin.md) | deployed |
 | Security and secrets | [security-secrets.md](modules/security-secrets.md) | deployed (G5 steps 1–5; step 6 due 15 Jan 2027) |
 | Branding and custom domains | [branding-domains.md](modules/branding-domains.md) | deployed; custom subdomains switched on 16 Dec; first live domain waiting on UNext DNS |
-| UI and design system | [ui-design-system.md](modules/ui-design-system.md) | review of 23 Dec 2026 built and browser checked, deployed 25 Dec 2026 (`b0b244f`); what is left per package is in the module doc |
+| UI and design system | [ui-design-system.md](modules/ui-design-system.md) | review of 23 Dec 2026 built and browser checked, deployed 25 Dec 2026 (`b0b244f`), production accepted by the owner 26 Dec 2026; what is left per package is in the module doc |
 | AI assistant, scoring, ML service | [ai-ml.md](modules/ai-ml.md) | AI assistant deployed; model scoring off |
+| MCP server: AI apps (Claude, ChatGPT) and automated agents | [mcp.md](modules/mcp.md) | implemented locally 26 Dec 2026, not committed; off for every workspace until switched on; migration 0213 not approved for production yet |
 | Rewards (gamification, payouts, commission) | [rewards.md](modules/rewards.md) | deployed |
 
 ## Status overview
 
-- **Production:** CRM `sha-b0b244f` (health output 25 Dec 2026 03:04 IST, rollback `sha-dfa57c8`: steps in the LEDGER entry), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8` (healthy), migrations through 0210. Committed since then and not deployed: `e686fb3` (26 Dec 2026, migrations 0211 and 0212, both approved): LEDGER, 25 and 26 Dec 2026.
+- **Production:** CRM `sha-b0b244f` (health output 25 Dec 2026 03:04 IST, production accepted by the owner 26 Dec 2026, rollback `sha-dfa57c8`: steps in the LEDGER entry), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8` (healthy), migrations through 0210. Committed since then and not deployed: `e686fb3` (26 Dec 2026, migrations 0211 and 0212, both approved) and `066fa87` (one check and docs), CI green: LEDGER, 25 and 26 Dec 2026.
 - **Working tree:** the owner committed and pushed everything on 26 Dec 2026 (`e686fb3`). The release is put off by the owner; no date yet.
 - **Program phases** (from the product readiness audit, 3 Dec 2026): A stop-ship — **done and deployed** (13 Dec); B operate safely — backups and restricted login done, the rest on hold; C first segment — partly done through Communications and branding; D usability, E admissions suite, F scale and foundations, G SMB and delighters — planned. After launch: Razorpay billing, the ML fix, the voice bot. Details: [BACKLOG.md](BACKLOG.md).
 - **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; WhatsApp (P4/P5) through Meta deployed 25 Dec, the second part committed (`e686fb3`), not deployed; P6 planned.

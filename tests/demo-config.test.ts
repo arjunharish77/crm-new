@@ -27,6 +27,7 @@ describe("demo workspace config", () => {
     const selection = demoModuleSelection(["LEADS", "TELEPHONY", "SERVICE_DESK", "VOICE_BOT", "COUNSELING", "QUALITY_MANAGEMENT", "DEVOPS_OPS", "PRODUCT_CATALOG"]);
     expect(selection).toEqual({ LEADS: true, TELEPHONY: true, SERVICE_DESK: true, VOICE_BOT: false, COUNSELING: false, QUALITY_MANAGEMENT: false, DEVOPS_OPS: false, PRODUCT_CATALOG: true });
     expect(DEMO_MODULES_OFF).toContain("VOICE_BOT");
+    expect(DEMO_MODULES_OFF).toContain("MCP");
   });
   it("uses DEMO_PASSWORD when set", () => {
     expect(demoPassword({})).toEqual({ password: DEFAULT_DEMO_PASSWORD, isDefault: true });

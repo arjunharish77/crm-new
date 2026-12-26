@@ -7,14 +7,14 @@ import { formatTenantDate, getTenantTimeZone } from "@/lib/server/date-format";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
-import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterValueKind } from "@/lib/query-filters";
+import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, escapeLike, normalizeFilterGroups, type FilterValueKind } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { deniedTypeIds } from "@/lib/template-actions";
 import { fieldPermissionMap } from "@/lib/field-permission-map";
 import { isLeadPhoneHiddenFor, maskCustomFieldsForUser, maskFieldsForUser, restoreCallNumberLines, sanitizeWritePayload, stripCallNumberLines } from "@/lib/server/field-permissions";
-import { freeTextFilters, hideFilterColumns, mayBeHiddenNumber, searchableText, searchClause } from "@/lib/server/list-filters";
+import { freeTextFilters, hideFilterColumns, mayBeHiddenNumber, searchableName, searchableText, searchClause } from "@/lib/server/list-filters";
 import { hideContactsInText, isFieldHidden, maskHistoryValue, restoreContactsInText } from "@/lib/server/record-privacy";
-import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
+import { addOpenLeadClause, applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { appendWhere } from "@/lib/repositories/leads-postgres";
 import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { writeAuditRow } from "@/lib/server/audit-write";
@@ -400,7 +400,7 @@ export async function listActivityIdsForTenant(user: TenantUser, filters: Activi
 }
 
 // strictFilters: refuse a filter that can't be applied instead of skipping it (Smart Views).
-export type ActivityListOptions = { search?: string | null; sort?: { id: string; desc: boolean } | null; strictFilters?: boolean; extraWhere?: { sql: string; values: unknown[] } | null };
+export type ActivityListOptions = { search?: string | null; sort?: { id: string; desc: boolean } | null; strictFilters?: boolean; extraWhere?: { sql: string; values: unknown[] } | null; /** By name, find only leads this person can open (AI apps, which don't get the others' names). */ onlyOpenLeads?: boolean };
 
 // Whitelisted sort columns only; anything else is newest first.
 const ACTIVITY_SORTS: Record<string, string> = {
@@ -413,15 +413,17 @@ const ACTIVITY_SORTS: Record<string, string> = {
 };
 
 // Notes, or the linked lead's name.
-export function applyActivitySearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser) {
+export function applyActivitySearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser, onlyOpenLeads = false) {
   const term = typeof search === "string" ? search.trim() : "";
   if (!term) return where;
-  const values = [...where.values, `%${term}%`];
+  const values = [...where.values, `%${escapeLike(term)}%`];
   const param = `$${values.length}`;
+  const openLeads: string[] = [];
+  if (onlyOpenLeads && !isFieldHidden(user, "leads", "name")) addOpenLeadClause(openLeads, values, user, "l");
   const clause = searchClause([
     `${param}::text is null`, // never true: keeps the term's type known when every searched field is hidden
     !isFieldHidden(user, "activities", "notes") && !mayBeHiddenNumber(user, term) && `${searchableText(user, "notes")} ilike ${param}`,
-    !isFieldHidden(user, "leads", "name") && `exists (select 1 from "Lead" l where l.id = "Activity"."leadId" and l.name ilike ${param})`,
+    !isFieldHidden(user, "leads", "name") && `exists (select 1 from "Lead" l where l.id = "Activity"."leadId" and ${[`${searchableName(user, "l.name")} ilike ${param}`, ...openLeads].join(" and ")})`,
   ]);
   return { sql: where.sql ? `${where.sql} and ${clause}` : `where ${clause}`, values };
 }
@@ -434,7 +436,7 @@ export async function listActivitiesForTenant(user: TenantUser, limit: number, f
   // listLeadsForTenant.
   const resolvedFilters = await substituteUserTokens(normalizeFilterGroups(filters) as ActivityFilterInput[], user);
   if (options.strictFilters) assertFilterGroupsSupported(resolvedFilters, ACTIVITY_FILTER_COLUMNS);
-  const where = appendWhere(applyActivitySearch(buildWhere(user, resolvedFilters), options.search, user), options.extraWhere);
+  const where = appendWhere(applyActivitySearch(buildWhere(user, resolvedFilters), options.search, user, options.onlyOpenLeads), options.extraWhere);
   const sortExpression = options.sort?.id && !isFieldHidden(user, "activities", options.sort.id) ? ACTIVITY_SORTS[options.sort.id] : undefined;
   const orderBy = sortExpression ? `${sortExpression} ${options.sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc` : '"createdAt" desc';
   const [countRow, activities] = await Promise.all([

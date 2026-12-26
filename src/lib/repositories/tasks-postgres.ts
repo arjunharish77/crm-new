@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, queryAsSystem } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
+import { auditMetadataFor } from "@/lib/change-source";
 import { withTransaction } from "@/lib/db/transaction";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { createUserNotification } from "@/lib/server/notifications";
@@ -100,15 +101,16 @@ export async function taskListWhere(user: TenantUser, groups: unknown) {
 }
 
 const TASK_SORTS: Record<string, string> = {
-  title: "lower(title)",
+  title: "title",
   dueAt: '"dueAt"',
   priority: "case upper(priority) when 'URGENT' then 4 when 'HIGH' then 3 when 'MEDIUM' then 2 when 'LOW' then 1 else 0 end",
   status: "status",
   owner: '(select lower(coalesce(u.name, u.email)) from "User" u where u.id = "Task"."ownerId")',
   createdAt: '"createdAt"',
 };
-function taskOrderBy(sort?: TaskFilters["sort"]) {
-  const expression = sort?.id ? TASK_SORTS[sort.id] : undefined;
+function taskOrderBy(user: TenantUser, sort?: TaskFilters["sort"]) {
+  // Sorted by what this person sees of the title: the order would give a hidden number away, digit by digit.
+  const expression = sort?.id === "title" ? `lower(${searchableText(user as any, "title", '"Task"."leadId"')})` : sort?.id ? TASK_SORTS[sort.id] : undefined;
   const fallback = '"dueAt" asc nulls last, "createdAt" desc, id asc';
   return expression ? `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, ${fallback}` : fallback;
 }
@@ -329,7 +331,7 @@ export async function listTasksPageForTenant(user: TenantUser, filters: TaskFilt
   const [countRows, rows] = await Promise.all([
     query<{ total: number }>(`select count(*)::int as total from "Task" ${where.sql}`, where.values),
     query<any>(
-      `select ${TASK_COLUMNS} from "Task" ${where.sql} order by ${taskOrderBy(filters.sort)} limit ${safeLimit} offset ${(safePage - 1) * safeLimit}`,
+      `select ${TASK_COLUMNS} from "Task" ${where.sql} order by ${taskOrderBy(user, filters.sort)} limit ${safeLimit} offset ${(safePage - 1) * safeLimit}`,
       where.values,
     ),
   ]);
@@ -346,8 +348,8 @@ export async function getTaskForTenant(user: TenantUser, id: string) {
 async function audit(user: TenantUser, action: string, taskId: string, before: unknown, after: unknown, diff: unknown) {
   await execute(
     `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
-     values ($1, $2, $3, $4, 'TASK', $5, $6, $7, $8, null, $9)`,
-    [randomUUID(), user.tenantId, user.id, action, taskId, before, after, diff, new Date().toISOString()],
+     values ($1, $2, $3, $4, 'TASK', $5, $6, $7, $8, $9, $10)`,
+    [randomUUID(), user.tenantId, user.id, action, taskId, before, after, diff, auditMetadataFor(user as any), new Date().toISOString()],
   );
 }
 

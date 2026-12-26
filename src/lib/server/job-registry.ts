@@ -223,6 +223,15 @@ const operationalEntries = makeRegistry({
     isTenantScoped: false,
     description: "Enforces data-retention policies across all tenants.",
   },
+  // MCP (26 Dec 2026).
+  "mcp.upkeep": {
+    name: "mcp.upkeep",
+    queueClass: "operational",
+    isRecurring: true,
+    repeatMs: 6 * 60 * 60 * 1000,
+    isTenantScoped: false,
+    description: "AI apps and agents: closes requests nobody confirmed, removes used-up codes, ended passes and year-old read entries, reminds people of agents about to end, and reads the server addresses ChatGPT publishes (mcp/daily.ts).",
+  },
   "housekeeping.run": {
     name: "housekeeping.run",
     queueClass: "operational",

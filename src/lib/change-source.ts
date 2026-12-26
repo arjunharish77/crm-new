@@ -6,7 +6,9 @@
 export type ChangeSourceKind =
   | "USER" | "AUTOMATION" | "JOURNEY" | "CAMPAIGN" | "WEB_FORM" | "IMPORT" | "TELEPHONY"
   | "MESSAGE_PROVIDER" | "VOICE_BOT" | "API_KEY" | "APP" | "INBOUND_WEBHOOK" | "SCIM"
-  | "ASSIGNMENT_RULE" | "WEBSITE_TRACKING" | "RETENTION" | "DEMO_DATA" | "SYSTEM";
+  | "ASSIGNMENT_RULE" | "WEBSITE_TRACKING" | "RETENTION" | "DEMO_DATA" | "SYSTEM"
+  // MCP (26 Dec 2026). AI_APP: a person, through Claude or ChatGPT. AI_AGENT: an automated agent.
+  | "AI_APP" | "AI_AGENT";
 
 export type ChangeSource = {
   kind: ChangeSourceKind;
@@ -24,7 +26,7 @@ export type ChangeActor = { text: string; href: string | null; kind: ChangeSourc
 const KINDS = new Set<ChangeSourceKind>([
   "USER", "AUTOMATION", "JOURNEY", "CAMPAIGN", "WEB_FORM", "IMPORT", "TELEPHONY", "MESSAGE_PROVIDER",
   "VOICE_BOT", "API_KEY", "APP", "INBOUND_WEBHOOK", "SCIM", "ASSIGNMENT_RULE", "WEBSITE_TRACKING",
-  "RETENTION", "DEMO_DATA", "SYSTEM",
+  "RETENTION", "DEMO_DATA", "SYSTEM", "AI_APP", "AI_AGENT",
 ]);
 
 // Ids the code uses for writes with no signed-in person: never a "User" row.
@@ -45,9 +47,9 @@ export function cleanSource(value: unknown): ChangeSource | null {
   return source;
 }
 
-// People act directly or through their API key; everything else is the CRM acting on its own.
+// People act directly, through their API key or through their AI app; everything else is the CRM acting on its own.
 export function isSystemSource(source: ChangeSource | null | undefined) {
-  return !!source && source.kind !== "USER" && source.kind !== "API_KEY";
+  return !!source && source.kind !== "USER" && source.kind !== "API_KEY" && source.kind !== "AI_APP";
 }
 
 // The value for "updatedBy"/"createdBy"-style user columns: null when no person made the change.
@@ -102,7 +104,7 @@ export function messageProviderSource(channel: string | null | undefined): Chang
 
 type Person = { name?: string | null; email?: string | null } | null | undefined;
 
-const ADMIN_ONLY_KINDS = new Set<ChangeSourceKind>(["API_KEY", "APP", "INBOUND_WEBHOOK", "SCIM", "ASSIGNMENT_RULE", "IMPORT"]);
+const ADMIN_ONLY_KINDS = new Set<ChangeSourceKind>(["API_KEY", "APP", "INBOUND_WEBHOOK", "SCIM", "ASSIGNMENT_RULE", "IMPORT", "AI_AGENT"]);
 
 function named(prefix: string, label: string | null | undefined) {
   return label ? `${prefix}: ${label}` : `${prefix} (deleted)`;
@@ -122,6 +124,7 @@ function hrefFor(source: ChangeSource): string | null {
     case "APP": return "/dashboard/settings/integrations/marketplace";
     case "SCIM": return "/dashboard/settings/access/provisioning";
     case "ASSIGNMENT_RULE": return "/dashboard/settings/automation/assignment-rules";
+    case "AI_AGENT": return "/dashboard/settings/integrations/ai-apps?section=agents";
     default: return null;
   }
 }
@@ -138,6 +141,7 @@ function sourceText(source: ChangeSource): string {
     case "APP": return named("App", source.label);
     case "INBOUND_WEBHOOK": return named("Inbound webhook", source.label);
     case "ASSIGNMENT_RULE": return source.label ? `Assignment rule: ${source.label}` : "Assignment rules";
+    case "AI_AGENT": return named("AI agent", source.label);
     case "TELEPHONY": return source.label ?? "Phone system (call update)";
     case "MESSAGE_PROVIDER": return source.label ?? "Message provider (delivery update)";
     case "SCIM": return "SCIM";
@@ -158,6 +162,8 @@ export function describeChangeSource(
     const impersonator = options.impersonator?.name || options.impersonator?.email;
     return { text: impersonator ? `${impersonator} (as ${name})` : name, href: null, kind: "USER", isPerson: true };
   }
+  // The person did it; the app they used is named beside them.
+  if (source.kind === "AI_APP") return { text: `${person?.name || person?.email || "Unknown user"} (with ${source.label || "an AI app"})`, href: null, kind: "AI_APP", isPerson: true };
   const href = hrefFor(source);
   const hidden = ADMIN_ONLY_KINDS.has(source.kind) && options.isAdmin === false;
   return { text: sourceText(source), href: hidden ? null : href, kind: source.kind, isPerson: source.kind === "API_KEY" };

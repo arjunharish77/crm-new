@@ -1,6 +1,7 @@
 import Redis from "ioredis";
 import { alertAbuseThresholdCrossed, type RateLimitSubject } from "@/lib/server/abuse-alerts";
 import { clientIpFromHeaders } from "@/lib/server/client-ip";
+import { activityCounters, summariseActivity } from "@/lib/server/request-activity";
 
 let client: Redis | null | undefined;
 
@@ -158,6 +159,34 @@ export class RateLimitExceededError extends Error {
   }
 }
 
+// 26 Dec 2026: production keeps no list of single requests, so an alert could not say what a person's
+// requests were. From this many in a minute on, each one adds to a short-lived count of its screen
+// and address (request-activity.ts), which the alert reads. Ordinary use never gets this far.
+const BUSY_FROM = 300;
+const busyKey = (userId: string) => `ratelimit-busy:${userId}`;
+
+async function countBusyActivity(userId: string, request: Request, expireSeconds: number) {
+  try {
+    const redis = getClient();
+    const counters = activityCounters(request);
+    if (!redis || !counters.length) return;
+    const key = busyKey(userId);
+    const batch = redis.multi();
+    for (const counter of counters) batch.hincrby(key, counter, 1);
+    await batch.expire(key, expireSeconds, "NX").exec();
+  } catch {
+    // Only a hint for the alert: never fails or changes the request.
+  }
+}
+
+async function readBusyActivity(userId: string) {
+  try {
+    return summariseActivity(await getClient()?.hgetall(busyKey(userId)));
+  } catch {
+    return null;
+  }
+}
+
 // "Abuse alerting": a rate limit merely blocking the offending request is silent by design
 // (checkRateLimit itself has no side effects beyond the counter) -- this is the separate,
 // explicit opt-in a caller makes when a REPEATED pattern of hits, not a single one, should
@@ -177,7 +206,7 @@ async function recordRateLimitViolation(tenantId: string | null, category: strin
     if (!results) throw new Error("Redis MULTI returned null (connection likely in a bad state)");
     const [[incrError, count]] = results as [[Error | null, number]];
     if (incrError) throw incrError;
-    if (count === 5) await alertAbuseThresholdCrossed(tenantId, category, detail, subject);
+    if (count === 5) await alertAbuseThresholdCrossed(tenantId, category, detail, subject && { ...subject, activity: await readBusyActivity(subject.userId) });
   } catch {
     // Best-effort, same fail-open philosophy as checkRateLimit itself.
   }
@@ -272,7 +301,7 @@ const CAPACITY_LARGEST_TENANT_ACTIVE_USERS = 250;
 const CAPACITY_REASONABLE_REQUESTS_PER_USER_PER_MINUTE = 20;
 const GENERAL_TENANT_LIMIT = CAPACITY_LARGEST_TENANT_ACTIVE_USERS * CAPACITY_REASONABLE_REQUESTS_PER_USER_PER_MINUTE;
 
-export async function assertGeneralRateLimit(user: { id: string; tenantId: string | null }) {
+export async function assertGeneralRateLimit(user: { id: string; tenantId: string | null }, request?: Request) {
   const userResult = await checkRateLimitWithAlert({
     key: `general:user:${user.id}`,
     limit: GENERAL_USER_LIMIT,
@@ -283,6 +312,8 @@ export async function assertGeneralRateLimit(user: { id: string; tenantId: strin
     subject: { userId: user.id, limitPerMinute: GENERAL_USER_LIMIT },
   });
   if (!userResult.allowed) throw new RateLimitExceededError(userResult.resetSeconds);
+  // Not awaited: the request doesn't wait for it.
+  if (request && GENERAL_USER_LIMIT - userResult.remaining > BUSY_FROM) void countBusyActivity(user.id, request, userResult.resetSeconds + 5);
 
   if (user.tenantId) {
     const tenantResult = await checkRateLimitWithAlert({

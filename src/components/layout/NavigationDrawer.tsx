@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { WorkspaceBrand } from '@/components/brand/tenant-brand';
+import { TabCount } from '@/components/ui/tabs';
 import { useNavigationItems, type NavigationItem } from './use-navigation-items';
 
 const drawerWidth = 224;
@@ -63,7 +64,7 @@ export function NavigationDrawer({ open, isMobile, toggleDrawer }: { open: boole
         const button = (
             <Link
                 href={item.href}
-                aria-label={item.name}
+                aria-label={item.count ? `${item.name}, ${item.count} waiting` : item.name}
                 aria-current={active ? "page" : undefined}
                 onClick={() => { if (isMobile) toggleDrawer(); }}
                 // Quiet navigation (UI/UX plan decision 24): the active item is a light grey fill
@@ -80,8 +81,9 @@ export function NavigationDrawer({ open, isMobile, toggleDrawer }: { open: boole
                     <Icon aria-hidden />
                 </span>
                 {labelVisible ? (
-                    <span className="truncate">{item.name}</span>
-                ) : null}
+                    <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                ) : item.count ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
+                {labelVisible && item.count ? <TabCount aria-hidden>{item.count}</TabCount> : null}
             </Link>
         );
 

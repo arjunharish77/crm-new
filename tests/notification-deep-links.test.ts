@@ -4,6 +4,12 @@ import { resolveNotificationLink } from "@/components/layout/notification-bell";
 // Gap checklist Module 10's tests bullet -- "notification deep links."
 describe("resolveNotificationLink", () => {
   it("links application reminders with encoded record IDs", () => { expect(resolveNotificationLink({entityType:"APPLICATION",entityId:"a/b"})).toBe("/dashboard/applications/a%2Fb"); });
+  it("opens an AI request, and the AI app activity for a limit", () => {
+    expect(resolveNotificationLink({ event: "MCP_REQUEST", requestId: "r/1" })).toBe("/dashboard/ai-requests?request=r%2F1");
+    expect(resolveNotificationLink({ event: "MCP_AGENT_ENDING", agentId: "a1" })).toBe("/dashboard/settings/integrations/ai-apps?section=agents");
+    expect(resolveNotificationLink({ event: "MCP_CONNECTED" })).toBe("/dashboard/account/ai-apps?section=connections");
+    expect(resolveNotificationLink({ event: "MCP_DAILY_LIMIT" })).toBe("/dashboard/settings/integrations/ai-apps?section=activity");
+  });
   it("returns null for null/undefined/non-object data", () => {
     expect(resolveNotificationLink(null)).toBeNull();
     expect(resolveNotificationLink(undefined)).toBeNull();

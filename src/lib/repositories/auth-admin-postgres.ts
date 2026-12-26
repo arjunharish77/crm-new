@@ -1,5 +1,4 @@
-import { COMMUNICATION_MODULE_KEYS } from "@/lib/communication-gates/registry";
-import { moduleStatusWhenNoRow } from "@/lib/module-availability";
+import { NO_ROW_MEANS_OFF_MODULE_KEYS, moduleStatusWhenNoRow } from "@/lib/module-availability";
 import { type TenantProvisioningInput, resolveTenantProvisioning, effectiveTenantFeatures, type PlatformModuleOption } from "@/lib/tenant-provisioning";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import type { AppUserContext } from "@/lib/db/context";
@@ -343,10 +342,10 @@ export async function getCurrentUserById(userId: string) {
     : [];
   // Unbuilt and platform-off modules read as DISABLED everywhere (module-availability.ts).
   const moduleAvailability = platformUnavailableModules();
-  // The Communications modules are the other way round: no row means off (moduleStatusWhenNoRow), so the
+  // The Communications modules and MCP are the other way round: no row means off (moduleStatusWhenNoRow), so the
   // browser is told, or it would offer pages the server refuses.
   const moduleEntitlements = {
-    ...Object.fromEntries(COMMUNICATION_MODULE_KEYS.map((key) => [key, moduleStatusWhenNoRow(key)])),
+    ...Object.fromEntries(NO_ROW_MEANS_OFF_MODULE_KEYS.map((key) => [key, moduleStatusWhenNoRow(key)])),
     ...Object.fromEntries(moduleEntitlementRows.map((row) => [row.moduleKey, row.status])),
     ...Object.fromEntries(Object.keys(moduleAvailability).map((key) => [key, "DISABLED"])),
   };

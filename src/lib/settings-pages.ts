@@ -3,6 +3,7 @@ import { Mail, MessageCircle, MessageSquareText } from "lucide-react"; // Messag
 import { PanelLeft, Trash2 } from "lucide-react"; // Record details (22 Dec 2026)
 import { FileDown, LogIn } from "lucide-react"; // Sign-in activity, Export activity (25 Dec 2026)
 import { UserSearch } from "lucide-react"; // Access check (25 Dec 2026)
+import { BotMessageSquare } from "lucide-react"; // AI apps and agents (26 Dec 2026)
 import {
     AudioLines, Bot, Boxes, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
     ImageUp, KeyRound, Layers, LayoutTemplate, LifeBuoy, ListChecks, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
@@ -112,6 +113,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 
     { group: "integrations", title: "Integrations", href: `${base}/integrations`, icon: PlugZap, description: "Webhooks, lead capture, imports, external push and connection health.", keywords: ["webhooks", "import", "csv", "lead capture", "external push", "health"] },
     { group: "integrations", title: "Marketplace", href: `${base}/integrations/marketplace`, icon: Store, description: "Apps you can install, and apps you build.", keywords: ["apps"], gate: { module: "MARKETPLACE" } },
+    { group: "integrations", title: "AI apps and agents", href: `${base}/integrations/ai-apps`, icon: BotMessageSquare, description: "Who may use the CRM from Claude or ChatGPT, which apps, and what they did.", keywords: ["claude", "chatgpt", "ai", "mcp", "assistant", "openai", "anthropic", "agent", "connections"], gate: { module: "MCP" } },
 
     { group: "analytics", title: "Annotations", href: `${base}/analytics/annotations`, icon: StickyNote, description: "Notes on report charts at a date, such as a campaign launch.", keywords: ["reports", "events"] },
     { group: "analytics", title: "Data catalog", href: `${base}/analytics/data-catalog`, icon: BookOpen, description: "The objects and fields reports can use.", keywords: ["reports", "fields", "schema"] },

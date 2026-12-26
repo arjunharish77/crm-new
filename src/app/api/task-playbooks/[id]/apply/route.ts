@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { assertTaskLinksAllowed } from "@/lib/server/task-links";
 import { applyTaskPlaybookForTenant } from "@/lib/repositories/task-playbooks-postgres";
 
 type Params = {
@@ -17,6 +18,7 @@ export async function POST(request: Request, { params }: Params) {
     if (!body || (!body.leadId && !body.opportunityId)) {
       return badRequest("Provide a leadId and/or opportunityId to apply the playbook to");
     }
+    await assertTaskLinksAllowed(user, { leadId: body.leadId, opportunityId: body.opportunityId });
     const result = await applyTaskPlaybookForTenant(user, id, {
       leadId: body.leadId ?? null,
       opportunityId: body.opportunityId ?? null,

@@ -163,6 +163,11 @@ export const PLATFORM_ACTION_LABELS: Record<string, string> = {
   COMMUNICATION_REPUTATION_SETTINGS_CHANGED: "Email reputation limits changed",
   JOB_QUEUE_PAUSED: "Job queue paused",
   JOB_QUEUE_RESUMED: "Job queue resumed",
+  MCP_STOPPED: "AI apps stopped everywhere",
+  MCP_RESUMED: "AI apps started again",
+  MCP_APP_ADDED: "AI app added",
+  MCP_APP_CHANGED: "AI app changed",
+  MCP_LIMIT_CEILINGS_CHANGED: "AI app limits changed",
 };
 export const platformActionLabel = (value: unknown) => lookup(PLATFORM_ACTION_LABELS, value);
 

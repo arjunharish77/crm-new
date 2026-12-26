@@ -34,6 +34,17 @@ class FakeRedis {
     if (!entry || entry.expiresAt <= Date.now()) return null;
     return String(entry.count);
   }
+  // Hashes, for the busiest screens and requests behind an alert.
+  hashes = new Map<string, Map<string, number>>();
+  async hincrby(key: string, field: string, by: number) {
+    const hash = this.hashes.get(key) ?? new Map<string, number>();
+    hash.set(field, (hash.get(field) ?? 0) + by);
+    this.hashes.set(key, hash);
+    return hash.get(field)!;
+  }
+  async hgetall(key: string) {
+    return Object.fromEntries([...(this.hashes.get(key) ?? [])].map(([field, count]) => [field, String(count)]));
+  }
   on() {}
 
   // F29 fix (WP11): checkRateLimit/recordRateLimitViolation now use a single MULTI/EXEC
@@ -58,6 +69,10 @@ class FakeRedis {
           await this.expire(key, seconds);
           return 1;
         });
+        return chain;
+      },
+      hincrby: (key: string, field: string, by: number) => {
+        ops.push(() => this.hincrby(key, field, by));
         return chain;
       },
       ttl: (key: string) => {
@@ -117,6 +132,7 @@ import {
 
 beforeEach(() => {
   fakeRedisInstance.store.clear();
+  fakeRedisInstance.hashes.clear();
   alertMocks.alertAbuseThresholdCrossed.mockClear();
 });
 
@@ -234,7 +250,29 @@ describe("assertGeneralRateLimit", () => {
     for (let i = 0; i < 5; i++) {
       await expect(assertGeneralRateLimit({ id: "user-9", tenantId: "tenant-a" })).rejects.toBeInstanceOf(RateLimitExceededError);
     }
-    expect(alertMocks.alertAbuseThresholdCrossed).toHaveBeenCalledWith("tenant-a", "GENERAL_USER", "user user-9", { userId: "user-9", limitPerMinute: 1200 });
+    expect(alertMocks.alertAbuseThresholdCrossed).toHaveBeenCalledWith("tenant-a", "GENERAL_USER", "user user-9", { userId: "user-9", limitPerMinute: 1200, activity: null });
+  });
+
+  it("adds the busiest screens and requests to that alert (26 Dec 2026)", async () => {
+    const request = (n: number) => new Request(`https://crm.example.test/api/leads/${n}0000000-aaaa-4bbb-8ccc-dddddddddddd?x=1`, {
+      headers: { referer: `https://crm.example.test/dashboard/leads/${n}0000000-aaaa-4bbb-8ccc-dddddddddddd` },
+    });
+    for (let i = 0; i < GENERAL_USER_LIMIT; i++) await assertGeneralRateLimit({ id: "busy-1", tenantId: null }, request(i % 4));
+    for (let i = 0; i < 5; i++) {
+      await expect(assertGeneralRateLimit({ id: "busy-1", tenantId: "tenant-a" }, request(0))).rejects.toBeInstanceOf(RateLimitExceededError);
+    }
+    const subject = alertMocks.alertAbuseThresholdCrossed.mock.calls[0][3];
+    expect(subject.activity).toEqual({
+      counted: 900,
+      pages: [{ page: "/dashboard/leads/:id", label: "Leads record pages", requests: 900, share: 100, different: 4 }],
+      actions: [{ action: "GET /api/leads/:id", requests: 900, share: 100 }],
+    });
+  });
+
+  it("counts nothing for ordinary use, so it costs nothing extra", async () => {
+    const redis = fakeRedisInstance;
+    for (let i = 0; i < 300; i++) await assertGeneralRateLimit({ id: "calm-1", tenantId: null }, new Request("https://crm.example.test/api/leads"));
+    expect([...redis.hashes.keys()].filter((key) => key.includes("calm-1"))).toEqual([]);
   });
 
   it("skips the per-tenant check entirely when the user has no tenant", async () => {

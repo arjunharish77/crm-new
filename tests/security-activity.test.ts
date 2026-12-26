@@ -294,7 +294,7 @@ describe("what was exported", () => {
     // (25 Dec 2026) added the five that left no audit line before.
     expect(Object.fromEntries(Object.entries(DIRECT_DOWNLOADS).map(([key, kind]) => [key, `${kind.action} ${kind.entityType} ${kind.format}`]))).toEqual({
       EMAIL_ANALYTICS: "EXPORT COMMUNICATION_ANALYTICS CSV", DASHBOARD_PDF: "EXPORT DASHBOARD_TAB PDF", PAYOUT_STATEMENT: "DOWNLOAD PAYOUT CSV",
-      PARTNER_INVOICE: "DOWNLOAD PARTNER_INVOICE PDF", IMPORT_REPORT: "DOWNLOAD IMPORT_JOB CSV", APP_DELIVERIES: "EXPORT MARKETPLACE_APP CSV",
+      PARTNER_INVOICE: "DOWNLOAD PARTNER_INVOICE PDF", IMPORT_REPORT: "DOWNLOAD IMPORT_JOB CSV", APP_DELIVERIES: "EXPORT MARKETPLACE_APP CSV", MCP_ACTIVITY: "EXPORT MCP_ACTIVITY CSV",
     });
     expect(["DASHBOARD_PDF", "PAYOUT_STATEMENT", "PARTNER_INVOICE", "IMPORT_REPORT", "APP_DELIVERIES"].map(exportModuleLabel)).toEqual(["Dashboards (PDF)", "Payout statements", "Partner invoices", "Import reports", "App delivery logs"]);
     // No two kinds share a record type and action, or one download would be counted as two kinds.
@@ -411,7 +411,7 @@ describe("the export queries", () => {
       expect(sql.text).not.toMatch(/"tenantId" = \$(?!1\b)/);
     }
     expect(count(exportSummarySql("tenant-a", RANGE).text, '"tenantId" = $1')).toBe(4);
-    expect(exportSummarySql("tenant-a", RANGE).values[3]).toEqual(["COMMUNICATION_ANALYTICS", "DASHBOARD_TAB", "PAYOUT", "PARTNER_INVOICE", "IMPORT_JOB", "MARKETPLACE_APP"]);
+    expect(exportSummarySql("tenant-a", RANGE).values[3]).toEqual(["COMMUNICATION_ANALYTICS", "DASHBOARD_TAB", "PAYOUT", "PARTNER_INVOICE", "IMPORT_JOB", "MARKETPLACE_APP", "MCP_ACTIVITY"]);
   });
 });
 

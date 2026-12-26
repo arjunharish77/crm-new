@@ -1,5 +1,5 @@
 import {
-    Archive, Boxes, Coins, Database, FileText, Gauge, Globe, HeartPulse, LayoutDashboard, Lock, Mail, OctagonAlert, Package, Route, ServerCrash, ShieldAlert, Star, Timer, UserCog, Users,
+    Archive, Bot, Boxes, Coins, Database, FileText, Gauge, Globe, HeartPulse, LayoutDashboard, Lock, Mail, OctagonAlert, Package, Route, ServerCrash, ShieldAlert, Star, Timer, UserCog, Users,
     type LucideIcon,
 } from "lucide-react";
 
@@ -11,6 +11,7 @@ export const PLATFORM_NAV_GROUPS: Array<{ title: string | null; items: Array<{ h
         { href: "/platform-admin/tenants", label: "Workspaces", icon: Users },
         { href: "/platform-admin/module-bundles", label: "Module bundles", icon: Boxes },
         { href: "/platform-admin/marketplace", label: "Marketplace", icon: Package },
+        { href: "/platform-admin/ai-apps", label: "AI apps", icon: Bot },
         { href: "/platform-admin/usage", label: "Usage", icon: Gauge },
     ] },
     { title: "Email", items: [

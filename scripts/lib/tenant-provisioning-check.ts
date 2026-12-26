@@ -48,7 +48,7 @@ export async function checkTenantProvisioning({ target, runtimeRole, a, b }: { t
     const modules = (await target.query('select "moduleKey",status,"updatedBy" from "TenantModuleEntitlement" where "tenantId"=$1 order by "moduleKey"', [id])).rows;
     assert.deepEqual(modules.map(row => row.moduleKey), catalog.map(row => row.key));
     for (const entry of catalog.filter(row => row.isCore)) assert.equal(modules.find(row => row.moduleKey === entry.key).status, "ENABLED");
-    for (const key of ["AI_COPILOT", "OPPORTUNITIES", "PAYOUTS", "VOICE_BOT", "COUNSELING", "QUALITY_MANAGEMENT", "DEVOPS_OPS"]) assert.equal(modules.find(row => row.moduleKey === key).status, "DISABLED");
+    for (const key of ["AI_COPILOT", "OPPORTUNITIES", "PAYOUTS", "VOICE_BOT", "COUNSELING", "QUALITY_MANAGEMENT", "DEVOPS_OPS", "MCP"]) assert.equal(modules.find(row => row.moduleKey === key).status, "DISABLED");
     assert.ok(modules.every(row => row.updatedBy === creator));
     const audit = (await target.query('select "performedBy",reason from "TenantModuleAuditLog" where "tenantId"=$1', [id])).rows;
     assert.equal(audit.length, catalog.length); assert.ok(audit.every(row => row.performedBy === creator && row.reason === "Initial tenant provisioning"));

@@ -14,14 +14,14 @@ import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { moveToRecycleBin } from "@/lib/server/recycle-bin";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
-import { assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
-import { filterTimeZone, listFilterColumns, searchClause } from "@/lib/server/list-filters";
+import { assertFilterGroupsSupported, buildGroupedFilterClause, escapeLike, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
+import { filterTimeZone, listFilterColumns, searchableName, searchClause } from "@/lib/server/list-filters";
 import { isFieldHidden } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { fieldPermissionMap, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
-import { applyRecordScopeClause } from "@/lib/server/record-scope";
+import { addOpenLeadClause, applyRecordScopeClause } from "@/lib/server/record-scope";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import type { ChangeSource } from "@/lib/change-source";
 import { writeAuditRow, writeDeleteAuditRows } from "@/lib/server/audit-write";
@@ -286,17 +286,20 @@ export type OpportunityListOptions = { search?: string | null; sort?: { id: stri
 export function applyOpportunitySearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser) {
   const term = typeof search === "string" ? search.trim() : "";
   if (!term) return where;
-  const values = [...where.values, `%${term}%`];
+  const values = [...where.values, `%${escapeLike(term)}%`];
   const n = values.length;
+  // Only a lead this person can open: the list leaves the others' names out, so a search can't confirm one.
+  const openLead: string[] = [];
+  addOpenLeadClause(openLead, values, user, "l");
   // Fields hidden from this person aren't searched, so a search can't confirm one.
   const onLead = searchClause([
-    ...["name", "email", "company"].filter((field) => !isFieldHidden(user, "leads", field)).map((field) => `l.${field} ilike $${n}`),
+    ...["name", "email", "company"].filter((field) => !isFieldHidden(user, "leads", field)).map((field) => `${field === "email" ? "l.email" : searchableName(user, `l.${field}`)} ilike $${n}`),
     term.replace(/\D/g, "").length >= 4 && !isFieldHidden(user, "leads", "phone") && `regexp_replace(coalesce(l.phone, ''), '\\D', '', 'g') like '%' || regexp_replace($${n}, '\\D', '', 'g') || '%'`,
   ]);
   const clause = searchClause([
     `$${n}::text is null`, // never true: keeps the term's type known when every searched field is hidden
-    !isFieldHidden(user, "opportunities", "title") && `title ilike $${n}`,
-    `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${onLead})`,
+    !isFieldHidden(user, "opportunities", "title") && `${searchableName(user, "title")} ilike $${n}`,
+    `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${[onLead, ...openLead].join(" and ")})`,
   ]);
   return { sql: where.sql ? `${where.sql} and ${clause}` : `where ${clause}`, values };
 }
@@ -313,7 +316,7 @@ const OPPORTUNITY_SORTS: Record<string, string> = {
 };
 function opportunityOrderBy(user: TenantUser, sort?: OpportunityListOptions["sort"]) {
   const field = sort?.id === "owner" ? "ownerId" : sort?.id === "stage" ? "stageId" : sort?.id;
-  const expression = sort?.id && field && !isFieldHidden(user, "opportunities", field) ? OPPORTUNITY_SORTS[sort.id] : undefined;
+  const expression = sort?.id && field && !isFieldHidden(user, "opportunities", field) ? (sort.id === "title" ? `lower(${searchableName(user, "title")})` : OPPORTUNITY_SORTS[sort.id]) : undefined;
   if (!expression) return '"createdAt" desc';
   return `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc`;
 }
