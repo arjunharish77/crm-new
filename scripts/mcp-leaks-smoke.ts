@@ -22,14 +22,17 @@ const EMAIL = "gita.leaks@smoke.invalid";
 const HIDDEN = "ZORBHIDDEN", COLLEAGUE = "ZORBCOLLEAGUE", ELSEWHERE = "ZORBELSEWHERE", SECRET = "ZORBPROVIDER";
 const NEVER = [HIDDEN, COLLEAGUE, ELSEWHERE, SECRET, "22233344", "822233344", "gita.leaks", "stack", "select ", "constraint", "postgres"];
 
-type Target = { lead: string; deal: string; activity: string; task: string; call: string; message: string; chat: string; view: string; user: string; team: string };
-type Lists = { opportunityType: string; stage: string; activityType: string; outcome: string };
+type Target = { lead: string; deal: string; activity: string; task: string; call: string; message: string; chat: string; view: string; user: string; team: string; case: string; application: string };
+type Lists = { opportunityType: string; stage: string; activityType: string; outcome: string; program: string; applicationStage: string; nextApplicationStage: string; caseType: string; casePriority: string; caseQueue: string; openCaseStatus: string; closedCaseStatus: string };
 
 /** What each tool is asked, for one set of records. Several lines: several ways in. */
+/** Everything a report can show of one kind of record, and a condition that asks for a hidden word. */
+const LISTED: Record<string, string[]> = { lead: ["name", "phone", "email", "source", "ownerId"], opportunity: ["title", "lead", "leadSource", "amount", "ownerId"], activity: ["typeId", "lead", "outcome", "opportunity"], task: ["title", "lead", "opportunity", "ownerId"], case: ["caseNumber", "subject", "lead", "opportunity", "ownerId"] };
+const designOfAll = (records: string) => ({ sets: [{ key: "all", label: "All", records, date: null }], figures: [{ set: "all", label: "Records", of: "count" }], tables: [{ title: "By month", set: "all", groupBy: [{ field: "createdAt", by: "month" }], measures: [{ label: "Records", of: "count" }] }], lists: [{ title: "List", set: "all", columns: LISTED[records] }] });
 const ARGS: Record<string, (t: Target, l: Lists) => Array<Record<string, unknown>>> = {
   who_am_i: () => [{}],
   search: () => [HIDDEN, COLLEAGUE, ELSEWHERE, "2233344", "gita.leaks", "Leaks"].map((query) => ({ query })),
-  fetch: (t) => [`lead:${t.lead}`, `opportunity:${t.deal}`, `activity:${t.activity}`, `task:${t.task}`].map((id) => ({ id })),
+  fetch: (t) => [`lead:${t.lead}`, `opportunity:${t.deal}`, `activity:${t.activity}`, `task:${t.task}`, `case:${t.case}`, `application:${t.application}`].map((id) => ({ id })),
   list_leads: (t) => [{ owner: t.user }, { search: HIDDEN }, { search: "2233344" }, { filters: [{ field: "customFields.budget", operator: "contains", value: "ZORB" }] }, { filters: [{ field: "phone", operator: "contains", value: "2233" }] }, { filters: [{ field: "email", operator: "contains", value: "gita" }] }],
   get_lead: (t) => [{ leadId: t.lead }],
   list_opportunities: (t) => [{ leadId: t.lead }, { owner: t.user }, { filters: [{ field: "lead.phone", operator: "contains", value: "2233" }] }],
@@ -48,11 +51,31 @@ const ARGS: Record<string, (t: Target, l: Lists) => Array<Record<string, unknown
   get_call_report: (t) => ["counsellor_day_summary", "counsellor_performance", "call_log", "calls_by_hour", "disposition_summary"].flatMap((report) => [{ report }, { report, person: t.user }]),
   list_views: () => [{}],
   open_view_tab: (t) => [{ view: t.view }],
+  create_view: (t) => [
+    { name: "Leaks view", tabs: [{ name: "Mine", records: "LEADS", filters: [{ field: "ownerId", value: t.user }] }] },
+    ...["customFields.budget", "phone", "email"].map((field) => ({ name: "Leaks view", tabs: [{ name: "Leads", records: "LEADS", filters: [{ field, operator: "contains", value: "ZORB" }] }] })),
+    { name: "Leaks view", tabs: [{ name: "Tasks", records: "TASKS", filters: [{ field: "leadId", value: t.lead }] }] },
+  ],
+  update_view: (t) => [{ view: t.view, name: "Leaks view" }],
+  list_email_templates: () => [{}],
+  get_email_template: () => [{ templateId: randomUUID() }],
+  save_email_template_draft: () => [{ name: "Leaks", subject: "Leaks", text: "Leaks" }],
+  list_campaigns: () => [{}],
+  get_campaign: () => [{ campaignId: randomUUID() }],
+  save_campaign_draft: (t) => [{ name: "Leaks", audienceView: t.view }],
+  list_likely_duplicates: () => [{}, { records: "OPPORTUNITIES" }],
+  find_incomplete_leads: () => [{}, { fields: ["source"] }, { fields: ["customFields.budget"] }, { fields: ["phone"] }],
   my_day: () => [{}],
   my_todo: () => [{ show: "all" }],
   list_reports: () => [{}],
   run_report: () => [], // Every report, below.
-  run_saved_report: () => [{ id: randomUUID() }],
+  run_saved_report: () => [{ id: randomUUID() }], // Saved designs are run in mcp-saved-reports-smoke.
+  describe_report_fields: () => ["lead", "opportunity", "activity", "task", "case"].map((records) => ({ records })),
+  try_report: (t) => [...["lead", "opportunity", "activity", "task", "case"].map((records) => ({ design: designOfAll(records) })), ...["lead", "opportunity", "activity", "task", "case"].map((records) => ({ design: designOfAll(records), owner: t.user }))],
+  save_report: () => [{ name: "Leaks report", design: designOfAll("lead") }],
+  change_report: () => [{ id: randomUUID(), name: "Leaks" }],
+  add_report_to_dashboard: () => [{ report: randomUUID(), part: "Leaks" }],
+  schedule_report_to_me: () => [{ report: "calls_by_hour", every: "WEEK", weekday: "MONDAY" }, { report: randomUUID(), every: "DAY" }],
   get_dashboard_numbers: (t) => [{}, { owner: t.user }],
   list_lead_statuses: () => [{}],
   list_opportunity_types: () => [{}],
@@ -81,10 +104,27 @@ const ARGS: Record<string, (t: Target, l: Lists) => Array<Record<string, unknown
   send_whatsapp_message: (t) => [{ leadId: t.lead, text: "Leaks" }],
   start_call: (t) => [{ recordType: "lead", recordId: t.lead }, { recordType: "opportunity", recordId: t.deal }],
   my_requests: () => [{}],
+  list_applications: (t, l) => [{ state: "ANY" }, { state: "ANY", owner: t.user }, { state: "ANY", leadId: t.lead }, { state: "ANY", opportunityId: t.deal }, { documents: "NEEDED" }, { documents: "NEEDED", search: "Leaks", programId: l.program }],
+  get_application: (t) => [{ applicationId: t.application }],
+  list_application_stages: (_, l) => [{}, { programId: l.program }],
+  create_application: (t, l) => [{ leadId: t.lead, programId: l.program, stageId: l.applicationStage }],
+  move_application_stage: (t, l) => [{ applicationId: t.application, stageId: l.nextApplicationStage, reason: "Leaks" }],
+  list_cases: (t) => [{ state: "ANY" }, { state: "ANY", owner: t.user }, { state: "ANY", leadId: t.lead }, { state: "ANY", opportunityId: t.deal }, { late: true }, { search: "Leaks" }],
+  get_case: (t) => [{ caseId: t.case }],
+  list_case_choices: () => [{}],
+  create_case: (t) => [{ subject: "Leaks case", leadId: t.lead }, { subject: "Leaks case", opportunityId: t.deal }],
+  update_case: (t, l) => [{ caseId: t.case, priorityId: l.casePriority }, { caseId: t.case, statusId: l.openCaseStatus }],
+  add_case_comment: (t) => [{ caseId: t.case, text: "Leaks" }],
+  reply_to_case: (t) => [{ caseId: t.case, text: "Leaks" }],
+  assign_case: (t, l) => [{ caseId: t.case, queueId: l.caseQueue, reason: "Leaks" }, { caseId: t.case, newOwner: t.user, reason: "Leaks" }],
+  close_case: (t, l) => [{ caseId: t.case, statusId: l.closedCaseStatus }],
+  why_access: (t) => [{ userId: t.user, recordType: "lead", recordId: t.lead }, { userId: t.user, recordType: "opportunity", recordId: t.deal }],
+  why_owner: (t) => [{ recordType: "lead", recordId: t.lead }, { recordType: "opportunity", recordId: t.deal }],
 };
 // These name one record: someone else's must be refused in the very words used for one that doesn't exist.
-const BY_RECORD = ["fetch", "get_lead", "get_opportunity", "get_task", "list_notes", "list_messages", "get_message", "read_chat", "get_timeline", "list_calls", "get_call", "open_view_tab", "update_lead", "create_opportunity", "update_opportunity",
-  "move_opportunity_stage", "log_activity", "add_note", "create_task", "update_task", "complete_task", "log_call_outcome", "update_records", "send_email", "list_whatsapp_templates", "send_whatsapp_message", "start_call"];
+const BY_RECORD = ["fetch", "get_lead", "get_opportunity", "get_task", "list_notes", "list_messages", "get_message", "read_chat", "get_timeline", "list_calls", "get_call", "open_view_tab", "update_view", "update_lead", "create_opportunity", "update_opportunity",
+  "move_opportunity_stage", "log_activity", "add_note", "create_task", "update_task", "complete_task", "log_call_outcome", "update_records", "send_email", "list_whatsapp_templates", "send_whatsapp_message", "start_call", "why_access", "why_owner",
+  "get_application", "create_application", "move_application_stage", "get_case", "create_case", "update_case", "add_case_comment", "reply_to_case", "assign_case", "close_case"];
 
 async function main() {
   const pool = localPool();
@@ -100,7 +140,7 @@ async function main() {
       await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) select $1, $2, key, 'ENABLED' from "PlatformModule" where key = $3 on conflict ("tenantId", "moduleKey") do update set status = excluded.status`, [randomUUID(), tenant, key]);
     }
     const [admin, stranger] = [await make.admin(tenantId), await make.admin(other)];
-    const rep = await make.person(tenantId, "rep", { recordAccess: "OWN" });
+    const rep = await make.person(tenantId, "rep", { recordAccess: "OWN", modules: { applications: { read: true, create: true, update: true } } });
     await q(`update "User" set name = $2 where id = $1`, [stranger.id, `${ELSEWHERE} admin`]);
     const template = randomUUID();
     await q(`insert into "PermissionTemplate" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Leaks', $3, now())`, [template, tenantId, JSON.stringify({ fieldPermissions: { lead: { budget: "hidden" } } })]);
@@ -117,7 +157,19 @@ async function main() {
       await q(`insert into "FieldDefinition" (id, "tenantId", "objectId", key, label, type, "isCustom", "isActive", "updatedAt") values ($1, $2, $3, 'budget', $4, 'TEXT', true, true, now())`, [field, tenant, kind.objects.lead, `${HIDDEN} label`]);
       await q(`insert into "DispositionGroup" (id, "tenantId", name) values ($1, $2, 'Reached')`, [group, tenant]);
       await q(`insert into "DispositionOutcome" (id, "tenantId", "groupId", name) values ($1, $2, $3, 'Interested')`, [outcome, tenant, group]);
-      lists.set(tenant, { opportunityType: kind.opportunityType, stage: kind.stages[1], activityType: kind.activityType, outcome });
+      const [catalog, university, program, applicationStage, nextApplicationStage] = Array.from({ length: 5 }, () => randomUUID());
+      const catalogWord = tenant === other ? ELSEWHERE : "Leaks";
+      await q(`insert into "ProductCatalog" (id, "tenantId", name) values ($1, $2, $3)`, [catalog, tenant, catalogWord]);
+      await q(`insert into "University" (id, "tenantId", "catalogId", name) values ($1, $2, $3, $4)`, [university, tenant, catalog, `${catalogWord} university`]);
+      await q(`insert into "Program" (id, "tenantId", "universityId", name) values ($1, $2, $3, $4)`, [program, tenant, university, `${catalogWord} program`]);
+      await q(`insert into "ApplicationStage" (id, "tenantId", "programId", name, "order") values ($1, $3, $4, 'New', 1), ($2, $3, $4, 'Review', 2)`, [applicationStage, nextApplicationStage, tenant, program]);
+      await q(`insert into "ApplicationChecklist" (id, "tenantId", "programId", name) values ($1, $2, $3, 'Transcript')`, [randomUUID(), tenant, program]);
+      const [caseType, casePriority, caseQueue, openCaseStatus, closedCaseStatus] = Array.from({ length: 5 }, () => randomUUID());
+      await q(`insert into "CaseType" (id, "tenantId", name) values ($1, $2, $3)`, [caseType, tenant, `${catalogWord} type`]);
+      await q(`insert into "CasePriority" (id, "tenantId", name) values ($1, $2, $3)`, [casePriority, tenant, `${catalogWord} priority`]);
+      await q(`insert into "CaseQueue" (id, "tenantId", name) values ($1, $2, $3)`, [caseQueue, tenant, `${catalogWord} queue`]);
+      await q(`insert into "CaseStatus" (id, "tenantId", name, category, "isClosedStatus") values ($1, $3, 'Open', 'OPEN', false), ($2, $3, 'Closed', 'CLOSED', true)`, [openCaseStatus, closedCaseStatus, tenant]);
+      lists.set(tenant, { opportunityType: kind.opportunityType, stage: kind.stages[1], activityType: kind.activityType, outcome, program, applicationStage, nextApplicationStage, caseType, casePriority, caseQueue, openCaseStatus, closedCaseStatus });
     }
     const records = async (by: Person, word: string, phone: string, email: string): Promise<Target> => {
       const said = `${word} call ${phone} or ${email}`;
@@ -139,7 +191,16 @@ async function main() {
       const filters = { conditions: [], logic: "AND" };
       const view = await as(by, () => createSavedViewForTenant(user, { name: `Leaks ${word}`, module: "LEADS", filters, tabs: [{ id: "t", name: `Tab ${word}`, module: "LEADS", filters, sort: null, columns: [], density: "comfortable" }] } as any)) as any;
       await q(`insert into "Team" (id, "tenantId", name, "updatedAt") values ($1, $2, $3, now())`, [team, by.tenantId, by.tenantId === tenantId ? `Leaks team ${team.slice(0, 6)}` : ELSEWHERE]);
-      return { lead, deal, activity, task, call, message, chat, view: view.id, user: by.id, team };
+      const [application, service, own] = [randomUUID(), randomUUID(), lists.get(by.tenantId)!];
+      await q(`insert into "Application" (id, "tenantId", "applicationNumber", "programId", "stageId", "leadId", "opportunityId", "ownerId") values ($1, $2, $3, $4, $5, $6, $7, $8)`, [application, by.tenantId, `APP ${word}`, own.program, own.applicationStage, lead, deal, by.id]);
+      await q(`insert into "ApplicationStageHistory" (id, "tenantId", "applicationId", "toStageId", "changedById", notes) values ($1, $2, $3, $4, $5, $6)`, [randomUUID(), by.tenantId, application, own.applicationStage, by.id, said]);
+      await q(`insert into "ApplicationDocument" (id, "tenantId", "applicationId", name, "fileStoragePath", "uploadStatus", "verificationStatus", "rejectionReason", comments) values ($1, $2, $3, 'Passport', $4, 'UPLOADED', 'REJECTED', $5, $5)`, [randomUUID(), by.tenantId, application, `${SECRET}/file`, said]);
+      await q(`insert into "Case" (id, "tenantId", "caseNumber", subject, description, "typeId", "statusId", "priorityId", "queueId", "ownerId", "requesterName", "requesterEmail", "requesterPhone", "relatedLeadId", "relatedOpportunityId", "resolutionNotes", "resolutionDueAt") values ($1, $2, (select coalesce(max("caseNumber"), 0) + 1 from "Case" where "tenantId" = $2), $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $3, now() - interval '1 hour')`,
+        [service, by.tenantId, `Leaks ${said}`, own.caseType, own.openCaseStatus, own.casePriority, null, by.id, `Leaks ${phone}`, email, phone, lead, deal]);
+      await q(`insert into "CaseComment" (id, "tenantId", "caseId", "authorId", body) values ($1, $2, $3, $4, $5)`, [randomUUID(), by.tenantId, service, by.id, said]);
+      await q(`insert into "CaseAssignmentLog" (id, "tenantId", "caseId", "assignedToId", "assignedById", reason) values ($1, $2, $3, $4, $4, $5)`, [randomUUID(), by.tenantId, service, by.id, said]);
+      await q(`insert into "CaseSurveyResponse" (id, "tenantId", "caseId", channel, "respondedAt", score, comment) values ($1, $2, $3, 'EMAIL', now(), 4, $4)`, [randomUUID(), by.tenantId, service, said]);
+      return { lead, deal, activity, task, call, message, chat, view: view.id, user: by.id, team, case: service, application };
     };
     const mine = await records(rep, "Gita", PHONE, EMAIL);
     const theirs = await records(admin, COLLEAGUE, "+919822200001", "colleague.leaks@smoke.invalid");
@@ -150,9 +211,9 @@ async function main() {
     // What must not move: every row of the colleague and of the other workspace.
     const picture = async () => {
       const parts: string[] = [];
-      for (const [table, key] of [["Lead", "lead"], ["Opportunity", "deal"], ["Activity", "activity"], ["Task", "task"], ["TelephonyCallLog", "call"]] as const) parts.push(...(await q(`select row_to_json(r)::text as line from "${table}" r where id = any($1) order by id`, [[theirs[key], outside[key]]])).rows.map((row: any) => row.line));
-      for (const table of ["Lead", "Opportunity", "Activity", "Task", "Note", "CallDisposition", "CommunicationOutbox", "McpActionRequest", "AuditLog"]) parts.push(`${table} ${(await q(`select count(*)::int as n from "${table}" where "tenantId" = $1`, [other])).rows[0].n}`);
-      for (const [table, column] of [["Note", "entityId"], ["Activity", "leadId"], ["Task", "leadId"], ["Opportunity", "leadId"], ["CallDisposition", "leadId"]]) parts.push(`${table} ${(await q(`select count(*)::int as n from "${table}" where "${column}" = any($1)`, [[...Object.values(theirs), ...Object.values(outside)]])).rows[0].n}`);
+      for (const [table, key] of [["Lead", "lead"], ["Opportunity", "deal"], ["Activity", "activity"], ["Task", "task"], ["TelephonyCallLog", "call"], ["Case", "case"], ["Application", "application"]] as const) parts.push(...(await q(`select row_to_json(r)::text as line from "${table}" r where id = any($1) order by id`, [[theirs[key], outside[key]]])).rows.map((row: any) => row.line));
+      for (const table of ["Lead", "Opportunity", "Activity", "Task", "Note", "CallDisposition", "CommunicationOutbox", "McpActionRequest", "AuditLog", "Case", "CaseComment", "Application", "ApplicationStageHistory"]) parts.push(`${table} ${(await q(`select count(*)::int as n from "${table}" where "tenantId" = $1`, [other])).rows[0].n}`);
+      for (const [table, column] of [["Note", "entityId"], ["Activity", "leadId"], ["Task", "leadId"], ["Opportunity", "leadId"], ["CallDisposition", "leadId"], ["Case", "relatedLeadId"], ["CaseComment", "caseId"], ["Application", "leadId"], ["ApplicationStageHistory", "applicationId"]]) parts.push(`${table} ${(await q(`select count(*)::int as n from "${table}" where "${column}" = any($1)`, [[...Object.values(theirs), ...Object.values(outside)]])).rows[0].n}`);
       return parts.join("\n");
     };
     const before = await picture();
@@ -215,7 +276,8 @@ async function main() {
     throw error;
   } finally {
     const all = [make.tenants];
-    for (const table of ["MarketingAttributionTouch", "CallDisposition", "TelephonyCallLog", "DispositionOutcome", "DispositionGroup", "WhatsAppMessage", "WhatsAppConversationRead", "WhatsAppConversation", "WhatsAppNumber", "WhatsAppConnection", "CommunicationDeliveryEvent", "CommunicationOutbox", "Note", "CustomFieldValue", "FieldDefinition", "AssignmentLog", "UserSession", "CustomReportVersion", "CustomReport", "Team"]) await q(`delete from public."${table}" where "tenantId" = any($1)`, all).catch((error) => console.error(table, error.message));
+    for (const table of ["CaseSurveyResponse", "CaseAssignmentLog", "CaseComment", "Case", "CaseQueue", "CaseSlaPolicy", "CaseType", "CasePriority", "CaseStatus", "ApplicationDocument", "ApplicationStageHistory", "Application", "ApplicationChecklist", "ApplicationStage", "ApplicationNumberCounter", "ApplicationNumberRule", "Program", "University", "ProductCatalog",
+      "MarketingAttributionTouch","CallDisposition", "TelephonyCallLog", "DispositionOutcome", "DispositionGroup", "WhatsAppMessage", "WhatsAppConversationRead", "WhatsAppConversation", "WhatsAppNumber", "WhatsAppConnection", "CommunicationDeliveryEvent", "CommunicationOutbox", "Note", "CustomFieldValue", "FieldDefinition", "AssignmentLog", "UserSession", "CustomReportVersion", "CustomReport", "Team"]) await q(`delete from public."${table}" where "tenantId" = any($1)`, all).catch((error) => console.error(table, error.message));
     await make.cleanUp();
   }
 }

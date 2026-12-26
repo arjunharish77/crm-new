@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
-import { deleteCustomReportForTenant, updateCustomReportForTenant } from "@/lib/server/crm";
+import { deleteCustomReportForTenant, getCustomReportForTenant, updateCustomReportForTenant } from "@/lib/server/crm";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
 
 export async function PATCH(
@@ -42,5 +42,18 @@ export async function DELETE(
       return badRequest("Advanced Reporting is not enabled for this workspace");
     }
     return serverError("Failed to delete custom report", error);
+  }
+}
+
+/** One saved report this person can open, for its page: what it is and how it was made. */
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const user = await requireCurrentUser(request);
+    const report = await getCustomReportForTenant(user, (await params).id);
+    return report ? NextResponse.json(report) : NextResponse.json({ message: "Report not found" }, { status: 404 });
+  } catch (error) {
+    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
+    if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) return badRequest("Advanced Reporting is not enabled for this workspace");
+    return serverError("Failed to fetch the report", error);
   }
 }

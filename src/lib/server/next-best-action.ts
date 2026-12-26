@@ -8,6 +8,7 @@ import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { getLeadForTenant, updateLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant, updateOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { createTaskForTenant } from "@/lib/repositories/tasks-postgres";
+import { canOpenLinked } from "@/lib/server/open-links";
 import { createActivityForTenant } from "@/lib/repositories/activities-postgres";
 import { addLeadsToLeadListForTenant } from "@/lib/repositories/lead-lists-postgres";
 import { createUserNotification } from "@/lib/server/notifications";
@@ -920,7 +921,7 @@ export async function listPendingApprovalsForManager(user: TenantUser) {
 
   return Promise.all(
     rows.map(async (row) => {
-      const record = row.recordType === "OPPORTUNITY"
+      const record = !(await canOpenLinked(user as any, row.recordType === "OPPORTUNITY" ? "OPPORTUNITY" : "LEAD", row.recordId)) ? null : row.recordType === "OPPORTUNITY"
         ? await getOpportunityForTenant(user, row.recordId).catch(() => null)
         : await getLeadForTenant(user, row.recordId).catch(() => null);
       const owner = row.ownerId ? ownerById.get(row.ownerId) : null;

@@ -1,4 +1,6 @@
 import { randomUUID } from "crypto";
+import { heldMessageColumn, TEXT_LEFT_OUT } from "@/lib/server/merged-fields";
+import { canUseModule } from "@/lib/module-access";
 import { addressSpellings } from "@/lib/lead-identity";
 import { execute, query, queryOne, queryAsSystem, type Queryable } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
@@ -21,6 +23,7 @@ import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { hideContactsInText, isFieldHidden, maskCaseForUser, restoreContactsInText, visibleAddress } from "@/lib/server/record-privacy";
 import { mayBeHiddenNumber, searchableText } from "@/lib/server/list-filters";
+import { auditMetadataFor, type ChangeSource } from "@/lib/change-source";
 
 // Gap checklist Module 16's app event bus, "case" event domain -- previously undelivered since
 // no automation-trigger-equivalent hook existed for Case at the time of that pass; confirmed
@@ -189,7 +192,7 @@ async function assignFromQueueRoundRobin(tenantId: string, queueId: string, clie
 async function writeCaseAuditLog(
   client: Queryable | undefined,
   tenantId: string,
-  actorId: string,
+  user: TenantUser,
   action: string,
   caseId: string,
   before: unknown,
@@ -198,8 +201,9 @@ async function writeCaseAuditLog(
   // AuditLog.userId must be a real User. System work (inbound messages, worker jobs) is
   // recorded against the case owner, else the workspace's first active user, and marked as
   // done by the system (the same rule as app writes and message activities).
-  let userId: string | null = isSystemActor({ id: actorId }) ? null : actorId;
-  let metadata: Record<string, unknown> | null = null;
+  let userId: string | null = isSystemActor(user) ? null : user.id;
+  // What it was made with, when it wasn't the person alone (their AI app, an AI agent, an API key).
+  let metadata: Record<string, unknown> | null = auditMetadataFor(user as { changeSource?: ChangeSource | null });
   if (!userId) {
     const fallback = await queryOne<{ id: string }>(
       `select coalesce(
@@ -209,7 +213,7 @@ async function writeCaseAuditLog(
     );
     if (!fallback?.id) return;
     userId = fallback.id;
-    metadata = { actor: "SYSTEM" };
+    metadata = { ...metadata, actor: "SYSTEM" };
   }
   await execute(
     `insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", before, after, diff, metadata, "createdAt")
@@ -238,6 +242,8 @@ export type CaseFilters = {
   // Cases linked to this lead or opportunity; blank means no filter.
   leadId?: string | null;
   opportunityId?: string | null;
+  // Only cases past a due date that hasn't been met: what the SLA job calls a breach (processCaseSlaEscalations).
+  late?: boolean;
   // Free text: matches the subject, the requester's name or email, or the case number ("#42" or "42").
   q?: string | null;
   sort?: { id: string; desc: boolean } | null;
@@ -289,6 +295,10 @@ export async function listCasesForTenant(user: TenantUser, filters: CaseFilters 
   }
   if (filters.state === "open") clauses.push('"closedAt" is null');
   else if (filters.state === "closed") clauses.push('"closedAt" is not null');
+  if (filters.late) {
+    clauses.push(`"slaPausedAt" is null and "statusId" in (select open.id from "CaseStatus" open where open."tenantId" = $1 and open."isClosedStatus" = false)
+      and (("firstRespondedAt" is null and "firstResponseDueAt" <= now()) or ("resolvedAt" is null and "resolutionDueAt" <= now()))`);
+  }
   const isDay = (value?: string | null): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
   if (isDay(filters.createdFrom) || isDay(filters.createdTo)) {
     const days = [isDay(filters.createdFrom) ? filters.createdFrom : "1970-01-01", isDay(filters.createdTo) ? filters.createdTo : "2999-12-31"];
@@ -387,8 +397,9 @@ export async function caseRequesterPhone(tenantId: string, value: unknown, clien
 // refused, with the same error for "missing" and "hidden". System callers (automations, inbound
 // email) skip this: they run as a workspace actor and createCaseForTenant must keep working.
 export async function assertCaseLinksVisible(user: TenantUser, input: Pick<CreateCaseInput, "relatedLeadId" | "relatedOpportunityId">) {
-  if (input.relatedLeadId && !(await getLeadForTenant(user, input.relatedLeadId).catch(() => null))) throw new Error("CASE_LINK_NOT_ACCESSIBLE");
-  if (input.relatedOpportunityId && !(await getOpportunityForTenant(user, input.relatedOpportunityId).catch(() => null))) throw new Error("CASE_LINK_NOT_ACCESSIBLE");
+  // The role's level for the module too, which the record's own function leaves to its route (27 Dec 2026).
+  if (input.relatedLeadId && (!canUseModule(user as any, "leads", "read") || !(await getLeadForTenant(user, input.relatedLeadId).catch(() => null)))) throw new Error("CASE_LINK_NOT_ACCESSIBLE");
+  if (input.relatedOpportunityId && (!canUseModule(user as any, "opportunities", "read") || !(await getOpportunityForTenant(user, input.relatedOpportunityId).catch(() => null)))) throw new Error("CASE_LINK_NOT_ACCESSIBLE");
 }
 
 // Also for the API route only: a case with no owner, no queue and no lead is for admins alone, so
@@ -403,6 +414,15 @@ export async function withCreatorAsOwnerIfUnreachable(user: TenantUser, input: C
   return { ...input, ownerId: user.id };
 }
 
+// A chosen type, priority, status, queue or owner must be this workspace's: ids are global keys, and the
+// database only checks that the row exists. Inactive types are not refused: an inbound address may still
+// default to one, and losing that email is worse.
+async function assertOwnChoices(tenantId: string, input: Partial<Record<"typeId" | "priorityId" | "statusId" | "queueId" | "ownerId", string | null>>) {
+  for (const [table, id] of [["CaseType", input.typeId], ["CasePriority", input.priorityId], ["CaseStatus", input.statusId], ["CaseQueue", input.queueId], ["User", input.ownerId]] as const) {
+    if (id && !(await queryOne(`select id from "${table}" where "tenantId" = $1 and id = $2`, [tenantId, id]))) throw new Error("CASE_CONFIG_INVALID");
+  }
+}
+
 export async function createCaseForTenant(user: TenantUser, rawInput: CreateCaseInput) {
   let input = rawInput;
   const tenantId = await assertServiceDeskEnabled(user);
@@ -414,10 +434,7 @@ export async function createCaseForTenant(user: TenantUser, rawInput: CreateCase
   const priorityId = input.priorityId || (await getDefaultCasePriorityId(tenantId));
   const statusId = input.statusId || (await getDefaultCaseStatusId(tenantId));
   if (!typeId || !priorityId || !statusId) throw new Error("CASE_CONFIG_MISSING");
-  // A chosen type/priority must be this workspace's (ids are global keys). Inactive types are not
-  // refused: an inbound address may still default to one, and losing that email is worse.
-  if (input.typeId && !(await queryOne('select id from "CaseType" where "tenantId" = $1 and id = $2', [tenantId, input.typeId]))) throw new Error("CASE_CONFIG_INVALID");
-  if (input.priorityId && !(await queryOne('select id from "CasePriority" where "tenantId" = $1 and id = $2', [tenantId, input.priorityId]))) throw new Error("CASE_CONFIG_INVALID");
+  await assertOwnChoices(tenantId, input);
 
   // An opportunity's case is also its lead's case, and the lead is the requester unless someone
   // else was named. Lookups use the caller's record access and field masking; a record the caller
@@ -427,7 +444,7 @@ export async function createCaseForTenant(user: TenantUser, rawInput: CreateCase
     if (opportunity?.leadId) input = { ...input, relatedLeadId: opportunity.leadId };
   }
   if (input.relatedLeadId && !input.requesterName?.trim()) {
-    const lead = await getLeadForTenant(user, input.relatedLeadId).catch(() => null);
+    const lead = canUseModule(user as any, "leads", "read") ? await getLeadForTenant(user, input.relatedLeadId).catch(() => null) : null;
     input = requesterFromLead(input, lead);
   }
 
@@ -470,7 +487,7 @@ export async function createCaseForTenant(user: TenantUser, rawInput: CreateCase
       );
     }
 
-    await writeCaseAuditLog(client, tenantId, user.id, "CREATE", id, null, row);
+    await writeCaseAuditLog(client, tenantId, user, "CREATE", id, null, row);
     return row;
   });
 
@@ -498,6 +515,7 @@ export async function updateCaseForTenant(user: TenantUser, id: string, input: U
   const tenantId = await assertServiceDeskEnabled(user);
   const existing = await queryOne<any>(`select ${CASE_COLUMNS} from "Case" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, id]);
   if (!existing) return null;
+  await assertOwnChoices(tenantId, { typeId: input.typeId, priorityId: input.priorityId, queueId: input.queueId });
 
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   for (const key of ["subject", "description", "typeId", "priorityId", "queueId", "resolutionNotes"] as const) {
@@ -535,7 +553,7 @@ export async function updateCaseForTenant(user: TenantUser, id: string, input: U
   );
   if (!updated) return null;
 
-  await writeCaseAuditLog(undefined, tenantId, user.id, "UPDATE", id, existing, updated);
+  await writeCaseAuditLog(undefined, tenantId, user, "UPDATE", id, existing, updated);
   const busEventType = (statusEventType ?? "CASE_UPDATED") as WebhookEventType;
   await runAutomationsForEvent(user, busEventType, "CASE", id, updated).catch(() => undefined);
   await emitCaseBusEvent(user.tenantId, busEventType, updated);
@@ -601,6 +619,7 @@ export async function assignCaseToUser(user: TenantUser, caseId: string, input: 
      values ($1,$2,$3,$4,$5,$6,$7,$8)`,
     [randomUUID(), tenantId, caseId, newOwner.id, actorUserId(user), existing.queueId, reason, now],
   );
+  await writeCaseAuditLog(undefined, tenantId, user, "UPDATE", caseId, existing, updated);
 
   if (input.tellPreviousOwner !== false && previousOwnerId && previousOwnerId !== newOwner.id && previousOwnerId !== user.id) {
     await createUserNotification({
@@ -726,7 +745,7 @@ export async function listCasePrioritiesForTenant(user: TenantUser) {
 // names and flags only. Admins keep the full, editable lists at the admin endpoints.
 // `isMember` says whether this person is in the queue: a case they put in another queue may leave
 // their own list, and the forms say so before saving.
-export async function listCaseCreateOptions(user: TenantUser): Promise<CaseCreateOptions & { queues: Array<{ id: string; name: string; isMember: boolean }> }> {
+export async function listCaseCreateOptions(user: TenantUser): Promise<Omit<CaseCreateOptions, "queues"> & { queues:Array<{ id: string; name: string; isMember: boolean }> }> {
   const tenantId = await assertServiceDeskEnabled(user);
   await ensureCaseDefaultsForTenant(tenantId);
   const types = await query<{ id: string; name: string }>('select id, name from "CaseType" where "tenantId" = $1 and "isActive" = true order by "order" asc, name', [tenantId]);
@@ -903,7 +922,7 @@ export async function pauseCaseSla(user: TenantUser, caseId: string) {
     [now, tenantId, caseId],
   );
   if (!updated) return existing; // a concurrent pause won; keep its start time
-  await writeCaseAuditLog(undefined, tenantId, user.id, "SLA_PAUSE", caseId, existing, updated);
+  await writeCaseAuditLog(undefined, tenantId, user, "SLA_PAUSE", caseId, existing, updated);
   await runAutomationsForEvent(user, "CASE_UPDATED", "CASE", caseId, updated).catch(() => undefined);
   await emitCaseBusEvent(user.tenantId, "CASE_UPDATED", updated);
   return updated;
@@ -940,7 +959,7 @@ export async function resumeCaseSla(user: TenantUser, caseId: string) {
     [elapsedMinutes, nextFirstResponseDueAt, nextResolutionDueAt, nowIso, tenantId, caseId],
   );
   if (!updated) return existing; // a concurrent resume already shifted the due dates
-  await writeCaseAuditLog(undefined, tenantId, user.id, "SLA_RESUME", caseId, existing, updated);
+  await writeCaseAuditLog(undefined, tenantId, user, "SLA_RESUME", caseId, existing, updated);
   await runAutomationsForEvent(user, "CASE_UPDATED", "CASE", caseId, updated).catch(() => undefined);
   await emitCaseBusEvent(user.tenantId, "CASE_UPDATED", updated);
   return updated;
@@ -1076,7 +1095,7 @@ export async function getCaseCommunicationHistoryForTenant(user: TenantUser, cas
   const recipients = addressSpellings([existing.requesterEmail, existing.requesterPhone]);
   const outbox = recipients.length
     ? await query<any>(
-        `select id, channel, recipient, subject, status, "sentAt", "createdAt" from "CommunicationOutbox"
+        `select id, channel, recipient, subject, status, "sentAt", "createdAt", ${heldMessageColumn(user as any, '"CommunicationOutbox"')} from "CommunicationOutbox"
          where "tenantId" = $1 and recipient = any($2::text[]) order by "createdAt" desc limit 50`,
         [tenantId, recipients],
       )
@@ -1103,7 +1122,7 @@ export async function getCaseCommunicationHistoryForTenant(user: TenantUser, cas
 
   return {
     events,
-    outbox: outbox.map((row) => ({ ...row, recipient: visibleAddress(user as any, row.recipient), subject: hideContactsInText(user as any, row.subject) })),
+    outbox: outbox.map(({ heldBack, ...row }) => ({ ...row, recipient: visibleAddress(user as any, row.recipient), subject: heldBack ? TEXT_LEFT_OUT : hideContactsInText(user as any, row.subject) })),
     suppressions: suppressions.map((row) => ({ ...row, address: visibleAddress(user as any, row.address) })),
     consent,
     previousCases: previousCases.map((row) => maskCaseForUser(user as any, row)),

@@ -1,4 +1,7 @@
 import { plainInterestLevel } from "@/lib/call-disposition-fields";
+import { aboutClosedLead, historyWithoutClosedNumbers } from "@/lib/server/closed-numbers";
+import { stripCallNumberLines } from "@/lib/server/field-permissions";
+import { heldMessageColumn, historyWithoutNotes, TEXT_LEFT_OUT, withReadableHistory } from "@/lib/server/merged-fields";
 import { query } from "@/lib/db/query";
 import { cleanSource, describeChangeSource, type ChangeActor } from "@/lib/change-source";
 import { statusDisplay } from "@/lib/display/status";
@@ -165,7 +168,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const noteIds = [...new Set([...ids("note"), ...pinnedNotes.map((note) => note.id)])];
   const tombstoneIds = ids("deleted");
 
-  const [activities, notes, tombstones, audits, calls, messages, customValues, types] = await Promise.all([
+  const [activities, notes, deletedRows, audits, calls, messages, customValues, types] = await Promise.all([
     query<any>(`select ${ACTIVITY_COLUMNS}, "latestEventAt", "latestEventType", "activitySortAt" from "Activity" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, activityIds]),
     query<any>(`select ${NOTE_COLUMNS} from "Note" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, noteIds]),
     query<AuditRowLike>(`select id, action, "entityType", "entityId", before, after, diff, metadata, "userId", "createdAt" from "AuditLog" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, tombstoneIds]),
@@ -177,11 +180,13 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       [tenantId, activityIds, noteIds],
     ),
     query<any>(`select id, "activityId"::text as "activityId", direction, "fromNumber", "toNumber", duration, "recordingUrl", "agentId", status from "TelephonyCallLog" where "tenantId" = $1 and "activityId"::text = any($2::text[])`, [tenantId, activityIds]),
-    query<any>(`select id, "activityId", channel, recipient, subject, body, status, dispatcher, "deliveryState", "senderIdentityId", "entryPoint", error, "acceptedAt", "snapshotId"
+    query<any>(`select id, "activityId", channel, recipient, subject, body, status, dispatcher, "deliveryState", "senderIdentityId", "entryPoint", error, "acceptedAt", "snapshotId", ${heldMessageColumn(user as any, '"CommunicationOutbox"')}
       from "CommunicationOutbox" where "tenantId" = $1 and "activityId" = any($2::text[])`, [tenantId, activityIds]),
     loadCustomFieldValues(tenantId, "ACTIVITY", activityIds),
     listActivityTypesForTenant(user as any),
   ]);
+
+  const tombstones = await withReadableHistory(user as any, deletedRows);
 
   // WhatsApp messages have an entry each; what it shows is read from the message (lead pages only: a chat belongs to a lead).
   const whatsApp = entityType === "LEAD" ? await loadTimelineMessages(user as never, tenantId, entityId, activityIds) : { canRead: false, byActivity: new Map() as Awaited<ReturnType<typeof loadTimelineMessages>>["byActivity"] };
@@ -210,18 +215,21 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
 
   const callByActivity = new Map(calls.map((row) => [row.activityId, row]));
   const messageByActivity = new Map(messages.map((row) => [row.activityId, row]));
+  // Activities about a lead this person can't open: its number and address stay out of them (closed-numbers.ts).
+  const closed = await aboutClosedLead(user as any, activities);
+  const closedIds = new Set(activities.filter((_, index) => closed[index]).map((row) => row.id));
   const auditsByEntity = new Map<string, AuditRowLike[]>();
-  for (const row of audits) auditsByEntity.set(row.entityId, [...(auditsByEntity.get(row.entityId) ?? []), row]);
+  for (const row of await historyWithoutClosedNumbers(user as any, audits)) auditsByEntity.set(row.entityId, [...(auditsByEntity.get(row.entityId) ?? []), row]);
   const leadHidden = ctx.hidden("LEAD", null);
   const contextLink = entityType === "LEAD" ? "leadId" : "opportunityId";
 
-  const commMessageFields = (message: any, activity: any): FeedField[] => {
+  const commMessageFields = (message: any, activity: any, leadClosed: boolean): FeedField[] => {
     const sender = message.senderIdentityId ? senderById.get(message.senderIdentityId) : null;
     return [
       ...field("Channel", "TEXT", "Email"),
       ...field("From", "TEXT", sender ? (sender.name ? `${sender.name} <${sender.address}>` : sender.address) : null),
-      ...(leadHidden.has("email") ? [] : field("To", "TEXT", message.recipient)),
-      ...field("Subject", "TEXT", message.subject),
+      ...(leadClosed || leadHidden.has("email") ? [] : field("To", "TEXT", message.recipient)),
+      ...field(message.heldBack ? "Message" : "Subject", "TEXT", message.subject),
       ...field("Delivery status", "TEXT", statusDisplay("delivery", activity.outcome ?? message.status).label),
       ...field("Latest activity", "TEXT", activity.latestEventType ? latestActivityWord(activity.latestEventType) : null),
       ...field("Accepted for delivery", "DATETIME", iso(message.acceptedAt)),
@@ -231,6 +239,16 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   };
 
   // Messages and notes as this person may read them.
+  // One that shows a field hidden from them has a sentence instead of its words (merged-fields.ts); the notes
+  // and saved changes of its activity repeat those words, except on the Communications path.
+  const heldNotes = new Set<string>();
+  for (const row of messages) {
+    if (!row.heldBack) continue;
+    row.subject = row.dispatcher === "COMM_SERVICE" ? TEXT_LEFT_OUT : null;
+    row.body = TEXT_LEFT_OUT;
+    if (row.dispatcher !== "COMM_SERVICE") heldNotes.add(row.activityId);
+  }
+  for (const id of heldNotes) auditsByEntity.set(id, (auditsByEntity.get(id) ?? []).map((row) => ({ ...row, before: historyWithoutNotes(row.before), after: historyWithoutNotes(row.after), diff: historyWithoutNotes(row.diff) })));
   for (const row of messages) { row.subject = ctx.clean(row.subject); row.body = ctx.clean(row.body); row.error = ctx.clean(row.error); }
   for (const row of notes.concat(pinnedNotes)) row.content = ctx.clean(row.content);
 
@@ -245,7 +263,8 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
         ...(entry.whatsapp ? { whatsapp: entry.whatsapp } : {}),
       };
     }
-    const activity = maskActivityForUser(user as any, { ...raw, outcomeLabel: dispositionOutcomes.get(raw.id) ?? null, customFields: customValues.get(raw.id) ?? {} });
+    const leadClosed = closedIds.has(raw.id);
+    const activity = maskActivityForUser(user as any, { ...raw, ...(leadClosed ? { notes: stripCallNumberLines(raw.notes) } : {}), ...(heldNotes.has(raw.id) ? { notes: null } : {}), outcomeLabel: dispositionOutcomes.get(raw.id) ?? null, customFields: customValues.get(raw.id) ?? {} });
     const type = typeById.get(activity.typeId);
     const call = callByActivity.get(activity.id);
     const message = messageByActivity.get(activity.id);
@@ -299,16 +318,16 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       } : {}),
       details: [
         ...field("Notes", "LONG_TEXT", notes),
-        ...(comm ? commMessageFields(comm, activity) : message ? [
+        ...(comm ? commMessageFields(comm, activity, leadClosed) : message ? [
           ...field("Channel", "TEXT", CHANNEL_LABEL[String(message.channel).toUpperCase()] ?? message.channel),
-          ...(leadHidden.has("email") || leadHidden.has("phone") ? [] : field("To", "TEXT", message.recipient)),
+          ...(leadClosed || leadHidden.has("email") || leadHidden.has("phone") ? [] : field("To", "TEXT", message.recipient)),
           ...field("Subject", "TEXT", message.subject),
           ...field("Message", "LONG_TEXT", message.body),
           ...field("Delivery status", "TEXT", statusDisplay("delivery", message.status).label),
         ] : []),
         ...(call ? [
           ...field("Direction", "TEXT", call.direction ? String(call.direction).charAt(0) + String(call.direction).slice(1).toLowerCase() : null),
-          ...(leadHidden.has("phone") ? [] : [...field("From", "TEXT", phone(call.fromNumber, ctx)), ...field("To", "TEXT", phone(call.toNumber, ctx))]),
+          ...(leadClosed || leadHidden.has("phone") ? [] : [...field("From", "TEXT", phone(call.fromNumber, ctx)), ...field("To", "TEXT", phone(call.toNumber, ctx))]),
           ...field("Agent", "TEXT", agent),
           ...field("Duration", "DURATION", call.duration ?? null),
           ...(call.recordingUrl ? [{ label: "Recording", type: "TEXT" as const, value: "Play recording", href: `/api/telephony/call-recordings/${encodeURIComponent(call.id)}/media` }] : []),

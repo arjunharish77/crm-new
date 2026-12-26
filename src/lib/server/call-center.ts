@@ -2,9 +2,11 @@ import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { getTenantTodayRange } from "@/lib/server/date-format";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query } from "@/lib/db/query";
+import { canUseModule } from "@/lib/module-access";
 import { listCallDispositionsForTenant } from "@/lib/server/dispositions";
 import { listAgentAvailabilityForTenant } from "@/lib/server/agent-availability";
 import { getCallQueueHealthForTenant } from "@/lib/server/call-queues";
+import { closeLinkedColumns } from "@/lib/server/open-links";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 import { hideContactsInText, maskLinkedColumns, maskLinkedLead, maskLinkedOpportunity } from "@/lib/server/record-privacy";
@@ -127,14 +129,16 @@ export async function getCallCenterWorkspaceForTenant(user: TenantUser) {
     listCalls(tenantId, user.id, "LIVE", 20),
     listCalls(tenantId, user.id, "MISSED_TODAY", 20),
     listCallbacksDue(tenantId, user.id, 20),
-    listMyOpenLeads(tenantId, user.id, 5),
-    listMyOpenOpportunities(tenantId, user.id, 5),
+    canUseModule(user as any, "leads", "read") ? listMyOpenLeads(tenantId, user.id, 5) : [],
+    canUseModule(user as any, "opportunities", "read") ? listMyOpenOpportunities(tenantId, user.id, 5) : [],
     listCallDispositionsForTenant(user, { createdBy: user.id }),
   ]);
 
   // These lists are read straight from the tables: phone numbers are left out here for a user who
   // may not see them (hidden phone numbers); call-backs then go by record or call id.
   // Names and titles follow the same field rules (23 Dec 2026).
+  // A record this person can't open isn't named (27 Dec 2026).
+  const open = <T extends Record<string, any>>(rows: T[]) => closeLinkedColumns(user as any, rows, { lead: ["leadName", "leadPhone"], opportunity: ["opportunityTitle"] });
   const names = <T extends Record<string, any>>(rows: T[]) => maskLinkedColumns(user as any, rows, { lead: { leadName: "name" }, opportunity: { opportunityTitle: "title" }, opportunityType: "opportunityTypeId" });
   const calls = <T extends Record<string, any>>(rows: T[]) => names(hidePhoneColumnsFor(user as any, rows));
   const callbacks = <T extends Record<string, any>>(rows: T[]) => names(hidePhoneColumnsFor(user as any, rows, ["leadPhone"])).map((row) => ({ ...row, nextAction: hideContactsInText(user as any, row.nextAction) }));
@@ -149,14 +153,14 @@ export async function getCallCenterWorkspaceForTenant(user: TenantUser) {
       listCallDispositionsForTenant(user, {}),
       getCallQueueHealthForTenant(user),
     ]);
-    team = { liveCalls: calls(liveCalls), missedCallsToday: calls(missedCallsToday), callbacksDue: callbacks(callbacksDue), agentAvailability, recentDispositions: recentDispositions.slice(0, 20), queueHealth };
+    team = { liveCalls: calls(await open(liveCalls)), missedCallsToday: calls(await open(missedCallsToday)), callbacksDue: callbacks(await open(callbacksDue)), agentAvailability, recentDispositions: recentDispositions.slice(0, 20), queueHealth };
   }
 
   return {
     isSupervisor,
-    myLiveCalls: calls(myLiveCalls),
-    myMissedCallsToday: calls(myMissedCallsToday),
-    myCallbacksDue: callbacks(myCallbacksDue),
+    myLiveCalls: calls(await open(myLiveCalls)),
+    myMissedCallsToday: calls(await open(myMissedCallsToday)),
+    myCallbacksDue: callbacks(await open(myCallbacksDue)),
     myOpenLeads: hidePhoneColumnsFor(user as any, myOpenLeads, ["phone"]).map((lead) => maskLinkedLead(user as any, lead)),
     myOpenOpportunities: myOpenOpportunities.map((opportunity) => maskLinkedOpportunity(user as any, opportunity)),
     myRecentDispositions: myRecentDispositions.slice(0, 20),

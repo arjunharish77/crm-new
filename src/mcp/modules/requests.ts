@@ -48,7 +48,7 @@ const ownerNow = (row: any) => (row.ownerId ? String(row.ownerName || "Someone e
 // ---- Email -------------------------------------------------------------------------------------------------
 
 /** Plain text as the CRM's own email document: paragraphs, and line breaks inside them. */
-function emailDocument(text: string) {
+export function emailDocument(text: string) {
   const paragraphs = text.replace(/\r\n?/g, "\n").split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
   return {
     type: "doc", content: paragraphs.map((part) => ({

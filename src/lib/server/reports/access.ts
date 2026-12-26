@@ -1,4 +1,5 @@
 import { canSeeReport, reportAudience } from "@/lib/report-access";
+import { reportStatus } from "@/lib/report-catalog";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
 
 // Owner decision Q4 (23 Dec 2026): who sees which built-in report. The rule itself is in
@@ -8,6 +9,7 @@ import { AccessDeniedError } from "@/lib/server/module-access-error";
 
 export const REPORT_ACCESS_DENIED = "REPORT_ACCESS_DENIED";
 export const REPORT_ACCESS_MESSAGE = "Your role can't open this report. Ask an admin if you need it.";
+export const REPORT_OFF_MESSAGE = "This report is switched off in this workspace.";
 
 export type ReportViewer = {
   id: string;
@@ -27,8 +29,10 @@ export function isSystemReportCaller(user: ReportViewer) {
 }
 
 export function assertReportAccess(user: ReportViewer, reportKey: string) {
-  if (isSystemReportCaller(user) || canSeeReport(user, reportKey)) return;
-  throw new AccessDeniedError(REPORT_ACCESS_MESSAGE, REPORT_ACCESS_DENIED);
+  if (isSystemReportCaller(user)) return;
+  if (!canSeeReport(user, reportKey)) throw new AccessDeniedError(REPORT_ACCESS_MESSAGE, REPORT_ACCESS_DENIED);
+  // The catalogue hides a report whose module is off for the workspace; asked for directly, it is refused too.
+  if (reportStatus(user, reportKey) === "off") throw new AccessDeniedError(REPORT_OFF_MESSAGE, REPORT_ACCESS_DENIED);
 }
 
 // Commission and payout figures inside other reports (forecast, unusual days, the scorecard).

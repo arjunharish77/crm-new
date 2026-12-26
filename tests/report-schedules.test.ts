@@ -214,7 +214,7 @@ describe("processDueReportSchedules", () => {
   it("sends a saved report as a file, under its own name", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ reportKey: "custom:r1", queryDefinition: { root: "lead", fields: ["name"] } })]);
     // Its name, its content (for the approval fingerprint), then the delivery.
-    dbMocks.queryOne.mockResolvedValueOnce({ name: "June leads" }).mockResolvedValueOnce({ content: "[]" }).mockResolvedValueOnce({ id: "delivery-c", status: "FAILED" });
+    dbMocks.queryOne.mockResolvedValueOnce({ name: "June leads", config: {} }).mockResolvedValueOnce({ content: "[]" }).mockResolvedValueOnce({ id: "delivery-c", status: "FAILED" });
     exportsMocks.createExportRequestForUser.mockResolvedValueOnce({ id: "exp-c", status: "COMPLETED", expiresAt: null });
     const result = await processDueReportSchedules();
     expect(result.processed[0].status).toBe("SENT");

@@ -11,7 +11,8 @@ export const FILE_TYPE_LABELS: Record<ExportFileType, string> = { CSV: "CSV", XL
 /** The file types a list offers; the server falls back to CSV for anything else (createExportRequest in lib/server/exports.ts). */
 export function exportFileTypes(moduleName: string, filters: Record<string, unknown> = {}): ExportFileType[] {
   if (moduleName !== "REPORTS") return ["CSV"];
-  if (filters.reportKind === "INBUILT") return ["CSV", "XLSX", "PDF"];
+  // `designed`: a saved report an AI app made, which has charts and tables like an inbuilt one.
+  if (filters.reportKind === "INBUILT" || (filters.reportKind === "CUSTOM" && filters.designed)) return ["CSV", "XLSX", "PDF"];
   return filters.reportKind === "TABLE" ? ["CSV", "XLSX"] : ["CSV"];
 }
 
@@ -29,7 +30,7 @@ const NOUNS: Record<string, string> = {
 };
 
 // These say which list or report the file is of, not how it is narrowed.
-const NOT_A_FILTER = new Set(["reportKind", "table", "reportKey", "customReportId", "exportScope", "formId", "payoutCycleId"]);
+const NOT_A_FILTER = new Set(["reportKind", "table", "reportKey", "customReportId", "designed", "exportScope", "formId", "payoutCycleId"]);
 
 function hasValue(value: unknown): boolean {
   if (value === null || value === undefined || value === false) return false;
@@ -41,13 +42,13 @@ function hasValue(value: unknown): boolean {
 
 function isWholeReport(moduleName: string, filters: Record<string, unknown>) {
   if (moduleName !== "REPORTS") return false;
-  if (filters.reportKind === "CUSTOM") return true;
+  if (filters.reportKind === "CUSTOM") return !(filters.reportFilters as Record<string, unknown> | undefined)?.show;
   return filters.reportKind === "INBUILT" && (filters.reportFilters as Record<string, unknown> | undefined)?.records !== "1";
 }
 
 function nounFor(moduleName: string, filters: Record<string, unknown>): string {
   if (moduleName === "REPORTS" && filters.reportKind === "TABLE") return (TABLE_EXPORT_LABELS[filters.table as TableExportKey] ?? "Rows").toLowerCase();
-  if (moduleName === "REPORTS" && filters.reportKind === "INBUILT") return "records in this report";
+  if (moduleName === "REPORTS" && (filters.reportKind === "INBUILT" || filters.reportKind === "CUSTOM")) return "records in this report";
   if (moduleName === "FORMS" && filters.exportScope === "SUBMISSIONS") return "submissions to this form";
   if (moduleName === "PAYOUTS" && filters.exportScope === "CYCLE_FINANCE") return "payouts in this cycle";
   return NOUNS[moduleName] ?? "rows";
@@ -57,7 +58,7 @@ function nounFor(moduleName: string, filters: Record<string, unknown>): string {
 export function exportSummary({ moduleName, filters = {}, totalItems }: { moduleName: string; filters?: Record<string, unknown>; totalItems?: number | null }): string {
   const file = exportFileTypes(moduleName, filters).length > 1 ? "one file" : "one CSV file";
   if (isWholeReport(moduleName, filters)) {
-    return filters.reportKind === "INBUILT" ? `This report, with the filters set now, will go into ${file}.` : `This report will go into ${file}.`;
+    return filters.reportKind === "INBUILT" || filters.designed ? `This report, with the filters set now, will go into ${file}.` : `This report will go into ${file}.`;
   }
   const filtered = Object.entries(filters).some(([key, value]) => !NOT_A_FILTER.has(key) && hasValue(value));
   const rows = typeof totalItems === "number" ? ` (${totalItems.toLocaleString("en-IN")} ${totalItems === 1 ? "row" : "rows"})` : "";

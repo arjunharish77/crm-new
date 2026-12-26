@@ -48,11 +48,27 @@ export default function MyAiAppsPage() {
 
 const quoted = (text: string) => <code className="break-all rounded bg-muted px-1 py-0.5 font-mono text-xs">{text}</code>;
 
+const external = (href: string, label: string) => <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-primary underline-offset-4 hover:underline">{label}</a>;
+
 /** The steps by app. An app the platform adds later gets the general ones. */
 function stepsFor(id: string, address: string): React.ReactNode[] {
     const allow = "Sign in to the CRM when it asks, and choose Allow.";
-    if (id === "claude") return ["In Claude, open Settings, then Connectors.", "Choose to add a custom connector and paste the address above.", allow, "In a company account, its owner may have to add the connector first."];
-    if (id === "chatgpt") return ["In ChatGPT, open Settings, then the page for apps or connectors.", "Add a custom one and paste the address above. Not every ChatGPT plan offers this.", allow];
+    if (id === "claude") return [
+        <>Open {external("https://claude.ai/customize/connectors", "claude.ai/customize/connectors")} and choose Add, then Add custom connector.</>,
+        "Paste the address above and choose Continue. Keep the sign-in Claude recommends, and choose Add.",
+        "Choose Connect.",
+        allow,
+        "In a chat, turn the CRM on under + › Connectors.",
+        "In a Team or Enterprise account, its owner first adds the connector under Organization settings › Connectors. You then only choose Connect.",
+    ];
+    if (id === "chatgpt") return [
+        "You need ChatGPT Business, Enterprise or Edu, in a web browser. An admin may have to do this or allow you to.",
+        <>Open {external("https://chatgpt.com/plugins", "chatgpt.com/plugins")}, choose +, then Add custom MCP server.</>,
+        "Give it a name, paste the address above as the connection URL, and choose OAuth if it asks how to sign in.",
+        "Tick that you understand, choose Create as a plugin, and install it.",
+        allow,
+        "In a new chat, type @ and choose the CRM.",
+    ];
     if (id === "claude-code") return [<>In a terminal, run {quoted(`claude mcp add --transport http crm ${address}`)}</>, <>Start Claude Code, type {quoted("/mcp")} and choose “crm”.</>, allow];
     return ["Add the address above as a connection in the app's settings.", allow];
 }

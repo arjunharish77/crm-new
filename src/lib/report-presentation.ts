@@ -24,10 +24,12 @@ export type ReportChart = {
     type: ReportValueType;
     series: ReportSeries[];
     rows: Array<{ label: string; [series: string]: string | number | null }>;
+    /** One for each row: the records behind it. */
+    links?: Array<{ href: string; label: string } | null>;
 };
 export type ReportColumn = { key: string; label: string; type: ReportValueType };
 export type ReportTableRow = { id: string; cells: Record<string, unknown>; types?: Record<string, ReportValueType>; href?: string; hrefLabel?: string };
-export type ReportTable = { key: string; title: string; columns: ReportColumn[]; rows: ReportTableRow[]; totals?: Record<string, unknown>; emptyText?: string };
+export type ReportTable = { key: string; title: string; columns: ReportColumn[]; rows: ReportTableRow[]; totals?: Record<string, unknown>; emptyText?: string; /** A link under the table, to the rows it doesn't show. */ more?: { href: string; label: string } };
 export type ReportView = {
     figures: ReportFigure[];
     charts: ReportChart[];
@@ -36,6 +38,8 @@ export type ReportView = {
     method: string;
     notes: string[];
     definitions: Array<{ label: string; text: string }>;
+    /** What the definitions explain, when it isn't the columns. */
+    definitionsTitle?: string;
     empty: boolean;
 };
 

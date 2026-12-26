@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ColumnDef } from "@tanstack/react-table";
 import { Activity } from "@/types/activities";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
+import { closedLink } from "@/lib/closed-links";
 import { statusDisplay } from "@/lib/display/status";
 import { cn } from "@/lib/utils";
 
@@ -43,7 +44,7 @@ export function ActivityRelated({ activity }: { activity: Activity }) {
             </Link>
         );
     }
-    return <span className="text-muted-foreground">—</span>;
+    return <span className="block max-w-48 truncate text-muted-foreground">{closedLink(activity) ?? "—"}</span>;
 }
 
 // Activities list columns (UI/UX plan §10.4): type as a coloured dot and name (no uppercase

@@ -1,5 +1,7 @@
 import { query } from "@/lib/db/query";
 import { hideLeadInText, isFieldHidden, maskHistoryValue } from "@/lib/server/record-privacy";
+import { withReadableHistory } from "@/lib/server/merged-fields";
+import { closeLinkedColumns } from "@/lib/server/open-links";
 
 // One page of the workspace audit log for the screens (UI review 23 Dec 2026, S5): who did what to
 // which record, by name. Same access as listAuditLogsForTenant: workspace admins see everyone's
@@ -73,6 +75,7 @@ const RECORD_NAME = `case upper(p."entityType")
     when 'MCP_ACCESS' then ${LOOKUP(`p."entityId"`, "User")}
     when 'MCP_AGENT' then ${LOOKUP(`p."entityId"`, "McpAgent")}
     when 'MCP_CONNECTION' then (select x.name from "McpConnection" c join "McpApp" x on x.id = c."appId" where c.id = p."entityId" and c."tenantId" = p."tenantId")
+    when 'MCP_PROMPT' then ${LOOKUP(`p."entityId"`, "McpPrompt", "title")}
     when 'ROLE' then ${LOOKUP(`p."entityId"`, "Role")}
     when 'BADGE' then ${LOOKUP(`p."entityId"`, "Badge")}
     when 'CUSTOM_REPORT' then ${LOOKUP(`p."entityId"`, "CustomReport")}
@@ -122,7 +125,8 @@ export async function listAuditLogPage(user: AuditViewer, filters: AuditPageFilt
   const total = Number(counted[0]?.count ?? 0);
   return {
     // Saved changes, and the names shown with them, follow the field rules (23 Dec 2026).
-    data: rows.map((raw) => {
+    // A lead this person can't open isn't named in what they did either (27 Dec 2026).
+    data: (await closeLinkedColumns(user as any, (await withReadableHistory(user as any, rows)).map((row) => ({ ...row, leadId: row.relatedLeadId })), { lead: ["relatedLeadId", "relatedLeadName"] })).map((raw) => {
       const typeId = raw.entityType === "OPPORTUNITY" ? raw.after?.opportunityTypeId ?? raw.before?.opportunityTypeId : raw.after?.typeId ?? raw.before?.typeId;
       const mask = (value: any) => maskHistoryValue(user as any, raw.entityType, value, typeId ?? undefined, raw.aboutLead);
       const recordModule = raw.entityType === "LEAD" ? "leads" : raw.entityType === "OPPORTUNITY" ? "opportunities" : null;

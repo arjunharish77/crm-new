@@ -57,16 +57,16 @@ export function chartSummary(chart: Chart): string {
 // Bars that narrow from stage to stage, with the count and the share of the first stage beside each.
 // Laid out by its own width, not the window's: in a narrow widget or on a phone a slim bar goes
 // under the name.
-function Funnel({ chart }: { chart: Chart }) {
+function Funnel({ chart, onSelect }: { chart: Chart; onSelect?: (index: number) => void }) {
     const key = chart.series[0].key;
     const start = Number(chart.rows[0]?.[key]) || 0;
     return (
         <div className="@container"><ol className="space-y-1 @min-[440px]:space-y-1.5">
-            {chart.rows.map((row) => {
+            {chart.rows.map((row, index) => {
                 const value = Number(row[key]) || 0;
                 const share = start > 0 ? value / start : 0;
                 return (
-                    <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 text-sm @min-[440px]:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_7.5rem]">
+                    <li key={row.label} onClick={onSelect ? () => onSelect(index) : undefined} className={cn(onSelect && "cursor-pointer rounded hover:bg-muted", "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 text-sm @min-[440px]:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_7.5rem]")}>
                         <span className="min-w-0 break-words">{row.label}</span>
                         <span aria-hidden className="col-span-2 row-start-2 flex h-1.5 justify-center @min-[440px]:col-span-1 @min-[440px]:row-start-auto @min-[440px]:h-6">
                             <span className="h-full rounded bg-primary" style={{ width: `${value > 0 ? Math.max(share * 100, 1) : 0}%` }} />
@@ -107,7 +107,7 @@ export function ReportChart({ chart, showTitle = true, fill = false, onSelect, s
                     ))}
                 </ul>
             ) : null}
-            {chart.kind === "funnel" ? <Funnel chart={chart} /> : (
+            {chart.kind === "funnel" ? <Funnel chart={chart} onSelect={onSelect} /> : (
                 <div className={cn("min-w-0", fill && "min-h-0 flex-1 overflow-y-auto")}>
                     <ResponsiveContainer width="100%" height={fill && chart.kind === "line" ? "100%" : height} minHeight={fill ? 120 : undefined}>
                         {chart.kind === "bar" ? (
@@ -125,7 +125,8 @@ export function ReportChart({ chart, showTitle = true, fill = false, onSelect, s
                                 ))}
                             </BarChart>
                         ) : (
-                            <LineChart data={chart.rows} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+                            <LineChart data={chart.rows} margin={{ top: 8, right: 16, bottom: 0, left: 0 }} className={onSelect ? "cursor-pointer" : undefined}
+                                onClick={onSelect ? (state) => { const index = Number(state?.activeTooltipIndex ?? -1); if (index >= 0) onSelect(index); } : undefined}>
                                 <CartesianGrid vertical={false} stroke="var(--border)" />
                                 <XAxis dataKey="label" {...axis} minTickGap={32} tickFormatter={(value) => String(value).replace(/\/\d{4}$/, "")} />
                                 <YAxis {...axis} width={52} tickCount={4} allowDecimals={chart.type !== "count"} tickFormatter={(value) => compact(value, chart)} />

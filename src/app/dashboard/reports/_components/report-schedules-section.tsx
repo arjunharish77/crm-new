@@ -7,6 +7,7 @@ import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { statusDisplay } from "@/lib/display/status";
 import { inbuiltReportOption, openInbuiltReports } from "@/lib/report-catalog";
+import { designFilterSupport, designOf } from "@/lib/designed-report";
 import { SCHEDULE_COVERS, scheduleFollowsDates } from "@/lib/report-filter-support";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -164,6 +165,10 @@ function NewScheduleDialog({ savedReports, onClose, onCreated }: { savedReports:
     const emails = recipients.split(/[,;\s]+/).filter(Boolean);
     const invalid = emails.find((email) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email));
     const isFile = format !== "LINK";
+    // A report an AI app designed has dates and every kind of file; one from the report builder has its own filters and a CSV.
+    const designOfKey = (key: string) => designOf(savedReports.find((report) => `custom:${report.id}` === key)?.config);
+    const design = designOfKey(reportKey);
+    const onlyCsv = (key: string) => key.startsWith("custom:") && !designOfKey(key);
     const ready = isFile ? !!user?.email : !!emails.length && !invalid;
 
     const create = async () => {
@@ -200,11 +205,11 @@ function NewScheduleDialog({ savedReports, onClose, onCreated }: { savedReports:
             </>}
         >
             <div className="grid gap-4 py-1 sm:grid-cols-2">
-                <SelectField id="schedule-report" label="Report" required value={reportKey} onValueChange={(key) => { setReportKey(key); if (key.startsWith("custom:") && format !== "LINK") setFormat("CSV"); }} placeholder="Choose a report" className="sm:col-span-2">
+                <SelectField id="schedule-report" label="Report" required value={reportKey} onValueChange={(key) => { setReportKey(key); if (onlyCsv(key) && format !== "LINK") setFormat("CSV"); }} placeholder="Choose a report" className="sm:col-span-2">
                     {savedReports.length ? <SelectGroup><SelectLabel>Saved reports</SelectLabel>{savedReports.map((report) => <SelectItem key={report.id} value={`custom:${report.id}`}>{report.name}</SelectItem>)}</SelectGroup> : null}
                     <SelectGroup><SelectLabel>Standard reports</SelectLabel>{inbuilt.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectGroup>
                 </SelectField>
-                <SelectField id="schedule-frequency" label="How often" help={scheduleFollowsDates(reportKey) ? SCHEDULE_COVERS[frequency] : undefined} value={frequency} onValueChange={setFrequency}>
+                <SelectField id="schedule-frequency" label="How often" help={(design ? designFilterSupport(design).dates : scheduleFollowsDates(reportKey)) ? SCHEDULE_COVERS[frequency] : undefined} value={frequency} onValueChange={setFrequency}>
                     {Object.entries(FREQUENCIES).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
                 </SelectField>
                 {frequency === "WEEKLY" ? (
@@ -217,7 +222,7 @@ function NewScheduleDialog({ savedReports, onClose, onCreated }: { savedReports:
                     </SelectField>
                 ) : null}
                 <SelectField id="schedule-format" label="Send as" value={format} onValueChange={setFormat}>
-                    {Object.entries(FORMATS).filter(([value]) => !reportKey.startsWith("custom:") || value === "LINK" || value === "CSV").map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                    {Object.entries(FORMATS).filter(([value]) => !onlyCsv(reportKey) || value === "LINK" || value === "CSV").map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
                 </SelectField>
                 {isFile ? (
                     <p className="min-w-0 break-words text-sm text-muted-foreground sm:col-span-2">Goes only to you ({user?.email}), because a file holds what you can see. To send it to other people, choose a link: it opens with each person&apos;s own access.</p>

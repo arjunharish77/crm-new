@@ -78,7 +78,7 @@ export function MyDay() {
                     { field: "dueAt", operator: "lte", value: endOfToday.toISOString() },
                 ])}`, (rows) => rows.map((activity) => ({
                     id: activity.id,
-                    href: activity.opportunityId ? `/dashboard/opportunities/${activity.opportunityId}?tab=activity` : activity.leadId ? `/dashboard/leads/${activity.leadId}?tab=activity` : "/dashboard/activities",
+                    href: activity.opportunityId && !activity.opportunityClosed ? `/dashboard/opportunities/${activity.opportunityId}?tab=activity` : activity.leadId && !activity.leadClosed ? `/dashboard/leads/${activity.leadId}?tab=activity` : "/dashboard/activities",
                     title: activity.type?.name ? `${activity.type.name}${activity.notes ? ` · ${activity.notes}` : ""}` : activity.notes || "Activity",
                     detail: activity.opportunity?.title || activity.lead?.name || undefined,
                     meta: activity.dueAt ? `Due ${formatWorkspaceRelativeTime(activity.dueAt)}` : undefined,

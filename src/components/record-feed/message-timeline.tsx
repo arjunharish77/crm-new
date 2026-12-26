@@ -54,7 +54,7 @@ export function MessageTimelinePanel({ message, onOpen }: { message: FeedMessage
 
 type HistoryContent =
   | { available: true; subject: string; from: string; to: string[]; cc: string[]; bcc: string[]; replyTo: string[]; previewDocument: string | null; text: string | null }
-  | { available: false; reason: "EXPIRED" | "PENDING" | "MISSING" | "INTEGRITY_FAILED" | "DECRYPT_FAILED" };
+  | { available: false; reason: "FIELD_HIDDEN" | "EXPIRED" | "PENDING" | "MISSING" | "INTEGRITY_FAILED" | "DECRYPT_FAILED" };
 
 export type MessageHistoryResponse = {
   message: { ref: string; status: string; outcome: string; createdAt: string; acceptedAt: string | null; latest: FeedMessage["latest"]; sentBy: string | null };
@@ -64,6 +64,7 @@ export type MessageHistoryResponse = {
 };
 
 export const UNAVAILABLE_TEXT: Record<Extract<HistoryContent, { available: false }>["reason"], string> = {
+  FIELD_HIDDEN: "The text is left out: it may show a field that is hidden from you.",
   EXPIRED: "The sent copy of this email is no longer kept (copies are kept for 2 years).",
   PENDING: "The sent copy of this email isn't stored yet.",
   MISSING: "There is no sent copy of this email.",

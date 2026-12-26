@@ -35,8 +35,9 @@ Sources: `git log` of this repo (read-only) and the release entries in the old l
 | 22 Dec 2026 (health 20:38 IST) | `sha-e557fa0` | Lead and Opportunity Details, fields above Outcome. No migration | entry of that day |
 | 23 Dec 2026 (verified 00:13 IST) | `sha-dfa57c8` (voice-bot rebuilt) | Voice bot never silent, Vite update, Email health fix. No migration | entry of that day |
 | 25 Dec 2026 (health 03:04 IST) | `sha-b0b244f` | WhatsApp through Meta, new reports, hierarchy, compact UI and settings; migrations **0209, 0210** | entry of that day |
+| 27 Dec 2026 (health 00:10 IST) | `sha-9b80988` | MCP server (off for every workspace), WhatsApp inbox, campaigns, all template types and reports, recycle bin, access checks, imports and forms, scheduled reports emailed once; migrations **0211, 0212, 0213** | entry of that day |
 
-**Currently running (as last reported, 25 Dec 2026 03:04 IST):** CRM `sha-b0b244f`; Communications `unnatify-comm:sha-f99273c`; voice-bot built from `dfa57c8`; migrations through 0210; rollback image `sha-dfa57c8` (Communications rollback `sha-f0458a2`); website at the 2 Dec release. Committed and not deployed: `e686fb3` (migrations 0211, 0212).
+**Currently running (as last reported, 27 Dec 2026 00:10 IST):** CRM `sha-9b80988`; Communications `unnatify-comm:sha-f99273c`; voice-bot built from `dfa57c8`; migrations through 0213; rollback image `sha-b0b244f` (Communications rollback `sha-f0458a2`); website at the 2 Dec release.
 
 ## Old ledgers
 
@@ -619,3 +620,27 @@ New dated entries go below, newest last. The first entries are the 21 Dec 2026 e
   - **Restricted-login check** (`communications-p0-isolation-check.ts`): a password reset now also ends AI app connections, and the check's own list of allowed tables didn't have the two tables. Added to the check. Production isn't affected: 0213 itself gives `crm_app` its rights on them.
   - **Why it wasn't found before the commit:** both steps were missing in the list of local checks; now in [OPERATIONS §2.1](ops/OPERATIONS.md#21-checks-on-the-laptop-before-a-release-25-dec-2026).
   - **Read on production before the release (owner):** the audit log has about 16,800 rows, 39 MB; no index has to be built beforehand for 0212.
+
+### 27 Dec 2026, 00:10 IST: released, CRM `sha-9b80988` (deployed)
+
+- **Released by the owner:** everything since `b0b244f` (`e686fb3`, `066fa87`, `30ab024`, `9b80988`), CI green on `9b80988`. Migrations 0211, 0212 and 0213, each approved by the owner. Web and worker only; Communications, voice bot and website unchanged.
+- **Read back:** web and worker healthy on the new version, database, Redis and worker ok, no paused queue; the deploy ended with "Deployed sha-9b80988 (migrated)". Waiting repair run once: 1 workspace, 0 chats corrected. No error in the web and worker logs right after the start.
+- **Read from outside:** login page 200; the MCP address `https://api.unnatify.com/mcp` answers 401 without a sign-in; both discovery documents name the right addresses.
+- **MCP is off for every workspace** until the Super Admin switches it on.
+- **Rollback:** `sha-b0b244f` is on the server. The migrations stay. Before it: resume paused job queues; after it: remove the repeat schedules of `mcp.upkeep`, `journeys.alertDegraded` and `cases.alertStaleUnassigned` by hand; after rolling forward again, run the waiting repair again.
+- **Owed:** the owner's look at the live CRM (lead page, WhatsApp chats, Failed jobs, Super Admin › AI apps); notes to workspace admins about the releases of 25 and 27 Dec; UNext's rate-limit alerts on Monday 28 Dec, now with the busiest screens in them.
+- Docs changed after the release, not committed.
+
+### 27 Dec 2026: MCP version 2 and the security batch (implemented locally, locally tested, reviewed; not committed, not deployed)
+
+- **Owner, 27 Dec 2026:** MCP is on for the demo workspace and claude.ai works there. After looking at a report an AI made ("Pipeline at risk"): make such reports savable in the CRM, "just like normal reports in crm", with the CRM's filters, rules and screens; do the security batch too; then "yes note all these and proceed. do parallel tasks as possible without any impacts. make sure security is proper" for the list of other additions.
+- **Security batch (today's CRM):** linked records a person can't open are no longer named, in lists, search, files, reports, call centre and queues; a closed lead's phone number and address stay closed too, also in notes, saved changes and searches; an email or SMS with a merged hidden field is held back from those who may not see it; reports, recordings and the call log follow the role's modules; transcripts are no longer sent to the browser. Details: [access-permissions](crm/modules/access-permissions.md), [telephony](crm/modules/telephony.md), [reports-analytics](crm/modules/reports-analytics.md).
+- **MCP version 2:** saved AI reports (page, dashboard parts, scheduled emails, sharing, version history); views, applications, cases, drafts, clean-up, "why" questions; AI changes with Undo; the workspace's own prompts. 86 tools in 17 groups, 10 guided prompts. Everything about it: [mcp.md, Version 2](crm/modules/mcp.md#version-2-27-dec-2026).
+- **Migration 0214** (`0214_mcp_prompts.sql`, one new table): written, tested on throwaway databases only. **Approved by the owner for production with the next release, 27 Dec 2026 ("yes").**
+- **What people will notice:** a role without Leads can't call or message from an opportunity; partner logins can't open AI-made reports, as with the inbuilt ones.
+- **Security review:** three separate reviews in two rounds; all findings fixed with checks, except the accepted points listed in mcp.md. The second round's fixes are tested, not reviewed again. The full run found one more fault, in those fixes: a filter on an activity's notes failed for someone with hidden phone numbers; fixed, with 24 checks.
+- **Checks (27 Dec 2026, 02:50 IST, on the final code):** type checks, lint, secret scan, lockfile, settings, migration check, package audit and the restricted-login check; 10,023 unit tests; 157 database checks with Redis on, all passed; with isolation enforced 34 checks (13 for MCP, 15 others, 6 new ones); 5 with their own cluster; production build; fresh install with every migration, branding both ways, API regression (170 calls, 0 failures), access check (924 routes, 3,770 calls, 0 problems); browser suite 54 passed, 0 failed, 2 skipped (they need an AI provider). Every new screen looked at on desktop, laptop, phone and dark.
+- **Not run:** the Docker image, the website and voice-bot jobs (their code is unchanged), ChatGPT, "Read and change" with a real AI outside the laptop.
+- **Owner's decision, 27 Dec 2026 (A):** the call centre and queues keep the number of a missed call from a lead the agent can't open, so they can call back. No change in the code.
+- **Owner's decision, 27 Dec 2026 (A):** an admin whose template hides a field that may be in a waiting message doesn't read its text and can't approve it, only reject it. Accepted: if every admin has the field hidden, nobody can approve it. Built the same night: Admin approvals now also shows who asks, to whom, the subject and the message; until now the screen showed none of these.
+- **Next:** the owner's try on the laptop, the commit, then the release.

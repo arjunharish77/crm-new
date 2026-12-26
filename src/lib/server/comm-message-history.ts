@@ -1,8 +1,10 @@
+import { aboutClosedLead } from "@/lib/server/closed-numbers";
 import { withTransaction } from "@/lib/db/transaction";
 import { canUseModule } from "@/lib/module-access";
 import { assertRecordVisibleForUser } from "@/lib/server/crm";
 import { readSentSnapshot, type SnapshotViewer } from "@/lib/server/comm-sent-snapshots";
 import { hideContactsInText, HIDDEN_EMAIL, visibleAddress } from "@/lib/server/record-privacy";
+import { heldMessageColumn } from "@/lib/server/merged-fields";
 import { SnapshotError } from "@/lib/communication-snapshots/format";
 import { listMessageEvents } from "@/lib/server/comm-timeline";
 import { buildInertPreviewDocument, scrubRecipientLinks } from "@/lib/communication-timeline/preview";
@@ -45,7 +47,7 @@ export type MessageHistoryContent =
       text: string | null;
       attachments: [];
     }
-  | { available: false; reason: "EXPIRED" | "PENDING" | "MISSING" | "INTEGRITY_FAILED" | "DECRYPT_FAILED" };
+  | { available: false; reason: "FIELD_HIDDEN" | "EXPIRED" | "PENDING" | "MISSING" | "INTEGRITY_FAILED" | "DECRYPT_FAILED" };
 
 export type MessageHistory = {
   message: {
@@ -77,10 +79,12 @@ function iso(value: unknown): string | null {
 }
 
 type Deps = {
+  aboutClosedLead: typeof aboutClosedLead;
   readSnapshot: typeof readSentSnapshot;
   assertRecordVisible: (viewer: MessageHistoryViewer, entityType: string, entityId: string) => Promise<void>;
 };
 const defaultDeps: Deps = {
+  aboutClosedLead,
   readSnapshot: readSentSnapshot,
   assertRecordVisible: (viewer, entityType, entityId) => assertRecordVisibleForUser(viewer as never, entityType, entityId),
 };
@@ -99,7 +103,7 @@ export async function getMessageHistoryForUser(viewer: MessageHistoryViewer, mes
       `select o.id, o.status, coalesce(o."deliveryState", 'NONE') as "deliveryState", o.category, o."createdAt", o."acceptedAt", o."entityType", o."entityId",
               o."entryPoint", o."actorKind", o."templateId", o."providerMessageId", o."consentPurposeKey", o."consentBasis", o."creditReservationId",
               o."snapshotId", o."contentSha256", o."needsManualDecision", o.error, o.attempts, o."sendingDomainId",
-              a."latestEventAt", a."latestEventType"
+              a."latestEventAt", a."latestEventType", ${heldMessageColumn(viewer as never)}
          from "CommunicationOutbox" o left join "Activity" a on a.id = o."activityId" and a."tenantId" = o."tenantId"
         where o."tenantId" = $1 and o.id = $2 and o.dispatcher = 'COMM_SERVICE' and o.channel = 'EMAIL'`,
       [tenantId, messageRef])).rows[0];
@@ -120,16 +124,21 @@ export async function getMessageHistoryForUser(viewer: MessageHistoryViewer, mes
     }
   }
 
+  // Sent from an opportunity to a lead this person can't open: the address stays closed (closed-numbers.ts).
+  const [leadClosed] = !admin && entity ? await deps.aboutClosedLead(viewer as never, [entity.type === "LEAD" ? { leadId: entity.id } : { opportunityId: entity.id }]) : [false];
   let content: MessageHistoryContent;
   try {
-    const snapshot = await deps.readSnapshot(viewer, { messageRef: row.id });
-    if (!snapshot.available) {
+    // Its text shows a field that is hidden from this person (merged-fields.ts): the copy isn't opened at all.
+    const snapshot = row.heldBack ? null : await deps.readSnapshot(viewer, { messageRef: row.id });
+    if (!snapshot) {
+      content = { available: false, reason: "FIELD_HIDDEN" };
+    } else if (!snapshot.available) {
       content = { available: false, reason: snapshot.reason };
     } else {
       const document = snapshot.content;
       const html = document.html ? [document.html, document.compliance.footerHtml].filter(Boolean).join("") : null;
       // The customer's address is their lead's email: hidden with it, as are numbers and addresses in the message.
-      const addresses = (list: string[]) => list.map((address) => visibleAddress(viewer as never, address) ?? HIDDEN_EMAIL);
+      const addresses = (list: string[]) => list.map((address) => (leadClosed ? null : visibleAddress(viewer as never, address)) ?? HIDDEN_EMAIL);
       const text = document.text ? [document.text, document.compliance.footerText].filter(Boolean).join("\n\n") : null;
       content = {
         available: true,

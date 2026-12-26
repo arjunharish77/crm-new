@@ -1,4 +1,5 @@
 import { query } from "@/lib/db/query";
+import { canUseModule } from "@/lib/module-access";
 import { buildLeadWhere } from "@/lib/repositories/leads-postgres";
 import { buildWhere as buildOpportunityWhere, listOpportunityTypesForTenant } from "@/lib/repositories/opportunities-postgres";
 import { buildWhere as buildActivityWhere } from "@/lib/repositories/activities-postgres";
@@ -70,7 +71,13 @@ export function hasReportFilters(filters: ReportFilters) {
   return Boolean(filters.from || filters.to || filters.ownerIds || filters.teamId);
 }
 
+// The role's level for each kind of record. A report's route only asks for the Reports module, so without this a
+// role with no access to leads still got their names and numbers in the call log (27 Dec 2026). Cases have case-access.ts.
+const ROLE_MODULE: Partial<Record<ReportRecordKind, string>> = { lead: "leads", opportunity: "opportunities", activity: "activities", task: "tasks" };
+
 function baseWhere(user: ReportUser, kind: ReportRecordKind): { sql: string; values: unknown[] } {
+  const roleModule = ROLE_MODULE[kind];
+  if (roleModule && !canUseModule(user as any, roleModule, "read")) return { sql: "where false", values: [] };
   if (kind === "lead") return buildLeadWhere(user as any, null);
   if (kind === "opportunity") return buildOpportunityWhere(user as any, null, null);
   if (kind === "activity") return buildActivityWhere(user as any, null);

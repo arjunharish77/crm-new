@@ -463,8 +463,8 @@ export type LogCallDispositionInput = {
 // Who may read a logged outcome: the person who logged it, their managers, and anyone who can open its lead
 // or opportunity (26 Dec 2026; before that, anyone in the workspace could read the latest 100). Someone who
 // can open every record sees every outcome, also one logged on a call without a record, and so does an admin
-// (the call centre's team list; the same rule as call logs). An outcome reached through one of its records
-// doesn't name the other one when the person can't open that.
+// (the call centre's team list; the same rule as call logs). A record the person can't open isn't named, also
+// not to the one who logged the outcome (27 Dec 2026, as in every other list).
 function callOutcomeScope(user: TenantUser, values: unknown[]): { where: string | null; leadName: string; opportunityTitle: string } {
   const permissions = user.role && typeof user.role === "object" ? user.role.permissions : null;
   const { isTenantAdmin, isPlatformAdmin } = user as { isTenantAdmin?: boolean; isPlatformAdmin?: boolean };
@@ -484,8 +484,8 @@ function callOutcomeScope(user: TenantUser, values: unknown[]): { where: string 
   const opportunityOpen = readsOpportunities ? `(${["op.id is not null", ...opportunity].join(" and ")})` : "false";
   return {
     where: `(${author} or ${leadOpen} or ${opportunityOpen})`,
-    leadName: `case when ${author} or ${leadOpen} then l.name end`,
-    opportunityTitle: `case when ${author} or ${opportunityOpen} then op.title end`,
+    leadName: `case when ${leadOpen} then l.name end`,
+    opportunityTitle: `case when ${opportunityOpen} then op.title end`,
   };
 }
 

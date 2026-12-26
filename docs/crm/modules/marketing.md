@@ -26,7 +26,8 @@ Legacy Marketing campaigns (email, SMS, WhatsApp through the workspace's connect
 
 | Item | Status | Release |
 |---|---|---|
-| **WhatsApp campaigns through the workspace's own account (W11), with a test send, every template type and one frequency limit for both routes (25–26 Dec 2026):** [whatsapp.md](whatsapp.md#bulk-campaigns-through-the-workspaces-own-account-w11). `scripts/whatsapp-campaign-smoke.ts` (144 checks) | committed 26 Dec 2026 (`e686fb3`), not deployed; not tried on the real Meta | — |
+| **WhatsApp campaigns through the workspace's own account (W11), with a test send, every template type and one frequency limit for both routes (25–26 Dec 2026):** [whatsapp.md](whatsapp.md#bulk-campaigns-through-the-workspaces-own-account-w11). `scripts/whatsapp-campaign-smoke.ts` (144 checks) | deployed 27 Dec 2026 (`sha-9b80988`); not tried on the real Meta | — |
+| **Email template and campaign drafts from an AI app (27 Dec 2026):** drafts only, a person publishes or launches; [mcp.md, version 2](mcp.md#version-2-27-dec-2026). `scripts/mcp-drafts-cleanup-smoke.ts` (196 checks) | locally tested | not released |
 | Marketing communications (0021), journeys (0036), report rollups, campaign launch state (0136) | deployed | Aug–Oct 2026 |
 | Phase A A4: nodemailer SMTP with TLS, unsubscribe, provider webhook tokens (0158), campaign per-recipient unique step (0159), quiet hours, suspension cut-offs (0160) | deployed | `c606f5e` |
 | B16/B17 campaign save scope/atomicity, system-originated messages | deployed | `c606f5e` |
@@ -35,6 +36,7 @@ Legacy Marketing campaigns (email, SMS, WhatsApp through the workspace's connect
 
 ## Pending
 
+- Found 27 Dec 2026, not changed: saving a campaign doesn't check that its author can open the chosen view or list; where approval isn't required, a template that is still a draft can be sent.
 - **Messaging Channels (round-2 wave 5, phases 1–3):** connector framework (registry, OAuth, encrypted credentials, per-install webhooks, sync engine v2) then provider adapters for WhatsApp BSPs/Meta, SMS (with DLT template/entity/header ids), replies and conversations inbox, sandbox sink (H3), outbound safety (S4), throughput (B2) — planned; WhatsApp part now Communications P4/P5 (round-2 plan §4, §8; audit MH-1, MH-2).
 - MH-1 WhatsApp Business API two-way (template sync, send from lead/automations/journeys/campaigns, replies on timeline, 24-hour window, STOP opt-outs, receipts) (phase C). Built except sending from **journeys** through the workspace's own account: see [whatsapp](whatsapp.md).
 - MH-2 SMS with DLT ids (MSG91/Gupshup/Kaleyra) (phase C).

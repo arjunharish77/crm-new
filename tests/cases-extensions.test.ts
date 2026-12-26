@@ -216,6 +216,7 @@ vi.mock("@/lib/db/query", () => {
       return { id: c.id };
     }
     if (sql.includes('select id, name from "Lead"')) return null;
+    if (sql === 'select id from "CaseQueue" where "tenantId" = $1 and id = $2') return state.queues.find((q) => q.tenantId === params[0] && q.id === params[1]) ?? null;
     if (sql.includes('select id from "CaseQueue" where "tenantId" = $1 and "isDefault" = true')) return state.queues.find((q) => q.tenantId === params[0] && q.isDefault) ?? null;
     if (sql.includes('select "tenantId" from "Case" where id = $1')) return state.cases.find((c) => c.id === params[0]) ? { tenantId: state.cases.find((c) => c.id === params[0]).tenantId } : null;
     if (sql.includes('select "tenantId", "caseNumber", subject, "ownerId" from "Case"')) return state.cases.find((c) => c.id === params[0]) ?? null;

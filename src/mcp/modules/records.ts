@@ -127,7 +127,7 @@ export const recordsModule: McpModule = {
         ]);
         await assertOpenFields(caller, "activities", filters);
         assertNotesSearchable(reader, input.search, filters);
-        const found = await listActivitiesForTenant(reader as User, input.limit, filters, input.page, { search: input.search, sort: sorted(input), strictFilters: true, onlyOpenLeads: true });
+        const found = await listActivitiesForTenant(reader as User, input.limit, filters, input.page, { search: input.search, sort: sorted(input), strictFilters: true });
         return { data: { ...pageOf(found.meta), activities: (await withOpenLinks(reader, found.data)).map((row: any) => activityShape(caller, row)) }, recordType: "ACTIVITY", recordIds: found.data.map((row: any) => row.id) };
       },
     }),

@@ -18,13 +18,16 @@ import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDate, formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatCount, formatMoney } from "@/lib/display/format";
 import { humanizeEnum } from "@/lib/display/status";
-import { reportExportRequest, type Drill } from "@/lib/drilldown";
+import type { DesignRecords } from "@/lib/designed-report";
+import { designedExportRequest, reportExportRequest, type Drill } from "@/lib/drilldown";
 import { canFilterByOwnerTeam } from "@/lib/owner-team-filter";
 import { inbuiltReportOption } from "@/lib/report-catalog";
-import { formatReportDay, presentReport } from "@/lib/report-presentation";
+import { formatReportDay, presentReport, type ReportColumn } from "@/lib/report-presentation";
+import { mayExportRecords } from "@/lib/template-actions";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
 import type { DrillView } from "./drilldown";
+import { ReportTable } from "./report-table";
 import { ReportView } from "./report-view";
 
 const PAGE_SIZE = 25;
@@ -36,15 +39,15 @@ export function DrilldownDialog({ views, onBack, onClose }: { views: DrillView[]
     // Each step starts at the top.
     const top = useRef<HTMLDivElement>(null);
     useEffect(() => { top.current?.parentElement?.scrollTo({ top: 0 }); }, [view.id]);
-    const page = drill.kind === "report" ? inbuiltReportOption(drill.key)?.label ?? "the report" : PAGE_NAMES[drill.list];
+    const page = drill.kind === "designed" ? "the report" : drill.kind === "report" ? inbuiltReportOption(drill.key)?.label ?? "the report" : PAGE_NAMES[drill.list];
     return (
-        <StandardDialog open onClose={onClose} title={view.title} subtitle={drill.kind === "report" ? reportSubtitle(drill) : page} maxWidth="lg" actions={<>
+        <StandardDialog open onClose={onClose} title={view.title} subtitle={drill.kind === "report" ? reportSubtitle(drill) : drill.kind === "designed" ? periodText(drill.search) : page} maxWidth="lg" actions={<>
             {views.length > 1 ? <Button variant="ghost" className="sm:mr-auto" onClick={onBack}><ArrowLeft className="size-4" />Back</Button> : null}
             <Button variant="outline" asChild><Link href={view.href} prefetch={false} onClick={onClose}><ExternalLink className="size-4" />Open in {page}</Link></Button>
             <Button variant="outline" onClick={onClose}>Close</Button>
         </>}>
             <div ref={top} className="min-w-0 py-1">
-                {drill.kind === "report" ? <ReportDrill key={view.id} drill={drill} /> : <ListDrill key={view.id} drill={drill} title={view.title} />}
+                {drill.kind === "report" ? <ReportDrill key={view.id} drill={drill} /> : drill.kind === "designed" ? <DesignedDrill key={view.id} drill={drill} title={view.title} /> : <ListDrill key={view.id} drill={drill} title={view.title} />}
             </div>
         </StandardDialog>
     );
@@ -52,11 +55,11 @@ export function DrilldownDialog({ views, onBack, onClose }: { views: DrillView[]
 
 const filtersOf = (search: string) => reportFiltersFromAddress(search) ?? DEFAULT_REPORT_FILTERS;
 
-function reportSubtitle(drill: Extract<Drill, { kind: "report" }>) {
-    const { from, to } = reportFilterDates(filtersOf(drill.search));
-    const period = from && from === to ? formatReportDay(from) : from || to ? `${from ? formatReportDay(from) : "The start"} to ${to ? formatReportDay(to) : "today"}` : "All dates";
-    return `${inbuiltReportOption(drill.key)?.label ?? "Report"} · ${period}`;
+function periodText(search: string) {
+    const { from, to } = reportFilterDates(filtersOf(search));
+    return from && from === to ? formatReportDay(from) : from || to ? `${from ? formatReportDay(from) : "The start"} to ${to ? formatReportDay(to) : "today"}` : "All dates";
 }
+const reportSubtitle = (drill: Extract<Drill, { kind: "report" }>) => `${inbuiltReportOption(drill.key)?.label ?? "Report"} · ${periodText(drill.search)}`;
 
 // A call report narrowed to a person, team, day or outcome: its figures and tables, then the records.
 // A figure's own link names its records, and those are all it shows.
@@ -97,6 +100,58 @@ function ReportDrill({ drill }: { drill: Extract<Drill, { kind: "report" }> }) {
 }
 
 const Loading = () => <div role="status" className="space-y-3"><span className="sr-only">Loading</span><Skeleton className="h-20 rounded-xl" /><Skeleton className="h-64 rounded-xl" /></div>;
+
+const Pager = ({ page, shown, total, loading, onPage }: { page: number; shown: number; total: number; loading: boolean; onPage: (page: number) => void }) => (total > PAGE_SIZE ? (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+        <span>{formatCount((shown - 1) * PAGE_SIZE + 1)} to {formatCount(Math.min(shown * PAGE_SIZE, total))} of {formatCount(total)}</span>
+        <span className="flex gap-2">
+            <Button size="sm" variant="outline" disabled={loading || page <= 1} onClick={() => onPage(page - 1)}>Previous</Button>
+            <Button size="sm" variant="outline" disabled={loading || page >= Math.ceil(total / PAGE_SIZE)} onClick={() => onPage(page + 1)}>Next</Button>
+        </span>
+    </div>
+) : null);
+
+type DesignedRecords = { title: string; records: DesignRecords; columns: ReportColumn[]; rows: Array<{ id: string; cells: Record<string, unknown>; href?: string; name?: string }>; total: number; page: number; words: string };
+
+// The records behind a figure, bar or row of a saved report an AI app designed. The server picks the columns:
+// the usual ones, and whatever these records were chosen by.
+function DesignedDrill({ drill, title }: { drill: Extract<Drill, { kind: "designed" }>; title: string }) {
+    const { user } = useAuth();
+    const [page, setPage] = useState(1);
+    const [found, setFound] = useState<DesignedRecords | null>(null);
+    const [problem, setProblem] = useState<string | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [attempt, setAttempt] = useState(0);
+    useEffect(() => {
+        let live = true;
+        setLoading(true);
+        apiFetch<DesignedRecords>(`/reports/custom/${encodeURIComponent(drill.id)}/records?${new URLSearchParams([...new URLSearchParams(drill.search), ["page", String(page)]])}`)
+            .then((data) => { if (live) { setFound(data); setProblem(null); } })
+            .catch((error: any) => { if (live) setProblem((error?.status === 403 && error?.originalMessage) || error?.message || "Try again in a moment."); })
+            .finally(() => { if (live) setLoading(false); });
+        return () => { live = false; };
+    }, [drill, page, attempt]);
+    const table = useMemo(() => (found ? {
+        key: "records", title, columns: found.columns,
+        rows: found.rows.map(({ href, name, ...row }) => ({ ...row, ...(href ? { href, hrefLabel: `Open ${name ?? "the record"}` } : {}) })),
+    } : null), [found, title]);
+    return (
+        <section aria-label={title} className="min-w-0 space-y-3">
+            <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
+                <p aria-live="polite" className="text-sm text-muted-foreground">{found ? `${formatCount(found.total)} ${found.total === 1 ? "record" : "records"}` : "…"}</p>
+                {found?.total && mayExportRecords(user as any, ["lead", found.records]) ? <QueueExportButton moduleName="REPORTS" filters={designedExportRequest(drill.id, drill.search)} totalItems={found.total} size="sm" /> : null}
+            </div>
+            {problem ? <ErrorState variant="inline" title="These records couldn't be loaded" description={problem} onRetry={() => setAttempt((count) => count + 1)} /> : null}
+            {table && found ? (
+                <div aria-busy={loading} className={cn("space-y-2 transition-opacity", loading && "opacity-60")}>
+                    {table.rows.length ? <ReportTable table={table} showTitle={false} paged /> : <p className="rounded-xl border bg-card p-4 text-center text-sm text-muted-foreground">No records you can see match this figure.</p>}
+                    <Pager page={page} shown={found.page} total={found.total} loading={loading} onPage={setPage} />
+                    <p className="text-xs text-muted-foreground">{found.words}</p>
+                </div>
+            ) : problem ? null : <Loading />}
+        </section>
+    );
+}
 
 type Column = { label: string; cell: (row: any) => ReactNode; number?: boolean };
 const NONE = <span className="text-muted-foreground">—</span>;
@@ -189,7 +244,6 @@ function ListDrill({ drill, title }: { drill: Extract<Drill, { kind: "list" }>; 
     }, [drill.list]);
     const columns = useMemo(() => columnsFor(drill.list, (key) => display(key as string).label, names), [drill.list, display, names]);
     const mayExport = drill.list === "leads" || drill.list === "opportunities" || drill.list === "activities" ? can(drill.list, "export") : true;
-    const pages = result ? Math.max(1, Math.ceil(result.total / PAGE_SIZE)) : 1;
     return (
         <section aria-label={title} className="min-w-0 space-y-3">
             <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
@@ -209,15 +263,7 @@ function ListDrill({ drill, title }: { drill: Extract<Drill, { kind: "list" }>; 
                             </Table>
                         </div>
                     ) : <p className="rounded-xl border bg-card p-4 text-center text-sm text-muted-foreground">No records you can see match this figure.</p>}
-                    {pages > 1 ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-                            <span>{formatCount((result.page - 1) * PAGE_SIZE + 1)} to {formatCount(Math.min(result.page * PAGE_SIZE, result.total))} of {formatCount(result.total)}</span>
-                            <span className="flex gap-2">
-                                <Button size="sm" variant="outline" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
-                                <Button size="sm" variant="outline" disabled={loading || page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
-                            </span>
-                        </div>
-                    ) : null}
+                    <Pager page={page} shown={result.page} total={result.total} loading={loading} onPage={setPage} />
                 </div>
             ) : problem ? null : <Loading />}
         </section>

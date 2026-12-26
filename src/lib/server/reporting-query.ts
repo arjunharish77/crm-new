@@ -17,6 +17,8 @@ import { visiblePeople } from "@/lib/server/reports/people";
 import { reportFilterWhere, type ReportFilters } from "@/lib/server/report-scope";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { hideContactsInText, hideContactsInValue, isFieldHidden, maskCaseForUser, maskLinkedActivity, visibleAddress } from "@/lib/server/record-privacy";
+import { withoutClosedNumbers } from "@/lib/server/closed-numbers";
+import { heldMessageSql, readableNotesSql, TEXT_LEFT_OUT_SQL } from "@/lib/server/merged-fields";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 
 export type ReportObject =
@@ -729,8 +731,12 @@ async function readDataSets(
   const select = async (dataset: keyof typeof TABLE_BY_DATASET, where: Where = tenant) => {
     if (Date.now() > deadline) throw new Error("REPORT_QUERY_TIMEOUT");
     const newest = NEWEST_BY[dataset];
+    // The words of a message held back from this person (merged-fields.ts) aren't read, so no filter finds them.
+    const columns = dataset === "activities" ? SQL_SELECT_BY_DATASET.activities.replace("notes", () => `${readableNotesSql(user as any, "notes", '"Activity"', TEXT_LEFT_OUT_SQL)} as notes`)
+      : dataset === "communications" ? SQL_SELECT_BY_DATASET.communications.replace("subject", () => `case when ${heldMessageSql(user as any, '"CommunicationOutbox"') ?? "false"} then ${TEXT_LEFT_OUT_SQL} else subject end as subject`)
+        : SQL_SELECT_BY_DATASET[dataset];
     const rows = await query<any>(
-      `select ${SQL_SELECT_BY_DATASET[dataset]} from "${TABLE_BY_DATASET[dataset]}" ${where.sql}${newest ? ` order by "${newest}" desc` : ""} limit $${where.values.length + 1}`,
+      `select ${columns} from "${TABLE_BY_DATASET[dataset]}" ${where.sql}${newest ? ` order by "${newest}" desc` : ""} limit $${where.values.length + 1}`,
       [...where.values, REPORT_ROW_CAP + 1],
       tx,
     );
@@ -752,8 +758,8 @@ async function readDataSets(
   const opportunities = (needs("opportunity", "opportunityOwner", "stage") && opens("opportunity") ? await select("opportunities", rootOnly("opportunity", buildOpportunityWhere(user as any, null, null))) : [])
     .filter((row: any) => !hiddenOpportunityTypes.has(String(row.opportunityTypeId)));
   const hiddenActivityTypes = new Set(deniedTypeIds(user as any, "activities", "view"));
-  const activities = (needs("activity", "activityType", "activityCreator") && opens("activity") ? await select("activities", rootOnly("activity", buildActivityWhere(user as any, null))) : [])
-    .filter((row: any) => !hiddenActivityTypes.has(String(row.typeId)));
+  const activities = await withoutClosedNumbers(user as any, (needs("activity", "activityType", "activityCreator") && opens("activity") ? await select("activities", rootOnly("activity", buildActivityWhere(user as any, null))) : [])
+    .filter((row: any) => !hiddenActivityTypes.has(String(row.typeId))));
 
   // Everything linked to a record: the viewer's people's own, or on a record read above.
   const leadIds = leads.map((lead: any) => String(lead.id));

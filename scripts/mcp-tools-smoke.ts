@@ -104,7 +104,7 @@ async function main() {
 
     // Guided prompts: only text, only with the tools behind them.
     const offered = (await rpc(pass, "prompts/list")).json.result.prompts;
-    check(offered.map((entry: any) => entry.name).sort().join() === "lead_summary,plan_my_day,team_review", "the prompts whose tools this person has (no email: changes are off)");
+    check(offered.map((entry: any) => entry.name).sort().join() === "coaching_summary,handover_note,lead_summary,leads_without_follow_up,plan_my_day,team_review", "the prompts whose tools this person has (no email or chat replies: changes are off; none for admins)");
     const guided = await rpc(pass, "prompts/get", { name: "lead_summary", arguments: { lead: "Asha\n Smoke" } });
     check(guided.json.result.messages[0].content.text.includes('"Asha Smoke"'), "a prompt with its input");
     for (const wrong of [{ name: "write_follow_up", arguments: { lead: "x" } }, { name: "nothing_like_it" }, { name: "lead_summary" }, { name: "lead_summary", arguments: { lead: "x", tenantId: other } }, { name: "lead_summary", arguments: { lead: "x".repeat(501) } }]) {

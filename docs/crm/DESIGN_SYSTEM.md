@@ -98,6 +98,7 @@ All settings pages follow one layout, so a person who has learned one has learne
 - A list page: `PageHeader`, `ListToolbar`, `DataTable`. Search, filters, sort and page live in the address (`useUrlState`, `use-url-paging.ts`) so Back returns to the same place.
 - A record page follows the lead page: facts in a strip or a narrow column, the work (activity, tasks, messages) in the wide column with page tabs. Long card lists are paged.
 - Dashboards and reports: tiles on one row, filters on one line, chart and first table side by side on wide screens. Every table can be exported; a figure that can be drilled into opens its records in a window.
+- Every report, inbuilt or made by an AI app, is a `ReportView` (`src/lib/report-presentation.ts`) drawn by `src/components/reports/report-view.tsx`; a new kind of report only makes that view. `links` on a chart make its bars and points open their records, `href` does it for a figure or a row, and `more` on a table adds "See them all" under a list that was cut. A widget that shows part of a report uses the same view (`presentReportPart`).
 - Reports respect what the viewer may see. A screen never shows a field the server masked, and never works out a hidden value itself.
 
 ## 8. Speed
@@ -125,6 +126,7 @@ All settings pages follow one layout, so a person who has learned one has learne
 - Say the thing, not the mechanism: "Task deadlines", not "SLA policies"; "Left to send", not "Headroom"; "Custom report not found", with the code small underneath when support needs it.
 - Help text is one sentence under the box. Long explanations go behind "How to connect" style windows.
 - Numbers carry their unit beside the box. Empty means something specific: say what ("Empty: not tracked").
+- A linked record the person can't open is never named and never just missing: say "A lead you can't open" (`closedLink` in `src/lib/closed-links.ts`), in muted text without a link.
 - Never show key names, ids, enum values or environment variable names to a workspace user.
 
 ## 11. Before you call it done

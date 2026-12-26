@@ -141,6 +141,7 @@ export async function dispatchCaseSurveys(limit = 100, now = new Date()) {
         sourceId: responseId,
         entityType: "CASE",
         entityId: caseRow.id,
+        mergedFields: [],
       }, tx);
       return true;
     }).catch(async (error) => {

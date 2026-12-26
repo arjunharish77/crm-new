@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { cleanSource } from "@/lib/change-source";
 import { query, queryOne, execute, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { withPlatformAdminTransaction, writePlatformAuditRow } from "@/lib/server/platform-audit";
+import { heldRequestIds } from "@/lib/server/approval-messages";
 import { createAuditLog } from "@/lib/server/crm";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
 import { impersonateTenantUser, setTenantStatusForPlatformAdmin, updatePermissionTemplateForTenant } from "@/lib/server/admin";
@@ -223,6 +224,9 @@ export async function approvePrivilegedActionRequest(approver: TenantUser, reque
   // A platform-level request (suspend/unsuspend a workspace, platform impersonation) has no
   // workspace; only another platform admin may decide it (round-2 plan S6).
   if (!row.tenantId && !approver.isPlatformAdmin) throw new Error("FORBIDDEN");
+
+  // Nobody approves a message they may not read (approval-messages.ts). Rejecting it stays possible.
+  if ((await heldRequestIds(approver as never, [row])).size) throw new Error("APPROVAL_TEXT_HIDDEN");
 
   if (row.actionType === "CONNECTOR_SECRET_UPDATE" && row.targetType === "API_KEY" && row.targetId) {
     return decideApiKeyRotationRequest(approver,{id:requestId,targetId:row.targetId},"APPROVED");

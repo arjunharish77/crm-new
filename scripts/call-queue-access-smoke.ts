@@ -75,7 +75,8 @@ async function main() {
 
     const salesQueue: any[] = await listQueuedCallsForTeam(listedMember, sales);
     check(salesQueue.length === 2, "a member on the team's member list sees its queue");
-    check(salesQueue.some((call) => call.leadName === "Queued caller"), "a queued call shows its lead's name");
+    check((await listQueuedCallsForTeam(supervisor, sales) as any[]).some((call) => call.leadName === "Queued caller"), "a queued call shows its lead's name to someone who can open the lead");
+    check(salesQueue.some((call) => call.leadName === null && call.leadClosed === true && call.leadId === leadId), "and says it is closed to someone who can't");
     check((await listQueuedCallsForTeam(primaryMember, sales)).length === 2, "a member whose primary team it is sees its queue");
     await rejects(() => listQueuedCallsForTeam(otherTeamRep, sales), "FORBIDDEN", "someone on another team can't read the queue");
     check((await listQueuedCallsForTeam(supervisor, support)).length === 1, "a supervisor sees any team's queue");

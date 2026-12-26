@@ -7,13 +7,17 @@ import { formatTenantDate, getTenantTimeZone } from "@/lib/server/date-format";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
-import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, escapeLike, normalizeFilterGroups, type FilterValueKind } from "@/lib/query-filters";
+import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, escapeLike, normalizeFilterGroups, type FilterColumnEntry, type FilterValueKind } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { deniedTypeIds } from "@/lib/template-actions";
 import { fieldPermissionMap } from "@/lib/field-permission-map";
 import { isLeadPhoneHiddenFor, maskCustomFieldsForUser, maskFieldsForUser, restoreCallNumberLines, sanitizeWritePayload, stripCallNumberLines } from "@/lib/server/field-permissions";
 import { freeTextFilters, hideFilterColumns, mayBeHiddenNumber, searchableName, searchableText, searchClause } from "@/lib/server/list-filters";
 import { hideContactsInText, isFieldHidden, maskHistoryValue, restoreContactsInText } from "@/lib/server/record-privacy";
+import { heldNoteIds, heldNotesSql, readableNotesSql, withReadableNotes } from "@/lib/server/merged-fields";
+import { canUseModule } from "@/lib/module-access";
+import { aboutClosedLead, searchableNotesSql } from "@/lib/server/closed-numbers";
+import { closeLinkedRecords } from "@/lib/server/open-links";
 import { addOpenLeadClause, applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { appendWhere } from "@/lib/repositories/leads-postgres";
 import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
@@ -47,6 +51,7 @@ export function maskActivityForUser(user: TenantUser, item: any) {
   // A call activity's notes carry the From/To numbers; hidden with the lead phone field.
   // A disposition's own outcome (outcomeLabel) follows the Outcome field's permission.
   if (masked.outcomeHidden || (masked.outcomeLabel && fieldPermissionMap(user, "activities", item.typeId).outcome === "hidden")) delete masked.outcomeLabel;
+  // (So do those of a call on a lead this person can't open: withReadableNotes, before this.)
   if (isLeadPhoneHiddenFor(user) && typeof masked.notes === "string") masked.notes = stripCallNumberLines(masked.notes);
   // Numbers and addresses someone typed, and the saved changes of this activity (23 Dec 2026).
   if (typeof masked.notes === "string") masked.notes = hideContactsInText(user, masked.notes);
@@ -169,19 +174,35 @@ export function buildWhere(user: TenantUser, filters: ActivityFilterInput[] | Ac
   const clauses = [tenantWhere(user, values)];
   applyActivityScopeClause(clauses, values, user, user.tenantId ? values.length : null);
   // Notes are free text: a filter on them follows the search box's rules for hidden numbers and emails.
-  const shown = freeTextFilters(user, hideFilterColumns(user, "activities", ACTIVITY_FILTER_COLUMNS), filters, { notes: {} });
+  // The words of a message held back from this person (merged-fields.ts) count as no notes.
+  const readable = readableNotesSql(user, '"notes"');
+  const withNotes = (expression: string) => {
+    const columns: Map<string, FilterColumnEntry> = expression === '"notes"' ? ACTIVITY_FILTER_COLUMNS : new Map<string, FilterColumnEntry>([...ACTIVITY_FILTER_COLUMNS, ["notes", { column: "notes", kind: "text", expression }]]);
+    return freeTextFilters(user, hideFilterColumns(user, "activities", columns), filters, { notes: {} });
+  };
+  let shown = withNotes(readable);
+  // The rule for closed leads adds values of its own, and an unused value is an error. So it is added only when
+  // the notes are really read: not when they are hidden, or the condition was closed by the rules above.
+  const notes = shown.columns.get("notes");
+  const reads: string[] = [];
+  if (notes && !notes.hidden) buildGroupedFilterClause(reads, [], shown.groups, new Map([["notes", notes]]));
+  if (reads.length) shown = withNotes(searchableNotesSql(user as any, values, readable));
   buildGroupedFilterClause(clauses, values, shown.groups, shown.columns);
   return { sql: `where ${clauses.join(" and ")}`, values };
 }
 
 // OWN/TEAM users must link an activity to a lead or opportunity they can see; otherwise it would
 // disappear from their own view as soon as it was saved (decision 2026-10-02). ALL-access roles
-// are unchanged and may still log unlinked activities.
-async function assertActivityLinksAllowed(user: TenantUser, leadId: unknown, opportunityId: unknown) {
-  if (recordAccessLevel(user) === "ALL") return;
+// may still log unlinked activities; a record they link must exist in their workspace (27 Dec 2026).
+// `stored`: the links the activity has already. Sent back unchanged they are no new link.
+async function assertActivityLinksAllowed(user: TenantUser, leadId: unknown, opportunityId: unknown, system = false, stored?: { leadId?: unknown; opportunityId?: unknown }) {
+  if (stored && (leadId || null) === (stored.leadId || null) && (opportunityId || null) === (stored.opportunityId || null)) return;
+  const seesAll = recordAccessLevel(user) === "ALL";
+  if (seesAll && (system || (!leadId && !opportunityId))) return;
   if (!leadId && !opportunityId) throw new Error("ACTIVITY_LINK_REQUIRED");
   for (const [table, recordType, id] of [["Lead", "LEAD", leadId], ["Opportunity", "OPPORTUNITY", opportunityId]] as const) {
-    if (!id) continue;
+    if (!id || (seesAll && stored && id === (table === "Lead" ? stored.leadId : stored.opportunityId))) continue;
+    if (!system && !canUseModule(user as any, table === "Lead" ? "leads" : "opportunities", "read")) throw new Error("ACTIVITY_RECORD_NOT_ACCESSIBLE");
     const values: unknown[] = [id];
     const clauses = ['id = $1'];
     let tenantIdParam: number | null = null;
@@ -400,7 +421,7 @@ export async function listActivityIdsForTenant(user: TenantUser, filters: Activi
 }
 
 // strictFilters: refuse a filter that can't be applied instead of skipping it (Smart Views).
-export type ActivityListOptions = { search?: string | null; sort?: { id: string; desc: boolean } | null; strictFilters?: boolean; extraWhere?: { sql: string; values: unknown[] } | null; /** By name, find only leads this person can open (AI apps, which don't get the others' names). */ onlyOpenLeads?: boolean };
+export type ActivityListOptions = { search?: string | null; sort?: { id: string; desc: boolean } | null; strictFilters?: boolean; extraWhere?: { sql: string; values: unknown[] } | null; };
 
 // Whitelisted sort columns only; anything else is newest first.
 const ACTIVITY_SORTS: Record<string, string> = {
@@ -412,17 +433,20 @@ const ACTIVITY_SORTS: Record<string, string> = {
   type: '(select lower(t.name) from "ActivityType" t where t.id = "Activity"."typeId")',
 };
 
-// Notes, or the linked lead's name.
-export function applyActivitySearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser, onlyOpenLeads = false) {
+// Notes, or the linked lead's name: only of a lead this person can open, as the list names only those.
+export function applyActivitySearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser) {
   const term = typeof search === "string" ? search.trim() : "";
   if (!term) return where;
   const values = [...where.values, `%${escapeLike(term)}%`];
   const param = `$${values.length}`;
   const openLeads: string[] = [];
-  if (onlyOpenLeads && !isFieldHidden(user, "leads", "name")) addOpenLeadClause(openLeads, values, user, "l");
+  if (!isFieldHidden(user, "leads", "name")) addOpenLeadClause(openLeads, values, user, "l");
+  const held = heldNotesSql(user);
+  const byNotes = !isFieldHidden(user, "activities", "notes") && !mayBeHiddenNumber(user, term);
+  const notes = byNotes ? searchableNotesSql(user as any, values, "notes") : "notes";
   const clause = searchClause([
     `${param}::text is null`, // never true: keeps the term's type known when every searched field is hidden
-    !isFieldHidden(user, "activities", "notes") && !mayBeHiddenNumber(user, term) && `${searchableText(user, "notes")} ilike ${param}`,
+    byNotes && `(${searchableText(user, notes)} ilike ${param}${held ? ` and not ${held}` : ""})`,
     !isFieldHidden(user, "leads", "name") && `exists (select 1 from "Lead" l where l.id = "Activity"."leadId" and ${[`${searchableName(user, "l.name")} ilike ${param}`, ...openLeads].join(" and ")})`,
   ]);
   return { sql: where.sql ? `${where.sql} and ${clause}` : `where ${clause}`, values };
@@ -436,7 +460,7 @@ export async function listActivitiesForTenant(user: TenantUser, limit: number, f
   // listLeadsForTenant.
   const resolvedFilters = await substituteUserTokens(normalizeFilterGroups(filters) as ActivityFilterInput[], user);
   if (options.strictFilters) assertFilterGroupsSupported(resolvedFilters, ACTIVITY_FILTER_COLUMNS);
-  const where = appendWhere(applyActivitySearch(buildWhere(user, resolvedFilters), options.search, user, options.onlyOpenLeads), options.extraWhere);
+  const where = appendWhere(applyActivitySearch(buildWhere(user, resolvedFilters), options.search, user), options.extraWhere);
   const sortExpression = options.sort?.id && !isFieldHidden(user, "activities", options.sort.id) ? ACTIVITY_SORTS[options.sort.id] : undefined;
   const orderBy = sortExpression ? `${sortExpression} ${options.sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc` : '"createdAt" desc';
   const [countRow, activities] = await Promise.all([
@@ -449,7 +473,7 @@ export async function listActivitiesForTenant(user: TenantUser, limit: number, f
   const total = countRow?.count ?? 0;
   const hydrated = await hydrateActivities(user, activities);
   return {
-    data: hydrated.map((item) => maskActivityForUser(user, item)),
+    data: (await withReadableNotes(user, await closeLinkedRecords(user as any, hydrated))).map((item) => maskActivityForUser(user, item)),
     meta: { total, page: currentPage, last_page: Math.max(1, Math.ceil(total / currentLimit)), limit: currentLimit },
   };
 }
@@ -470,7 +494,7 @@ function customFieldInput(user: TenantUser, payload: Record<string, unknown>, ty
 // activity type is allowed. People, imports, automations and Next Best Action can't use one.
 export async function createActivityForTenant(user: TenantUser, payload: Record<string, unknown>, options: { system?: boolean } = {}) {
   if (!options.system) await assertActivityTypeSelectable(user, payload.typeId);
-  await assertActivityLinksAllowed(user, payload.leadId, payload.opportunityId);
+  await assertActivityLinksAllowed(user, payload.leadId, payload.opportunityId, options.system);
   const objectId = await getObjectId(user);
   const now = new Date().toISOString();
   const activity = await queryOne<any>(
@@ -506,7 +530,7 @@ export async function createActivityForTenant(user: TenantUser, payload: Record<
   await enqueueAppEvent(user.tenantId, "ACTIVITY_CREATED", hydrated).catch(() => undefined);
   await refreshNbaForActivity(user, hydrated).catch(() => undefined);
   await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
-  return maskActivityForUser(user, hydrated);
+  return maskActivityForUser(user, (await withReadableNotes(user, await closeLinkedRecords(user as any, [hydrated])))[0]);
 }
 
 // Event-based NBA refresh (gap checklist: "worker job... plus event-based refresh on
@@ -569,10 +593,12 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
   // F03 fix: drop any field this user's permission template marks "readonly"/"hidden" for this
   // activity's type before it can influence the update (see field-permissions.ts).
   const { sanitized } = sanitizeWritePayload(user, "activities", payload, (payload.typeId as string | undefined) ?? existing.typeId);
+  // Someone who doesn't see these notes (merged-fields.ts) got a sentence in their place: it is never saved over them.
+  if (sanitized.notes !== undefined && (await heldNoteIds(user, [existing.id])).size) delete sanitized.notes;
   // A user who can't see phone numbers got the notes without the call's From/To lines; their edit
   // keeps the stored lines instead of erasing them for everyone (review, 21 Dec 2026).
   if (typeof sanitized.notes === "string") {
-    const phoneHidden = isLeadPhoneHiddenFor(user);
+    const phoneHidden = isLeadPhoneHiddenFor(user) || (await aboutClosedLead(user as any, [existing]))[0];
     const restored = restoreContactsInText(user, phoneHidden ? stripCallNumberLines(existing.notes) : existing.notes, sanitized.notes);
     sanitized.notes = phoneHidden ? restoreCallNumberLines(existing.notes, restored) : restored;
   }
@@ -597,7 +623,7 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
     await assertActivityTypeSelectable(user, patch.typeId);
   }
   if ("leadId" in patch || "opportunityId" in patch) {
-    await assertActivityLinksAllowed(user, "leadId" in patch ? patch.leadId : existing.leadId, "opportunityId" in patch ? patch.opportunityId : existing.opportunityId);
+    await assertActivityLinksAllowed(user, "leadId" in patch ? patch.leadId : existing.leadId, "opportunityId" in patch ? patch.opportunityId : existing.opportunityId, false, existing);
   }
   const typeId = (patch.typeId as string | undefined) ?? existing.typeId;
   const customInput = customFieldInput(user, payload, typeId);
@@ -654,7 +680,7 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
   await enqueueAppEvent(user.tenantId, "ACTIVITY_UPDATED", hydrated).catch(() => undefined);
   await refreshNbaForActivity(user, hydrated).catch(() => undefined);
   await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
-  return maskActivityForUser(user, hydrated);
+  return maskActivityForUser(user, (await withReadableNotes(user, await closeLinkedRecords(user as any, [hydrated])))[0]);
 }
 
 // createdBy (22 Dec 2026): a phone-system call's activity belongs to whoever the call is attributed to,

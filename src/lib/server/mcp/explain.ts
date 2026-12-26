@@ -8,6 +8,7 @@ import { MANUAL_EMAIL_ERROR_MESSAGES, ManualEmailError } from "@/lib/server/manu
 import type { McpOutcome } from "@/lib/server/mcp/activity";
 import { McpRefusedError } from "@/lib/server/mcp/refused";
 import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access-error";
+import { ReportScheduleError } from "@/lib/server/reports/calls/email";
 import { RateLimitExceededError } from "@/lib/server/rate-limit";
 import { TaskLinkNotAllowedError } from "@/lib/server/task-link-error";
 import { WhatsAppError } from "@/lib/server/whatsapp/access";
@@ -46,6 +47,7 @@ export function explain(error: unknown): { outcome: McpOutcome; text: string } |
   if (error instanceof WhatsAppError) return { outcome: error.code === "CHAT_NOT_FOUND" || error.code === "LEAD_NOT_FOUND" ? "NOT_FOUND" : "INVALID", text: error.userMessage };
   if (error instanceof SendIntentError) return { outcome: "INVALID", text: `The email service didn't take the message (${error.code}).` };
   if (error instanceof RateLimitExceededError) return { outcome: "LIMIT", text: "Too many of these in a short time. Try again later." };
+  if (error instanceof ReportScheduleError) return { outcome: "INVALID", text: `Nothing was saved: ${error.userMessage}` };
   if (error instanceof DispositionInputError) return { outcome: "INVALID", text: `Nothing was changed: ${error.userMessage}` };
   const message = error instanceof Error ? error.message : "";
   if (Object.hasOwn(REFUSALS, message)) return { outcome: "INVALID", text: REFUSALS[message] };

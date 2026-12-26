@@ -9,6 +9,7 @@ import { tableExportRequest } from "@/lib/table-export-keys";
 export type DrillList = "leads" | "opportunities" | "activities" | "tasks" | "cases";
 export type Drill =
     | { kind: "report"; key: CallReportKey; search: string; list?: string; show?: string }
+    | { kind: "designed"; id: string; search: string }
     | { kind: "list"; list: DrillList; path: string; params: Record<string, string>; exportModule: "LEADS" | "OPPORTUNITIES" | "ACTIVITIES" | "TASKS" | "REPORTS"; exportFilters: Record<string, unknown> };
 
 const FILTERED = { leads: "LEADS", opportunities: "OPPORTUNITIES", activities: "ACTIVITIES" } as const;
@@ -16,6 +17,11 @@ const FILTERED = { leads: "LEADS", opportunities: "OPPORTUNITIES", activities: "
 /** The request that puts an inbuilt report, with the page's own choices, in a file. */
 export function reportExportRequest(reportKey: string, query: string) {
     return { reportKind: "INBUILT", reportKey, reportFilters: Object.fromEntries(new URLSearchParams(query)) };
+}
+
+/** The same for a saved report an AI app designed; with `show` in the choices, only the records behind that figure. */
+export function designedExportRequest(id: string, query: string) {
+    return { reportKind: "CUSTOM", customReportId: id, designed: true, reportFilters: Object.fromEntries(new URLSearchParams(query)) };
 }
 
 export function parseDrilldown(href: string): Drill | null {
@@ -33,6 +39,7 @@ export function parseDrilldown(href: string): Drill | null {
         const key = decodeURIComponent(rest[1]);
         return isCallReportKey(key) && params.size ? { kind: "report", key, search: params.toString(), list: params.get("list") ?? undefined, show: params.get("show") ?? undefined } : null;
     }
+    if (page === "reports" && rest.length === 2 && rest[0] === "custom") return params.get("show") ? { kind: "designed", id: decodeURIComponent(rest[1]), search: params.toString() } : null;
     if (rest.length) return null;
     if (page === "leads" || page === "opportunities" || page === "activities") {
         const filters = params.get("filters");

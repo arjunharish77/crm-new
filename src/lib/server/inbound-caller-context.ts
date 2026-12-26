@@ -4,8 +4,10 @@ import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query } from "@/lib/db/query";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
+import { canUseModule } from "@/lib/module-access";
 import { isLeadPhoneHiddenFor, maskFieldsForUser, stripCallNumberLines } from "@/lib/server/field-permissions";
 import { maskLinkedActivity } from "@/lib/server/record-privacy";
+import { withReadableNotes } from "@/lib/server/merged-fields";
 import { LEAD_PHONE_DIGITS_SQL } from "@/lib/server/telephony-lead-match";
 
 type TenantUser = {
@@ -120,12 +122,13 @@ export async function scopeInboundCallerContext(viewer: PopupViewer, context: In
   const { getLeadForTenant } = await import("@/lib/repositories/leads-postgres");
   const tenantId = requireTenantId(viewer);
   const leadMatches: any[] = [];
-  for (const lead of context.leadMatches) {
+  // Whose records, and also the role's level for each module (27 Dec 2026).
+  for (const lead of canUseModule(viewer, "leads", "read") ? context.leadMatches : []) {
     const visible: any = await getLeadForTenant(viewer as any, lead.id).catch(() => null);
     if (visible) leadMatches.push({ id: visible.id, name: visible.name, email: visible.email ?? null, phone: visible.phone ?? null, company: visible.company ?? null, status: visible.status ?? null, source: visible.source ?? null, ownerId: visible.ownerId ?? null });
   }
   let opportunityMatches: any[] = [];
-  if (context.opportunityMatches.length) {
+  if (context.opportunityMatches.length && canUseModule(viewer, "opportunities", "read")) {
     const clauses = ['"tenantId" = $1', 'id = any($2::text[])'];
     const values: unknown[] = [tenantId, context.opportunityMatches.map((opportunity) => opportunity.id)];
     applyRecordScopeClause(clauses, values, viewer, "OPPORTUNITY", 1);
@@ -140,7 +143,7 @@ export async function scopeInboundCallerContext(viewer: PopupViewer, context: In
     (!!row.leadId && leadIds.has(row.leadId)) || (!!row.opportunityId && opportunityIds.has(row.opportunityId));
   // Hidden phone numbers (16 Dec 2026): the popup then names the caller only by their record.
   const numberHidden = isLeadPhoneHiddenFor(viewer as any);
-  const recentActivities = context.recentActivities.filter(visibleRecord);
+  const recentActivities = await withReadableNotes({ ...(viewer as any), tenantId }, canUseModule(viewer, "activities", "read") ? context.recentActivities.filter(visibleRecord) : []);
   return {
     phoneNumber: numberHidden ? "" : context.phoneNumber,
     ...(numberHidden ? { numberHidden: true } : {}),

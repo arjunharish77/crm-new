@@ -31,6 +31,7 @@ import { SegmentedControl } from "@/components/common/page-tabs";
 import { RecordPicker } from "@/components/common/record-picker";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { formatWorkspaceDateParts, formatWorkspaceDateTime, formatWorkspaceTime, isWorkspaceToday, workspaceDateTimeInputToIso, workspaceDayStart } from "@/lib/date-format";
+import { closedLink } from "@/lib/closed-links";
 import { statusDisplay } from "@/lib/display/status";
 import { formatCount } from "@/lib/display/format";
 import { plural } from "@/lib/bulk-selection";
@@ -62,6 +63,8 @@ type Task = {
     owner?: { name?: string | null; email?: string | null } | null;
     lead?: { name?: string | null; email?: string | null; company?: string | null } | null;
     opportunity?: { title?: string | null } | null;
+    leadClosed?: boolean;
+    opportunityClosed?: boolean;
     activity?: { notes?: string | null; outcome?: string | null } | null;
     parentTaskId?: string | null;
     requireCompletionNote?: boolean;
@@ -438,7 +441,7 @@ export default function TasksPage() {
                         </RecordPreviewPopover>
                     );
                 }
-                return <span className="text-muted-foreground">—</span>;
+                return <span className="block max-w-48 truncate text-muted-foreground">{closedLink(task) ?? "—"}</span>;
             },
         },
         {
@@ -578,7 +581,7 @@ export default function TasksPage() {
                             </div>
                             <div className="text-sm"><DueText task={task} /></div>
                             <div className="truncate text-xs text-muted-foreground">
-                                {[statusDisplay("taskStatus", task.status).label, task.opportunity?.title || task.lead?.name, statusDisplay("priority", task.priority).label, task.owner?.name].filter(Boolean).join(" · ")}
+                                {[statusDisplay("taskStatus", task.status).label, task.opportunity?.title || task.lead?.name || closedLink(task), statusDisplay("priority", task.priority).label, task.owner?.name].filter(Boolean).join(" · ")}
                             </div>
                         </div>
                     )}

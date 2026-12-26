@@ -6,12 +6,14 @@ import { scrubRecipientLinks } from "@/lib/communication-timeline/preview";
 import { statusDisplay } from "@/lib/display/status";
 import { canUseModule } from "@/lib/module-access";
 import { buildWhere as buildActivityWhere } from "@/lib/repositories/activities-postgres";
+import { aboutClosedLead } from "@/lib/server/closed-numbers";
 import { getMessageHistoryForUser, MessageHistoryError } from "@/lib/server/comm-message-history";
 import { assertRecordVisibleForUser } from "@/lib/server/crm";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import type { McpCaller } from "@/lib/server/mcp/access";
 import { isContactKey } from "@/lib/server/mcp/hide";
 import { hiddenFieldsOf, isFieldHidden, visibleAddress } from "@/lib/server/record-privacy";
+import { heldMessageColumn } from "@/lib/server/merged-fields";
 import { inTenant, requireWhatsApp, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import { toChatMessage, type MessageRow } from "@/lib/server/whatsapp/conversations";
 import { opportunityTypeSql, shownText } from "@/lib/server/whatsapp/shown-message";
@@ -88,7 +90,7 @@ export function messageText(user: User, text: string | null | undefined, leadNam
 
 type OutboxRow = {
   id: string; channel: string; recipient: string | null; subject: string | null; body: string | null; status: string; deliveryState: string | null; dispatcher: string | null; error: string | null;
-  createdAt: Date; sentAt: Date | null; entryPoint: string | null; sourceType: string | null; sender: string | null; latestEventType: string | null; latestEventAt: Date | null; leadName: string | null;
+  createdAt: Date; sentAt: Date | null; entryPoint: string | null; sourceType: string | null; sender: string | null; latestEventType: string | null; latestEventAt: Date | null; leadName: string | null; heldBack: boolean;
 };
 const OUTBOX_COLUMNS = `o.id, o.channel, o.recipient, o.subject, o.body, o.status, o."deliveryState", o.dispatcher, o.error, o."createdAt", o."sentAt", o."entryPoint", o."sourceType",
   case when coalesce(o."actorKind", 'USER') = 'USER' and coalesce(o."sourceType", '') not in ('AUTOMATION', 'MARKETING_CAMPAIGN') then nullif(btrim(u.name), '') end as sender, a."latestEventType", a."latestEventAt", l.name as "leadName"`;
@@ -113,17 +115,23 @@ function outboxOfRecord(user: User, type: RecordType, recordId: string, channel:
     else exists (select 1 from "CommunicationDeliveryEvent" e where e."tenantId" = ${tenant} and e."outboxId" = o.id and upper(e."entityType") = ${kind} and e."entityId" = ${record}) end`;
 }
 
+const isAboutClosedLead = async (user: User, type: string, id: string) => (await aboutClosedLead(user as never, [type === "LEAD" ? { leadId: id } : { opportunityId: id }]))[0];
+
 const own = (row: Pick<OutboxRow, "dispatcher">) => row.dispatcher === "COMM_SERVICE";
 
-function outboxShape(user: User, row: OutboxRow, length: number) {
-  const held = messageTextHeldBack(user);
+/** The wide rule above, and the CRM's own rule for this message (merged-fields.ts). */
+const textHeldBack = (user: User, row: Pick<OutboxRow, "heldBack">) => messageTextHeldBack(user) || row.heldBack;
+
+/** `closed`: the message went to a lead this person can't open, through an opportunity they can. */
+function outboxShape(user: User, row: OutboxRow, length: number, closed: boolean) {
+  const held = textHeldBack(user, row);
   const outcome = own(row) ? messageActivityOutcome(row) : row.status;
   const text = held || own(row) ? null : messageText(user, row.body, row.leadName, length);
   return {
     id: row.id, channel: String(row.channel).toUpperCase(), direction: "SENT", at: row.createdAt, sentAt: row.sentAt, status: statusDisplay("delivery", outcome).label,
     latest: row.latestEventType ? { what: latestActivityWord(row.latestEventType), at: row.latestEventAt } : null,
     problem: ["FAILED", "SUPPRESSED", "CANCELLED", "EXPIRED"].includes(row.status) ? timelineReason(row.error) : null,
-    recipient: visibleAddress(user as never, row.recipient), subject: held ? null : messageText(user, row.subject, row.leadName, 300), text,
+    recipient: closed ? null : visibleAddress(user as never, row.recipient), subject: held ? null : messageText(user, row.subject, row.leadName, 300), text,
     by: row.sender?.includes("@") ? null : row.sender, sentBy: entryPointLabel(row.entryPoint) ?? SENT_BY[String(row.sourceType ?? "")] ?? null, textLeftOut: held ? HELD_BACK : null,
   };
 }
@@ -163,7 +171,7 @@ export async function listRecordMessages(user: User, input: { type: RecordType; 
   ]);
   const idsOf = (source: string) => rows.filter((row) => row.source === source).map((row) => row.id);
   const [sent, chat] = await Promise.all([
-    query<OutboxRow>(`select ${OUTBOX_COLUMNS} from "CommunicationOutbox" o ${OUTBOX_JOINS} where o."tenantId" = $1 and o.id = any($2::text[])`, [user.tenantId, idsOf("OUTBOX")]),
+    query<OutboxRow>(`select ${OUTBOX_COLUMNS}, ${heldMessageColumn(user as never)} from "CommunicationOutbox" o ${OUTBOX_JOINS} where o."tenantId" = $1 and o.id = any($2::text[])`, [user.tenantId, idsOf("OUTBOX")]),
     query<MessageRow & { conversationId: string; leadName: string | null }>(
       `select m.id, m."conversationId", m.direction, m.kind, m.body, m.media, m."templateSnapshot", m."replyToProviderId", m."providerMessageId", m.status, m."errorCode", m.source, u.name as "senderName",
               m."occurredAt", m."deliveredAt", m."readAt", l.name as "leadName", ${opportunityTypeSql("m")} as "opportunityTypeId"
@@ -171,8 +179,9 @@ export async function listRecordMessages(user: User, input: { type: RecordType; 
          left join "User" u on u.id = m."sentBy" and u."tenantId" = m."tenantId"
         where m."tenantId" = $1 and m.id = any($2::text[]) and c."leadId" = $3`, [user.tenantId, idsOf("CHAT"), input.recordId]),
   ]);
+  const closed = !!sent.length && (await isAboutClosedLead(user, input.type, input.recordId));
   const shapes = new Map<string, Record<string, unknown>>();
-  for (const row of sent) shapes.set(`OUTBOX${row.id}`, { ...outboxShape(user, row, 500), openWith: "get_message" });
+  for (const row of sent) shapes.set(`OUTBOX${row.id}`, { ...outboxShape(user, row, 500, closed), openWith: "get_message" });
   for (const row of chat) {
     const shape = chatMessageShape(toChatMessage(user as unknown as WhatsAppUser, row, row.leadName) as unknown as ChatMessage, 500);
     shapes.set(`CHAT${row.id}`, { ...shape, channel: "WHATSAPP", chatId: row.conversationId, openWith: "read_chat" });
@@ -192,13 +201,13 @@ export async function readRecordMessage(user: User, id: string) {
   if (!canUseModule(user as never, "activities", "read") || !(await canOpenRecord(user, found.type, found.recordId))) throw missing;
   const values: unknown[] = [];
   const where = outboxOfRecord(user, found.type, found.recordId, undefined, values);
-  const row = await queryOne<OutboxRow>(`select ${OUTBOX_COLUMNS} from "CommunicationOutbox" o ${OUTBOX_JOINS} where ${where} and o.id = $${values.length + 1}`, [...values, id]);
+  const row = await queryOne<OutboxRow>(`select ${OUTBOX_COLUMNS}, ${heldMessageColumn(user as never)} from "CommunicationOutbox" o ${OUTBOX_JOINS} where ${where} and o.id = $${values.length + 1}`, [...values, id]);
   if (!row) throw missing;
-  const message: Record<string, unknown> = outboxShape(user, row, 20_000);
+  const message: Record<string, unknown> = outboxShape(user, row, 20_000, await isAboutClosedLead(user, found.type, found.recordId));
   if (own(row)) {
     const history = await getMessageHistoryForUser(user as never, id).catch((error) => { throw error instanceof MessageHistoryError ? missing : error; });
     message.history = history.events.slice(0, 50).map((event) => ({ what: event.label, at: event.at, reason: event.reason }));
-    if (!messageTextHeldBack(user)) {
+    if (!textHeldBack(user, row)) {
       const content = history.content;
       if (content.available) {
         message.subject = messageText(user, content.subject, row.leadName, 300);

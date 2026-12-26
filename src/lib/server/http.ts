@@ -13,6 +13,7 @@ import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { PASSWORD_CHANGE_REQUIRED, PASSWORD_CHANGE_REQUIRED_MESSAGE, PasswordChangeRequiredError } from "@/lib/server/password-change-required";
 import { TaskLinkNotAllowedError } from "@/lib/server/task-link-error";
 import { UnsupportedFilterError } from "@/lib/query-filters";
+import { DesignProblemError } from "@/lib/server/designed-reports/problem";
 import { ReportTooLargeError } from "@/lib/server/report-too-large";
 
 export function unauthorized(message = "Unauthorized") {
@@ -222,6 +223,8 @@ export function serverError(message = "Internal server error", error?: unknown) 
   // A custom field value that breaks the workspace's rule for that field, or doesn't belong to its
   // parent dropdown's value (lib/field-rules.ts): the message per field, for the form to show beside it.
   if (error instanceof FieldRuleError) return NextResponse.json({ code: "USER_MESSAGE", message: error.message, fieldErrors: error.fieldErrors }, { status: 400 });
+  // The design of a saved report, with everything that is wrong with it (designed-reports/check.ts).
+  if (error instanceof DesignProblemError) return userMessage(error.message, 400);
   // An admin's rule or dependency settings that can't be saved.
   if (error instanceof FieldRuleSettingsError) return userMessage(error.message, 400);
   // The single choke point that makes the general per-user/per-tenant rate limit (rate-

@@ -2,6 +2,7 @@
 
 // react-grid-layout's own stylesheet (drag and resize handles, placeholder). Imported here, not
 // in the root layout, so only pages that show a dashboard load it (round-2 plan P4).
+import Link from 'next/link';
 import { canViewMetrics } from '@/lib/navigation-access';
 import { moveWidget, type GridMove } from '@/lib/dashboard-layout';
 import "react-grid-layout/css/styles.css";
@@ -1180,6 +1181,8 @@ function AddWidgetDialog({ open, widget, defaultTabId, existingWidgets, onClose,
     // Stored inside config.refreshPolicy rather than a new column since DashboardWidget.config
     // is already the established free-form settings bag for this table.
     const [autoRefreshMinutes, setAutoRefreshMinutes] = useState('');
+    // A part of a saved report (put here by an AI app): what it shows is changed in the report itself.
+    const savedPart: { kind: string; title: string } | null = widget?.config?.savedReportId ? widget.config.part ?? null : null;
     // Dashboard sharing (gap checklist Module 17, item 3). Viewing only -- edit/delete stay
     // restricted to the widget's creator regardless of visibility.
     const [visibility, setVisibility] = useState<'PRIVATE' | 'TEAM' | 'TENANT'>('PRIVATE');
@@ -1274,7 +1277,9 @@ function AddWidgetDialog({ open, widget, defaultTabId, existingWidgets, onClose,
         // is always "my own pending recommendations," and SANKEY is always the opportunity
         // pipeline's own lead-source-to-stage flow. PIVOT references a Metric directly instead
         // of the module/report source picker.
-        const config: Record<string, any> = type === 'NBA' || type === 'SANKEY'
+        const config: Record<string, any> = savedPart
+            ? { savedReportId: widget?.config.savedReportId, part: savedPart, followsDates: widget?.config.followsDates }
+            : type === 'NBA' || type === 'SANKEY'
             ? {}
             : type === 'PIVOT'
                 ? { pivot: { metricId: pivotMetricId, columnGroupBy: { object: pivotColumnObject, field: pivotColumnField } } }
@@ -1283,10 +1288,10 @@ function AddWidgetDialog({ open, widget, defaultTabId, existingWidgets, onClose,
                     : source === 'app_report'
                         ? { appReportAppId: selectedAppReport?.appId ?? '', appReportKey: selectedAppReport?.key ?? '', metric: appReportMetric }
                         : { module, metric: 'COUNT' };
-        if (source === 'module' && type === 'TREND') {
+        if (!savedPart && source === 'module' && type === 'TREND') {
             config.groupBy = 'createdAt';
         }
-        if (source === 'module' && type === 'BAR' && module === 'LEADS') {
+        if (!savedPart && source === 'module' && type === 'BAR' && module === 'LEADS') {
             config.groupBy = moduleGroupBy;
         }
         if (source === 'app_report' && type === 'BAR') {
@@ -1353,7 +1358,7 @@ function AddWidgetDialog({ open, widget, defaultTabId, existingWidgets, onClose,
                     />
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2">
+                {savedPart ? <p className="text-sm text-muted-foreground">Shows &ldquo;{savedPart.title}&rdquo; from a <Link className="text-primary underline-offset-4 hover:underline" href={`/dashboard/reports/custom/${widget?.config.savedReportId}`}>saved report</Link>.</p> : <div className="grid gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
                         <Label htmlFor="dashboard-field-1">Data</Label>
                         <Select value={source} onValueChange={(value) => setSource(value as 'module' | 'report' | 'app_report')}>
@@ -1387,7 +1392,7 @@ function AddWidgetDialog({ open, widget, defaultTabId, existingWidgets, onClose,
                             </SelectContent>
                         </Select>
                     </div>
-                </div>
+                </div>}
 
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor="widget-auto-refresh">Refresh every (minutes)</Label>

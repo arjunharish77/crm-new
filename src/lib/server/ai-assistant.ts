@@ -5,8 +5,12 @@ import { z } from "zod";
 import { query, queryOne, execute, jsonbParam } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { queueCommunicationForTenant, renderTemplate } from "@/lib/server/communications";
+import { withoutClosedNumbers } from "@/lib/server/closed-numbers";
+import { readableNotesSql } from "@/lib/server/merged-fields";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
+import { canUseModule } from "@/lib/module-access";
 import { maskFieldsForUser } from "@/lib/server/field-permissions";
+import { canOpenLinked } from "@/lib/server/open-links";
 import { hideContactsInValue } from "@/lib/server/record-privacy";
 import { OutboundTimeoutError, safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { requireTenantId } from "@/lib/server/tenant-guard";
@@ -667,13 +671,14 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
   applyRecordScopeClause(clauses, values, user, entityType, 1);
   values.push(entityId);
   const rawRecord = await queryOne<any>(`select * from ${table} where ${clauses.join(" and ")} and id = $${values.length}`, values);
-  if (!rawRecord) throw new Error("RECORD_NOT_FOUND");
+  // The role's level for the module counts too (27 Dec 2026): the scope above says only whose records.
+  if (!rawRecord || !canUseModule(user as any, entityType === "OPPORTUNITY" ? "opportunities" : "leads", "read")) throw new Error("RECORD_NOT_FOUND");
   const record = maskFieldsForUser(user, entityType === "OPPORTUNITY" ? "opportunities" : "leads", rawRecord, rawRecord.opportunityTypeId);
 
   const owner = record.ownerId ? await queryOne<{ name: string | null; email: string | null }>('select name, email from "User" where id = $1', [record.ownerId]) : null;
 
   let leadSummary: Record<string, unknown> | null = null;
-  if (entityType === "OPPORTUNITY" && record.leadId) {
+  if (entityType === "OPPORTUNITY" && record.leadId && (await canOpenLinked(user as any, "LEAD", record.leadId))) {
     const lead = await queryOne<any>('select name, email, company, source, status from "Lead" where "tenantId" = $1 and id = $2', [tenantId, record.leadId]);
     // The linked Lead is a separate record from the Opportunity itself -- masked independently
     // so a hidden Lead field doesn't leak through the Opportunity's own AI context pack.
@@ -683,7 +688,7 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
 
   const [activityRows, tasks, notes, emails, outbox, scores] = await Promise.all([
     query<any>(
-      `select "typeId", outcome, notes, "dueAt", "completedAt", "createdAt" from "Activity"
+      `select "typeId", "leadId", "opportunityId", outcome, ${readableNotesSql(user as any, "notes")} as notes, "dueAt", "completedAt", "createdAt" from "Activity"
        where "tenantId" = $1 and "${entityType === "OPPORTUNITY" ? "opportunityId" : "leadId"}" = $2 and "deletedAt" is null
        order by "createdAt" desc limit 5`,
       [tenantId, entityId],
@@ -720,7 +725,7 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
       : Promise.resolve([] as any[]),
   ]);
 
-  const activities = activityRows.map(({ typeId, ...activity }) => {
+  const activities = (await withoutClosedNumbers(user as any, canUseModule(user as any, "activities", "read") ? activityRows : [])).map(({ typeId, ...activity }) => {
     const { outcome, notes: text, dueAt, completedAt, createdAt } = maskFieldsForUser(user, "activities", activity, typeId ?? null) as any;
     return { outcome, notes: text, dueAt, completedAt, createdAt };
   });

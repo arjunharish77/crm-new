@@ -13,8 +13,10 @@ import { TableSkeleton } from "@/components/common/skeletons";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
+import type { ApprovalMessage } from "@/lib/approval-message";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { plainStatus } from "@/lib/display/labels";
+import { MessageWindow, messageKind } from "./message-window";
 
 type PrivilegedActionRequest = {
     id: string;
@@ -23,14 +25,16 @@ type PrivilegedActionRequest = {
     targetId: string | null;
     status: "PENDING" | "APPROVED" | "REJECTED" | "EXECUTED";
     requestedBy: string;
+    requestedByName: string | null;
     createdAt: string;
+    message?: ApprovalMessage;
 };
 
 const ACTION_LABELS: Record<string, string> = {
     PERMISSION_TEMPLATE_UPDATE: "Update permission template",
     CONNECTOR_SECRET_UPDATE: "Rotate API key",
     DISTRIBUTION_REASSIGNMENT: "Reassign record owner",
-    AI_EXTERNAL_SEND: "Send one-off message (AI-drafted or typed)",
+    AI_EXTERNAL_SEND: "Send one-off message",
     CASE_MACRO_EXTERNAL_REPLY: "Send case macro reply",
 };
 
@@ -43,6 +47,8 @@ export default function TenantPrivilegedActionsPage() {
     const [requests, setRequests] = useState<PrivilegedActionRequest[]>([]);
     const [loading, setLoading] = useState(true);
     const [actingId, setActingId] = useState<string | null>(null);
+
+    const [reading, setReading] = useState<PrivilegedActionRequest | null>(null);
 
     const load = () => {
         setLoading(true);
@@ -59,6 +65,7 @@ export default function TenantPrivilegedActionsPage() {
         try {
             const result = await apiFetch<{ status: string }>(`/privileged-action-requests/${request.id}/approve`, { method: "POST" });
             toast.success(result.status === "APPROVED" ? "Approved. The requester completes the rotation in API keys." : "Approved and applied");
+            setReading(null);
             load();
         } catch (error: any) {
             toast.error(error?.message || "Failed to approve request");
@@ -72,6 +79,7 @@ export default function TenantPrivilegedActionsPage() {
         try {
             await apiFetch(`/privileged-action-requests/${request.id}/reject`, { method: "POST" });
             toast.success("Rejected");
+            setReading(null);
             load();
         } catch (error: any) {
             toast.error(error?.message || "Failed to reject request");
@@ -105,10 +113,13 @@ export default function TenantPrivilegedActionsPage() {
                                 return (
                                     <TableRow key={request.id}>
                                         <TableCell className="max-w-[26rem] whitespace-normal">
-                                            <p className="font-medium">{ACTION_LABELS[request.actionType] ?? request.actionType}</p>
-                                            {request.actionType === "CONNECTOR_SECRET_UPDATE" && request.targetId && <p className="break-all text-xs text-muted-foreground">API key: <code>{request.targetId}</code></p>}
+                                            <div className="min-w-0">
+                                                <p className="font-medium">{ACTION_LABELS[request.actionType] ?? request.actionType}</p>
+                                                {request.message ? <MessageLine message={request.message} waiting={request.status === "PENDING" && !isOwn} onRead={() => setReading(request)} /> : null}
+                                                {request.actionType === "CONNECTOR_SECRET_UPDATE" && request.targetId && <p className="break-all text-xs text-muted-foreground">API key: <code>{request.targetId}</code></p>}
+                                            </div>
                                         </TableCell>
-                                        <TableCell data-label="Requested" className="text-muted-foreground">{formatWorkspaceDateTime(request.createdAt)}</TableCell>
+                                        <TableCell data-label="Requested" className="whitespace-normal text-muted-foreground"><div>{formatWorkspaceDateTime(request.createdAt)}{request.requestedByName ? <span className="block text-xs">by {request.requestedByName}</span> : null}</div></TableCell>
                                         <TableCell data-label="Status"><StatusBadge tone={request.status === "PENDING" ? "warning" : request.status === "REJECTED" ? "danger" : "success"} label={plainStatus(request.status)} /></TableCell>
                                         <TableCell className="text-right">
                                             {request.status === "APPROVED" && request.actionType === "CONNECTOR_SECRET_UPDATE" && (
@@ -120,10 +131,12 @@ export default function TenantPrivilegedActionsPage() {
                                                     <span className="text-xs text-muted-foreground">Waiting for another admin</span>
                                                 ) : (
                                                     <div className="flex justify-end gap-1">
-                                                        <Button size="sm" disabled={actingId === request.id} onClick={() => approve(request)}>
-                                                            <Check className="size-3.5" />
-                                                            Approve
-                                                        </Button>
+                                                        {request.message?.leftOut ? null : (
+                                                            <Button size="sm" disabled={actingId === request.id} onClick={() => approve(request)}>
+                                                                <Check className="size-3.5" />
+                                                                Approve
+                                                            </Button>
+                                                        )}
                                                         <Button size="sm" variant="outline" disabled={actingId === request.id} onClick={() => reject(request)}>
                                                             <X className="size-3.5" />
                                                             Reject
@@ -139,6 +152,29 @@ export default function TenantPrivilegedActionsPage() {
                     </Table>
                 </div>
             )}
+
+            {reading?.message ? (
+                <MessageWindow
+                    message={reading.message}
+                    from={reading.requestedByName}
+                    busy={actingId === reading.id}
+                    onClose={() => setReading(null)}
+                    onApprove={reading.status === "PENDING" && reading.requestedBy !== user?.id ? () => void approve(reading) : undefined}
+                    onReject={reading.status === "PENDING" && reading.requestedBy !== user?.id ? () => void reject(reading) : undefined}
+                />
+            ) : null}
+        </div>
+    );
+}
+
+/** What a waiting message is, under its name in the list: to whom, its subject and a way to read it. */
+function MessageLine({ message, waiting, onRead }: { message: ApprovalMessage; waiting: boolean; onRead: () => void }) {
+    return (
+        <div className="space-y-0.5 text-xs text-muted-foreground">
+            <p className="break-words">{messageKind(message.channel)} to {message.to ?? "an unknown address"}{message.subject ? <>: <span className="text-foreground">{message.subject}</span></> : null}</p>
+            {message.leftOut ? <p>The text is left out: it may show a field that is hidden from you.{waiting ? " An admin who can see that field has to approve it." : ""}</p>
+                : message.template ? <p>Template: {message.template}</p>
+                    : message.text ? <button type="button" onClick={onRead} className="text-primary hover:underline focus-visible:underline">Read the message</button> : null}
         </div>
     );
 }

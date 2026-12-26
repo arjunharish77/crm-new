@@ -14,6 +14,10 @@ import { assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterG
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { hideLeadInText, isFieldHidden, maskLinkedActivity, maskLinkedLead, maskLinkedOpportunity, restoreContactsInText, HIDDEN_NAME } from "@/lib/server/record-privacy";
 import { freeTextFilters, mayBeHiddenNumber, searchableText } from "@/lib/server/list-filters";
+import { withReadableNotes } from "@/lib/server/merged-fields";
+import { closeLinkedRecords } from "@/lib/server/open-links";
+import { canUseModule } from "@/lib/module-access";
+import { buildWhere as activityWhere } from "@/lib/repositories/activities-postgres";
 
 type TenantUser = {
   id: string;
@@ -217,6 +221,15 @@ async function rowsByIds(table: string, columns: string, ids: string[], tenantId
   );
 }
 
+// The activity a task is about, only when this person can open that activity itself (27 Dec 2026).
+async function linkedActivityRows(user: TenantUser, ids: string[]) {
+  if (!ids.length || !canUseModule(user as any, "activities", "read")) return [];
+  const where = activityWhere(user as any, null);
+  const rows = await query<any>(`select id, notes, outcome, "typeId", "leadId", "opportunityId" from "Activity" ${where.sql} and id = any($${where.values.length + 1}::text[])`, [...where.values, ids]);
+  // Its links are only for deciding what may be read; the task doesn't show them.
+  return (await withReadableNotes(user, rows)).map(({ leadId: _lead, opportunityId: _opportunity, ...row }) => row);
+}
+
 async function hydrate(user: TenantUser, tasks: any[]) {
   const userIds = [...new Set(tasks.flatMap((task) => [task.ownerId, task.createdBy, task.completedBy]).filter(Boolean))];
   const leadIds = [...new Set(tasks.map((task) => task.leadId).filter(Boolean))];
@@ -224,11 +237,11 @@ async function hydrate(user: TenantUser, tasks: any[]) {
   const activityIds = [...new Set(tasks.map((task) => task.activityId).filter(Boolean))];
   const taskIds = tasks.map((task) => task.id);
   const parentTaskIds = [...new Set(tasks.map((task) => task.parentTaskId).filter(Boolean))];
-  const [users, leads, opportunities, activities, parentTasks, checklistItems, dependencies, subtaskCounts] = await Promise.all([
+  const [users, leads, opportunities, linkedActivities, parentTasks, checklistItems, dependencies, subtaskCounts] = await Promise.all([
     rowsByIds("User", "id, name, email", userIds),
     rowsByIds("Lead", "id, name, email, company, " + LEAD_CAN_BE_CALLED, leadIds, user.tenantId),
     rowsByIds("Opportunity", 'id, title, amount, "opportunityTypeId"', opportunityIds, user.tenantId),
-    rowsByIds("Activity", 'id, notes, outcome, "typeId"', activityIds, user.tenantId),
+    linkedActivityRows(user, activityIds),
     rowsByIds("Task", "id, title, status", parentTaskIds, user.tenantId),
     taskIds.length
       ? query<any>(
@@ -255,7 +268,7 @@ async function hydrate(user: TenantUser, tasks: any[]) {
   const userMap = new Map(users.map((row) => [row.id, row]));
   const leadMap = new Map(leads.map((row) => [row.id, row]));
   const opportunityMap = new Map(opportunities.map((row) => [row.id, row]));
-  const activityMap = new Map(activities.map((row) => [row.id, row]));
+  const activityMap = new Map((linkedActivities).map((row) => [row.id, row]));
   const parentTaskMap = new Map(parentTasks.map((row) => [row.id, row]));
   const checklistByTask = new Map<string, any[]>();
   for (const item of checklistItems) {
@@ -272,8 +285,9 @@ async function hydrate(user: TenantUser, tasks: any[]) {
   const subtaskCountMap = new Map(subtaskCounts.map((row) => [row.parentTaskId, row.count]));
 
   // The records' field rules apply here too, and to what people and the CRM wrote in the task: a hidden
-  // number or email, and the lead's own name where that is hidden (23 Dec 2026).
-  return tasks.map((task) => {
+  // number or email, and the lead's own name where that is hidden (23 Dec 2026). A linked record this person
+  // can't open isn't named at all.
+  return closeLinkedRecords(user as any, tasks.map((task) => {
     const blockedBy = dependenciesByTask.get(task.id) ?? [];
     const leadName = task.leadId ? leadMap.get(task.leadId)?.name : null;
     const text = <T extends string | null | undefined>(value: T) => hideLeadInText(user as any, value, leadName);
@@ -293,7 +307,7 @@ async function hydrate(user: TenantUser, tasks: any[]) {
       blockedBy: blockedBy.map((dep) => ({ taskId: dep.blockedByTaskId, title: text(dep.blockedByTitle), status: dep.blockedByStatus })),
       isBlocked: blockedBy.some((dep) => dep.blockedByStatus !== "COMPLETED" && dep.blockedByStatus !== "CANCELLED"),
     };
-  });
+  }));
 }
 
 // The reply to a change: the saved row, with its text as this person may see it.

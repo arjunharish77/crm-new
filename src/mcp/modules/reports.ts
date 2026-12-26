@@ -60,11 +60,11 @@ export const reportsModule: McpModule = {
     defineTool({
       name: "run_saved_report",
       title: "Run a saved report",
-      description: "The rows of a report somebody built in the CRM, counted from the records this account can open. Each row ends with its record, as an id for get_lead or get_opportunity.",
+      description: "A report somebody saved in the CRM, counted from the records this account can open. One from the report builder gives rows, each ending with its record as an id for get_lead or get_opportunity. One made with save_report gives its figures and tables, opens on its own dates unless you give others, and comes with its design when the person may change it.",
       version: 1, level: "read", callers: ["PERSON", "AGENT"], permission, workspaceModules: MODULES,
-      input: z.strictObject({ id: plainId("The saved report's id, from list_reports"), page: pageInput.page, limit: z.int().min(1).max(100).default(50).describe("Rows per page, up to 100") }),
-      async run({ caller, reader }, input) {
-        const { data, ids, count } = await runSavedReport(caller, reader, input.id, input.page, input.limit);
+      input: z.strictObject({ id: plainId("The saved report's id, from list_reports"), page: pageInput.page, limit: z.int().min(1).max(100).default(50).describe("Rows per page, up to 100"), ...filters }),
+      async run({ caller, reader }, { id, page, limit, owner, ...chosen }) {
+        const { data, ids, count } = await runSavedReport(caller, reader, id, page, limit, { ...chosen, owner });
         return { data, recordType: "MIXED", recordIds: [...new Set(ids)], count };
       },
     }),

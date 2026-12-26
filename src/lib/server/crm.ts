@@ -19,6 +19,7 @@ import { canUseApplications } from "@/lib/application-access";
 import { tenantPhoneColumns, getTenantPhoneCountry } from "@/lib/server/phone";
 import { phonePartsOfStored, phonePartExportText, phoneExportText, phoneForImport, isPhoneCountry, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
+import { canOpenLinked } from "@/lib/server/open-links";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import * as pgActivities from "@/lib/repositories/activities-postgres";
@@ -59,6 +60,8 @@ import { buildImportReportCsv, groupImportFailures, importRowFailureReason, repo
 import { importFieldChecker } from "@/lib/server/import-field-check";
 import { findDuplicateForImport, findDuplicatesForImport, type ImportDuplicateAnswer } from "@/lib/server/import-duplicates";
 import { hideContactsInText, hideLeadInText, isFieldHidden, maskHistoryValue, restoreContactsInText } from "@/lib/server/record-privacy";
+import { searchableNotesSql } from "@/lib/server/closed-numbers";
+import { heldNotesSql, withReadableHistory, withReadableNotes } from "@/lib/server/merged-fields";
 import { escapeLike } from "@/lib/query-filters";
 import { mayBeHiddenNumber, searchableName, searchableText, searchClause } from "@/lib/server/list-filters";
 
@@ -194,10 +197,10 @@ async function searchCases(user: TenantUser, term: string): Promise<GlobalSearch
   return data.map((item: any) => ({ id: item.id, type: "case" as const, number: Number(item.caseNumber), title: item.subject, name: item.requesterName ?? null }));
 }
 
-async function searchApplications(user: TenantUser, term: string, onlyOpenLeads: boolean): Promise<GlobalSearchResults["applications"]> {
+async function searchApplications(user: TenantUser, term: string): Promise<GlobalSearchResults["applications"]> {
   if (!canUseApplications(user as any, "read") || !(await isModuleEnabledForTenant(user.tenantId, "PRODUCT_CATALOG"))) return [];
   const { listApplications } = await import("@/lib/repositories/applications-postgres");
-  const { data } = await listApplications(user as any, term, 1, { limit: SEARCH_RESULTS_PER_KIND, onlyOpenLeads });
+  const { data } = await listApplications(user as any, term, 1, { limit: SEARCH_RESULTS_PER_KIND, onlyOpenLeads: true });
   return data.map((item: any) => ({ id: item.id, type: "application" as const, number: item.applicationNumber, name: item.applicantName ?? null, program: item.programName ?? null }));
 }
 
@@ -487,7 +490,7 @@ export async function getGovernanceHistoryForTenant(
     throw new Error("HISTORY_NOT_FOUND");
   }
   const historyTypeId = normalizedType === "OPPORTUNITY" ? ((await getOpportunityForTenant(user, entityId)) as any)?.opportunityTypeId ?? null : null;
-  const data = await query<any>(
+  const found = await query<any>(
     `select id, action, before, after, diff, "createdAt", "userId", metadata->'source' as source
      from "AuditLog"
      where "entityType" = $1 and "entityId" = $2 and ${user.tenantId ? '"tenantId" = $3' : '"tenantId" is null'}
@@ -495,6 +498,8 @@ export async function getGovernanceHistoryForTenant(
     user.tenantId ? [normalizedType, entityId, user.tenantId] : [normalizedType, entityId],
   );
 
+  // An activity's saved notes can be the words of a message held back from this person (merged-fields.ts).
+  const data = normalizedType === "ACTIVITY" ? (await withReadableHistory(user as any, found.map((item) => ({ ...item, entityType: normalizedType, entityId })))) : found;
   const leadNames = await leadNamesInHistory(user, data);
   // Fields hidden from this user by field permissions stay hidden in the history too.
   const stripHidden = (item: any, value: any) => maskHistoryValue(user as any, normalizedType, value, historyTypeId, leadNames.get(historyLeadId(item)));
@@ -611,7 +616,7 @@ export async function listAuditLogsForTenant(
     clauses.push(`("entityType" ilike ${p} or "entityId" ilike ${p} or action ilike ${p} or "userId" in (select u.id from "User" u where u.name ilike ${p} or u.email ilike ${p}))`);
   }
 
-  const data = await query<any>(
+  const data = await withReadableHistory(user as any, await query<any>(
     `select id, action, "entityType", "entityId", before, after, diff, metadata, "createdAt", "userId",
             "reviewStatus", "reviewerId", "reviewedBy", "reviewedAt", "reviewNote", flagged, "flagReason", "legalHold"
      from "AuditLog"
@@ -619,7 +624,7 @@ export async function listAuditLogsForTenant(
      order by "createdAt" desc
      limit 200`,
     values,
-  );
+  ));
   const leadNames = await leadNamesInHistory(user, data);
   const userIds = [...new Set(data.flatMap((item: any) => [item.userId, item.reviewerId, item.reviewedBy]).filter(Boolean))];
   const users = userIds.length
@@ -902,6 +907,13 @@ async function readWidgetData(user: TenantUser, widget: any, crossFilter: Dashbo
   // marketplace-postgres.ts's App-backed report datasets section). Built per explicit user
   // decision, reusing the exact same STAT/BAR/TABLE rendering every other widget source
   // already has -- no new chart type.
+  const savedReportId = (widget.config as any)?.savedReportId;
+  if (savedReportId) {
+    const { getDesignedPartForTenant } = await import("@/lib/server/designed-reports");
+    const { kind, title } = (widget.config as any)?.part ?? {};
+    const people = { ...(filters.ownerIds?.length === 1 ? { owner: filters.ownerIds[0] } : {}), ...(filters.teamId ? { team: filters.teamId } : {}) };
+    return { ...(await getDesignedPartForTenant(user, String(savedReportId), { kind, title }, filters)), people };
+  }
   const appReportKey = String((widget.config as any)?.appReportKey ?? "");
   if (appReportKey) {
     return getAppReportBackedWidgetData(user, widget);
@@ -1025,7 +1037,7 @@ async function readWidgetData(user: TenantUser, widget: any, crossFilter: Dashbo
     // is not a real N+1 risk.
     return Promise.all(
       recommendations.map(async (rec: any) => {
-        const record = rec.recordType === "OPPORTUNITY"
+        const record = !(await canOpenLinked(user as any, rec.recordType === "OPPORTUNITY" ? "OPPORTUNITY" : "LEAD", rec.recordId)) ? null : rec.recordType === "OPPORTUNITY"
           ? await pgOpportunities.getOpportunityForTenant(user, rec.recordId).catch(() => null)
           : await pgLeads.getLeadForTenant(user, rec.recordId).catch(() => null);
         return {
@@ -1532,7 +1544,14 @@ export async function getActivitiesReportForTenant(user: TenantUser) {
 
 export async function listCustomReportsForTenant(user: TenantUser) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  return pgReportsDashboards.listCustomReportsForTenant(user);
+  const reports = await pgReportsDashboards.listCustomReportsForTenant(user);
+  return reports.filter((report) => pgReportsDashboards.savedReportListed(user, report)).map((report) => pgReportsDashboards.savedReportForViewer(user, report));
+}
+
+export async function getCustomReportForTenant(user: TenantUser, reportId: string) {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  const report = await pgReportsDashboards.getCustomReportForTenant(user, reportId);
+  return report && pgReportsDashboards.savedReportListed(user, report) ? pgReportsDashboards.savedReportForViewer(user, report) : null;
 }
 
 export async function createCustomReportForTenant(user: TenantUser, input: CustomReportInput) {
@@ -1562,6 +1581,8 @@ export async function exportCustomReportFileForTenant(user: TenantUser, reportId
   if (Number((data as any).currentVersion ?? 0) === 0) throw new Error("CUSTOM_REPORT_NOT_PUBLISHED");
   const timeZone = await getTenantTimeZone(user.tenantId);
 
+  // A designed report has several tables and its own dates: exports.ts writes its file.
+  if ((data.config as any)?.design) throw new Error("CUSTOM_REPORT_IS_DESIGNED");
   const queryDefinition = (data.config as any)?.queryDefinition;
   if (queryDefinition?.root && Array.isArray(queryDefinition?.fields)) {
     const { executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
@@ -2573,8 +2594,8 @@ export async function deleteWebhookForTenant(user: TenantUser, id: string) {
 export { getTelephonySettingsForTenant, saveTelephonySettingsForTenant, listTelephonyCallLogsForTenant, createTelephonyCallLogForTenant, getAgentPopupContextForTenant } from "@/lib/server/telephony-settings";
 export { buildClickToCallPayloadForTenant } from "@/lib/server/telephony-click-to-call";
 
-/** `onlyOpenLeads`: also an application is found by its applicant, and names them, only where the lead is open to this person. */
-export async function searchTenantData(user: TenantUser, term: string, options: { onlyOpenLeads?: boolean } = {}): Promise<GlobalSearchResults> {
+/** Every result is found by, and names, only leads this person can open: an application's applicant too. */
+export async function searchTenantData(user: TenantUser, term: string): Promise<GlobalSearchResults> {
   const normalized = term.trim();
 
   if (!normalized) {
@@ -2635,7 +2656,9 @@ export async function searchTenantData(user: TenantUser, term: string, options: 
     leadMatch.length > 0 && `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${[searchClause(leadMatchOn("l.")), ...openLead(values, tenantIdParam)].join(" and ")})`,
   ));
   const opportunityLead = `(select l.name from "Lead" l where ${['l.id = "Opportunity"."leadId"', ...openLead(opportunityQuery.values, user.tenantId ? 2 : null)].join(" and ")})`;
-  const activityQuery = scoped("Activity", only(!isFieldHidden(user as any, "activities", "notes") && !digitsHidden && `${searchableText(user as any, "notes")} ilike $1`));
+  // A sent email's text that may show a hidden field can't be found by its words (merged-fields.ts).
+  const heldNotes = heldNotesSql(user as any);
+  const activityQuery = scoped("Activity", (values) => only(!isFieldHidden(user as any, "activities", "notes") && !digitsHidden && `(${searchableText(user as any, searchableNotesSql(user as any, values, "notes"))} ilike $1${heldNotes ? ` and not ${heldNotes}` : ""})`));
   const taskQuery = scoped("Task", only(!digitsHidden && `${searchableText(user as any, "title", '"Task"."leadId"')} ilike $1`));
   const canSearchPartners = !!(user.isTenantAdmin || user.isPlatformAdmin);
   const partnerTenantWhere = user.tenantId ? '"PartnerProfile"."tenantId" = $2' : '"PartnerProfile"."tenantId" is null';
@@ -2661,13 +2684,13 @@ export async function searchTenantData(user: TenantUser, term: string, options: 
         )
       : Promise.resolve([]),
     searchCases(user, normalized),
-    searchApplications(user, normalized, options.onlyOpenLeads === true),
+    searchApplications(user, normalized),
   ]);
 
   // Results follow the field rules too: hidden lead fields, opportunity fields and activity notes are left out.
   const visibleLeads = leads.map((item: any) => maskFieldsForUser(user, "leads", item));
   const visibleOpportunities = opportunities.map((item: any) => maskFieldsForUser(user, "opportunities", item, item.opportunityTypeId));
-  const visibleActivities = activities.map((item: any) => pgActivities.maskActivityForUser(user as any, item));
+  const visibleActivities = (await withReadableNotes(user as any, activities)).map((item: any) => pgActivities.maskActivityForUser(user as any, item));
   return {
     leads: visibleLeads.map((item: any) => ({
       id: item.id,

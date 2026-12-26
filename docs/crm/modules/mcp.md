@@ -1,6 +1,6 @@
 # MCP server (AI apps and agents)
 
-**Status: committed (`30ab024`, 26 Dec 2026), not deployed.** Design approved by the owner the same day, P1 to P4 included ("yes, also make sure everything is properly secure and there is no data leakage"). Migration 0213 needs a separate yes before production. What is done and what is left: [Done](#done), [Pending](#pending).
+**Status: version 1 deployed 27 Dec 2026 (`sha-9b80988`), on for the demo workspace only. [Version 2](#version-2-27-dec-2026) is locally tested, not committed, not released; its migration 0214 is approved for production (owner, 27 Dec 2026).** Design approved by the owner the same day, P1 to P4 included ("yes, also make sure everything is properly secure and there is no data leakage"). Migration 0213 approved separately by the owner on 26 Dec 2026 ("yes") and applied. What is done and what is left: [Done](#done), [Pending](#pending).
 
 MCP (Model Context Protocol) is the standard way for AI apps such as Claude and ChatGPT to use another system. This module lets staff use the CRM from their own AI app, and lets a workspace run automated agents, inside the CRM's own permissions.
 
@@ -230,7 +230,7 @@ Each step is checked on its own. Later groups: applications, cases, forms, campa
 
 ## Done
 
-All built on 26 Dec 2026, committed as `30ab024`.
+All built on 26 Dec 2026, committed as `30ab024`, deployed 27 Dec 2026.
 
 | Part | Where |
 |---|---|
@@ -259,10 +259,100 @@ All built on 26 Dec 2026, committed as `30ab024`.
 
 **Tests:** twelve MCP smokes. `scripts/mcp-hidden-values-smoke.ts` tries to work out hidden values by search, filter, linked record and report. `scripts/mcp-leaks-smoke.ts` calls every tool, for a person and an agent, on their own records, a colleague's, another workspace's and ids that don't exist, with planted words that must never come back. A tool without a line there fails the check.
 
+## Version 2 (27 Dec 2026)
+
+Locally tested, not committed, not deployed. Approved by the owner on 27 Dec 2026: "yes note all these and proceed. do parallel tasks as possible without any impacts. make sure security is proper". 86 tools in 17 groups and 10 guided prompts; each person still sees only those their access allows.
+
+### Saved AI reports
+
+Owner decision, 27 Dec 2026, "B": a **live** report, "just like normal reports in crm. with filters and all rules crm follows, even ui should be like crm when it's saved in crm".
+
+- The person says "save this in the CRM as …". The AI sends a **description**: which records, which conditions, which figures, charts, tables and lists. Never a page, never code, never the numbers. The CRM checks it and works it out again for whoever opens it, with that person's records and fields.
+- What isn't understood is refused, with the place and the reason, so nothing is left out in silence. What one viewer may not see is left out for that viewer and said in a note.
+- In the CRM it is a report like the others: headline figures, bar, line and funnel charts, tables, the filter bar (dates, owner, team), the records window behind every figure, bar and row, CSV, Excel and PDF, scheduled emails, sharing, version history. A condition such as "no contact in the last 7 days" moves with the day.
+- A new report is seen by its maker and the admins until it is shared on its page (Name and sharing). Saving needs "Read and change". The AI can change only reports the person may change, and can't delete or share one.
+- In the CRM people change the name, the description, the filters and who can see it; figures, charts and tables are changed by asking the AI. Partner, commission and payout figures are left out. The AI's own comments aren't saved.
+- No database change: the description sits in the saved report's `config.design`.
+- Tools: `describe_report_fields`, `try_report`, `save_report`, `change_report`, `add_report_to_dashboard`, `schedule_report_to_me`; prompt "New report". `run_saved_report` takes dates, owner and team.
+
+### The other additions
+
+| # | What | Tools and screens | Rules |
+|---|---|---|---|
+| 1 | Save a filter as a view | `create_view`, `update_view` | Own views only; a condition on a closed field is refused |
+| 2 | Report on the dashboard, report by email | `add_report_to_dashboard`, `schedule_report_to_me` | Own dashboard; only to the person's own address |
+| 3 | Applications | `list_applications`, `get_application`, `list_application_stages`, `create_application`, `move_application_stage` | Stage rules (eligibility) apply as in the CRM |
+| 4 | Cases | `list_cases`, `get_case`, `list_case_choices`, `create_case`, `update_case`, `add_case_comment` (internal) | `reply_to_case`, `close_case` and `assign_case` wait for a person's Confirm |
+| 5 | Drafts | `list_email_templates`, `get_email_template`, `save_email_template_draft` (admins), `list_campaigns`, `get_campaign`, `save_campaign_draft` | Drafts only: a person publishes, launches or schedules |
+| 6 | Clean-up | `list_likely_duplicates` (admins), `find_incomplete_leads` | Finds only; a person merges |
+| 7, 15 | Guided prompts | Leads without follow-up, Coaching summary, Handover note, Reply round (WhatsApp) | Each reply is an AI request of its own |
+| 11 | What the AI changed | AI requests › AI changes, with Undo | Shown for 90 days, undone for 30 days. The person's own AI changes, for admins everyone's. Rights are checked again, and a value a person changed since is left alone |
+| 12 | The workspace's own prompts | Settings › Integrations › AI apps › Prompts (admins); table `McpPrompt`, migration `0214_mcp_prompts.sql` | Offered to everyone with access; only text, so it can do no more than the person |
+| 14 | "Why" questions | `why_access`, `why_owner`, prompt "Explain access" | Admins only, read only, from Access check and the assignment history |
+
+Two new ways to state who gets a tool: `adminOnly`, and a permission given as a rule of its own (`{ allowed }`, `{ applications: "read" | "create" | "update" }`) where the CRM's rule isn't a module level.
+
+Fixed in the CRM on the way: a case could be saved with the type, priority, status, queue or owner of another workspace; a change of a case's owner wrote no history; the history of cases and applications didn't say when an AI app made the change.
+
+### Where it is
+
+`src/lib/designed-report.ts`, `src/lib/server/designed-reports/` (check, work out, names), `src/app/dashboard/reports/_components/designed-report.tsx`; `src/mcp/modules/{report-design,views,applications,cases,drafts,cleanup,guides,admin-questions}.ts` with their server parts in `src/lib/server/mcp/`; `src/components/ai-requests/changes-tab.tsx`; `src/app/dashboard/settings/integrations/ai-apps/prompts-tab.tsx`. Checks: `scripts/{designed-reports,mcp-saved-reports,mcp-drafts-cleanup,mcp-applications-cases,mcp-undo-prompts}-smoke.ts`, `scripts/mcp-leaks-smoke.ts`, `tests/designed-report-view.test.ts`, `tests/mcp-undo-prompts.test.ts`.
+
+### Security review
+
+Three separate reviews (saved reports, the other tools, access in the CRM's own screens), each in two rounds; the second looked at the fixes of the first. Everything found is fixed and has a check, except the accepted points below. The fixes of the second round were checked by tests, not reviewed a third time. Found in the second round, among others: a refusal that named a campaign the person can't see, invisible characters in a workspace prompt, a copy of a report with a condition on a hidden field, and phone numbers of closed leads in the CRM's own lists.
+
+Accepted, not changed:
+
+- A mobile number written with Indian grouping straight after ₹ is taken for an amount and stays in an AI's text; only someone who can see the number can write it that way.
+- Undo looks at the present value just before it writes; a change by someone else in those milliseconds would be overwritten.
+- With the Owner field hidden from a person, the choice "Only me" in a designed report shows no records and says why.
+- Giving a report to a new owner can hand over its conditions, also one on a field the new owner can't see.
+- Partner logins can't open designed reports, the same as the inbuilt ones.
+
+### Open points
+
+- The reply round covers WhatsApp chats; email replies are asked for one by one.
+- Everyday case changes set off the workspace's automations, which can message a customer, as when a person makes them.
+- The AI changes list reads 90 days of the audit log; a large workspace may need an index.
+
 ## Pending
 
-- The release (migration 0213 approved, 26 Dec 2026); then claude.ai and ChatGPT in one workspace. The connect steps on My account › AI apps are from general knowledge and must be checked then.
-- Later groups of tools: see [Build order](#build-order).
+- ~~One workspace on, claude.ai tried there~~ done by the owner on 27 Dec 2026: the demo workspace, claude.ai connected, a report that isn't inbuilt ("Pipeline at risk") made from the CRM's records; its totals add up. **ChatGPT is still to be tried**; it needs a Business, Enterprise or Edu account.
+- The connect steps on My account › AI apps are corrected after the two companies' own help pages (27 Dec 2026, locally tested, not deployed).
+- "Read and change" with a real AI: not tried yet.
+- **Version 2: the owner's try on the laptop, the commit, the release (migration 0214 approved 27 Dec 2026).**
+- Later groups of tools: forms, automations and journeys, voice bots, partners.
+
+### Ideas for the next version (27 Dec 2026)
+
+The owner asked to note them all. **Built the same night after the owner's "yes … proceed" ("make sure security is proper"): 0, 1 to 7, 11, 12, 14 and 15**, on the laptop only: [Version 2](#version-2-27-dec-2026). The rest stays an idea. Same rules for each: the person's own permissions, changes off until allowed, whatever goes to a customer is confirmed by a person, no deleting, no launching.
+
+| # | Idea | Suggested |
+|---|---|---|
+| 0 | Saved AI reports | built |
+| 1 | Save a filter as a view | built |
+| 2 | Put a saved report's chart on the person's dashboard; schedule a report to themselves | built |
+| 3 | Applications: list, open, what is missing, move a stage | built |
+| 4 | Cases: list, open, summarise, change, reply (reply confirmed by a person) | built |
+| 5 | Email templates and campaigns as drafts; a person launches | built |
+| 6 | Data clean-up: likely duplicates, missing source or course; a person merges | built |
+| 7 | Prompts for managers: leads nobody followed up, weekly coaching summary, handover note | built |
+| 8 | Automations and journeys as drafts | later, after 5 has proved itself |
+| 9 | Forms, voice bots, partners | later |
+| 10 | CRM charts shown inside the AI app's chat | later; check first which apps support it |
+| 11 | Undo and review of what the AI changed | built |
+| 12 | The workspace's own prompts, written by its admin | built |
+| 13 | Morning brief by an agent | proposed |
+| 14 | "Why" questions for admins: why can't this person see it, why did this lead go there (read only, from Access check and assignment history) | built |
+| 15 | WhatsApp and email reply round: drafts for every waiting chat, each confirmed | built |
+| 16 | Course advice from the workspace's own courses, fees and knowledge base | proposed |
+| 17 | Import helper: cleans a list and prepares an import; a person starts it | proposed |
+| 18 | Marketing questions: which campaign, template or source brings admissions | proposed |
+| 19 | Monthly check-up of the set-up: unused fields, failing automations, senders with trouble (read only) | proposed |
+| 20 | Call coaching from recordings | later; recordings must be turned into text first (cost, consent) |
+| 21 | An agent that starts by itself on an event, such as a new lead | later; needs its own design |
+| 22 | Set-up helper: fields, statuses and templates from a description, each confirmed by an admin | later |
 
 ## Known limits and open points
 
@@ -277,7 +367,7 @@ All built on 26 Dec 2026, committed as `30ab024`.
 
 - With contact details hidden, names, notes and messages still go to the AI company the person uses. Workspace admins see this in a notice when they switch MCP on. Whether customers' privacy notices need a line about it is a question for the lawyer review.
 - What a person types to the AI, and its answers, stay in the AI app. The CRM can't see or log them.
-- OpenAI's public pages don't say which ChatGPT plans can add a custom connection. To be checked on a real account.
+- ChatGPT: own connections only on Business, Enterprise and Edu, in the browser (OpenAI's help pages, 27 Dec 2026). Not tried on a real account.
 - In a Claude Team or Enterprise account an Owner adds the connection first; then each member signs in.
 - A workspace with its own domain would show `api.unnatify.com` in the address. The design allows an address per domain; it isn't in the first version.
 

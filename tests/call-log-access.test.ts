@@ -48,6 +48,7 @@ describe("one call's access (C3)", () => {
   it("links an unmatched call to a lead the user can open and logs its call activity", async () => {
     db.queryOne.mockResolvedValueOnce({ ...call, agentId: "rep" }).mockResolvedValueOnce({ phone: "+919800000000" }).mockResolvedValueOnce({ ...call, agentId: "rep", leadId: "l1" });
     leads.getLeadForTenant.mockResolvedValue({ id: "l1" });
+    db.query.mockResolvedValue([{ id: "l1" }]); // the lead is theirs to open
     db.execute.mockResolvedValue(1);
     const linked = await linkCallLogToLead(rep as any, "c1", "l1");
     expect(linked.leadId).toBe("l1");
@@ -58,6 +59,7 @@ describe("one call's access (C3)", () => {
   it("a lead created without a phone (hidden numbers) takes the caller's number, as a system action", async () => {
     db.queryOne.mockResolvedValueOnce({ ...call, agentId: "rep" }).mockResolvedValueOnce({ phone: null }).mockResolvedValueOnce({ ...call, agentId: "rep", leadId: "l1" });
     leads.getLeadForTenant.mockResolvedValue({ id: "l1" });
+    db.query.mockResolvedValue([{ id: "l1" }]); // the lead is theirs to open
     db.execute.mockResolvedValue(1);
     await linkCallLogToLead(rep as any, "c1", "l1");
     expect(db.queryOne.mock.calls[1][0]).toContain(`select phone from "Lead"`);
@@ -71,6 +73,7 @@ describe("one call's access (C3)", () => {
     const outbound = { ...call, direction: "OUTBOUND", fromNumber: "+911140000000", toNumber: "+971547908902" };
     db.queryOne.mockResolvedValueOnce({ ...outbound, agentId: "rep" }).mockResolvedValueOnce({ phone: "" }).mockResolvedValueOnce({ ...outbound, agentId: "rep", leadId: "l1" });
     leads.getLeadForTenant.mockResolvedValue({ id: "l1" });
+    db.query.mockResolvedValue([{ id: "l1" }]); // the lead is theirs to open
     leads.updateLeadForTenant.mockRejectedValueOnce(Object.assign(new Error("Enter a valid phone number +971547908902"), { code: "PHONE_INVALID" }));
     db.execute.mockResolvedValue(1);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -84,6 +87,7 @@ describe("one call's access (C3)", () => {
   it("a failed phone lookup never fails the link (review, 21 Dec)", async () => {
     db.queryOne.mockResolvedValueOnce({ ...call, agentId: "rep" }).mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ ...call, agentId: "rep", leadId: "l1" });
     leads.getLeadForTenant.mockResolvedValue({ id: "l1" });
+    db.query.mockResolvedValue([{ id: "l1" }]); // the lead is theirs to open
     db.execute.mockResolvedValue(1);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect((await linkCallLogToLead(rep as any, "c1", "l1")).leadId).toBe("l1");

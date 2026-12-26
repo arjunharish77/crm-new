@@ -13,6 +13,7 @@ import { applicationRuleSchema, defaultApplicationRule, formatApplicationNumber 
 import { escapeLike } from '@/lib/query-filters';
 import { searchableName } from '@/lib/server/list-filters';
 import { isFieldHidden, maskLinkedColumns, maskLinkedLead } from '@/lib/server/record-privacy';
+import { auditMetadataFor, userIdForWrite, type ChangeSource } from '@/lib/change-source';
 
 export class ApplicationError extends Error {
     constructor(public status: number, message: string) { super(message); }
@@ -60,8 +61,23 @@ async function findApplication(user: ApplicationActor, applicationId: string, tx
     if (lock && !await queryOne(`select a.id from "Application" a where ${clauses.join(' and ')} for update`, values, tx)) return null;
     return queryOne<any>(`${selectApplication} where ${clauses.join(' and ')}`, values, tx);
 }
+// A program's checklist `c` with the document `d` that counts for an application, and who reviewed it. The latest
+// document is authoritative: an older verified file cannot hide a rejected replacement.
+const checklistDocument = (applicationId: string) => `left join lateral (select * from "ApplicationDocument" d where d."tenantId"=c."tenantId" and d."applicationId"=${applicationId} and d."checklistItemId"=c.id order by d."createdAt" desc,d.id desc limit 1) d on true
+      left join "User" u on u.id=d."reviewerId" and u."tenantId"=c."tenantId"`;
+const documentStatus = `case when d.id is null or d."uploadStatus"<>'UPLOADED' then 'MISSING'
+           when d."expiryDate" < current_date then 'EXPIRED'
+           when d."verificationStatus"='VERIFIED' and nullif(btrim(d."fileStoragePath"),'') is not null and d."verifiedAt" is not null and u.id is not null then 'VERIFIED'
+           when d."verificationStatus"='REJECTED' then 'REJECTED' else 'PENDING' end`;
+const requiredDocument = (condition: string) => `exists (select 1 from "ApplicationChecklist" c ${checklistDocument('a.id')} where c."tenantId"=a."tenantId" and c."programId"=a."programId" and c."isActive" and c."isRequired" and (${documentStatus}) ${condition})`;
+// NEEDED: a required document is missing, rejected or expired. TO_REVIEW: one is uploaded and waits for a review. COMPLETE: all are verified, or none is required.
+const documentFilters = { NEEDED: requiredDocument(`in ('MISSING','REJECTED','EXPIRED')`), TO_REVIEW: requiredDocument(`= 'PENDING'`), COMPLETE: `not ${requiredDocument(`<> 'VERIFIED'`)}` } as const;
+export type ApplicationListOptions = {
+    leadId?: string | null; opportunityId?: string | null; limit?: number; onlyOpenLeads?: boolean;
+    stageId?: string | null; programId?: string | null; ownerId?: string | null; state?: 'OPEN' | 'CLOSED' | null; documents?: keyof typeof documentFilters | null;
+};
 /** `onlyOpenLeads`: an applicant is found and named only where this person can open the lead. `leadId` / `opportunityId`: that record's applications, with those of records merged into it. */
-export async function listApplications(user: ApplicationActor, search: string, page: number, options: { leadId?: string | null; opportunityId?: string | null; limit?: number; onlyOpenLeads?: boolean } = {}) {
+export async function listApplications(user: ApplicationActor, search: string, page: number, options: ApplicationListOptions = {}) {
     await assertApplicationAccess(user, 'read');
     const values: unknown[] = [user.tenantId, `%${escapeLike(search.slice(0, 150))}%`];
     const nameHidden = isFieldHidden(user as any, 'leads', 'name');
@@ -71,6 +87,11 @@ export async function listApplications(user: ApplicationActor, search: string, p
     const clauses = ['a."tenantId"=$1', `(a."applicationNumber" ilike $2${byName} or p.name ilike $2)`]; appScope(user, values, clauses);
     if (options.leadId) applyLinkedRecordClause(clauses, values, user, 1, 'LEAD', options.leadId, 'a."leadId"');
     if (options.opportunityId) applyLinkedRecordClause(clauses, values, user, 1, 'OPPORTUNITY', options.opportunityId, 'a."opportunityId"');
+    for (const [column, value] of [['stageId', options.stageId], ['programId', options.programId], ['ownerId', options.ownerId]] as const) {
+        if (value) { values.push(value); clauses.push(`a."${column}"=$${values.length}`); }
+    }
+    if (options.state) clauses.push(`${options.state === 'OPEN' ? 'not ' : ''}(s."isClosed" or s."isWon")`);
+    if (options.documents) clauses.push(documentFilters[options.documents]);
     const limit = Math.min(200, Math.max(1, Math.floor(options.limit || 25)));
     const where = clauses.join(' and ');
     const count = await queryOne<{ total: string }>(`select count(*)::text as total from (${selectApplication} where ${where}) x`, values);
@@ -82,6 +103,11 @@ export async function listApplications(user: ApplicationActor, search: string, p
         for (const row of data) if (!open.has(row.leadId)) row.applicantName = null;
     }
     return { data: visibleApplications(user, data), total: Number(count?.total ?? 0), page, limit };
+}
+/** The required documents that aren't verified, for applications this person was just shown by listApplications. */
+export async function outstandingApplicationDocuments(user: ApplicationActor, applicationIds: string[]) {
+    if (!applicationIds.length) return [];
+    return query<{ applicationId: string; name: string; status: string }>(`select "applicationId",name,status from (select a.id as "applicationId",c.name,c."order",${documentStatus} as status from "Application" a join "ApplicationChecklist" c on c."tenantId"=a."tenantId" and c."programId"=a."programId" and c."isActive" and c."isRequired" ${checklistDocument('a.id')} where a."tenantId"=$1 and a.id=any($2::text[])) found where status<>'VERIFIED' order by "applicationId","order",name`, [user.tenantId, applicationIds]);
 }
 export async function applicationOptions(user: ApplicationActor, search: string, programId: string | null, leadId: string | null, opportunityId: string | null = null) {
     await assertApplicationAccess(user, 'read');
@@ -112,8 +138,10 @@ export async function applicationOptions(user: ApplicationActor, search: string,
     }
     return { leads, programs, stages, courses, intakes, opportunities: maskLinkedColumns(user as any, opportunities, { opportunity: { name: 'title' }, opportunityType: 'opportunityTypeId' }), implied };
 }
+// What the change was made with, when it wasn't the person alone: their AI app, an AI agent, an API key.
+const madeWith = (user: ApplicationActor) => auditMetadataFor(user as { changeSource?: ChangeSource | null });
 async function audit(user: ApplicationActor, type: string, entityId: string, after: unknown, tx: Queryable) {
-    await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",after,"createdAt") values ($1,$2,$3,'CREATE',$4,$5,$6,now())`, [randomUUID(),user.tenantId,user.id,type,entityId,JSON.stringify(after)], tx);
+    await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",after,metadata,"createdAt") values ($1,$2,$3,'CREATE',$4,$5,$6,$7,now())`, [randomUUID(),user.tenantId,user.id,type,entityId,JSON.stringify(after),madeWith(user)], tx);
 }
 export async function createApplication(user: ApplicationActor, raw: unknown) {
     await assertApplicationAccess(user, 'create'); await assertApplicationAccess(user, 'read');
@@ -164,7 +192,7 @@ export async function createApplication(user: ApplicationActor, raw: unknown) {
         const ownerId = pickApplicationOwner([leadRow.ownerId ? byId.get(leadRow.ownerId) ?? null : null, opportunityOwnerId ? byId.get(opportunityOwnerId) ?? null : null], { id: user.id, teamId: user.teamId ?? null, access: user.isTenantAdmin || user.isPlatformAdmin ? 'ALL' : recordAccessLevel(user) });
         const applicationId=randomUUID();
         await execute(`insert into "Application" (id,"tenantId","applicationNumber","leadId","opportunityId","programId","courseId","intakeId","stageId","ownerId","createdBy","requestKey","requestHash") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,[applicationId,user.tenantId,applicationNumber,input.leadId,input.opportunityId,input.programId,input.courseId,input.intakeId,input.stageId,ownerId,user.id,input.requestKey,hash],tx);
-        await execute(`insert into "ApplicationStageHistory" (id,"tenantId","applicationId","toStageId","changedById",notes) values ($1,$2,$3,$4,$5,'Application created')`,[randomUUID(),user.tenantId,applicationId,input.stageId,user.id],tx);
+        await execute(`insert into "ApplicationStageHistory" (id,"tenantId","applicationId","toStageId","changedById",notes) values ($1,$2,$3,$4,$5,'Application created')`,[randomUUID(),user.tenantId,applicationId,input.stageId,userIdForWrite(user)],tx);
         await audit(user,'APPLICATION',applicationId,{applicationNumber,programId:input.programId,ownerId},tx);
         return { record: await findApplication(user,applicationId,tx), replayed: false };
     });
@@ -201,15 +229,10 @@ export const applicationTransitionSchema = z.object({
 });
 
 async function applicationChecklist(user: ApplicationActor, application: any, tx?: Queryable) {
-    // The latest document is authoritative: an older verified file cannot hide a rejected replacement.
     return query<any>(`select c.id,c.name,c.description,c."isRequired",d.id as "documentId",d.name as "filename",d."fileObjectId",d."reviewVersion",d.comments,d."verificationStatus",d."uploadStatus",d."rejectionReason",d."expiryDate",d."verifiedAt",u.name as "reviewerName",
-      case when d.id is null or d."uploadStatus"<>'UPLOADED' then 'MISSING'
-           when d."expiryDate" < current_date then 'EXPIRED'
-           when d."verificationStatus"='VERIFIED' and nullif(btrim(d."fileStoragePath"),'') is not null and d."verifiedAt" is not null and u.id is not null then 'VERIFIED'
-           when d."verificationStatus"='REJECTED' then 'REJECTED' else 'PENDING' end as status
+      ${documentStatus} as status
       from "ApplicationChecklist" c
-      left join lateral (select * from "ApplicationDocument" d where d."tenantId"=c."tenantId" and d."applicationId"=$2 and d."checklistItemId"=c.id order by d."createdAt" desc,d.id desc limit 1) d on true
-      left join "User" u on u.id=d."reviewerId" and u."tenantId"=c."tenantId"
+      ${checklistDocument('$2')}
       where c."tenantId"=$1 and c."programId"=$3 and c."isActive" order by c."order",c.name,c.id`, [user.tenantId, application.id, application.programId], tx);
 }
 
@@ -246,8 +269,8 @@ export async function transitionApplication(user: ApplicationActor, applicationI
             if (missing.length) throw new ApplicationError(409, `${missing.length} required document(s) need valid verification before entering this stage: ${missing.map(item=>item.name).join(', ')}.`);
         }
         await execute(`update "Application" set "stageId"=$3,"updatedAt"=now() where id=$1 and "tenantId"=$2`, [applicationId,user.tenantId,input.stageId],tx);
-        await execute(`insert into "ApplicationStageHistory" (id,"tenantId","applicationId","fromStageId","toStageId","changedById",notes) values ($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(),user.tenantId,applicationId,application.stageId,input.stageId,user.id,input.reason],tx);
-        await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",before,after,metadata,"createdAt") values ($1,$2,$3,'UPDATE','APPLICATION',$4,$5,$6,$7,now())`, [randomUUID(),user.tenantId,user.id,applicationId,JSON.stringify({stageId:application.stageId}),JSON.stringify({stageId:input.stageId}),JSON.stringify({reason:input.reason})],tx);
+        await execute(`insert into "ApplicationStageHistory" (id,"tenantId","applicationId","fromStageId","toStageId","changedById",notes) values ($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(),user.tenantId,applicationId,application.stageId,input.stageId,userIdForWrite(user),input.reason],tx);
+        await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",before,after,metadata,"createdAt") values ($1,$2,$3,'UPDATE','APPLICATION',$4,$5,$6,$7,now())`, [randomUUID(),user.tenantId,user.id,applicationId,JSON.stringify({stageId:application.stageId}),JSON.stringify({stageId:input.stageId}),JSON.stringify({reason:input.reason,...madeWith(user)})],tx);
         return { ...application, stageId:input.stageId };
     });
 }

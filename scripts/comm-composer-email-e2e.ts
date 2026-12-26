@@ -425,6 +425,9 @@ async function runMode(db: Client, mode: "false" | "true") {
   const designedSnap = (await snapshots.readSentSnapshotForDispatch({ tenantId: A.tenantId, messageRef: designedRow.id })).document;
   assert.equal(designedSnap.subject, "Your brochure, Asha Rao", tag("designed subject filled from the record"));
   assert.ok((designedSnap.html ?? "").includes("Designed for Asha Rao"), tag("designed HTML sent as designed, values filled"));
+  assert.deepEqual(designedRow.payload.mergedFields, ["lead.name"], tag("the row keeps which fields the template showed (merged-fields.ts)"));
+  const filledSent = await as(adminA, () => email.sendManualRecordEmail(adminA, composed(A, { filledFrom: plainId })));
+  assert.deepEqual((await outboxRow(refOf(filledSent))).payload.mergedFields, ["lead.name"], tag("so does an email the person wrote on from a filled template"));
   assert.equal((await db.query(`select "usedAt" is not null as used from "CommunicationTemplate" where id = $1`, [designed(A)])).rows[0].used, true, tag("template version marked used"));
   const preview = await as(adminA, () => email.renderManualEmailTemplate(adminA, { ...record(A), templateId: designed(A) }));
   assert.ok(preview.kind === "DESIGNED" && (preview.previewHtml ?? "").includes("Designed for Asha Rao") && (preview.previewHtml ?? "").includes("Content-Security-Policy"), tag("designed template preview (inert)"));
@@ -489,6 +492,10 @@ async function runMode(db: Client, mode: "false" | "true") {
     }
     assert.equal((await db.query(`select status from "PrivilegedActionRequest" where id = $1`, [pending.status === "PENDING_APPROVAL" ? pending.requestId : ""])).rows[0].status, "EXECUTED");
   }
+  // An email written on from a filled template says which fields were filled in, for its approver (approval-messages.ts).
+  const fromTemplate = await as(staffA, () => email.sendManualRecordEmail(staffA, composed(A, { filledFrom: plainId })));
+  const kept = (await db.query(`select payload from "PrivilegedActionRequest" where id = $1`, [fromTemplate.status === "PENDING_APPROVAL" ? fromTemplate.requestId : ""])).rows[0];
+  assert.deepEqual(kept.payload.mergedFields, ["lead.name"], tag("a request keeps which fields its template filled in"));
   // The approver may not be the requester; an admin sends directly even with approval on.
   const adminDirect = await as(adminA, () => email.sendManualRecordEmail(adminA, composed(A)));
   assert.equal(adminDirect.status, "QUEUED", tag("an admin sends directly"));

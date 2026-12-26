@@ -143,19 +143,23 @@ function readStoredState(reportKey: string): ReportFilterState | null {
 // The filter state for one report: from the link if it carries filters, else what this person
 // chose last time for this report, else the default. A choice is remembered and put in the link;
 // opening someone's link, or a row of the report, doesn't replace what this person chose.
-export function useReportFilters(reportKey: string, address?: string) {
-    const [state, setState] = useState<ReportFilterState>(() => reportFiltersFromAddress(address ?? (typeof window === "undefined" ? "" : window.location.search)) ?? readStoredState(reportKey) ?? defaultReportFilters(reportKey));
+/** `own`: what a saved report takes and opens on; an inbuilt one is looked up by its key. */
+export function useReportFilters(reportKey: string, address?: string, own?: { support: ReportFilterSupport; initial: ReportFilterState }) {
+    const support = own?.support ?? REPORT_FILTER_SUPPORT[reportKey];
+    const { dates, owner } = support ?? {};
+    const [state, setState] = useState<ReportFilterState>(() => reportFiltersFromAddress(address ?? (typeof window === "undefined" ? "" : window.location.search)) ?? readStoredState(reportKey) ?? own?.initial ?? defaultReportFilters(reportKey));
     const [loadedKey, setLoadedKey] = useState(reportKey);
     if (loadedKey !== reportKey) {
         setLoadedKey(reportKey);
-        setState(readStoredState(reportKey) ?? defaultReportFilters(reportKey));
+        setState(readStoredState(reportKey) ?? own?.initial ?? defaultReportFilters(reportKey));
     }
     useEffect(() => {
         const url = new URL(window.location.href);
-        written = addressWithReportFilters(url.search, state, REPORT_FILTER_SUPPORT[reportKey]);
+        written = addressWithReportFilters(url.search, state, support);
         url.search = written;
         window.history.replaceState(window.history.state, "", url);
-    }, [reportKey, state]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- what a report takes goes with its key; these two can change with a new design
+    }, [reportKey, state, dates, owner]);
     const choose = useCallback((next: ReportFilterState) => {
         setState(next);
         const kept = { ...next };

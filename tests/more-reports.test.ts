@@ -205,3 +205,12 @@ describe("what they show", () => {
     expect(hrefs(false)).toEqual([]);
   });
 });
+
+describe("a report whose module is switched off for the workspace (27 Dec 2026)", () => {
+  const manager = { id: "m", hasReports: true, role: { permissions: { recordAccess: "ALL" } } };
+  it("is refused when asked for directly, as the catalogue already hides it", () => {
+    expect(() => assertReportAccess(manager as any, "task_productivity")).not.toThrow();
+    expect(() => assertReportAccess({ ...manager, moduleEntitlements: { TASKS: "DISABLED" } } as any, "task_productivity")).toThrow(expect.objectContaining({ userMessage: "This report is switched off in this workspace." }));
+    expect(() => assertReportAccess({ ...manager, isPlatformAdmin: true, moduleEntitlements: { TASKS: "DISABLED" } } as any, "task_productivity")).not.toThrow();
+  });
+});

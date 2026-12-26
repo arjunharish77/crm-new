@@ -34,7 +34,7 @@ The **App ID** is the number at the top of the app's page in Meta for Developers
 
 ## 4. In the CRM: connect
 
-1. Settings › Messaging & AI › **WhatsApp** › **Connect an account**. Fill in the Messaging account ID, access token and app secret, and the App ID if you will write templates with a picture, video or file here. The CRM checks the account, token and app secret with Meta straight away; the App ID is first used when such a template is sent for review. For an account that is already connected: its menu › **Edit name or keys** › App ID. (The App ID box comes with the next release.)
+1. Settings › Messaging & AI › **WhatsApp** › **Connect an account**. Fill in the Messaging account ID, access token and app secret, and the App ID if you will write templates with a picture, video or file here. The CRM checks the account, token and app secret with Meta straight away; the App ID is first used when such a template is sent for review. For an account that is already connected: its menu › **Edit name or keys** › App ID.
 2. The CRM shows a **Callback URL** and a **Verify token**. The token is shown once.
 3. In Meta, open **Use cases › Customize › Configuration** (in some apps **WhatsApp › Configuration**). Paste both and choose **Verify and save**.
 4. Subscribe to the webhook fields `messages`, `message_template_status_update` and `template_category_update`. Replies and the delivered and read marks all come through `messages`.

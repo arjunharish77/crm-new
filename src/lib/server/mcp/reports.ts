@@ -186,7 +186,7 @@ export function reportRefusal(error: unknown): unknown {
   return error;
 }
 
-function tableAnswer(caller: McpCaller, table: ReportTable, timeZone: string, room: TableRoom, isRecords: boolean) {
+export function tableAnswer(caller: McpCaller, table: ReportTable, timeZone: string, room: TableRoom, isRecords: boolean) {
   const sheet = reportSheet(table, timeZone, "data");
   // reportSheet keeps the columns' order in each row; the headings carry the units.
   const headings = Object.keys(sheet.rows[0] ?? {});

@@ -8,11 +8,17 @@ import { assertModuleEnabled } from "@/lib/server/module-entitlements";
 // app's pass and an API key are no session, and a Super Admin acting as someone can't decide for them.
 
 export async function requestPerson(request: Request, options: { write?: boolean } = {}): Promise<Person> {
+  const user = await requestUser(request, options);
+  return { id: user.id, tenantId: user.tenantId };
+}
+
+/** The same checks, with the person's role and permission templates: for the AI changes, which show records. */
+export async function requestUser(request: Request, options: { write?: boolean } = {}) {
   const user = await readMcpPerson(request);
   if (!user) throw new Error("FORBIDDEN");
   await assertModuleEnabled(user.tenantId, MCP_MODULE_KEY);
   if (options.write) await limitWrites(user.id);
-  return { id: user.id, tenantId: user.tenantId };
+  return user;
 }
 
 /** 409: it was decided, changed or closed meanwhile; the page opens it again. */

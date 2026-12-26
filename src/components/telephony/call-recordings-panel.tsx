@@ -24,7 +24,7 @@ type CallRecording = {
     startedAt: string;
     hasRecording: boolean;
     isExpired: boolean;
-    transcript: string | null;
+    hasTranscript: boolean;
 };
 
 function CallRecordingsPanelContent({ entityType, entityId }: Props) {
@@ -113,7 +113,7 @@ function CallRecordingsPanelContent({ entityType, entityId }: Props) {
                                         {call.duration != null && <span className="text-muted-foreground"> · {call.duration}s</span>}
                                     </p>
                                     <p className="text-xs text-muted-foreground">{formatWorkspaceDateTime(call.startedAt)}</p>
-                                    {!call.transcript && call.hasRecording && (
+                                    {!call.hasTranscript && call.hasRecording && (
                                         <p className="text-xs text-muted-foreground italic">Transcript not available</p>
                                     )}
                                 </div>

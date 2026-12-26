@@ -150,7 +150,7 @@ async function main() {
     const applications = (await ask(pass, "search", { query: "APP-2026" })).data.results;
     check(applications.length === 2 && applications.some((row: any) => row.title === "APP-2026-000123" && row.detail === "Smoke program") && applications.some((row: any) => row.title === "APP-2026-000124" && /^Gita Rao .*Smoke program$/.test(row.detail)), `applications by number, the applicant named only where the lead is open: ${JSON.stringify(applications)}`);
     check((await total("search", { query: "Zorbina" })) === 0 && (await ask(pass, "search", { query: "Gita" })).data.results.some((row: any) => row.type === "application"), "and found by the applicant only there");
-    check((await as(rep, () => searchTenantData(user, "Zorbina"))).applications[0]?.name === "Zorbina Kapoor", "the CRM's own search is as it was");
+    check((await as(rep, () => searchTenantData(user, "Zorbina"))).applications.length === 0, "nor by the CRM's own search (27 Dec 2026)");
 
     // A role without the Leads module, whatever its record access.
     const closedPass = (await connect(noLeads)).pass;

@@ -67,7 +67,8 @@ function safeText(value: unknown): string {
     if (UUID.test(text)) return "Unnamed";
     if (ISO_INSTANT.test(text)) return formatWorkspaceDate(text);
     if (ISO_DAY.test(text)) return formatReportDay(text);
-    if (/^[[{]/.test(text) && /[\]}]$/.test(text)) return EMPTY;
+    // "[number hidden]" (record-privacy.ts) says why there is nothing; any other bracketed text is raw data.
+    if (/^[[{]/.test(text) && /[\]}]$/.test(text) && !/^\[(number|email|name) hidden\]$/.test(text)) return EMPTY;
     if (SNAKE_CODE.test(text)) return humanizeEnum(text);
     return text;
 }

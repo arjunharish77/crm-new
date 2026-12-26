@@ -1,11 +1,18 @@
 import type { McpModule, McpPrompt, McpTool } from "@/mcp/types";
 import { startModule } from "@/mcp/modules/start";
+import { adminQuestionsModule } from "@/mcp/modules/admin-questions";
+import { applicationsModule } from "@/mcp/modules/applications";
 import { callsModule } from "@/mcp/modules/calls";
+import { casesModule } from "@/mcp/modules/cases";
 import { changesModule } from "@/mcp/modules/changes";
+import { cleanupModule } from "@/mcp/modules/cleanup";
 import { dayModule } from "@/mcp/modules/day";
+import { guidesModule } from "@/mcp/modules/guides";
+import { draftsModule } from "@/mcp/modules/drafts";
 import { messagesModule } from "@/mcp/modules/messages";
 import { recordsModule } from "@/mcp/modules/records";
 import { referenceModule } from "@/mcp/modules/reference";
+import { reportDesignModule } from "@/mcp/modules/report-design";
 import { reportsModule } from "@/mcp/modules/reports";
 import { requestsModule } from "@/mcp/modules/requests";
 import { searchModule } from "@/mcp/modules/search";
@@ -13,7 +20,7 @@ import { viewsModule } from "@/mcp/modules/views";
 
 /** Every module that offers tools to AI apps. A new one is one line here (and its tests). */
 export const MCP_MODULES: readonly McpModule[] = [
-  startModule, searchModule, recordsModule, messagesModule, callsModule, viewsModule, dayModule, reportsModule, referenceModule, changesModule, requestsModule,
+  startModule, searchModule, recordsModule, messagesModule, callsModule, viewsModule, dayModule, reportsModule, reportDesignModule, referenceModule, changesModule, requestsModule, applicationsModule, casesModule, adminQuestionsModule, guidesModule, draftsModule, cleanupModule,
 ];
 
 export const MCP_TOOLS: readonly McpTool[] = MCP_MODULES.flatMap((entry) => entry.tools);

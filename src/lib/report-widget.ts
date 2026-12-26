@@ -1,6 +1,7 @@
+import { designedRecordsHref, presentDesignedReport, type DesignedResult } from "@/lib/designed-report";
 import { formatReportValue, plainLabel, type ReportValueType } from "@/lib/report-format";
 import { REPORT_FILTER_SUPPORT } from "@/lib/report-filter-support";
-import { fallbackTable, narrowingFunnel, pipelineStages, type ReportChart, type ReportTable } from "@/lib/report-presentation";
+import { fallbackTable, narrowingFunnel, pipelineStages, type ReportChart, type ReportTable, type ReportView } from "@/lib/report-presentation";
 
 // What a dashboard widget draws from its data (UI review 23 Dec 2026, R20). The widget component
 // only renders the result, so the rules for each kind (percentages and money written as such, no
@@ -43,6 +44,7 @@ export function widgetLimitNote(type: string, data: any): string | null {
 export function widgetFilterSupport(widget: { type?: string; config?: Row | null }): { dates: boolean; owner: boolean } {
     const none = { dates: false, owner: false };
     if (widget.type === "NBA" || widget.config?.appReportKey) return none;
+    if (widget.config?.savedReportId) return { dates: widget.config.followsDates !== false, owner: true };
     const reportKey = widget.config?.reportKey;
     if (!reportKey || reportKey === "predictive_scoring") return { dates: true, owner: true };
     const support = REPORT_FILTER_SUPPORT[reportKey];
@@ -157,9 +159,32 @@ const emptyText = (config?: Row | null) => EMPTY[String(config?.module ?? "").to
 
 const isNumber = (value: unknown) => value !== null && value !== "" && typeof value !== "boolean" && Number.isFinite(Number(value));
 
+/** The smallest height each kind is readable at, in the grid's rows (32px each, plus 16px gaps). */
+const CHART_WIDGET_TYPES = new Set(["TREND", "BAR", "FUNNEL", "AREA", "PIE", "STACKED_BAR", "SCORE_DISTRIBUTION", "SANKEY"]);
+export const isChartWidget = (type: string) => CHART_WIDGET_TYPES.has(String(type));
+export const minWidgetHeight = (type: string) => (String(type) === "STAT" ? 4 : isChartWidget(type) ? 8 : 6);
+
+/** The one part of a saved report a widget shows (getDesignedPartForTenant), drawn as on the report's page. */
+type PartData = DesignedResult & { dates?: { from: string | null; to: string | null }; people?: Record<string, string> };
+export function presentReportPart(widget: { config?: Row | null }, data: unknown): ReportView | null {
+    const part = data as PartData | null;
+    const id = widget.config?.savedReportId;
+    if (!id || !part || !Array.isArray(part.figures) || !Array.isArray(part.tables)) return null;
+    const { from, to } = part.dates ?? { from: null, to: null };
+    return presentDesignedReport(part, (show) => designedRecordsHref(String(id), show, { range: from || to ? "CUSTOM" : "ALL_TIME", ...(from ? { from } : {}), ...(to ? { to } : {}), ...(part.people ?? {}) }));
+}
+
 /** Chart, funnel, table or empty content; null for the kinds the component draws itself. */
 export function presentWidget(widget: { type: string; title: string; config?: Row | null }, data: unknown, leadStatus?: LeadStatusName): WidgetContent | null {
     const { type, config } = widget;
+    if (config?.savedReportId) {
+        const view = presentReportPart(widget, data);
+        const [figure, chart, table] = [view?.figures[0], view?.charts[0], view?.tables[0]];
+        if (figure) return { kind: "figure", value: figure.value, label: figure.hint ?? figure.label };
+        if (chart) return { kind: "chart", chart, values: chart.rows.map((row) => String(row.label)) };
+        // Nothing to draw: the reason it was left out, when there is one.
+        return table?.rows.length ? { kind: "table", table } : { kind: "empty", text: view?.notes[0] ?? "Nothing to show yet." };
+    }
     const rows: Row[] = Array.isArray(data) ? data.filter((row) => row && typeof row === "object") : [];
     const empty: WidgetContent = { kind: "empty", text: emptyText(type === "FUNNEL" ? { module: "OPPORTUNITIES" } : config) };
 

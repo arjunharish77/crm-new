@@ -1,6 +1,7 @@
 import { query } from "@/lib/db/query";
 import { CALL_LIST_SHOWS, callReportDefinition, type CallReportKey } from "@/lib/call-report-keys";
 import { EXPORT_ROW_LIMIT, type ExportCut } from "@/lib/export-labels";
+import { canUseModule } from "@/lib/module-access";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { assertReportAccess } from "@/lib/server/reports/access";
@@ -64,7 +65,7 @@ export async function getCallReportOptions(user: ReportUser) {
        where outcome."tenantId" = $1 order by coalesce(parent."order", outcome."order"), coalesce(parent.name, outcome.name), outcome."parentOutcomeId" nulls first, outcome."order", outcome.name`,
       [user.tenantId],
     ),
-    fieldPermissionMap(user as any, "leads").source === "hidden" ? null
+    fieldPermissionMap(user as any, "leads").source === "hidden" || !canUseModule(user as any, "leads", "read") ? null
       : query<any>(`select distinct coalesce(btrim(source), '') as source from "Lead" where "tenantId" = $1 order by 1`, [user.tenantId]),
     typeNames({ tenantId: user.tenantId, user }),
   ]);

@@ -13,6 +13,7 @@ import { validateProviderTemplate } from "@/lib/server/telephony-request";
 import { ensureCallUpdateToken } from "@/lib/server/telephony-call-update-token";
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
 import { normalizeCallUpdateFieldMap, normalizeStatusMappings, normalizeTeamTelephony, normalizeUserAgentMappings, telephonyProviderKind, telephonyRequestType } from "@/lib/telephony-config";
+import { canUseModule } from "@/lib/module-access";
 import { hidePhoneColumnsFor, maskFieldsForUser } from "@/lib/server/field-permissions";
 import { createAuditLog } from "@/lib/repositories/leads-postgres";
 import { listOpportunitiesForTenant } from "@/lib/repositories/opportunities-postgres";
@@ -343,14 +344,14 @@ export async function getAgentPopupContextForTenant(user: TenantUser, input: Rec
   await assertTenantModule(user, "TELEPHONY");
   const phone = phoneKey(input.phoneNumber ?? input.fromNumber ?? input.toNumber ?? "", await getTenantPhoneCountry(user.tenantId));
   let lead: any = null;
-  if (phone && user.tenantId) {
+  if (phone && user.tenantId && canUseModule(user as any, "leads", "read")) {
     // TR-I3: only a lead this user can open (record scope; fields masked below), as on the lead page.
     const clauses = ['"tenantId" = $1', `regexp_replace(phone, '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g')`, '"deletedAt" is null'];
     const values: unknown[] = [user.tenantId, phone];
     applyRecordScopeClause(clauses, values, user as any, "LEAD", 1);
     lead = await queryOne<any>(`select id, name, email, phone, company, status, source, "ownerId" from "Lead" where ${clauses.join(" and ")} order by "updatedAt" desc limit 1`, values);
   }
-  const opportunities = lead?.id ? await listOpportunitiesForTenant(user, 50) : { data: [] };
+  const opportunities = lead?.id && canUseModule(user as any, "opportunities", "read") ? await listOpportunitiesForTenant(user, 50) : { data: [] };
   const visibleOpportunityIds = new Set((opportunities.data ?? []).filter((opportunity: any) => opportunity.leadId === lead?.id).map((opportunity: any) => opportunity.id));
   return {
     lead: lead ? maskFieldsForUser(user, "leads", lead) : null,

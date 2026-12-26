@@ -2,7 +2,11 @@ import { MAX_DASHBOARD_WIDGETS } from "@/lib/report-widget";
 import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne } from "@/lib/db/query";
+import { designForViewers, designOf } from "@/lib/designed-report";
+import { savedReportRights } from "@/lib/module-access";
+import { isPartnerUser } from "@/lib/navigation-access";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import { AccessDeniedError } from "@/lib/server/module-access-error";
 
 type TenantUser = {
   id: string;
@@ -39,7 +43,20 @@ type CustomReportInput = {
   // changes what runs on Publish. Without it (the API, other callers) a change applies at once and
   // is recorded as a new version, as before.
   draft?: boolean;
+  /** Kept with the version a new report or a direct change records. */
+  versionNote?: string;
 };
+
+// A report an AI app designed (lib/designed-report.ts) comes through here whoever sends it, the page's own
+// request included, so what is stored has always been checked and holds nothing else.
+async function checkedReportInput(user: TenantUser, input: CustomReportInput, current?: { module: string; config: any; chartType: string } | null): Promise<CustomReportInput> {
+  const design = input.config && typeof input.config === "object" && "design" in input.config ? input.config.design : null;
+  if (design === null) return input;
+  // A new name or description for a report whose design stays as it was needs no second check.
+  if (current?.config?.design && stableJson(current.config.design) === stableJson(design)) return { ...input, module: current.module, config: { design }, chartType: current.chartType };
+  const { designedContent } = await import("@/lib/server/designed-reports");
+  return { ...input, ...(await designedContent(user, design)) };
+}
 
 function tenantWhere(user: TenantUser, startIndex = 1) {
   return user.tenantId ? { sql: `"tenantId" = $${startIndex}`, values: [user.tenantId] } : { sql: '"tenantId" is null', values: [] };
@@ -223,8 +240,22 @@ export async function listCustomReportsForTenant(user: TenantUser) {
   );
 }
 
-export async function createCustomReportForTenant(user: TenantUser, input: CustomReportInput) {
+/**
+ * A saved report as the browser gets it. Someone who can't change it doesn't get its owner's unpublished
+ * draft, nor the conditions an AI app gave it: they can name people and values this person may not see.
+ */
+export function savedReportForViewer<T extends { config?: any; draft?: unknown; createdBy?: string | null; currentVersion?: unknown }>(user: TenantUser, report: T): T {
+  if (savedReportRights(user as any, report).change) return report;
+  const design = designOf(report.config);
+  return { ...report, ...(report.draft && Number(report.currentVersion ?? 0) > 0 ? { draft: null } : {}), ...(design ? { config: { design: designForViewers(design) } } : {}) };
+}
+
+/** A partner's login can't open a report an AI app designed (as with the built-in ones), so it isn't listed either. */
+export const savedReportListed = (user: TenantUser, report: { config?: unknown }) => !isPartnerUser(user as any) || !designOf(report.config);
+
+export async function createCustomReportForTenant(user: TenantUser, sent: CustomReportInput) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  const input = await checkedReportInput(user, sent);
   if (!input.name?.trim()) throw new Error("REPORT_NAME_REQUIRED");
   if (!input.module?.trim()) throw new Error("REPORT_MODULE_REQUIRED");
   const now = new Date().toISOString();
@@ -247,7 +278,8 @@ export async function createCustomReportForTenant(user: TenantUser, input: Custo
       content.module,
       asDraft ? {} : content.config,
       content.chartType,
-      input.isPublic === undefined ? true : Boolean(input.isPublic),
+      // What an AI app designed stays its maker's until they share it.
+      input.isPublic === undefined ? !content.config.design : Boolean(input.isPublic),
       input.isActive ?? true,
       user.id,
       now,
@@ -258,7 +290,7 @@ export async function createCustomReportForTenant(user: TenantUser, input: Custo
     ],
   );
   if (!row) throw new Error("CUSTOM_REPORT_INSERT_FAILED");
-  if (!asDraft) await recordReportVersion(user, id, 1, { name: row.name, description: row.description, ...content }, null);
+  if (!asDraft) await recordReportVersion(user, id, 1, { name: row.name, description: row.description, ...content }, input.versionNote ?? null);
   return row;
 }
 
@@ -270,13 +302,14 @@ async function recordReportVersion(user: TenantUser, reportId: string, version: 
   );
 }
 
-export async function updateCustomReportForTenant(user: TenantUser, reportId: string, input: CustomReportInput) {
+export async function updateCustomReportForTenant(user: TenantUser, reportId: string, sent: CustomReportInput) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  if (!input.name?.trim()) throw new Error("REPORT_NAME_REQUIRED");
-  if (!input.module?.trim()) throw new Error("REPORT_MODULE_REQUIRED");
+  if (!sent.name?.trim()) throw new Error("REPORT_NAME_REQUIRED");
+  if (!sent.module?.trim()) throw new Error("REPORT_MODULE_REQUIRED");
   // Only the report's owner or an admin can change it (anyone could before).
   const current = await getGovernableCustomReport(user, reportId);
   if (!current) return null;
+  const input = { ...(await checkedReportInput(user, sent, current)), name: sent.name };
   const content = reportContentOf(input);
   const tenant = tenantWhere(user, 5);
   const now = new Date().toISOString();
@@ -296,6 +329,10 @@ export async function updateCustomReportForTenant(user: TenantUser, reportId: st
       [unchanged ? null : content, unchanged ? null : now, unchanged ? null : user.id, reportId, ...tenant.values],
     );
   }
+  // Only the name, description or sharing of a designed report: what it shows has no new version.
+  if (content.config.design && input.isActive === undefined && !current.draft && sameContent(content, reportContentOf(current))) {
+    return queryOne<any>(`select ${CUSTOM_REPORT_COLUMNS} from "CustomReport" where id = $1 and ${tenantWhere(user, 2).sql}`, [reportId, ...tenant.values]);
+  }
   // A direct change (not from the builder) applies at once and is recorded as a version.
   await queryOne(
     `update "CustomReport" set module = $1, config = $2, "chartType" = $3, "isActive" = $4, draft = null, "draftUpdatedAt" = null, "draftUpdatedBy" = null
@@ -303,10 +340,22 @@ export async function updateCustomReportForTenant(user: TenantUser, reportId: st
     [content.module, content.config, content.chartType, input.isActive ?? true, reportId, ...tenant.values],
   );
   const version = Number(current.currentVersion ?? 0) + 1;
-  await recordReportVersion(user, reportId, version, { name: input.name.trim(), description: input.description ?? null, ...content }, "Changed outside the report builder");
+  await recordReportVersion(user, reportId, version, { name: input.name.trim(), description: input.description ?? null, ...content }, input.versionNote ?? "Changed outside the report builder");
   return queryOne<any>(
     `update "CustomReport" set "currentVersion" = $1 where id = $2 and ${tenantWhere(user, 3).sql} returning ${CUSTOM_REPORT_COLUMNS}`,
     [version, reportId, ...tenant.values],
+  );
+}
+
+/** The name, description and sharing alone; what the report shows, and its versions, stay as they are. */
+export async function updateCustomReportDetailsForTenant(user: TenantUser, reportId: string, input: { name: string; description?: string | null; isPublic?: boolean }) {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  if (!input.name?.trim()) throw new Error("REPORT_NAME_REQUIRED");
+  if (!(await getGovernableCustomReport(user, reportId))) return null;
+  return queryOne<any>(
+    `update "CustomReport" set name = $1, description = $2, "isPublic" = coalesce($3, "isPublic"), "updatedAt" = $4
+     where id = $5 and "deletedAt" is null and ${tenantWhere(user, 6).sql} returning ${CUSTOM_REPORT_COLUMNS}`,
+    [input.name.trim(), input.description ?? null, input.isPublic ?? null, new Date().toISOString(), reportId, ...tenantWhere(user, 6).values],
   );
 }
 
@@ -336,7 +385,7 @@ export async function getCustomReportForTenant(user: TenantUser, reportId: strin
   const tenant = tenantWhere(user, 2);
   const values = [reportId, ...tenant.values];
   return queryOne<any>(
-    `select id, name, module, config, "chartType", "currentVersion"
+    `select id, name, description, module, config, "chartType", "currentVersion", "createdBy", "isPublic", "updatedAt"
      from "CustomReport"
      where id = $1 and "chartType" <> 'SAVED_VIEW' and "deletedAt" is null and ${tenant.sql} and ${reportVisibilityClause(user, values)}
      limit 1`,
@@ -377,7 +426,7 @@ export async function publishCustomReportVersion(user: TenantUser, reportId: str
   if (!report.draft && version > 1) throw new Error("CUSTOM_REPORT_NOTHING_TO_PUBLISH");
   const content = report.draft ? reportContentOf(report.draft) : reportContentOf(report);
   const definition = (content.config as any)?.queryDefinition;
-  if (!definition?.root || !Array.isArray(definition?.fields) || definition.fields.length === 0) throw new Error("CUSTOM_REPORT_NO_COLUMNS");
+  if (!(content.config as any)?.design && (!definition?.root || !Array.isArray(definition?.fields) || definition.fields.length === 0)) throw new Error("CUSTOM_REPORT_NO_COLUMNS");
   const now = new Date().toISOString();
   const tenant = tenantWhere(user, 6);
   const data = await queryOne<any>(
@@ -405,7 +454,8 @@ export async function listCustomReportVersions(user: TenantUser, reportId: strin
   );
 }
 
-// Restoring a version makes it the draft; publish it to make it what runs.
+// Restoring a version makes it the draft; publish it to make it what runs. A report an AI app designed has no
+// draft on its page, so there the older version is what runs at once, as a new version.
 export async function restoreCustomReportVersion(user: TenantUser, reportId: string, version: number) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   const report = await getGovernableCustomReport(user, reportId);
@@ -424,7 +474,7 @@ export async function restoreCustomReportVersion(user: TenantUser, reportId: str
     module: snapshot.module ?? report.module,
     config: snapshot.config ?? {},
     chartType: snapshot.chartType ?? "TABLE",
-    draft: true,
+    ...(snapshot.config?.design ? { versionNote: `Version ${version} again` } : { draft: true }),
   });
 }
 
@@ -437,11 +487,17 @@ export async function cloneCustomReportForTenant(user: TenantUser, reportId: str
   const tenant = tenantWhere(user, 2);
   const sourceValues = [reportId, ...tenant.values];
   const source = await queryOne<any>(
-    `select name, description, module, config, "chartType", "isPublic" from "CustomReport"
+    `select name, description, module, config, "chartType", "isPublic", "createdBy" from "CustomReport"
      where id = $1 and "chartType" <> 'SAVED_VIEW' and "deletedAt" is null and ${tenant.sql} and ${reportVisibilityClause(user, sourceValues)} limit 1`,
     sourceValues,
   );
   if (!source) throw new Error("CUSTOM_REPORT_NOT_FOUND");
+  if (!savedReportListed(user, source)) throw new Error("CUSTOM_REPORT_NOT_FOUND");
+  // Their copy shows them its conditions, so none of it may be closed to them.
+  if (source.config?.design && !savedReportRights(user as any, source).change) {
+    const { designClosedTo } = await import("@/lib/server/designed-reports");
+    if (await designClosedTo(user, source.config.design)) throw new AccessDeniedError("This report uses something that your role can't see, so you can't make a copy of it.");
+  }
 
   const now = new Date().toISOString();
   const row = await queryOne<any>(

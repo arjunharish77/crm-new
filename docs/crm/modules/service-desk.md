@@ -24,9 +24,11 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 | Case lead visibility, Cases list for non-admins, SLA pause/resume fix | deployed | `c606f5e` |
 | B17 inbound case capture, survey marker atomic, worker fallback via system actor | deployed | `c606f5e` |
 | **Service desk settings rebuilt (24 Dec 2026):** eight tabs, each a table with Add at the top right and windows for add and edit (`settings/service/desk/`). New: items can be edited (the PATCH routes existed), Delete asks first, queue members save once on Save, the inbound email instructions are a "How to connect" window. Case page: status, priority, owner and deadlines in one strip, comments ten at a time (2.6 → 1.4 screens) | deployed 25 Dec 2026 (`b0b244f`) | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status), [DESIGN_SYSTEM](../DESIGN_SYSTEM.md) |
+| **Cases through AI apps, and three faults found on the way (27 Dec 2026):** [mcp.md, version 2](mcp.md#version-2-27-dec-2026). A case refuses a type, priority, status, queue or owner of another workspace; a change of owner is in the history; the history names the AI app. `scripts/mcp-applications-cases-smoke.ts` (109 checks) | locally tested | not released |
 
 ## Pending
 
+- Found 27 Dec 2026, not changed: opening a closed case again doesn't clear when it was solved (`resolvedAt`); a case's message history doesn't check that the reader may open the linked lead.
 - **Who can read a case (review B1, Q1):** locally tested, browser checked, 23 Dec 2026; list, page, actions, search, reports and exports follow the rule in Owner decisions. Waits for the release.
 
 - UI-15: the case list now sorts, filters, keeps its state in the address, shows cards on phones and exports (locally tested, browser checked, 23 Dec 2026). The case page uses the shared record header and has the change history (UX-54, R2-U15; same day, same status).

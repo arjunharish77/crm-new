@@ -194,7 +194,7 @@ function ChoiceSelect({ id, label, value, onChange, options }: { id: string; lab
     );
 }
 
-function ReportSkeleton() {
+export function ReportSkeleton() {
     return (
         <div role="status" className="space-y-4">
             <span className="sr-only">Loading the report</span>

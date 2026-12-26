@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { canUseApplications } from "@/lib/application-access";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { canUseModule } from "@/lib/module-access";
 import { errorDetail, logEvent } from "@/lib/server/logger";
@@ -10,6 +11,7 @@ import { assertNoHiddenMarkers } from "@/lib/server/mcp/change-checks";
 import { explain } from "@/lib/server/mcp/explain";
 import { hideForCaller, readerOf } from "@/lib/server/mcp/hide";
 import { takeMcpChange, takeMcpRecords } from "@/lib/server/mcp/limits";
+import { offeredWorkspacePrompts } from "@/lib/server/mcp/prompts";
 import { createRequest } from "@/lib/server/mcp/request-store";
 import { meansCaller } from "@/mcp/inputs";
 import { findTool, MCP_PROMPTS, MCP_TOOLS } from "@/mcp/registry";
@@ -32,8 +34,11 @@ export function mayUseTool(caller: McpCaller, tool: McpTool, isModuleOn: (key: s
   if (!tool.callers.includes(caller.kind)) return false;
   // An agent starts from nothing (decision 7). "null" can only mean a person.
   if (caller.kind === "AGENT" && !caller.tools?.includes(tool.name)) return false;
+  if (tool.adminOnly && (caller.kind !== "PERSON" || !caller.user.isTenantAdmin)) return false;
   if (tool.level !== "read" && !caller.canChange) return false;
   if (!(tool.workspaceModules ?? []).every(isModuleOn)) return false;
+  if ("applications" in tool.permission) return canUseApplications(caller.user as any, "read") && canUseApplications(caller.user as any, tool.permission.applications);
+  if ("allowed" in tool.permission) return tool.permission.allowed(caller.user);
   return "none" in tool.permission || canUseModule(caller.user as any, tool.permission.module, tool.permission.need);
 }
 
@@ -51,10 +56,11 @@ export async function toolsFor(caller: McpCaller, tools: readonly McpTool[] = MC
   });
 }
 
-/** The guided prompts whose tools this caller all has. */
+/** The guided prompts whose tools this caller all has, and for a person the ones their workspace wrote. */
 export async function promptsFor(caller: McpCaller) {
   const names = new Set((await toolsFor(caller)).map((tool) => tool.name));
-  return MCP_PROMPTS.filter((prompt) => prompt.callers.includes(caller.kind) && prompt.tools.every((name) => names.has(name)));
+  const own = caller.kind === "PERSON" ? await within(caller, () => offeredWorkspacePrompts(caller.tenantId)) : [];
+  return [...MCP_PROMPTS, ...own].filter((prompt) => prompt.callers.includes(caller.kind) && prompt.tools.every((name) => names.has(name)));
 }
 
 const MAX_PROMPT_INPUT = 500;

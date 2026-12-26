@@ -38,8 +38,8 @@
 
 | Item | Status | Release |
 |---|---|---|
-| **Old small faults settled (25 Dec 2026):** a built export and its shareable link re-check the export right and the requester's account (403 otherwise); a failed export removes its file; privacy erasure deletes rows before stored files and ends as Partial when a file can't be removed. `scripts/old-minors-smoke.ts` (40 checks) | committed 26 Dec 2026 (`e686fb3`), not deployed | — |
-| **Import preview counts refused rows; duplicates looked up in batches (25–26 Dec 2026):** see How it works. `scripts/import-preview-rules-smoke.ts` (37 checks; 20,000 rows with `IMPORT_PREVIEW_TIMING_ROWS=20000`) | committed 26 Dec 2026 (`e686fb3`), not deployed | — |
+| **Old small faults settled (25 Dec 2026):** a built export and its shareable link re-check the export right and the requester's account (403 otherwise); a failed export removes its file; privacy erasure deletes rows before stored files and ends as Partial when a file can't be removed. `scripts/old-minors-smoke.ts` (40 checks) | deployed 27 Dec 2026 (`sha-9b80988`) | — |
+| **Import preview counts refused rows; duplicates looked up in batches (25–26 Dec 2026):** see How it works. `scripts/import-preview-rules-smoke.ts` (37 checks; 20,000 rows with `IMPORT_PREVIEW_TIMING_ROWS=20000`) | deployed 27 Dec 2026 (`sha-9b80988`) | — |
 | CSV import governance (templates, staged validation, duplicate strategy, history, row failures) | deployed | Sep 2026 |
 | Import/export leases and recovery (0139) | deployed | 28 Oct 2026 |
 | Phase A A5 exports access, A9 phone columns and Users export, CSV phone `'` marker | deployed | `c606f5e` |

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser, requireTenantAdmin } from "@/lib/server/auth";
+import { requestsForReader } from "@/lib/server/approval-messages";
 import { listPrivilegedActionRequests } from "@/lib/server/privileged-actions";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
 
@@ -15,13 +16,13 @@ export async function GET(request: Request) {
 
     if (user.isPlatformAdmin) {
       const requests = await listPrivilegedActionRequests({ tenantId: keyRotationRequester ? user.tenantId : null }, status, keyRotationRequester);
-      return NextResponse.json(requests);
+      return NextResponse.json(await requestsForReader(user, requests));
     }
 
     await requireTenantAdmin(request);
     if (!user.tenantId) return forbidden("A tenant context is required");
     const requests = await listPrivilegedActionRequests({ tenantId: user.tenantId }, status, keyRotationRequester);
-    return NextResponse.json(requests);
+    return NextResponse.json(await requestsForReader(user, requests));
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();

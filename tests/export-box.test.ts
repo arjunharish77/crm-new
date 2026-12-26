@@ -11,7 +11,7 @@ vi.mock("@/hooks/use-record-access", () => ({ useRecordAccess: () => ({ can: () 
 
 import { exportFileTypes, exportScopeFor, exportSummary, FILE_TYPE_LABELS } from "@/components/exports/export-summary";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
-import { reportExportRequest } from "@/lib/drilldown";
+import { designedExportRequest, reportExportRequest } from "@/lib/drilldown";
 import { tableExportRequest } from "@/lib/table-export-keys";
 
 // UI review K8 (23 Dec 2026): Export works one way everywhere. The button always opens the same box;
@@ -30,6 +30,15 @@ describe("the export box", () => {
         expect(source.match(/File type/g)).toHaveLength(1);
         expect(source.indexOf("File type")).toBeGreaterThan(source.indexOf("<PopoverContent"));
         expect(source).toContain("exportType: supportsAlternateFormat ? exportFormat : undefined");
+    });
+
+    it("a report an AI app designed offers every file type and says its filters go along", () => {
+        const designed = designedExportRequest("r1", "range=THIS_MONTH");
+        expect(exportFileTypes("REPORTS", designed)).toEqual(["CSV", "XLSX", "PDF"]);
+        expect(exportSummary({ moduleName: "REPORTS", filters: designed })).toBe("This report, with the filters set now, will go into one file.");
+        expect(exportSummary({ moduleName: "REPORTS", filters: designedExportRequest("r1", "range=THIS_MONTH&show=f0"), totalItems: 12 })).toBe("All records in this report that match the current filters will go into one file (12 rows).");
+        // One from the report builder keeps its own filters and is a CSV.
+        expect(exportFileTypes("REPORTS", { reportKind: "CUSTOM", customReportId: "r1" })).toEqual(["CSV"]);
     });
 
     it("a list with nothing to choose shows only the button until it is pressed", () => {

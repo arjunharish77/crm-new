@@ -63,10 +63,14 @@ function agentRole(tools: readonly McpTool[], recordAccess: AgentRecords, templa
     leads: records, opportunities: records, activities: records, tasks: records, reports: "read",
     views: "none", dashboard: "none", forms: "none", automations: "none", payouts: "none", partners: "none", admin: "none", integrations: "none", voiceBots: "none",
   };
-  for (const [key, level] of Object.entries(effectiveModuleLevels({ role: { permissions: { modules: template?.permissions?.modules } } }))) {
+  const allowed = effectiveModuleLevels({ role: { permissions: { modules: template?.permissions?.modules } } });
+  for (const [key, level] of Object.entries(allowed)) {
     if (key in modules && RANK[level] < RANK[modules[key]!]) modules[key] = level;
   }
-  return { id: null, name: "AI agent", permissions: { recordAccess, modules } };
+  // Applications have rights instead of a level: the ones its tools need. Never "manage", which reviews
+  // documents and closes applications.
+  const rights = allowed.applications === "none" ? [] : tools.flatMap((tool) => ("applications" in tool.permission ? ["read", tool.permission.applications] : []));
+  return { id: null, name: "AI agent", permissions: { recordAccess, modules: { ...modules, applications: Object.fromEntries(rights.map((right) => [right, true])) } } };
 }
 
 /** Everything about an agent that has to be true now. Read again on every request and when a request is confirmed. */

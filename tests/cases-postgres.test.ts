@@ -65,6 +65,9 @@ vi.mock("@/lib/db/query", () => ({
     if (sql.includes('select id from "CasePriority" where "tenantId" = $1 and id = $2')) {
       return state.casePriorities.find((p) => p.tenantId === params[0] && p.id === params[1]) ?? null;
     }
+    for (const [table, rows] of [["CaseStatus", state.caseStatuses], ["CaseQueue", state.caseQueues], ["User", state.users]] as const) {
+      if (sql === `select id from "${table}" where "tenantId" = $1 and id = $2`) return rows.find((row) => row.tenantId === params[0] && row.id === params[1]) ?? null;
+    }
     if (sql.includes('select id from "CaseType" where "tenantId" = $1 limit 1')) {
       return state.caseTypes.find((t) => t.tenantId === params[0]) ?? null;
     }
@@ -267,6 +270,25 @@ describe("cases-postgres", () => {
     await expect(createCaseForTenant(TENANT_USER, { subject: "x", typeId: "type-1", priorityId: "pri-medium" })).resolves.toBeTruthy();
   });
 
+  it("refuses another workspace's status, queue or owner on a new case, and its type, priority or queue on a change", async () => {
+    seedBaseConfig();
+    state.caseTypes.push({ id: "type-other", tenantId: "tenant-2", isActive: true, order: 0 });
+    state.casePriorities.push({ id: "pri-other", tenantId: "tenant-2", level: 1 });
+    state.caseStatuses.push({ id: "status-other", tenantId: "tenant-2" });
+    state.caseQueues.push({ id: "queue-other", tenantId: "tenant-2" });
+    state.users.push({ id: "user-other", tenantId: "tenant-2" });
+    state.cases.push({ id: "case-1", tenantId: "tenant-1", statusId: "status-open", typeId: "type-1", queueId: null, reopenedCount: 0 });
+    const { createCaseForTenant, updateCaseForTenant } = await import("@/lib/repositories/cases-postgres");
+    for (const choice of [{ statusId: "status-other" }, { queueId: "queue-other" }, { ownerId: "user-other" }]) {
+      await expect(createCaseForTenant(TENANT_USER, { subject: "x", ...choice })).rejects.toThrow("CASE_CONFIG_INVALID");
+    }
+    for (const choice of [{ typeId: "type-other" }, { priorityId: "pri-other" }, { queueId: "queue-other" }]) {
+      await expect(updateCaseForTenant(TENANT_USER, "case-1", choice)).rejects.toThrow("CASE_CONFIG_INVALID");
+    }
+    expect(state.cases).toHaveLength(1);
+    expect(state.cases[0]).toMatchObject({ typeId: "type-1", queueId: null });
+  });
+
   it("refuses an inactive case type given explicitly (C10)", async () => {
     seedBaseConfig();
     state.caseTypes.push({ id: "type-off", tenantId: "tenant-1", isActive: false, order: 5 });
@@ -391,6 +413,7 @@ describe("cases-postgres", () => {
 
     expect(updated?.ownerId).toBe("user-new");
     expect(state.assignmentLogs[0]).toMatchObject({ assignedToId: "user-new", assignedById: "agent-1" });
+    expect(state.auditLogs).toEqual([expect.objectContaining({ action: "UPDATE", entityId: "case-1" })]);
     expect(createUserNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ userId: "user-old" }));
     expect(runAutomationsForEventMock).toHaveBeenCalledWith(TENANT_USER, "CASE_ASSIGNED", "CASE", "case-1", expect.anything());
   });

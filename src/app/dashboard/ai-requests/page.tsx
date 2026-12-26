@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Sparkles } from "lucide-react";
 import { REQUEST_TONES, type AiRequest } from "@/components/ai-requests/words";
+import { ChangesTab } from "@/components/ai-requests/changes-tab";
 import { RequestWindow } from "@/components/ai-requests/request-window";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
@@ -18,14 +19,15 @@ import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { REQUEST_STATE_LABELS } from "@/lib/mcp/request-view";
 
-type Show = "waiting" | "decided";
+type Show = "waiting" | "decided" | "changes";
 type Answer = { requests: AiRequest[]; hasMore: boolean };
 
 // AI requests (docs/crm/modules/mcp.md, decision 6): what an AI app wants to do that a person has to confirm
-// first. The open one is in the address (?request=), so a notification leads straight to it.
+// first, and in the last tab what AI apps and agents changed. The open one is in the address (?request=), so a
+// notification leads straight to it.
 export default function AiRequestsPage() {
     const { waiting } = useAiRequests();
-    const tabs = [{ value: "waiting" as const, label: "Waiting for you", count: waiting }, { value: "decided" as const, label: "Earlier" }];
+    const tabs = [{ value: "waiting" as const, label: "Waiting for you", count: waiting }, { value: "decided" as const, label: "Earlier" }, { value: "changes" as const, label: "AI changes" }];
     const [show, setShow] = usePageTab<Show>(tabs, "waiting");
     const [open, setOpen] = useUrlState<string>("request", "");
     const [list, setList] = useState<(Answer & { show: Show; page: number }) | null>(null);
@@ -34,6 +36,8 @@ export default function AiRequestsPage() {
     const latest = useRef(0);
 
     const load = useCallback(async (page = 1) => {
+        // The AI changes tab loads its own list.
+        if (show === "changes") return;
         const turn = ++latest.current;
         setFailed(false);
         if (page > 1) setLoadingMore(true);
@@ -62,10 +66,10 @@ export default function AiRequestsPage() {
     const current = list?.show === show ? list : null;
     return (
         <div className={PAGE_NARROW}>
-            <PageHeader title="AI requests" description="What your AI apps want to do, waiting for your confirmation. Nothing happens until you confirm." />
-            <PageTabs tabs={tabs} value={show} onChange={setShow} label="AI requests" />
+            <PageHeader title="AI requests" description="What your AI apps want to do, and what they changed. A request does nothing until you confirm it." />
+            <PageTabs tabs={tabs} value={show} onChange={setShow} label="AI requests" className="mb-4" />
             <div role="tabpanel" aria-labelledby={`tab-${show}`}>
-                {failed ? <ErrorState description="The AI requests couldn't be loaded." onRetry={() => void load()} />
+                {show === "changes" ? <ChangesTab /> : failed ? <ErrorState description="The AI requests couldn't be loaded." onRetry={() => void load()} />
                     : !current ? <TableSkeleton rows={4} columns={1} hasToolbar={false} />
                         : current.requests.length === 0 ? (
                             show === "waiting"

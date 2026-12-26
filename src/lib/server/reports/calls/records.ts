@@ -1,5 +1,6 @@
 import { query } from "@/lib/db/query";
 import { CALL_LIST_SHOWS, type CallListName } from "@/lib/call-report-keys";
+import { CLOSED_LEAD } from "@/lib/closed-links";
 import type { ReportColumn } from "@/lib/report-presentation";
 import type { ReportValueType } from "@/lib/report-format";
 import { fieldPermissionMap, isLeadPhoneHiddenFor, stripCallNumberLines } from "@/lib/server/field-permissions";
@@ -19,7 +20,6 @@ export type CallRecordRow = { id: string; cells: Record<string, unknown>; types?
 export type CallRecords = { list: CallListName; show: string; page: number; pageSize: number; total: number; columns: ReportColumn[]; rows: CallRecordRow[] };
 
 export const RECORDS_PAGE_SIZE = 25;
-const CLOSED_LEAD = "A lead you can't open";
 
 /** The chosen condition, or every record when the link asks for one this list doesn't have. */
 export function listShow(list: CallListName, show: string | null | undefined): string {

@@ -1,7 +1,9 @@
+import { designFilterSupport, designOf, designRecords } from "@/lib/designed-report";
 import { datasetName, datasetStatus } from "@/lib/report-datasets";
 import { getCustomReportForTenant } from "@/lib/repositories/reports-dashboards-postgres";
 import { leadStatusNames, listCustomReportsForTenant } from "@/lib/server/crm";
 import type { McpCaller } from "@/lib/server/mcp/access";
+import { runDesignedReport, type ReportChoices } from "@/lib/server/mcp/designed-reports";
 import { isContactKey } from "@/lib/server/mcp/hide";
 import { reportRefusal } from "@/lib/server/mcp/reports";
 import { answerTable, customFieldNames, tableRoom } from "@/lib/server/mcp/table-answer";
@@ -35,16 +37,22 @@ const closedDatasets = (reader: User, definition: ReportQueryDefinition) =>
 export async function savedReportMenu(reader: McpCaller["user"]) {
   const reports = await listCustomReportsForTenant(reader as User);
   return reports.flatMap((report: any) => {
+    const design = designOf(report.config);
+    // Made with save_report: what an account can't open is left out of the answer, with a note.
+    if (design) return designRecords(design).some((records) => datasetStatus(reader as User, records) === "open") ? [{ id: report.id as string, name: report.name as string, description: (report.description as string | null) ?? null, rowsAre: "figures and tables", takes: designFilterSupport(design).dates ? "from, to, owner, team" : "owner, team" }] : [];
     const definition = definitionOf(report.config);
     if (!definition || !(Number(report.currentVersion) > 0) || usesMoney(definition) || closedDatasets(reader, definition).length) return [];
     return [{ id: report.id as string, name: report.name as string, description: (report.description as string | null) ?? null, rowsAre: ROOTS[definition.root] }];
   });
 }
 
-export async function runSavedReport(caller: McpCaller, reader: McpCaller["user"], id: string, page: number, limit: number) {
+export async function runSavedReport(caller: McpCaller, reader: McpCaller["user"], id: string, page: number, limit: number, choices: ReportChoices = {}) {
   const report = await getCustomReportForTenant(reader as User, id);
   if (!report) throw new Error("REPORT_NOT_FOUND");
   if (!(Number(report.currentVersion) > 0)) throw new ToolError("This report isn't published yet. Publish it in the CRM first.");
+  const designed = await runDesignedReport(caller, reader, report as any, choices);
+  if (designed) return { data: designed.data, ids: designed.recordIds, count: designed.count };
+  if (Object.values(choices).some(Boolean)) throw new ToolError("This report has its own dates and conditions, set in the CRM. Run it without from, to, owner and team.");
   const definition = definitionOf(report.config);
   if (!definition) throw new ToolError("This report opens only in the CRM.");
   if (usesMoney(definition)) throw new ToolError("This report uses partner, commission or payout figures, which aren't available to AI apps.");

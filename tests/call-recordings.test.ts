@@ -7,14 +7,10 @@ const dbMocks = vi.hoisted(() => {
   return { query, queryOne, execute, queryAsSystem: query, queryOneAsSystem: queryOne, executeAsSystem: execute };
 });
 const crmMocks = vi.hoisted(() => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
-const leadsRepoMocks = vi.hoisted(() => ({ getLeadForTenant: vi.fn() }));
-const opportunitiesRepoMocks = vi.hoisted(() => ({ getOpportunityForTenant: vi.fn() }));
 const fileMocks = vi.hoisted(() => ({ readPrivateFile: vi.fn(), deletePrivateFile: vi.fn() }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/crm", () => crmMocks);
-vi.mock("@/lib/repositories/leads-postgres", () => leadsRepoMocks);
-vi.mock("@/lib/repositories/opportunities-postgres", () => opportunitiesRepoMocks);
 vi.mock("@/lib/storage/file-storage", () => fileMocks);
 
 import { listCallRecordingsForTenant, getCallRecordingForTenant, readCallRecordingForTenant, expireCallRecordings } from "@/lib/server/call-recordings";
@@ -28,7 +24,7 @@ vi.mock("@/lib/server/module-entitlements", async (importOriginal) => ({
 }));
 
 
-const user = { id: "user-1", tenantId: "tenant-a" };
+const user = { id: "user-1", tenantId: "tenant-a", role: { permissions: { recordAccess: "OWN" } } };
 const admin = { id: "admin-1", tenantId: "tenant-a", isTenantAdmin: true };
 
 describe("call recording governance", () => {
@@ -37,8 +33,6 @@ describe("call recording governance", () => {
     dbMocks.queryOne.mockReset();
     dbMocks.execute.mockReset();
     crmMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
-    leadsRepoMocks.getLeadForTenant.mockReset();
-    opportunitiesRepoMocks.getOpportunityForTenant.mockReset();
     fileMocks.readPrivateFile.mockReset();
     fileMocks.deletePrivateFile.mockReset().mockResolvedValue(undefined);
   });
@@ -51,17 +45,17 @@ describe("call recording governance", () => {
     });
 
     it("throws LEAD_NOT_FOUND when the lead isn't accessible", async () => {
-      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce(null);
+      dbMocks.query.mockResolvedValueOnce([]);
       await expect(listCallRecordingsForTenant(user, { leadId: "lead-1" })).rejects.toThrow("LEAD_NOT_FOUND");
     });
 
     it("throws OPPORTUNITY_NOT_FOUND when the opportunity isn't accessible", async () => {
-      opportunitiesRepoMocks.getOpportunityForTenant.mockResolvedValueOnce(null);
+      dbMocks.query.mockResolvedValueOnce([]);
       await expect(listCallRecordingsForTenant(user, { opportunityId: "opp-1" })).rejects.toThrow("OPPORTUNITY_NOT_FOUND");
     });
 
     it("marks a call expired when recordingExpiresAt is in the past", async () => {
-      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1" });
+      dbMocks.query.mockResolvedValueOnce([{ id: "lead-1" }]);
       dbMocks.query.mockResolvedValueOnce([
         { id: "call-1", hasRecording: true, recordingExpiresAt: "2020-01-01T00:00:00.000Z" },
         { id: "call-2", hasRecording: true, recordingExpiresAt: "2099-01-01T00:00:00.000Z" },
@@ -76,14 +70,14 @@ describe("call recording governance", () => {
     });
 
     it("exposes only a hasRecording boolean, never the raw recordingUrl, in the returned rows", async () => {
-      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1" });
+      dbMocks.query.mockResolvedValueOnce([{ id: "lead-1" }]);
       dbMocks.query.mockResolvedValueOnce([{ id: "call-1", hasRecording: true, recordingExpiresAt: null }]);
 
       const result = await listCallRecordingsForTenant(user, { leadId: "lead-1" });
 
       expect(result[0]).not.toHaveProperty("recordingUrl");
       expect(result[0].hasRecording).toBe(true);
-      const sql = String(dbMocks.query.mock.calls[0][0]);
+      const sql = String(dbMocks.query.mock.calls[1][0]);
       expect(sql).toContain('"recordingUrl" is not null) as "hasRecording"');
     });
   });
@@ -96,7 +90,7 @@ describe("call recording governance", () => {
 
     it("throws FORBIDDEN when the user has no admin, agent, or record access", async () => {
       dbMocks.queryOne.mockResolvedValueOnce({ id: "call-1", recordingUrl: "https://x/rec.mp3", agentId: "someone-else", leadId: "lead-1" });
-      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce(null);
+      dbMocks.query.mockResolvedValueOnce([]);
       await expect(getCallRecordingForTenant(user, "call-1", "PLAY")).rejects.toThrow("FORBIDDEN");
     });
 
@@ -128,7 +122,7 @@ describe("call recording governance", () => {
 
     it("allows a user with record access to the linked lead", async () => {
       dbMocks.queryOne.mockResolvedValueOnce({ id: "call-1", recordingUrl: "https://x/rec.mp3", agentId: "someone-else", leadId: "lead-1", opportunityId: null });
-      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1" });
+      dbMocks.query.mockResolvedValueOnce([{ id: "lead-1" }]);
       const result = await getCallRecordingForTenant(user, "call-1", "PLAY");
       expect(result.recordingUrl).toBe("https://x/rec.mp3");
     });
@@ -141,8 +135,8 @@ describe("call recording governance", () => {
         leadId: "lead-1",
         opportunityId: "opp-1",
       });
-      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce(null);
-      opportunitiesRepoMocks.getOpportunityForTenant.mockResolvedValueOnce({ id: "opp-1" });
+      dbMocks.query.mockResolvedValueOnce([]);
+      dbMocks.query.mockResolvedValueOnce([{ id: "opp-1" }]);
       const result = await getCallRecordingForTenant(user, "call-1", "PLAY");
       expect(result.recordingUrl).toBe("https://x/rec.mp3");
     });

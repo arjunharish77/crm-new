@@ -22,13 +22,14 @@ import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { formatWorkspaceDate, formatWorkspaceDateInput, formatWorkspaceRelativeTime } from '@/lib/date-format';
 import { cn } from '@/lib/utils';
 import { ResponsiveContainer, Sankey, Tooltip } from 'recharts';
+import { DrillLink, useDrilldown } from '@/components/reports/drilldown';
 import { ReportChart } from '@/components/reports/report-chart';
 import { ReportTable } from '@/components/reports/report-table';
 import { TableDownload } from '@/components/ui/table';
 import { downloadCsv } from '@/lib/table-download';
 import { formatReportValue, plainLabel } from '@/lib/report-format';
 import type { ReportTable as TableData } from '@/lib/report-presentation';
-import { isLeadStatusWidget, pivotLabel, presentWidget, trendRange, unfilteredNote, widgetFigure, widgetFilterSupport, widgetLimitNote, type LeadStatusName } from '@/lib/report-widget';
+import { isChartWidget, isLeadStatusWidget, minWidgetHeight, pivotLabel, presentReportPart, presentWidget, trendRange, unfilteredNote, widgetFigure, widgetFilterSupport, widgetLimitNote, type LeadStatusName } from '@/lib/report-widget';
 import { requestQueue } from '@/lib/request-queue';
 import type { GridMove } from '@/lib/dashboard-layout';
 import { useLeadStatuses } from '@/hooks/use-lead-statuses';
@@ -184,14 +185,8 @@ const WIDGET_MOVES: Array<[GridMove, string]> = [
 
 // Widget kinds drawn as a chart (they fill the card), and the smallest size each kind is readable
 // at, in grid rows (32px each, plus 16px gaps). Used by the dashboard grid and the phone layout.
-const CHART_WIDGET_TYPES = new Set(['TREND', 'BAR', 'FUNNEL', 'AREA', 'PIE', 'STACKED_BAR', 'SCORE_DISTRIBUTION', 'SANKEY']);
-export function isChartWidgetType(type: string) {
-    return CHART_WIDGET_TYPES.has(String(type));
-}
-export function minWidgetRows(type: string) {
-    if (String(type) === 'STAT') return 4;
-    return isChartWidgetType(type) ? 8 : 6;
-}
+export const isChartWidgetType = isChartWidget;
+export const minWidgetRows = minWidgetHeight;
 
 export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, crossFilter, onCrossFilter, filters = NO_FILTERS }: WidgetProps) {
     // Same client-side hide-when-disabled convention as NextBestActionPanel -- the read path
@@ -206,6 +201,7 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
     const autoRefreshMinutes = Number(widget.config?.refreshPolicy?.autoRefreshMinutes) || null;
     const widgetModule = String(widget.config?.module ?? '').toUpperCase();
     const isReportBacked = Boolean(widget.config?.reportKey);
+    const drilldown = useDrilldown();
     const activeFilter = crossFilter && crossFilter.module === widgetModule ? crossFilter : null;
     const { display } = useLeadStatuses({ enabled: isLeadStatusWidget(widget) });
     const leadStatus = useCallback((value: string) => display(value).label, [display]);
@@ -355,7 +351,7 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
                     chart={content.chart}
                     showTitle={false}
                     fill
-                    onSelect={canOriginateFilter ? (index) => handleBarClick(content.values[index]) : undefined}
+                    onSelect={canOriginateFilter ? (index) => handleBarClick(content.values[index]) : content.chart.links && drilldown ? (index) => { const link = content.chart.links![index]; if (link) drilldown.open(link.href, link.label); } : undefined}
                     selected={canOriginateFilter && selected >= 0 ? selected : null}
                     markers={chartAnnotations.map((annotation) => ({ id: String(annotation.id), label: formatWorkspaceDate(annotation.occurredAt), text: String(annotation.label ?? '') }))}
                 />
@@ -482,7 +478,9 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
     // A number widget: title and actions on one row, the value, then when it was updated. (The
     // actions used to float over the value's icon, and the "Updated" line over the value.)
     if (widget.type === 'STAT') {
-        const value = widgetFigure(widget.config, data);
+        const saved = presentReportPart(widget, data);
+        const figure = saved?.figures[0];
+        const value = saved ? figure?.value ?? '—' : widgetFigure(widget.config, data);
         return (
             <Card className="flex h-full flex-col gap-2 overflow-hidden rounded-2xl py-4">
                 <div className="flex items-start justify-between gap-2 px-5">
@@ -492,7 +490,8 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
                         {renderMenu()}
                     </div>
                 </div>
-                <div className="min-h-0 flex-1 px-5 truncate text-2xl font-semibold tracking-tight" title={value}>{value}</div>
+                <div className="min-h-0 flex-1 px-5 truncate text-2xl font-semibold tracking-tight" title={value}>{figure?.href ? <DrillLink href={figure.href} label={figure.hrefLabel} className="hover:underline">{value}</DrillLink> : value}</div>
+                {saved && !figure && saved.notes[0] ? <p className="px-5 text-xs text-muted-foreground">{saved.notes[0]}</p> : null}
                 <div className="px-5">{freshnessIndicator}</div>
             </Card>
         );

@@ -87,9 +87,12 @@ async function main() {
     const pass = (await connect(rep)).pass;
     const ask = (name: string, args: Record<string, unknown>) => tool(pass, name, args);
     const names = async (by: string) => ((await rpc(by, "tools/list")).json.result.tools as Array<{ name: string }>).map((entry) => entry.name);
-    check(sensitive.length === 6 && !(await names(pass)).some((name) => sensitive.includes(name)), "changes off: no such tool is listed");
+    // The ones tried here. Those of other modules have their own smoke.
+    const tried = ["change_owner", "update_records", "export_records", "send_email", "send_whatsapp_message", "start_call"];
+    check(tried.every((name) => sensitive.includes(name)) && !(await names(pass)).some((name) => sensitive.includes(name)), "changes off: no such tool is listed");
     await as(admin, () => updateMcpWorkspaceSettings(admin, { changesEnabled: true }));
-    check(sensitive.every((name) => !name.startsWith("start") || true) && (await names(pass)).filter((name) => sensitive.includes(name)).length === 6, "changes on: listed");
+    const listed = await names(pass);
+    check(tried.every((name) => listed.includes(name)), "changes on: listed");
     const asked = async (name: string, args: Record<string, unknown>) => {
       const answer = await ask(name, args);
       check(answer.ok && answer.data.status === "WAITING_FOR_CONFIRMATION" && answer.data.confirmIn.endsWith(answer.data.requestId), `${name} waits: ${answer.text}`);

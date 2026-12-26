@@ -19,6 +19,7 @@ import { AgentsTab } from "./agents-tab";
 import { AppsTab } from "./apps-tab";
 import { ConnectionsTab } from "./connections-tab";
 import { PeopleTab } from "./people-tab";
+import { PromptsTab } from "./prompts-tab";
 import { SettingsTab } from "./settings-tab";
 import type { Overview, SettingsChange, TabProps } from "./shared";
 
@@ -29,6 +30,7 @@ const TABS: Array<{ id: string; label: string; Tab: (props: TabProps) => React.R
     { id: "people", label: "People", Tab: PeopleTab },
     { id: "apps", label: "Apps", Tab: AppsTab },
     { id: "agents", label: "Agents", Tab: AgentsTab },
+    { id: "prompts", label: "Prompts", Tab: PromptsTab },
     { id: "connections", label: "Connections", Tab: ConnectionsTab },
     { id: "activity", label: "Activity", Tab: ActivityTab },
     { id: "settings", label: "Settings", Tab: SettingsTab },

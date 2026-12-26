@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne, execute } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { forEachJourneyAudienceBatch } from "@/lib/server/marketing-journeys";
+import { canOpenLinked } from "@/lib/server/open-links";
 import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { checkTelephonyComplianceForCall } from "@/lib/server/telephony-webhook";
@@ -354,7 +355,9 @@ export async function getNextCampaignCallForAgent(user: TenantUser, campaignId: 
       continue;
     }
 
-    const record = claimed.leadId ? await getLeadForTenant(user, claimed.leadId) : await getOpportunityForTenant(user, claimed.opportunityId);
+    // A role without the module gets the member, not the record (27 Dec 2026).
+    const mayOpen = await canOpenLinked(user as any, claimed.leadId ? "LEAD" : "OPPORTUNITY", claimed.leadId ?? claimed.opportunityId);
+    const record = !mayOpen ? null : claimed.leadId ? await getLeadForTenant(user, claimed.leadId) : await getOpportunityForTenant(user, claimed.opportunityId);
     const phone = claimed.leadId ? record?.phone : record?.lead?.phone;
     if (phone) {
       const compliance = await checkTelephonyComplianceForCall(tenantId, phone, {

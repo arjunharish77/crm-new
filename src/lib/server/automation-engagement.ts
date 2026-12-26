@@ -579,7 +579,7 @@ async function fireFallback(client: Queryable, tenantId: string, outboxId: strin
   const fallback = message.fallback;
   const { queueCommunicationForTenant } = await import("@/lib/server/communications");
   await queueCommunicationForTenant(user, {
-    channel: fallback.channel, recipient: fallback.recipient, subject: fallback.subject ?? null, body: fallback.body,
+    channel: fallback.channel, recipient: fallback.recipient, subject: fallback.subject ?? null, body: fallback.body, mergedFields: fallback.mergedFields,
     sourceType: "AUTOMATION", sourceId: link.entityId, entityType: link.entityType, entityId: link.entityId,
     payload: { fallbackFromOutboxId: outboxId, fallbackReason: link.fallbackReason ?? "SEND_FAILED" },
     idempotencyKey: fallbackIdempotencyKey(tenantId, outboxId),

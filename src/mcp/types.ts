@@ -64,10 +64,13 @@ type ToolParts<Input extends z.ZodObject> = {
   version: number;
   /** Agents get no tool that means "me". */
   callers: ReadonlyArray<"PERSON" | "AGENT">;
+  /** Only for workspace admins, and only while they are one. (A role level can't say this: one that isn't set allows.) */
+  adminOnly?: true;
   /** Workspace modules that must be on. */
   workspaceModules?: readonly string[];
-  /** The part of the role it needs, or null with the reason why none applies. */
-  permission: { module: string; need: ModuleNeed } | { none: string };
+  /** The part of the role it needs, or null with the reason why none applies. Applications have rights of their own instead of a level.
+   *  `allowed`: a rule that isn't a part of the role, such as "workspace admins only". The CRM's function checks it again. */
+  permission: { module: string; need: ModuleNeed } | { applications: "read" | "create" | "update" } | { allowed: (user: McpCaller["user"]) => boolean } | { none: string };
   /** Always a strict object: an unknown input is refused, never ignored. */
   input: Input;
   /** Inputs whose values are choices from the CRM's own lists. Only these are written to the log. */

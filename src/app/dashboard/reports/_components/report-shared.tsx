@@ -53,7 +53,7 @@ export { INBUILT_REPORT_OPTIONS } from "@/lib/report-catalog";
 
 
 // Gap checklist Module 17 ("dashboard/report versioning" -- change history + rollback).
-export function ReportVersionHistoryDialog({ reportId, onClose, onRestored }: { reportId: string | null; onClose: () => void; onRestored: () => void }) {
+export function ReportVersionHistoryDialog({ reportId, atOnce = false, onClose, onRestored }: { reportId: string | null; /** A restored version is what runs at once: a report an AI app designed has no draft. */ atOnce?: boolean; onClose: () => void; onRestored: () => void }) {
     const [versions, setVersions] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
@@ -72,7 +72,8 @@ export function ReportVersionHistoryDialog({ reportId, onClose, onRestored }: { 
         setRestoringVersion(version);
         try {
             await apiFetch(`/reports/custom/${reportId}/versions/${version}/restore`, { method: "POST" });
-            toast.success(`Version ${version} is now the draft`, { description: "Publish it to make it what runs." });
+            if (atOnce) toast.success(`Back to version ${version}`);
+            else toast.success(`Version ${version} is now the draft`, { description: "Publish it to make it what runs." });
             onRestored();
             onClose();
         } catch (error: any) {
@@ -83,7 +84,7 @@ export function ReportVersionHistoryDialog({ reportId, onClose, onRestored }: { 
     };
 
     return (
-        <StandardDialog open={!!reportId} onClose={onClose} title="Version history" subtitle="Restoring a version makes it the draft; nothing that runs changes until you publish.">
+        <StandardDialog open={!!reportId} onClose={onClose} title="Version history" subtitle={atOnce ? "Restoring a version changes the report at once, for everyone who can see it." : "Restoring a version makes it the draft; nothing that runs changes until you publish."}>
             {loading ? (
                 <Skeleton className="m-4 h-24 rounded-xl" />
             ) : versions.length === 0 ? (
@@ -100,7 +101,7 @@ export function ReportVersionHistoryDialog({ reportId, onClose, onRestored }: { 
                             </div>
                             <Button size="sm" variant="outline" onClick={() => restore(version.version)} disabled={restoringVersion === version.version}>
                                 <RotateCcw className="size-4" />
-                                {restoringVersion === version.version ? "Restoring…" : "Restore as draft"}
+                                {restoringVersion === version.version ? "Restoring…" : atOnce ? "Restore" : "Restore as draft"}
                             </Button>
                         </div>
                     ))}

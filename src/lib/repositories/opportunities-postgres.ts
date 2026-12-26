@@ -18,6 +18,7 @@ import { assertFilterGroupsSupported, buildGroupedFilterClause, escapeLike, norm
 import { filterTimeZone, listFilterColumns, searchableName, searchClause } from "@/lib/server/list-filters";
 import { isFieldHidden } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
+import { canUseModule } from "@/lib/module-access";
 import { fieldPermissionMap, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
@@ -207,7 +208,7 @@ export async function listOpportunityTypesForTenant(user: TenantUser) {
 // Only the leads these opportunities point to, under the same lead access rules (it used to load
 // the tenant's first 500 leads, so an opportunity whose lead wasn't among them showed no lead).
 async function getLinkedLeads(user: TenantUser, leadIds: string[]) {
-  if (!leadIds.length) return [];
+  if (!leadIds.length || !canUseModule(user as any, "leads", "read")) return [];
   const where = buildLeadWhere(user, null);
   const values = where.values.concat([leadIds]);
   const rows = await query<any>(`select id, name, email, phone, "phoneReviewReason", company, status, "ownerId" from "Lead" ${where.sql} and id = any($${values.length}::text[])`, values);

@@ -40,6 +40,7 @@ import { useUrlState } from "@/hooks/use-url-state";
 import { tableExportRequest } from "@/lib/table-export-keys";
 import { viewRecordHref, viewRecordLabel, ViewRowActionsMenu } from "@/components/views/view-row-actions";
 import { apiFetch } from "@/lib/api";
+import { CLOSED_LEAD, CLOSED_OPPORTUNITY } from "@/lib/closed-links";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { fetchCached } from "@/lib/views-metadata-cache";
 import { cn } from "@/lib/utils";
@@ -1047,8 +1048,8 @@ function decorateRecord(module: SmartViewModule, record: any, currentUser: Curre
             ownerSegment,
             teamSegment,
             activityTypeName: record.type?.name || "Unknown activity type",
-            leadName: record.lead?.name || record.lead?.email || "Unknown lead",
-            opportunityTitle: record.opportunity?.title || "Unknown opportunity",
+            leadName: record.lead?.name || record.lead?.email || (record.leadClosed ? CLOSED_LEAD : "Unknown lead"),
+            opportunityTitle: record.opportunity?.title || (record.opportunityClosed ? CLOSED_OPPORTUNITY : "Unknown opportunity"),
             creatorName: record.user?.name || record.user?.email || "Unknown user",
         };
     }
@@ -1181,8 +1182,8 @@ function displayValue(module: SmartViewModule, record: Record<string, any>, key:
     if (key === "createdBy") return named(record.createdBy ?? record.userId, record.user?.name || record.user?.email, "Unknown user");
     if (key === "stageId") return named(record.stageId, record.stage?.name, "Unknown stage");
     if (key === "typeId") return named(record.typeId, record.type?.name, "Unknown activity type");
-    if (key === "leadId") return named(record.leadId, record.lead?.name || record.lead?.email, "Unknown lead");
-    if (key === "opportunityId") return named(record.opportunityId, record.opportunity?.title, "Unknown opportunity");
+    if (key === "leadId") return named(record.leadId, record.lead?.name || record.lead?.email, record.leadClosed ? CLOSED_LEAD : "Unknown lead");
+    if (key === "opportunityId") return named(record.opportunityId, record.opportunity?.title, record.opportunityClosed ? CLOSED_OPPORTUNITY : "Unknown opportunity");
     if (key === "partnerId") return named(record.partnerId, record.partner?.legalBusinessName || record.partner?.user?.name, "Unknown partner");
     if (key === "partnerOrganizationId") return record.partnerOrganization?.name || record.organization?.name || record.partner?.organization?.name || null;
     if (module === "REPORTS" && key === "reportKey") return record.name || record.reportKey || "Report";

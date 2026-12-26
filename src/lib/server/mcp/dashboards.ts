@@ -2,10 +2,13 @@ import { reportStatus } from "@/lib/report-catalog";
 import { datasetStatus, widgetDataset } from "@/lib/report-datasets";
 import { isLeadStatusWidget, unfilteredNote, widgetLimitNote } from "@/lib/report-widget";
 import { listDashboardTabsForTenant } from "@/lib/repositories/dashboard-tabs-postgres";
+import { getCustomReportForTenant } from "@/lib/repositories/reports-dashboards-postgres";
 import { getDashboardWidgetDataForTenant, leadStatusNames, listDashboardWidgetsForTenant } from "@/lib/server/crm";
 import { getDashboardStartingFilter } from "@/lib/server/dashboard-filter-default";
 import { getTenantTimeZone } from "@/lib/server/date-format";
+import { readDesign } from "@/lib/server/designed-reports/read";
 import type { McpCaller } from "@/lib/server/mcp/access";
+import { closedFieldsOf } from "@/lib/server/mcp/designed-reports";
 import { answerTable, columnRule, customFieldNames, tableRoom } from "@/lib/server/mcp/table-answer";
 import { isReportOfHiddenField, LEFT_OUT_REPORTS, reportRefusal } from "@/lib/server/mcp/reports";
 import { getMetricForTenant } from "@/lib/server/metrics";
@@ -33,6 +36,12 @@ async function widgetCheck(caller: McpCaller, user: User, widget: Row): Promise<
   const NOT_FOR_AI = "Left out: partner, commission and payout figures aren't available to AI apps.";
   const DENIED = "This account can't open these figures.";
   if (config.appReportKey) return { ...open, closed: "Left out: this widget comes from an installed app and opens only in the CRM." };
+  if (config.savedReportId) {
+    const report = await getCustomReportForTenant(user, String(config.savedReportId));
+    const design = report ? readDesign(report.config) : null;
+    if (!design || (await closedFieldsOf(caller, design)).length) return { ...open, closed: DENIED };
+    return { closed: null, record: config.part?.kind === "list" };
+  }
   if (config.reportKey) {
     const key = String(config.reportKey);
     if (Object.hasOwn(LEFT_OUT_REPORTS, key)) return { ...open, closed: NOT_FOR_AI };

@@ -115,7 +115,8 @@ describe("hidden phone numbers: wiring", () => {
     expect(read("src/lib/server/call-log-access.ts")).toContain("viewFor(user, await loadAuthorizedCall(user, callLogId))");
     expect(read("src/lib/server/call-center.ts")).toContain("names(hidePhoneColumnsFor(user as any, rows))");
     expect(read("src/lib/server/call-center.ts")).toContain('myOpenLeads: hidePhoneColumnsFor(user as any, myOpenLeads, ["phone"])');
-    expect(read("src/lib/server/call-queues.ts")).toContain("hidePhoneColumnsFor(user as any, rows)");
+    expect(read("src/lib/server/call-queues.ts")).toContain("hidePhoneColumnsFor(user as any, shown)");
+    expect(read("src/lib/server/call-queues.ts")).not.toContain("returning *");
     expect(read("src/lib/server/inbound-caller-context.ts")).toContain('phoneNumber: numberHidden ? "" : context.phoneNumber');
     expect(read("src/lib/server/telephony-webhook.ts")).toContain('visible.numberHidden ? "Hidden number" : phoneNumber');
     expect(read("src/lib/repositories/activities-postgres.ts")).toContain("stripCallNumberLines(masked.notes)");

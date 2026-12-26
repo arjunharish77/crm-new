@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, queryAsSystem, queryOneAsSystem } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { designFilterSupport, designOf } from "@/lib/designed-report";
+import { getCustomReportForTenant } from "@/lib/repositories/reports-dashboards-postgres";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { inbuiltReportOption } from "@/lib/report-catalog";
 import { scheduleFollowsDates } from "@/lib/report-filter-support";
@@ -363,6 +365,12 @@ async function renderScheduledReport(user: TenantUser & { role?: any }, reportKe
     return executeReportQueryForTenant(user, queryDefinition as any);
   }
 
+  if (reportKey.startsWith("custom:")) {
+    // Only that its owner can still open it; the page works it out.
+    if (!(await getCustomReportForTenant(user, reportKey.slice("custom:".length)))) throw new Error("CUSTOM_REPORT_NOT_FOUND");
+    return null;
+  }
+
   // Opens the report for one day, as its own screen and file do: enough to show that it still
   // exists and that its owner can open it, without working out the whole report.
   if (!isExportableReport(reportKey)) throw new Error("UNKNOWN_REPORT_KEY");
@@ -370,12 +378,14 @@ async function renderScheduledReport(user: TenantUser & { role?: any }, reportKe
   return reportExportSheets(user as any, reportKey, { from: day, to: day }, "UTC", "data");
 }
 
-// The name people know the report by, for the email. A saved report's name comes from its record.
-async function scheduledReportName(schedule: { tenantId: string; reportKey: string }): Promise<string> {
+// The name people know the report by, and whether what is sent goes by dates: known for the
+// inbuilt reports, read from its record for a saved one.
+async function scheduledReport(schedule: { tenantId: string; reportKey?: string | null }): Promise<{ name: string; followsDates: boolean }> {
   const key = String(schedule.reportKey ?? "");
-  if (!key.startsWith("custom:")) return inbuiltReportOption(key)?.label ?? "Report";
-  const saved = await queryOne<{ name: string }>(`select name from "CustomReport" where "tenantId" = $1 and id = $2`, [schedule.tenantId, key.slice("custom:".length)]);
-  return saved?.name || "Saved report";
+  if (!key.startsWith("custom:")) return { name: inbuiltReportOption(key)?.label ?? "Report", followsDates: scheduleFollowsDates(key) };
+  const saved = await queryOne<{ name: string; config: unknown }>(`select name, config from "CustomReport" where "tenantId" = $1 and id = $2`, [schedule.tenantId, key.slice("custom:".length)]);
+  const design = designOf(saved?.config);
+  return { name: saved?.name || "Saved report", followsDates: !!design && designFilterSupport(design).dates };
 }
 
 const EMAILS_NOT_QUEUED = "EMAILS_NOT_QUEUED";
@@ -440,10 +450,10 @@ async function queueDeliveryEmails(schedule: any, subject: string, body: string)
 
 // What an email says about one run: the report's name and the dates it covers.
 async function runLabels(schedule: any, sentAt: Date) {
-  const name = await scheduledReportName(schedule);
-  // Owner decision, 23 Dec 2026: the dates follow how often it is sent. Saved reports keep their
-  // own filters, and a few reports have no dates to choose.
-  const period = scheduleFollowsDates(String(schedule.reportKey ?? "")) ? scheduledPeriod(schedule.frequency, sentAt, await getTenantTimeZone(schedule.tenantId)) : null;
+  const { name, followsDates } = await scheduledReport(schedule);
+  // Owner decision, 23 Dec 2026: the dates follow how often it is sent. Reports made in the
+  // report builder keep their own filters, and a few reports have no dates to choose.
+  const period = followsDates ? scheduledPeriod(schedule.frequency, sentAt, await getTenantTimeZone(schedule.tenantId)) : null;
   const dates = !period ? "" : period.from === period.to ? ` for ${formatTenantDate(period.from, "UTC")}` : ` for ${formatTenantDate(period.from, "UTC")} to ${formatTenantDate(period.to, "UTC")}`;
   return { name, period, dates, subject: `Your scheduled report: ${name}` };
 }
@@ -535,7 +545,7 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date, sentAt
     try {
       exportRequest = await createExportRequestForUser(user, {
         moduleName: "REPORTS",
-        filters: customId ? { reportKind: "CUSTOM", customReportId: customId } : { reportKind: "INBUILT", reportKey: schedule.reportKey, ...(period ? { reportFilters: period } : {}) },
+        filters: customId ? { reportKind: "CUSTOM", customReportId: customId, ...(period ? { reportFilters: period } : {}) } : { reportKind: "INBUILT", reportKey: schedule.reportKey, ...(period ? { reportFilters: period } : {}) },
         exportType: schedule.format,
       }, ...(approved.length ? [{ scheduleId: schedule.id, columns: approved }] : []));
       if (exportRequest?.status === "QUEUED") exportRequest = await processExportRequest(exportRequest.id);
@@ -579,7 +589,7 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date, sentAt
   // reports through ?report=<key>, which opens and runs that report (UI/UX plan B11).
   const reportKey = String(schedule.reportKey ?? "");
   const viewUrl = reportKey.startsWith("custom:")
-    ? `${getAppBaseUrl()}/dashboard/reports/custom/${encodeURIComponent(reportKey.slice("custom:".length))}`
+    ? `${getAppBaseUrl()}/dashboard/reports/custom/${encodeURIComponent(reportKey.slice("custom:".length))}${period ? `?${new URLSearchParams(period)}` : ""}`
     : `${getAppBaseUrl()}/dashboard/reports/standard/${encodeURIComponent(reportKey)}${period ? `?${new URLSearchParams(period)}` : ""}`;
   const body = `Your scheduled report "${name}"${dates} is ready to view: ${viewUrl}`;
   // The counsellor day summary carries figures, worked out for each recipient on their own.
@@ -623,7 +633,7 @@ async function deliveryFileFor(user: TenantUser, deliveryId: string) {
 
 export async function getReportDeliveryInfo(user: TenantUser, deliveryId: string) {
   const file = await deliveryFileFor(user, deliveryId);
-  return { name: await scheduledReportName({ tenantId: user.tenantId!, reportKey: file.reportKey }), filename: file.filename, expiresAt: file.expiresAt };
+  return { name: (await scheduledReport({ tenantId: user.tenantId!, reportKey: file.reportKey })).name, filename: file.filename, expiresAt: file.expiresAt };
 }
 
 export async function getReportDeliveryDownload(user: TenantUser, deliveryId: string) {

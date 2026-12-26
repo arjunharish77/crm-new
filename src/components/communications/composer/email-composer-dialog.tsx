@@ -67,6 +67,8 @@ function ComposerSession({ composer, context, sending, setSending, onSent }: {
   const [editorKey, setEditorKey] = useState(0);
   const [designed, setDesigned] = useState<Designed | null>(null);
   const [unfilled, setUnfilled] = useState<string[]>([]);
+  // The template whose filled-in text is in the editor: the server notes which fields it was filled from.
+  const [filledFrom, setFilledFrom] = useState<string | null>(null);
   const [preview, setPreview] = useState<ComposerPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +106,7 @@ function ComposerSession({ composer, context, sending, setSending, onSent }: {
         setDoc(rendered.body);
         setEditorKey((key) => key + 1);
         setUnfilled(rendered.unfilled);
+        setFilledFrom(rendered.templateId);
       }
     } catch (caught: unknown) {
       setTemplateId(NO_TEMPLATE);
@@ -133,7 +136,7 @@ function ComposerSession({ composer, context, sending, setSending, onSent }: {
     try {
       const body = designed
         ? { ...record, templateId: designed.templateId, ...(senderId ? { senderId } : {}) }
-        : { ...record, subject, body: doc, ...(senderId ? { senderId } : {}) };
+        : { ...record, subject, body: doc, ...(filledFrom ? { filledFrom } : {}), ...(senderId ? { senderId } : {}) };
       const outcome = await apiFetch<SendOutcome>("/communications/compose/email", { method: "POST", body: JSON.stringify(body) });
       const message = sendOutcomeMessage(outcome);
       if (message.tone === "warning") toast.warning(message.text);

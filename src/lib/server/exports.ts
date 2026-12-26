@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { readableNotesSql, TEXT_LEFT_OUT_SQL } from "@/lib/server/merged-fields";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { normalizePhoneFilterValues } from "@/lib/phone-filters";
 import { query, queryOne, execute, jsonbParam, queryAsSystem, queryOneAsSystem, executeAsSystem } from "@/lib/db/query";
@@ -11,12 +12,14 @@ import { createAuditLog, exportCustomReportFileForTenant, exportFormSubmissionsF
 import { customReportVisibilityClause, getCustomReportForTenant } from "@/lib/repositories/reports-dashboards-postgres";
 import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { generateCycleFinanceCsv } from "@/lib/server/partner-invoices";
-import { assertReportExportAccess, reportExportSheets, type ReportSheet } from "@/lib/server/report-export";
+import { assertReportExportAccess, reportExportParams, reportExportSheets, type ReportSheet } from "@/lib/server/report-export";
 import { formatExportDateValue, formatTenantDate, getTenantTimeZone, getTenantTodayRange } from "@/lib/server/date-format";
 import { DatabaseError } from "@/lib/db/errors";
 import { checkRateLimitWithAlert, RateLimitExceededError } from "@/lib/server/rate-limit";
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
 import { generateSignedDownloadToken, verifySignedDownloadToken } from "@/lib/server/signed-urls";
+import { withoutClosedNumbers } from "@/lib/server/closed-numbers";
+import { openColumnSql } from "@/lib/server/open-links";
 import { applyRecordScopeClause, applyTaskScopeClause } from "@/lib/server/record-scope";
 import { neutralizeSpreadsheetFormula } from "@/lib/csv-safe";
 import { phonePartsOfStored, phonePartExportText, phoneExportText } from "@/lib/phone";
@@ -28,6 +31,9 @@ import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { fetchTableExport, isTableExport, tableExportDenial, TABLE_EXPORT_CONTACTS, withinRowLimit } from "@/lib/server/table-exports";
 import { loadCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { MAX_TRANSFER_ATTEMPTS, TRANSFER_LEASE_MS } from "@/lib/server/transfer-limits";
+import { designExportRecords } from "@/lib/designed-report";
+import { designExportColumns, type ExportField } from "@/lib/server/designed-reports/export-rules";
+import { readDesign } from "@/lib/server/designed-reports/read";
 import { EXPORT_ROW_LIMIT, exportCutInName, exportCutNote, type ExportCut, exportLabel } from "@/lib/export-labels";
 import { createUserNotification } from "@/lib/server/notifications";
 import { approveSchedule, pauseRejectedSchedule, scheduleWaitingFor, withdrawScheduleRequest } from "@/lib/server/report-schedule-approvals";
@@ -213,6 +219,22 @@ function listsLeads(filters: Record<string, unknown>) {
   return filters.reportKind === "INBUILT" && (normalizeExportObject(filters.reportFilters).records === "1" || ["call_log", "disposition_log"].includes(String(filters.reportKey)));
 }
 
+/** What the page of a designed report sent along: its dates, owner and team, and the figure whose records are wanted. */
+function designedChoices(filters: Record<string, unknown>): URLSearchParams {
+  const params = reportExportParams(filters.reportFilters);
+  // Longer than the other choices may be, and never dropped in silence: the reader refuses one it can't read.
+  const { show } = normalizeExportObject(filters.reportFilters);
+  if (show !== undefined) params.set("show", String(show));
+  return params;
+}
+
+/** A design that can't be read makes no file at all, so it is refused here already. `drill`: the records behind one figure. */
+function designToExport(config: unknown, filters: Record<string, unknown>) {
+  const design = readDesign(config);
+  if (!design) throw new Error("EXPORT_NOT_ALLOWED");
+  return { design, drill: designedChoices(filters).has("show") };
+}
+
 export async function assertExportAllowed(user: TenantUser, moduleName: ExportModuleName, filters: Record<string, unknown> = {}) {
   // A list with no export module of its own (cases, applications, calls) asks its own screen's rule.
   if (moduleName === "REPORTS" && filters.reportKind === "TABLE") {
@@ -225,6 +247,9 @@ export async function assertExportAllowed(user: TenantUser, moduleName: ExportMo
   if (moduleName === "REPORTS" && filters.reportKind === "CUSTOM" && typeof filters.customReportId === "string") {
     const report = (await getCustomReportForTenant(user as any, filters.customReportId)) as any;
     if (!report) throw new Error("EXPORT_NOT_ALLOWED"); // not theirs to open: refuse now rather than make a file that fails
+    // Its lists name records one by one, and so does the file behind one of its figures (`show`).
+    const designed = report.config?.design ? designToExport(report.config, filters) : null;
+    if (designed && !mayExportRecords(user as any, designExportRecords(designed.design, designed.drill))) throw new Error("EXPORT_NOT_ALLOWED");
     const definition = report.config?.queryDefinition;
     if (definition?.root && !mayExportRecords(user as any, [definition.root, ...(Array.isArray(definition.fields) ? definition.fields : []).map((field: any) => field?.object)])) throw new Error("EXPORT_NOT_ALLOWED");
   }
@@ -277,7 +302,9 @@ export async function toXlsxBuffer(rows: Record<string, unknown>[], timeZone: st
 function sheetNames(sheets: ReportSheet[]) {
   const used = new Set<string>();
   return sheets.map(({ title }) => {
-    const base = title.replace(/[[\]:*?/\\]/g, " ").replace(/^'+|'+$/g, "").replace(/\s+/g, " ").trim().slice(0, 31) || "Report";
+    const given = title.replace(/[[\]:*?/\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 31).replace(/^'+|'+$/g, "").trim() || "Report";
+    // Excel keeps the name History for itself.
+    const base = given.toLowerCase() === "history" ? "History list" : given;
     let name = base;
     for (let copy = 2; used.has(name.toLowerCase()); copy += 1) name = `${base.slice(0, 27)} (${copy})`;
     used.add(name.toLowerCase());
@@ -568,6 +595,8 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       clauses.push(`o."opportunityTypeId" = $${values.length}`);
     }
     await applyListFilters(clauses, values, filters, "o", '"Opportunity"', async (groups, search) => applyOpportunitySearch(await opportunityListWhere(user as any, groups), search, user as any));
+    // As in the lists: a linked record this person can't open isn't named.
+    const opportunityLeadName = openColumnSql(user as any, values, "LEAD", "l", "name");
     values.push(limit);
     const opportunityScoreColumns = modelScores
       ? `rs."scoreBand" as "Predictive Score Band", rs."winProbability" as "Win Probability",
@@ -577,7 +606,7 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       : "";
     const opportunityScoreJoin = modelScores ? `left join "RecordScore" rs on rs."tenantId" = o."tenantId" and rs."recordType" = 'OPPORTUNITY' and rs."recordId" = o.id` : "";
     const opportunityRows = await query<Record<string, unknown>>(
-      `select o.title as "Opportunity", l.name as "Lead", ot.name as "Opportunity Type",
+      `select o.title as "Opportunity", ${opportunityLeadName} as "Lead", ot.name as "Opportunity Type",
               sd.name as "Stage", o.amount as "Amount", o.priority as "Priority",
               owner.name as "Owner", o."expectedCloseDate" as "Expected Close Date",
               ${opportunityScoreColumns}
@@ -610,13 +639,14 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       clauses.push(`a."typeId" = $${values.length}`);
     }
     await applyListFilters(clauses, values, filters, "a", '"Activity"', async (groups, search) => applyActivitySearch(activityListWhere(user as any, await substituteUserTokens(groups as any, user as any)), search, user as any));
+    const [activityLeadName, activityDealTitle] = [openColumnSql(user as any, values, "LEAD", "l", "name"), openColumnSql(user as any, values, "OPPORTUNITY", "o", "title")];
     values.push(limit);
     const activityRows = await query<Record<string, unknown>>(
-      `select at.name as "Activity Type", l.name as "Lead", o.title as "Opportunity",
-              a.outcome as "Outcome", a.notes as "Notes", a."dueAt" as "Due At",
+      `select at.name as "Activity Type", ${activityLeadName} as "Lead", ${activityDealTitle} as "Opportunity",
+              a.outcome as "Outcome", ${readableNotesSql(user as any, "a.notes", "a", TEXT_LEFT_OUT_SQL)} as "Notes", a."dueAt" as "Due At",
               a."completedAt" as "Completed At", a."slaStatus" as "SLA Status",
               creator.name as "Created By", a."createdAt" as "Created At",
-              a."typeId" as "__typeId", o."opportunityTypeId" as "__opportunityTypeId"
+              a."typeId" as "__typeId", o."opportunityTypeId" as "__opportunityTypeId", a."leadId" as "__leadId", a."opportunityId" as "__opportunityId"
        from "Activity" a
        left join "ActivityType" at on at.id = a."typeId"
        left join "Lead" l on l.id = a."leadId"
@@ -627,7 +657,10 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
        limit $${values.length}`,
       values,
     );
-    return maskExportRows(user, "activities", activityRows).map(withoutHelpers);
+    // A call's numbers stay out of the notes when its lead can't be opened, as in the list.
+    const readable = await withoutClosedNumbers(user as any, activityRows.map((row) => ({ leadId: row.__leadId, opportunityId: row.__opportunityId, notes: row.Notes })));
+    const activitiesShown = activityRows.map((row, index) => ({ ...row, Notes: readable[index].notes }));
+    return maskExportRows(user, "activities", activitiesShown).map(withoutHelpers);
   }
 
   if (moduleName === "TASKS") {
@@ -675,12 +708,13 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       values.push(`%${search.replace(/[\\%_]/g, (match) => `\\${match}`)}%`);
       clauses.push(`(${searchableText(user, "t.title", 't."leadId"')} ilike $${values.length} or ${searchableText(user, "coalesce(t.description, '')", 't."leadId"')} ilike $${values.length})`);
     }
+    const [taskLeadName, taskDealTitle] = [openColumnSql(user as any, values, "LEAD", "l", "name"), openColumnSql(user as any, values, "OPPORTUNITY", "o", "title")];
     values.push(limit);
     const taskRows = await query<Record<string, unknown>>(
       `select t.title as "Task", t.status as "Status", t.priority as "Priority",
-              owner.name as "Owner", l.name as "Lead", o.title as "Opportunity",
+              owner.name as "Owner", ${taskLeadName} as "Lead", ${taskDealTitle} as "Opportunity",
               t."dueAt" as "Due At", t."completedAt" as "Completed At", t."createdAt" as "Created At",
-              o."opportunityTypeId" as "__opportunityTypeId"
+              o."opportunityTypeId" as "__opportunityTypeId", l.name as "__leadName"
        from "Task" t
        left join "User" owner on owner.id = t."ownerId"
        left join "Lead" l on l.id = t."leadId"
@@ -693,7 +727,7 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
     const leadNameHidden = isFieldHidden(user, "leads", "name");
     return taskRows.map((row) => {
       const title = hideContactsInText(user, row.Task as string | null);
-      const lead = typeof row.Lead === "string" ? row.Lead.trim() : "";
+      const lead = typeof row.__leadName === "string" ? row.__leadName.trim() : "";
       const opportunityHidden = isFieldHidden(user, "opportunities", "title", row.__opportunityTypeId ? String(row.__opportunityTypeId) : null);
       return withoutHelpers({ ...row, Task: leadNameHidden && lead && title ? title.replaceAll(lead, HIDDEN_NAME) : title, Lead: leadNameHidden ? null : row.Lead, Opportunity: opportunityHidden ? null : row.Opportunity });
     });
@@ -853,6 +887,21 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
   );
 }
 
+/** A report's sheets as the kind of file that was asked for. */
+async function reportFile({ title, sheets, cut = null }: { title: string; sheets: ReportSheet[]; cut?: ExportCut | null }, exportType: string, filenamePrefix: string, timeZone: string) {
+  const recordCount = sheets.reduce((count, sheet) => count + sheet.rows.length, 0);
+  if (exportType === "XLSX") {
+    const buffer = await sheetsToXlsxBuffer(sheets, timeZone);
+    return { buffer, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", extension: "xlsx", recordCount, filenamePrefix, cut };
+  }
+  if (exportType === "PDF") {
+    const { renderReportPdf } = await import("@/lib/server/report-pdf");
+    const buffer = await renderReportPdf({ title, generatedAt: new Date().toISOString(), timeZone, sheets });
+    return { buffer, contentType: "application/pdf", extension: "pdf", recordCount, filenamePrefix, cut };
+  }
+  return { csv: reportCsv(sheets, timeZone), recordCount, filenamePrefix, cut };
+}
+
 async function fetchExportContent(
   user: TenantUser,
   moduleName: ExportModuleName,
@@ -867,6 +916,15 @@ async function fetchExportContent(
   }
   const timeZone = await getTenantTimeZone(user.tenantId);
   if (moduleName === "REPORTS" && filters.reportKind === "CUSTOM" && typeof filters.customReportId === "string") {
+    const { designedReportSheets } = await import("@/lib/server/designed-reports");
+    const exportType = String(metadata.exportType ?? "CSV").toUpperCase();
+    const designed = await designedReportSheets(user as any, filters.customReportId, designedChoices(filters), timeZone, exportType === "PDF" ? "words" : "data");
+    if (designed) {
+      // The report may have been changed since the file was asked for: one that now has a column that needs approval waits for it.
+      const known = new Set(Array.isArray(metadata.sensitiveColumns) ? metadata.sensitiveColumns : []);
+      if ((await sensitiveColumnsForExport(user.tenantId!, "REPORTS", filters)).some((column) => !known.has(column))) throw new Error("EXPORT_REPORT_CHANGED");
+      return reportFile(designed, exportType, "saved-report", timeZone);
+    }
     const { csv, partial } = await exportCustomReportFileForTenant(user as any, filters.customReportId);
     const { REPORT_ROW_CAP } = await import("@/lib/server/reporting-query");
     return { csv, recordCount: csvRowCount(csv), filenamePrefix: "custom-report", cut: partial ? { kind: "records" as const, most: REPORT_ROW_CAP } : null };
@@ -877,18 +935,8 @@ async function fetchExportContent(
     // every other export path below stays CSV-only, unchanged from before this.
     const exportType = String(metadata.exportType ?? "CSV").toUpperCase();
     // `cut`: a list of call records that went on past what one file holds.
-    const { title, sheets, cut = null } = await reportExportSheets(user as any, filters.reportKey, filters.reportFilters, timeZone, exportType === "PDF" ? "words" : "data");
-    const recordCount = sheets.reduce((count, sheet) => count + sheet.rows.length, 0);
-    if (exportType === "XLSX") {
-      const buffer = await sheetsToXlsxBuffer(sheets, timeZone);
-      return { buffer, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", extension: "xlsx", recordCount, filenamePrefix, cut };
-    }
-    if (exportType === "PDF") {
-      const { renderReportPdf } = await import("@/lib/server/report-pdf");
-      const buffer = await renderReportPdf({ title, generatedAt: new Date().toISOString(), timeZone, sheets });
-      return { buffer, contentType: "application/pdf", extension: "pdf", recordCount, filenamePrefix, cut };
-    }
-    return { csv: reportCsv(sheets, timeZone), recordCount, filenamePrefix, cut };
+    const report = await reportExportSheets(user as any, filters.reportKey, filters.reportFilters, timeZone, exportType === "PDF" ? "words" : "data");
+    return reportFile(report, exportType, filenamePrefix, timeZone);
   }
   if (moduleName === "REPORTS" && filters.reportKind === "TABLE") {
     const { title, rows, cut } = await fetchTableExport(user as any, filters, timeZone);
@@ -949,22 +997,30 @@ const EXPORT_FIELD_KEYS: Record<Exclude<ExportModuleName, "REPORTS" | "FORMS">, 
 
 const normalizeFieldKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-// The contact details a list or drill-down file carries: the approval rules an admin set for leads count for them too.
+// The contact details a list or drill-down file carries: the approval rules an admin set for leads count for them
+// too, and for a designed report those of every kind of record it has fields of.
 // The whole Call log and Disposition log list every record too (listsLeads), so they wait for the same
 // approval as their drill-down, whether someone asked for the file or a schedule did.
-function contactColumnsOf(filters: Record<string, unknown>): string[] {
-  if (filters.reportKind === "TABLE") return isTableExport(filters.table) ? TABLE_EXPORT_CONTACTS[filters.table] : [];
-  return listsLeads(filters) ? ["name", "phone"] : [];
+async function contactColumnsOf(tenantId: string, filters: Record<string, unknown>): Promise<ExportField[]> {
+  const ofLeads = (keys: string[]) => keys.map((key) => ({ module: "LEADS", key }));
+  if (filters.reportKind === "CUSTOM" && typeof filters.customReportId === "string") {
+    const [report] = await query<{ config: any }>(`select config from "CustomReport" where "tenantId" = $1 and id = $2`, [tenantId, filters.customReportId]);
+    if (!report?.config?.design) return [];
+    const { design, drill } = designToExport(report.config, filters);
+    return designExportColumns(tenantId, design, drill);
+  }
+  if (filters.reportKind === "TABLE") return isTableExport(filters.table) ? ofLeads(TABLE_EXPORT_CONTACTS[filters.table]) : [];
+  return listsLeads(filters) ? ofLeads(["name", "phone"]) : [];
 }
 
 export async function sensitiveColumnsForExport(tenantId: string, moduleName: ExportModuleName, filters: Record<string, unknown> = {}): Promise<string[]> {
   if (moduleName === "REPORTS") {
-    const contacts = new Set(contactColumnsOf(filters).map(normalizeFieldKey));
+    const contacts = new Set((await contactColumnsOf(tenantId, filters)).map((field) => `${field.module}:${normalizeFieldKey(field.key)}`));
     const rules = await query<{ fieldKey: string; moduleName: string }>(
-      `select "fieldKey", "moduleName" from "ExportSensitiveFieldRule" where "tenantId" = $1 and "moduleName" in ('REPORTS', 'LEADS')`,
-      [tenantId],
+      `select "fieldKey", "moduleName" from "ExportSensitiveFieldRule" where "tenantId" = $1 and "moduleName" = any($2)`,
+      [tenantId, ["REPORTS", "LEADS", "OPPORTUNITIES", "ACTIVITIES", "TASKS"]],
     );
-    return [...new Set(rules.filter((rule) => rule.moduleName === "REPORTS" || contacts.has(normalizeFieldKey(rule.fieldKey))).map((rule) => rule.fieldKey))];
+    return [...new Set(rules.filter((rule) => rule.moduleName === "REPORTS" || contacts.has(`${rule.moduleName}:${normalizeFieldKey(rule.fieldKey)}`)).map((rule) => rule.fieldKey))];
   }
   const rules = await query<{ fieldKey: string }>(
     `select "fieldKey" from "ExportSensitiveFieldRule" where "tenantId" = $1 and "moduleName" = $2`,
@@ -1028,7 +1084,8 @@ export async function createExportRequestForUser(user: TenantUser, input: Record
   // back to CSV rather than producing a request whose processing step has no renderer for it.
   const filters = input.filters && typeof input.filters === "object" ? (input.filters as Record<string, unknown>) : {};
   const requestedExportType = String(input.exportType ?? "CSV").toUpperCase();
-  const supportsAlternateFormat = moduleName === "REPORTS" && filters.reportKind === "INBUILT";
+  const designed = moduleName === "REPORTS" && filters.reportKind === "CUSTOM" && !!((await getCustomReportForTenant(user as any, String(filters.customReportId ?? ""))) as any)?.config?.design;
+  const supportsAlternateFormat = designed || (moduleName === "REPORTS" && filters.reportKind === "INBUILT");
   const supportsXlsx = supportsAlternateFormat || (moduleName === "REPORTS" && filters.reportKind === "TABLE");
   const exportType = (requestedExportType === "XLSX" && supportsXlsx) || (requestedExportType === "PDF" && supportsAlternateFormat) ? requestedExportType : "CSV";
 

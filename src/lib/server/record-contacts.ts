@@ -2,6 +2,7 @@ import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { DEFAULT_PHONE_COUNTRY, phoneKey, type CountryCode } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
+import { canOpenLinked } from "@/lib/server/open-links";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 
 // Who a one-off message about a record may go to: the record's own email/phone (for an
@@ -37,7 +38,7 @@ export async function getRecordContactAddresses(user: ContactUser, entityType: s
     const leadId = (opportunity as { leadId?: string | null }).leadId;
     // Opening an opportunity does not grant unmasked access to its linked lead. Use the same
     // scoped/masked reader as a direct lead send; an inaccessible lead contributes no address.
-    const lead = leadId ? await getLeadForTenant(user as any, leadId) : null;
+    const lead = leadId && (await canOpenLinked(user as any, "LEAD", leadId)) ? await getLeadForTenant(user as any, leadId) : null;
     contacts = collect([lead]);
   } else {
     throw new Error("RECORD_TYPE_NOT_SENDABLE");

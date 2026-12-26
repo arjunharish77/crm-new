@@ -2,8 +2,7 @@ import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query, queryOne, execute, queryAsSystem, executeAsSystem } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
-import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
-import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
+import { canOpenLinked } from "@/lib/server/open-links";
 import { reportsTo } from "@/lib/server/reporting-line";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { readPrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
@@ -25,24 +24,17 @@ function hasRecordingAdminAccess(user: TenantUser) {
 // wants to actually play/download a specific recording must go through
 // getCallRecordingForTenant below, which is the one place a permission check and an audit log
 // entry both happen. Listing metadata itself is scoped by record access to the given Lead/
-// Opportunity (same getLeadForTenant/getOpportunityForTenant pattern used for click-to-call and
-// call dispositions), not a separate admin gate -- anyone who can already see the record can
+// Opportunity (canOpenLinked: record access and the role's level), not a separate admin gate -- anyone who can already see the record can
 // see that a call happened and whether it has a recording, just not play it without the
-// explicit, audited action.
+// explicit, audited action. A transcript's text isn't sent either: no screen shows it here.
 export async function listCallRecordingsForTenant(
   user: TenantUser,
   filter: { leadId?: string | null; opportunityId?: string | null },
 ) {
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
-  if (filter.leadId) {
-    const lead = await getLeadForTenant(user, filter.leadId);
-    if (!lead) throw new Error("LEAD_NOT_FOUND");
-  }
-  if (filter.opportunityId) {
-    const opportunity = await getOpportunityForTenant(user, filter.opportunityId);
-    if (!opportunity) throw new Error("OPPORTUNITY_NOT_FOUND");
-  }
+  if (filter.leadId && !(await canOpenLinked(user, "LEAD", filter.leadId))) throw new Error("LEAD_NOT_FOUND");
+  if (filter.opportunityId && !(await canOpenLinked(user, "OPPORTUNITY", filter.opportunityId))) throw new Error("OPPORTUNITY_NOT_FOUND");
   if (!filter.leadId && !filter.opportunityId) return [];
 
   const conditions = [`"tenantId" = $1`];
@@ -58,7 +50,7 @@ export async function listCallRecordingsForTenant(
 
   const rows = await query<any>(
     `select id, provider, direction, status, duration, "agentId", "leadId", "opportunityId",
-            "startedAt", "endedAt", transcript, "recordingExpiresAt",
+            "startedAt", "endedAt", "recordingExpiresAt", (coalesce(transcript, '') <> '') as "hasTranscript",
             ("recordingUrl" is not null) as "hasRecording"
      from "TelephonyCallLog"
      where ${conditions.join(" and ")}
@@ -76,8 +68,7 @@ export async function listCallRecordingsForTenant(
 
 // The one gated path to an actual recording URL. Access is granted to: a tenant/platform
 // admin, the agent who was on the call, or anyone with record access to the call's linked
-// Lead/Opportunity (mirrors the same getLeadForTenant/getOpportunityForTenant scoping used
-// elsewhere this session) -- deliberately broader than an admin-only gate, since reps need to
+// Lead/Opportunity (canOpenLinked) -- deliberately broader than an admin-only gate, since reps need to
 // review their own calls, but never a blanket "any authenticated user in the tenant" the way
 // the pre-existing Telephony settings route exposed the webhook secret before this session's
 // earlier fix.
@@ -85,7 +76,7 @@ async function authorizeCallRecording(user: TenantUser, callLogId: string, actio
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
   const call = await queryOne<any>(
-    `select id, "recordingUrl", transcript, "recordingExpiresAt", "agentId", "leadId", "opportunityId"
+    `select id, "recordingUrl", "recordingExpiresAt", "agentId", "leadId", "opportunityId"
      from "TelephonyCallLog" where "tenantId" = $1 and id = $2 limit 1`,
     [tenantId, callLogId],
   );
@@ -93,8 +84,8 @@ async function authorizeCallRecording(user: TenantUser, callLogId: string, actio
 
   let allowed = hasRecordingAdminAccess(user) || call.agentId === user.id;
   if (!allowed) allowed = await reportsTo(user, call.agentId);
-  if (!allowed && call.leadId) allowed = !!(await getLeadForTenant(user, call.leadId));
-  if (!allowed && call.opportunityId) allowed = !!(await getOpportunityForTenant(user, call.opportunityId));
+  if (!allowed && call.leadId) allowed = await canOpenLinked(user, "LEAD", call.leadId);
+  if (!allowed && call.opportunityId) allowed = await canOpenLinked(user, "OPPORTUNITY", call.opportunityId);
   if (!allowed) throw new Error("FORBIDDEN");
 
   if (!call.recordingUrl) throw new Error("RECORDING_NOT_AVAILABLE");
@@ -102,7 +93,7 @@ async function authorizeCallRecording(user: TenantUser, callLogId: string, actio
 
   await createAuditLog(user, action, "TELEPHONY_RECORDING", callLogId, null, { action }, null).catch(() => undefined);
 
-  return { recordingUrl: call.recordingUrl as string, transcript: call.transcript as string | null };
+  return { recordingUrl: call.recordingUrl as string };
 }
 
 export async function getCallRecordingForTenant(user: TenantUser, callLogId: string, action: "PLAY" | "DOWNLOAD") {
@@ -112,7 +103,6 @@ export async function getCallRecordingForTenant(user: TenantUser, callLogId: str
     recordingUrl: call.recordingUrl.startsWith("vps://")
       ? `/api/telephony/call-recordings/${encodeURIComponent(callLogId)}/media?action=${action}`
       : call.recordingUrl,
-    transcript: call.transcript,
   };
 }
 

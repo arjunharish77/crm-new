@@ -86,7 +86,7 @@ export function mcpFixtures(q: (sql: string, args?: unknown[]) => Promise<{ rows
   };
   const cleanUp = async () => {
     // Children first; the workspace's own row takes the MCP tables with it.
-    for (const table of ["UserSession", "Notification", "Task", "Activity", "Opportunity", "Lead", "ActivityType", "StageDefinition", "OpportunityType", "ObjectDefinition", "AuditLog", "TenantModuleEntitlement"]) await q(`delete from "${table}" where "tenantId" = any($1)`, [tenants]);
+    for (const table of ["ReportSchedule", "DashboardWidget", "UserSession", "Notification", "Task", "Activity", "Opportunity", "Lead", "ActivityType", "StageDefinition", "OpportunityType", "ObjectDefinition", "AuditLog", "TenantModuleEntitlement"]) await q(`delete from "${table}" where "tenantId" = any($1)`, [tenants]);
     await q(`update "User" set "permissionTemplateId" = null where "tenantId" = any($1)`, [tenants]);
     await q(`delete from "PermissionTemplate" where "tenantId" = any($1)`, [tenants]);
     await q(`delete from "User" where "tenantId" = any($1)`, [tenants]);

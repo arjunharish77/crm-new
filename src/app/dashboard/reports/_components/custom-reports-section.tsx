@@ -21,6 +21,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useReasonDialog } from "@/components/common/reason-dialog";
 import { usePickRecordDialog } from "@/components/common/record-picker";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { DESIGN_RECORD_LABEL, designExportRecords, designOf, designRecords } from "@/lib/designed-report";
+import { designedExportRequest } from "@/lib/drilldown";
 import { mayExportRecords } from "@/lib/template-actions";
 import { ReportRows, type ReportRowsResult } from "./report-rows";
 import { ROOT_OPTIONS, ReportVersionHistoryDialog } from "./report-shared";
@@ -147,7 +149,7 @@ export function CustomReportsSection({ favourites, onStar }: { favourites: Array
                                     <p className="mt-0.5 text-xs text-muted-foreground">{savedReportRecords(report)} · Created {formatWorkspaceDate(report.createdAt)}{opened > 0 ? ` · Opened ${opened === 1 ? "once" : `${opened} times`}` : ""}</p>
                                 </div>
                                 <div className="flex min-w-0 flex-wrap items-center gap-1">
-                                    {version > 0 && mayExportReport(user, report) ? <QueueExportButton moduleName="REPORTS" filters={{ reportKind: "CUSTOM", customReportId: report.id }} label="Export" size="sm" variant="ghost" /> : null}
+                                    {version > 0 && mayExportReport(user, report) ? <QueueExportButton moduleName="REPORTS" filters={designOf(report.config) ? designedExportRequest(report.id, "") : { reportKind: "CUSTOM", customReportId: report.id }} label="Export" size="sm" variant="ghost" /> : null}
                                     <Button size="icon-sm" variant="ghost" aria-pressed={favourite} onClick={() => onStar(`custom:${report.id}`, !favourite, report.name)} aria-label={favourite ? `Remove ${report.name} from favourites` : `Add ${report.name} to favourites`}>
                                         <Star className={cn("size-4", favourite ? "fill-amber-500 text-amber-500" : "text-muted-foreground")} />
                                     </Button>
@@ -184,6 +186,8 @@ const previewDefinition = (report: any) => {
 
 /** The template's Export action counts for the records a report lists (the server checks the same). */
 export const mayExportReport = (user: unknown, report: any) => {
+    const design = designOf(report?.config);
+    if (design) return mayExportRecords(user as any, designExportRecords(design, false));
     const definition = report?.config?.queryDefinition;
     return !definition?.root || mayExportRecords(user as any, [definition.root, ...(definition.fields ?? []).map((field: any) => field?.object)]);
 };
@@ -212,6 +216,8 @@ function ReportPreviewDialog({ report, onClose }: { report: any; onClose: () => 
 
 /** "Leads", from the report's own records or its stored module. */
 export function savedReportRecords(report: { module?: string | null; config?: { queryDefinition?: { root?: string } | null } | null }): string {
+    const design = designOf(report.config);
+    if (design) return designRecords(design).map((records) => DESIGN_RECORD_LABEL[records]).join(", ");
     const root = String(report.config?.queryDefinition?.root ?? report.module ?? "").toLowerCase().replace(/ies$/, "y").replace(/s$/, "");
     return ROOT_OPTIONS.find((option) => option.value === root)?.label ?? "Records";
 }

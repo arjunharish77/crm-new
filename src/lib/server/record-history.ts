@@ -23,7 +23,7 @@ function isPartnerLogin(user: HistoryUser): boolean {
 }
 
 // Only someone who can open the record sees its history, by the record's own rule.
-async function assertCanOpen(user: HistoryUser, entityType: RecordHistoryType, entityId: string) {
+export async function assertCanOpen(user: HistoryUser, entityType: RecordHistoryType, entityId: string) {
   let found: unknown = true;
   // Cases are for the workspace's own people (every /api/cases route refuses a partner login).
   if (entityType === "CASE") found = isPartnerLogin(user) ? null : await (await import("@/lib/repositories/cases-postgres")).getCaseForTenant(user as any, entityId);
@@ -33,7 +33,7 @@ async function assertCanOpen(user: HistoryUser, entityType: RecordHistoryType, e
 }
 
 // The lead a case or task is about: when names are hidden from this person, it's taken out of the texts too.
-async function linkedLeadName(tenantId: string, entityType: RecordHistoryType, entityId: string): Promise<string | null> {
+export async function linkedLeadName(tenantId: string, entityType: RecordHistoryType, entityId: string): Promise<string | null> {
   const source = entityType === "CASE" ? { table: "Case", column: "relatedLeadId" } : entityType === "TASK" ? { table: "Task", column: "leadId" } : null;
   if (!source) return null;
   const row = await queryOne<{ name: string | null }>(`select l.name from "${source.table}" r join "Lead" l on l.id = r."${source.column}" and l."tenantId" = r."tenantId" where r."tenantId" = $1 and r.id = $2`, [tenantId, entityId]);

@@ -70,6 +70,8 @@ describe("Case event domain", () => {
       .mockResolvedValueOnce({ id: "type-1" }) // ensureCaseDefaultsForTenant's own CaseType check -- truthy short-circuits it
       .mockResolvedValueOnce({ id: "type-1" }) // the chosen type belongs to this workspace
       .mockResolvedValueOnce({ id: "prio-1" }) // the chosen priority belongs to this workspace
+      .mockResolvedValueOnce({ id: "status-1" }) // so does the status
+      .mockResolvedValueOnce({ id: "user-2" }) // and the owner
       .mockResolvedValueOnce({ next: 1 }) // nextCaseNumber
       .mockResolvedValueOnce({ id: "case-1", tenantId: "tenant-a", caseNumber: 1, ownerId: "user-2" }); // the actual Case insert
     dbMocks.query.mockResolvedValue([]); // resolveSlaPolicyForCase -- no active policies

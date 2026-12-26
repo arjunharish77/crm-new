@@ -39,6 +39,9 @@ export interface Activity {
     type?: ActivityType;
     lead?: any;
     opportunity?: any;
+    /** The linked record is one this person can't open, so it isn't named. */
+    leadClosed?: boolean;
+    opportunityClosed?: boolean;
     user?: {
         id: string;
         name: string;

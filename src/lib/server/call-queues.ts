@@ -2,6 +2,7 @@ import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query, queryOne, execute } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
+import { closeLinkedColumns } from "@/lib/server/open-links";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 import { maskLinkedColumns } from "@/lib/server/record-privacy";
@@ -150,7 +151,8 @@ export async function listQueuedCallsForTeam(user: TenantUser, teamId: string) {
     [tenantId, teamId],
   );
   // Numbers left out for a user who may not see phone numbers (call back by call id instead).
-  return maskLinkedColumns(user as any, hidePhoneColumnsFor(user as any, rows), { lead: { leadName: "name" }, opportunity: { opportunityTitle: "title" }, opportunityType: "opportunityTypeId" })
+  const shown = await closeLinkedColumns(user as any, rows, { lead: ["leadName"], opportunity: ["opportunityTitle"] });
+  return maskLinkedColumns(user as any, hidePhoneColumnsFor(user as any, shown), { lead: { leadName: "name" }, opportunity: { opportunityTitle: "title" }, opportunityType: "opportunityTypeId" })
     .map((row: any) => ({ ...row, priorityRank: PRIORITY_ORDER[String(row.priority)] ?? 0 }))
     .sort((a: any, b: any) => {
       if ((a.claimedBy == null) !== (b.claimedBy == null)) return a.claimedBy == null ? -1 : 1;
@@ -159,6 +161,7 @@ export async function listQueuedCallsForTeam(user: TenantUser, teamId: string) {
     });
 }
 
+// Claiming and releasing answer with the claim only: the call's number, recording link and transcript stay here.
 // True atomic claim (unlike Task's own claimTaskForTenant, which does a check-then-act SELECT
 // followed by an unconditional UPDATE -- a real race window where two agents claiming
 // simultaneously could both "succeed"). Here the `"claimedBy" is null` guard is part of the
@@ -177,7 +180,7 @@ export async function claimQueuedCall(user: TenantUser, callLogId: string) {
     `update "TelephonyCallLog"
      set "claimedBy" = $1, "claimedAt" = $2
      where id = $3 and "tenantId" = $4 and "claimedBy" is null
-     returning *`,
+     returning id, "claimedBy", "claimedAt"`,
     [user.id, now, callLogId, tenantId],
   );
   if (!claimed) throw new Error("ALREADY_CLAIMED");
@@ -195,7 +198,7 @@ export async function releaseQueuedCall(user: TenantUser, callLogId: string) {
   if (!allowed) throw new Error("FORBIDDEN");
 
   const released = await queryOne<any>(
-    `update "TelephonyCallLog" set "claimedBy" = null, "claimedAt" = null where id = $1 and "tenantId" = $2 returning *`,
+    `update "TelephonyCallLog" set "claimedBy" = null, "claimedAt" = null where id = $1 and "tenantId" = $2 returning id, "claimedBy", "claimedAt"`,
     [callLogId, tenantId],
   );
   await createAuditLog(user, "RELEASE", "TELEPHONY_CALL_QUEUE", callLogId, call, released, null).catch(() => undefined);

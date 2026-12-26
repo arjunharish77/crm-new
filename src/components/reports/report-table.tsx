@@ -109,6 +109,7 @@ export function ReportTable({ table, showTitle = true, pageSize = PAGE_SIZE, cla
                         </span>
                     </div>
                 ) : null}
+                {table.more ? <div className="border-t px-3 py-2 text-sm"><DrillLink href={table.more.href} label={table.title} className="font-medium text-primary underline-offset-4 hover:underline focus-visible:underline">{table.more.label}</DrillLink></div> : null}
                 {download && rows.length && !rows.some((row) => row.href && !parseDrilldown(row.href)) ? <TableDownload onDownload={() => downloadCsv(table.title, reportTableCsv({ ...table, rows }))} /> : null}
             </div>
         </section>

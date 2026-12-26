@@ -2,6 +2,7 @@ import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { redactForLog } from "@/lib/log-redaction";
 import { formatPhone, formatPhonePayload, isPhoneFormat } from "@/lib/phone";
 import { recordPhoneTokens } from "@/lib/server/phone-tokens";
+import { mergedTokenFields } from "@/lib/server/merged-fields";
 import { renderTokens } from "@/lib/phone-token-names";
 import { randomUUID } from "crypto";
 import { splitTestIndex, splitTestKey, splitTestRoll } from "@/lib/automation-split-test";
@@ -544,7 +545,9 @@ export type SendStepMessage = {
   body: string;
   template: SendStepTemplate | null;
   emailIntent: { category: string | null; purposeKey: string | null } | null;
-  fallback: { channel: "EMAIL" | "WHATSAPP" | "SMS"; recipient: string; subject: string | null; body: string; delayMinutes: number; immediate: boolean } | null;
+  /** The record fields merged into the subject and body (merged-fields.ts). */
+  mergedFields: string[];
+  fallback: { channel: "EMAIL" | "WHATSAPP" | "SMS"; recipient: string; subject: string | null; body: string; mergedFields: string[]; delayMinutes: number; immediate: boolean } | null;
   deliveryControls: { throttlePerMinute: number | null; quietHours: Record<string, unknown> | null; throttleKey: string } | null;
 };
 
@@ -593,6 +596,10 @@ export async function buildSendStepMessage(user: TenantUser, entityType: string,
   // A subject is plain text: values keep their characters, only line breaks are removed.
   const mergeSubject = (text: string) => mergeText(text, "header");
 
+  // Which fields those texts show. The owner is the lead's, or the opportunity's when the lead has none.
+  const fieldsIn = (...texts: unknown[]) => mergedTokenFields(texts.map((text) => (text ? String(text) : "")), mergeTokens)
+    .map((source) => (source.startsWith("owner.") && !(lead as Record<string, any> | null)?.ownerId ? "opportunity.ownerId" : source));
+
   // Channel fallback/throttle (gap checklist Module 8, item 8), configured per node --
   // journeys have no single canonical "campaign row" the way MarketingCampaign steps do,
   // so this node resolves and embeds the controls directly on the outbox row instead.
@@ -606,6 +613,7 @@ export async function buildSendStepMessage(user: TenantUser, entityType: string,
           recipient: fallbackRecipient,
           subject: nodeData.fallbackSubject ? mergeText(String(nodeData.fallbackSubject), "header") : null,
           body: mergeText(String(nodeData.fallbackMessage), "none"),
+          mergedFields: fieldsIn(nodeData.fallbackSubject, nodeData.fallbackMessage),
           delayMinutes: Number(nodeData.fallbackDelayMinutes ?? 0),
           // "BLOCKED_OR_FAILED" (default) fires immediately if the primary send is
           // suppressed/fatigue-capped, AND (separately) from the delayed FAILED-branch path
@@ -634,6 +642,7 @@ export async function buildSendStepMessage(user: TenantUser, entityType: string,
     recipient,
     subject: template ? null : nodeData.subject ? mergeSubject(String(nodeData.subject)) : null,
     body: template ? "" : mergeText(rawBody, "none"),
+    mergedFields: template ? [] : fieldsIn(nodeData.subject, rawBody),
     template,
     emailIntent,
     fallback,
@@ -1094,6 +1103,7 @@ async function executeAutomationAction(
         recipient: message.recipient,
         subject: message.subject,
         body: message.body,
+        mergedFields: message.mergedFields,
         sourceType: "AUTOMATION",
         sourceId: entityId,
         entityType,
@@ -1258,7 +1268,7 @@ async function executeAutomationAction(
     await bestEffort(client, "case_automation_message", (c) => queueCommunicationForTenant(user, {
       channel, recipient, subject: `Case #${caseRow.caseNumber}: ${caseRow.subject}`, body,
       sourceType: type === "send_case_acknowledgement" ? "CASE_AUTO_ACK" : "CASE_AUTOMATION_RESPONSE",
-      sourceId: entityId, entityType: "CASE", entityId,
+      sourceId: entityId, entityType: "CASE", entityId, mergedFields: [],
     }, c));
     return;
   }

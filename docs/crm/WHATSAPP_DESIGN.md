@@ -1,6 +1,6 @@
 # WhatsApp in Communications: design for the first release
 
-Status: **approved by the owner 22 Dec 2026** (including running in the CRM app and worker, and migration 0209). Steps 1–5 and the setup guide were deployed on 25 Dec 2026 (`b0b244f`) and the pilot on Meta's test number was completed the same day. W9 to W17 are built and reviewed (26 Dec 2026) and wait for the next release, with migration 0212; how they work is in [modules/whatsapp.md](modules/whatsapp.md). Spec: P4/P5, D16–D22, sections 12–14 of the archived Communications specification. Provider facts below were read from Meta's and Engati's own documentation on 22 Dec 2026 and must be rechecked at release.
+Status: **approved by the owner 22 Dec 2026** (including running in the CRM app and worker, and migration 0209). Steps 1–5 and the setup guide were deployed on 25 Dec 2026 (`b0b244f`) and the pilot on Meta's test number was completed the same day. W9 to W17 were deployed on 27 Dec 2026 (`sha-9b80988`), with migration 0212; how they work is in [modules/whatsapp.md](modules/whatsapp.md). Spec: P4/P5, D16–D22, sections 12–14 of the archived Communications specification. Provider facts below were read from Meta's and Engati's own documentation on 22 Dec 2026 and must be rechecked at release.
 
 ## Owner decisions (22 Dec 2026)
 
@@ -37,7 +37,7 @@ Status: **approved by the owner 22 Dec 2026** (including running in the CRM app 
 
 1. **Chat button**, bottom right on every CRM page, for users with WhatsApp access in a workspace where it's on. A bubble shows unread chats. The incoming-call popup uses the same corner, so it opens above the button.
 2. **Chat window.** A list (Mine, Unread, Unknown numbers, search), then a conversation: sent, delivered, read and failed marks, files, the time left to reply, the number used (chosen for a new chat, fixed once it starts), a text box, a template picker with preview, and file upload. After 24 hours the text box closes and offers templates.
-3. **Lead page.** A WhatsApp button opens the same window on that lead. Messages show on the timeline, one entry for each message (W9; until the next release one per conversation per day).
+3. **Lead page.** A WhatsApp button opens the same window on that lead. Messages show on the timeline, one entry for each message (W9).
 4. **Settings › Messaging & AI › WhatsApp** (admins): connections, numbers and which is the default, templates and what fills their blanks, unknown-number rule, connection health and log.
 5. **Automations:** a "Send WhatsApp template" step on the new connections. Today's generic WhatsApp connector keeps working unchanged.
 

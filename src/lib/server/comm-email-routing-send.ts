@@ -57,6 +57,8 @@ export type LegacyEmailForIntent = {
    * delayed fallback's source message), so a retried producer derives the same idempotency key.
    */
   producerStep?: string | null;
+  /** The record fields already merged into `subject` and `body` (merged-fields.ts); left out when not known. */
+  mergedFields?: string[] | null;
   /** Review I-3: the legacy scheduledAt (ISO) when it is in the future: the intent's "not before". */
   notBefore?: string | null;
 };
@@ -161,10 +163,14 @@ export async function sendLegacyEmailThroughCommunications(
     routeReason: decision.reason, refusal, duplicate,
     sourceType: input.sourceType ?? null, sourceId: input.sourceId ?? null, entityType: input.entityType ?? null, entityId: input.entityId ?? null,
   });
+  // Only for text the producer filled itself: a template's fields are worked out by the intent.
+  const create = (intent: typeof body) => (input.templateId || !input.mergedFields
+    ? deps.createSendIntent(entryPoint, actor, intent)
+    : deps.createSendIntent(entryPoint, actor, intent, {}, { mergedFields: input.mergedFields }));
   try {
     let accepted: Awaited<ReturnType<typeof createSendIntent>>;
     try {
-      accepted = await deps.createSendIntent(entryPoint, actor, body);
+      accepted = await create(body);
     } catch (error) {
       // Review I-2: WP-J binds a record to its own email (RECIPIENT_RECORD_MISMATCH). A system producer that
       // names a record but writes to another address (an automation's "notify the sales team about this
@@ -173,7 +179,7 @@ export async function sendLegacyEmailThroughCommunications(
       // checked on every lead with the address). A person's send keeps the refusal (the composer already
       // requires the record's own address). Nothing was written by the refused call, so the retry is safe.
       if (!(error instanceof SendIntentError && error.code === "RECIPIENT_RECORD_MISMATCH" && actor.kind === "WORKFLOW" && record)) throw error;
-      accepted = await deps.createSendIntent(entryPoint, actor, { ...body, recipients: [{ to: input.recipient }] });
+      accepted = await create({ ...body, recipients: [{ to: input.recipient }] });
     }
     const message = accepted.messages[0];
     if (!message) return result("SUPPRESSED", null, accepted.refused[0]?.code ?? "NO_ELIGIBLE_RECIPIENTS");

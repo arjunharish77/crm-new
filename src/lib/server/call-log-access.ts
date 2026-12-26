@@ -1,12 +1,12 @@
 import { queryOne, execute } from "@/lib/db/query";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { getLeadForTenant, updateLeadForTenant } from "@/lib/repositories/leads-postgres";
-import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { createActivityForTenant, ensureSystemActivityType } from "@/lib/repositories/activities-postgres";
 import { createAuditLog } from "@/lib/server/crm";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { isTerminalCallStatus } from "@/lib/telephony-call-status";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
+import { canOpenLinked } from "@/lib/server/open-links";
 import { reportsTo } from "@/lib/server/reporting-line";
 
 type TenantUser = { id: string; tenantId: string | null; isTenantAdmin?: boolean; isPlatformAdmin?: boolean; role?: any };
@@ -48,8 +48,8 @@ async function loadAuthorizedCall(user: TenantUser, callLogId: string) {
   const permissions = user.role && typeof user.role === "object" ? user.role.permissions : null;
   let allowed = !!user.isTenantAdmin || !!user.isPlatformAdmin || isTenantAdminPermissions(permissions) || row.agentId === user.id;
   if (!allowed) allowed = await reportsTo(user, row.agentId);
-  if (!allowed && row.leadId) allowed = !!(await getLeadForTenant(user as any, row.leadId).catch(() => null));
-  if (!allowed && row.opportunityId) allowed = !!(await getOpportunityForTenant(user as any, row.opportunityId).catch(() => null));
+  if (!allowed && row.leadId) allowed = await canOpenLinked(user, "LEAD", row.leadId);
+  if (!allowed && row.opportunityId) allowed = await canOpenLinked(user, "OPPORTUNITY", row.opportunityId);
   if (!allowed) {
     // The incoming-call popup is a notification carrying the call's id.
     allowed = !!(await queryOne(`select 1 as found from "Notification" where "tenantId" = $1 and "userId" = $2 and data->>'callLogId' = $3 limit 1`, [user.tenantId, user.id, callLogId]));
@@ -97,7 +97,7 @@ export async function linkCallLogToLead(user: TenantUser, callLogId: string, lea
   if (call.leadId === leadId) return viewFor(user, row);
   if (call.leadId) throw new Error("CALL_ALREADY_LINKED");
   const lead = await getLeadForTenant(user as any, leadId);
-  if (!lead) throw new Error("LEAD_NOT_FOUND");
+  if (!lead || !(await canOpenLinked(user, "LEAD", leadId))) throw new Error("LEAD_NOT_FOUND");
   const linkedRows = await execute(`update "TelephonyCallLog" set "leadId" = $1 where id::text = $2 and "tenantId" = $3 and "leadId" is null`, [leadId, callLogId, user.tenantId]);
   if (linkedRows === 0) throw new Error("CALL_ALREADY_LINKED");
   if (!call.activityId && call.terminal) {

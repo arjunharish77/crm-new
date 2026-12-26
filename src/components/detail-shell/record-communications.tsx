@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
 type Message = { id: string; channel: string; eventType: string; subject: string | null; body: string | null; recipient: string | null; occurredAt: string };
-type Call = { id: string; direction: string; status: string; duration: number | null; startedAt: string; hasRecording: boolean; isExpired: boolean; transcript: string | null };
+type Call = { id: string; direction: string; status: string; duration: number | null; startedAt: string; hasRecording: boolean; isExpired: boolean };
 
 const CHANNEL_LABEL: Record<string, string> = { EMAIL: "Email", SMS: "SMS", WHATSAPP: "WhatsApp" };
 const CHANNEL_ICON: Record<string, typeof Mail> = { WHATSAPP: MessageSquareText, SMS: Send };

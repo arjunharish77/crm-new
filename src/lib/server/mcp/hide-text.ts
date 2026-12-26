@@ -38,7 +38,12 @@ const FIGURES = new RegExp(String.raw`^\(?${FIGURE}(?:[^\p{L}\d]{1,5}${FIGURE})*
 const MONEY_BEFORE = /(?:[₹$]|(?<![a-z])(?:rs|inr|fees?)[.:]{0,2})\s{0,2}$/i;
 const PLAIN_AMOUNTS = /^\d{3,8}(?:\s?[-–—/+]\s?\d{3,8})+$/;
 
+// One amount as the CRM writes it, straight after the rupee sign: a total of ten digits ("₹6,54,32,10,987")
+// is no phone number, however it begins.
+const RUPEES = /^\d{1,2}(?:,\d\d)*,\d{3}(?:\.\d\d)?$/;
+
 function isFigures(text: string, before: string) {
+  if (before.endsWith("₹") && RUPEES.test(text)) return true;
   if (!FIGURES.test(text) && !(PLAIN_AMOUNTS.test(text) && MONEY_BEFORE.test(before))) return false;
   // "98,111 22,233" is a number in disguise; fees that happen to have its digits end in noughts.
   return !MOBILE.test(text.replace(/\D/g, "")) || (text.replace(/\.\d\d(?!\d)/g, "").match(/\d[\d,]*/g) ?? []).every((figure) => figure.endsWith("00"));

@@ -10,12 +10,14 @@ import { EMAIL_ROUTING_SQL, emailRoutingFromRow } from "@/lib/server/comm-email-
 import { createSendIntent, type SendIntentUser } from "@/lib/server/comm-send-intent";
 import { expandSnippetsForTenant, isSuppressed, queueCommunicationForTenant } from "@/lib/server/communications";
 import { legacyPreferenceBlock } from "@/lib/server/comm-preferences";
+import { mergedFieldsPayload } from "@/lib/server/merged-fields";
 import { getRecordContactAddresses } from "@/lib/server/record-contacts";
 import { isExternalSendApprovalRequired } from "@/lib/server/manual-messages";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { rewriteDocText } from "@/lib/communication-templates/composer-doc";
 import { ComposerContentError, composeEmail, composerPreviewDocument, parseComposerDoc, type ComposedEmail } from "@/lib/communication-html/composer-email";
 import {
+  composerTemplateFields,
   fillComposerTemplate,
   listComposerTemplates,
   loadComposerTemplate,
@@ -99,6 +101,9 @@ const sendSchema = z.strictObject({
   subject: z.string().max(2000).optional(),
   body: z.unknown().optional(),
   templateId: id.optional(),
+  // The simple template whose filled-in text the person started from, so that the fields it was filled
+  // from are known (merged-fields.ts). Left out for a message written by hand.
+  filledFrom: id.optional(),
   senderId: id.optional(),
 });
 
@@ -275,7 +280,7 @@ export type ManualEmailOutcome =
   | { status: "QUEUED" | "SUPPRESSED"; route: ComposerRoute; messageRef: string | null };
 
 type Prepared = { record: ManualEmailRecord; recipient: string; senderId: string | null } & (
-  | { kind: "COMPOSED"; composed: ComposedEmail; doc: ReturnType<typeof parseComposerDoc> }
+  | { kind: "COMPOSED"; composed: ComposedEmail; doc: ReturnType<typeof parseComposerDoc>; filledFrom: string | null; mergedFields: string[] | null }
   | { kind: "DESIGNED"; templateId: string }
 );
 
@@ -291,7 +296,7 @@ async function prepare(user: ComposerUser, raw: unknown, options: { expandSnippe
   if (block) throw new ManualEmailError(block);
   const senderId = input.senderId ?? null;
   if (input.templateId) {
-    if (input.subject !== undefined || input.body !== undefined) throw new ManualEmailError("INVALID_REQUEST");
+    if (input.subject !== undefined || input.body !== undefined || input.filledFrom !== undefined) throw new ManualEmailError("INVALID_REQUEST");
     // The template is checked on the Communications route (designed templates need it); on the legacy
     // route deliver() refuses it.
     const template = await loadComposerTemplate(tenantId, input.templateId, "COMM_SERVICE");
@@ -300,13 +305,15 @@ async function prepare(user: ComposerUser, raw: unknown, options: { expandSnippe
     if (template.kind !== "DESIGNED") throw new ManualEmailError("TEMPLATE_NOT_ALLOWED");
     return { record, recipient, senderId, kind: "DESIGNED", templateId: input.templateId };
   }
+  const filledFrom = input.filledFrom ?? null;
+  const mergedFields = filledFrom ? await composerTemplateFields({ ...user, tenantId }, record, filledFrom) : null;
   if (options.expandSnippets) {
     const { composed, doc } = await composeFromInput(tenantId, input.subject, input.body);
-    return { record, recipient, senderId, kind: "COMPOSED", composed, doc };
+    return { record, recipient, senderId, kind: "COMPOSED", composed, doc, filledFrom, mergedFields };
   }
   try {
     const doc = parseComposerDoc(input.body);
-    return { record, recipient, senderId, kind: "COMPOSED", composed: composeEmail({ subject: input.subject, doc }), doc };
+    return { record, recipient, senderId, kind: "COMPOSED", composed: composeEmail({ subject: input.subject, doc }), doc, filledFrom, mergedFields };
   } catch (error) {
     return contentError(error);
   }
@@ -333,7 +340,7 @@ async function deliver(user: ComposerUser, prepared: Prepared): Promise<ManualEm
         ? { templateId: prepared.templateId }
         : { subject: prepared.composed.subject, text: prepared.composed.text, html: prepared.composed.html }),
     };
-    const accepted = await createSendIntent("INDIVIDUAL", { kind: "USER", user }, body, {}, { composerHtml: prepared.kind === "COMPOSED" });
+    const accepted = await createSendIntent("INDIVIDUAL", { kind: "USER", user }, body, {}, { composerHtml: prepared.kind === "COMPOSED", ...(prepared.kind === "COMPOSED" && prepared.mergedFields ? { mergedFields: prepared.mergedFields } : {}) });
     return { status: "QUEUED", route, messageRef: accepted.messages[0]?.messageRef ?? null };
   }
   // LEGACY: text only, the workspace's default sender, no designed templates.
@@ -343,6 +350,7 @@ async function deliver(user: ComposerUser, prepared: Prepared): Promise<ManualEm
     recipient: prepared.recipient,
     subject: prepared.composed.subject,
     body: prepared.composed.text,
+    mergedFields: prepared.mergedFields,
     sourceType: "MANUAL",
     sourceId: prepared.record.entityId,
     entityType: prepared.record.entityType,
@@ -374,7 +382,7 @@ export async function sendManualRecordEmail(user: ComposerUser, raw: unknown): P
         // What the approver reads (subject + plain text); the document is what is composed again on approval.
         ...(prepared.kind === "DESIGNED"
           ? { templateId: prepared.templateId }
-          : { subject: prepared.composed.subject, body: prepared.composed.text, doc: prepared.doc }),
+          : { subject: prepared.composed.subject, body: prepared.composed.text, doc: prepared.doc, ...(prepared.filledFrom ? { filledFrom: prepared.filledFrom } : {}), ...mergedFieldsPayload(prepared.mergedFields) }),
       },
       reason: "One-off email (workspace requires approval)",
     });
@@ -398,7 +406,7 @@ export async function executeApprovedManualEmail(requester: { id: string; tenant
     entityType: payload.entityType,
     entityId: payload.entityId,
     ...(typeof payload.senderId === "string" ? { senderId: payload.senderId } : {}),
-    ...(typeof payload.templateId === "string" ? { templateId: payload.templateId } : { subject: payload.subject, body: payload.doc }),
+    ...(typeof payload.templateId === "string" ? { templateId: payload.templateId } : { subject: payload.subject, body: payload.doc, ...(typeof payload.filledFrom === "string" ? { filledFrom: payload.filledFrom } : {}) }),
   };
   const prepared = await prepare(loaded, input, { expandSnippets: false });
   if (typeof payload.recipient === "string" && payload.recipient.trim().toLowerCase() !== prepared.recipient) throw new ManualEmailError("NO_EMAIL");

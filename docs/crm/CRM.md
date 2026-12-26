@@ -98,7 +98,7 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 | Telephony (click-to-call, hidden numbers, dispositions, call centre, recordings, MCUBE/custom, Plivo, popup) | [telephony.md](modules/telephony.md) | deployed; phone fill from linked calls and Applications click-to-call in `05c5c97` (22 Dec) |
 | Voice bot | [voice-bot.md](modules/voice-bot.md) | deployed 28 Oct, off by default; silences fixed in `dfa57c8` (23 Dec); a phone test and the recognition comparison are owed |
 | Communications service and email | [communications-email.md](modules/communications-email.md) | deployed; Unnati Vidya live on SES; Piece 3 Batch C/D + migration 0207 in `05c5c97` (22 Dec) |
-| WhatsApp | [whatsapp.md](modules/whatsapp.md) | Meta part deployed in `b0b244f` (25 Dec), off until switched on; W9 to W17 (inbox, campaigns, every template type, log, reports) committed 26 Dec (`e686fb3`), not deployed; Engati deferred by owner |
+| WhatsApp | [whatsapp.md](modules/whatsapp.md) | Meta part deployed in `b0b244f` (25 Dec), off until switched on; W9 to W17 (inbox, campaigns, every template type, log, reports) deployed 27 Dec 2026 (`sha-9b80988`); Engati deferred by owner |
 | Marketing (legacy campaigns, journeys, frequency limits, cost/ROI) | [marketing.md](modules/marketing.md) | deployed |
 | Automations | [automations.md](modules/automations.md) | deployed |
 | Applications and catalogue | [applications-catalog.md](modules/applications-catalog.md) | deployed (phase 1–6); admissions suite planned (phase E) |
@@ -111,15 +111,15 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 | Branding and custom domains | [branding-domains.md](modules/branding-domains.md) | deployed; custom subdomains switched on 16 Dec; first live domain waiting on UNext DNS |
 | UI and design system | [ui-design-system.md](modules/ui-design-system.md) | review of 23 Dec 2026 built and browser checked, deployed 25 Dec 2026 (`b0b244f`), production accepted by the owner 26 Dec 2026; what is left per package is in the module doc |
 | AI assistant, scoring, ML service | [ai-ml.md](modules/ai-ml.md) | AI assistant deployed; model scoring off |
-| MCP server: AI apps (Claude, ChatGPT) and automated agents | [mcp.md](modules/mcp.md) | committed 26 Dec 2026 (`30ab024`), not deployed; off for every workspace until switched on; migration 0213 approved |
+| MCP server: AI apps (Claude, ChatGPT) and automated agents | [mcp.md](modules/mcp.md) | deployed 27 Dec 2026 (`sha-9b80988`); off for every workspace until switched on; migration 0213 approved |
 | Rewards (gamification, payouts, commission) | [rewards.md](modules/rewards.md) | deployed |
 
 ## Status overview
 
-- **Production:** CRM `sha-b0b244f` (health output 25 Dec 2026 03:04 IST, production accepted by the owner 26 Dec 2026, rollback `sha-dfa57c8`: steps in the LEDGER entry), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8` (healthy), migrations through 0210. Committed since then and not deployed: `e686fb3` (26 Dec 2026, migrations 0211 and 0212, both approved) and `066fa87` (one check and docs), CI green: LEDGER, 25 and 26 Dec 2026.
-- **Working tree:** the owner committed and pushed everything on 26 Dec 2026 (`e686fb3`). The release is put off by the owner; no date yet.
+- **Production:** CRM `sha-9b80988` (health output 27 Dec 2026 00:10 IST, rollback `sha-b0b244f`: steps in the LEDGER entry; not yet production accepted), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8`, migrations through 0213: LEDGER, 27 Dec 2026.
+- **Working tree:** everything up to `9b80988` is committed and released; after it only docs changed (27 Dec 2026).
 - **Program phases** (from the product readiness audit, 3 Dec 2026): A stop-ship — **done and deployed** (13 Dec); B operate safely — backups and restricted login done, the rest on hold; C first segment — partly done through Communications and branding; D usability, E admissions suite, F scale and foundations, G SMB and delighters — planned. After launch: Razorpay billing, the ML fix, the voice bot. Details: [BACKLOG.md](BACKLOG.md).
-- **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; WhatsApp (P4/P5) through Meta deployed 25 Dec, the second part committed (`e686fb3`), not deployed; P6 planned.
+- **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; WhatsApp (P4/P5) through Meta deployed 25 Dec, the second part 27 Dec; P6 planned.
 
 ## Commercial pricing
 

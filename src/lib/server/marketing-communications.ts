@@ -9,6 +9,7 @@ import { leadAudienceForList } from "@/lib/repositories/lead-lists-postgres";
 import { countLeadAudienceForTenant, getPendingNbaCountMap, listLeadAudiencePageForTenant, type LeadAudienceQuery } from "@/lib/repositories/leads-postgres";
 import { getActingUserById } from "@/lib/server/acting-user";
 import { toServerQuery } from "@/components/views/smart-view-server-query";
+import { mergedTokenFields } from "@/lib/server/merged-fields";
 import { assertTemplatesSendableForTenant, expandSnippetsForTenant, queueCommunicationForTenant, renderTemplate } from "@/lib/server/communications";
 import { PHONE_TOKEN_ALIASES, withAliases } from "@/lib/phone-token-names";
 import { recordPhoneTokens } from "@/lib/server/phone-tokens";
@@ -571,6 +572,8 @@ export async function sendMarketingCampaignTestForTenant(user: TenantUser, id: s
     senderIdentityId: campaign.senderIdentityId,
     sourceType: "MARKETING_CAMPAIGN_TEST",
     sourceId: campaign.id,
+    // Filled with example values only.
+    mergedFields: [],
     payload: { campaignId: campaign.id, test: true },
   });
   return queued;
@@ -773,13 +776,18 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
               );
               if (!slot) continue; // queued by an earlier or concurrent run
               const stepChannel = normalizeChannel(step.channel || campaign.channel);
+              const subjectText = stepText.get(step)?.subject ?? campaignSubject;
+              const bodyText = stepText.get(step)?.body || campaignBody;
+              const templateId = step.templateId || campaign.templateId;
               const outbox = await queueCommunicationForTenant(sender, {
                 channel: stepChannel,
                 recipient: item.recipient,
-                subject: renderTemplate(stepText.get(step)?.subject ?? campaignSubject, tokens, {}, stepChannel === "EMAIL" ? "header" : "none"),
-                body: renderTemplate(stepText.get(step)?.body || campaignBody, tokens, {}, "none"), // email goes out as text/plain
+                subject: renderTemplate(subjectText, tokens, {}, stepChannel === "EMAIL" ? "header" : "none"),
+                body: renderTemplate(bodyText, tokens, {}, "none"), // email goes out as text/plain
                 tokens,
-                templateId: step.templateId || campaign.templateId,
+                // With a template only the campaign's subject can still be used, when the template has none.
+                mergedFields: mergedTokenFields([subjectText, templateId ? null : bodyText], tokens),
+                templateId,
                 // A step on another channel than the campaign's uses that channel's defaults.
                 providerConfigId: stepChannel === normalizeChannel(campaign.channel) ? campaign.providerConfigId : null,
                 senderIdentityId: stepChannel === normalizeChannel(campaign.channel) ? campaign.senderIdentityId : null,

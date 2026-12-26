@@ -42,6 +42,7 @@ import {
   type LegacyEmailRouteDecision,
 } from "@/lib/communication-routing/email-routing";
 import { hideContactsInText, hideContactsInValue, visibleAddress } from "@/lib/server/record-privacy";
+import { heldMessageColumn, mergedFieldsPayload, mergedTokenFields, mergeFieldLists, readablePayload, TEXT_LEFT_OUT } from "@/lib/server/merged-fields";
 
 type TenantUser = {
   id: string;
@@ -115,6 +116,10 @@ type OutboxInput = {
   entityType?: string | null;
   entityId?: string | null;
   payload?: Record<string, unknown>;
+  // The record fields the caller already merged into `subject` and `body` (merged-fields.ts), kept in the
+  // message's payload so a person who may not see one of them doesn't read it in the message. Left out for
+  // text a person typed, and when it isn't known. A template's own fields are worked out here.
+  mergedFields?: string[] | null;
   // The caller wrote `subject`/`body` itself (a manual message, an automation step), with no
   // record values merged in, so {{snippet:key}} in it is expanded. Text that already contains
   // record values must expand snippets before merging them (see expandSnippetsForTenant), or a
@@ -131,6 +136,7 @@ type OutboxInput = {
     recipient: string;
     subject?: string | null;
     body: string;
+    mergedFields?: string[] | null;
     delayMinutes?: number;
     // false = only fire from the delayed, FAILED-branch path (processCommunicationOutbox)
     // once retries are exhausted, never immediately just because the primary send was
@@ -1043,7 +1049,7 @@ async function queueCommunicationOnClient(user: TenantUser, input: OutboxInput, 
   }
   let blocked = paused || !!reputationHold || suppressed || !!fatigueReason;
 
-  const { subject, body } = await legacyMessageContent(tenantId, channel, input, client, false);
+  const { subject, body, mergedFields } = await legacyMessageContent(tenantId, channel, input, client, false);
   // Monthly message limit (Module 21): reserved only for a send that would otherwise go out, and
   // only after validation, in the caller's transaction -- so a refused or rolled-back send never
   // consumes the allowance. A send over the limit is recorded as SUPPRESSED with the reason.
@@ -1057,6 +1063,7 @@ async function queueCommunicationOnClient(user: TenantUser, input: OutboxInput, 
     ...(input.payload ?? {}),
     ...(input.fallback ? { fallback: input.fallback } : {}),
     ...(input.deliveryControls ? { deliveryControls: input.deliveryControls } : {}),
+    ...mergedFieldsPayload(mergedFields),
   };
   const row = await queryOne<any>(
     `insert into "CommunicationOutbox"
@@ -1118,6 +1125,7 @@ async function queueCommunicationOnClient(user: TenantUser, input: OutboxInput, 
           recipient: fallback.recipient,
           subject: fallback.subject ?? null,
           body: fallback.body,
+          mergedFields: fallback.mergedFields,
           sourceType: input.sourceType,
           sourceId: input.sourceId,
           entityType: input.entityType,
@@ -1138,6 +1146,7 @@ async function queueCommunicationOnClient(user: TenantUser, input: OutboxInput, 
 async function legacyMessageContent(tenantId: string, channel: Channel, input: OutboxInput, client: Queryable | undefined, allowNewModel: boolean) {
   let subject = input.subject ?? null;
   let body = input.body ?? "";
+  let mergedFields = input.mergedFields ?? undefined;
   if (input.templateId) {
     const template = await getTemplate(tenantId, input.templateId, client);
     if (!template) throw new Error("COMMUNICATION_TEMPLATE_NOT_FOUND");
@@ -1147,22 +1156,26 @@ async function legacyMessageContent(tenantId: string, channel: Channel, input: O
     // fields) would go out with defaults instead of record values, so it is refused with a stable
     // code. Such templates are sent through the Communications path (comm-send-intent.ts).
     if ((template.editorType ?? "plain") !== "plain" || Number(template.variableCount ?? 0) > 0) {
-      if (allowNewModel) return { subject: null, body: "", newModelTemplateId: String(template.id) };
+      if (allowNewModel) return { subject: null, body: "", mergedFields: undefined, newModelTemplateId: String(template.id) };
       throw new Error("TEMPLATE_REQUIRES_COMMUNICATIONS_PATH");
     }
     if (template.approvalStatus !== "APPROVED" && (await templateApprovalRequired(tenantId, client))) throw new Error("TEMPLATE_NOT_APPROVED");
     // Snippets expand in the template's own text before tokens are filled in (they used to expand
     // afterwards, so a token value such as a lead's name could pull in a snippet).
-    subject = template.subject ? renderTemplate(await substituteSnippets(tenantId, template.subject, client), input.tokens, template.tokenDefaults, channel === "EMAIL" ? "header" : "none") : subject;
+    const templateSubject = template.subject ? await substituteSnippets(tenantId, template.subject, client) : null;
+    const templateBody = await substituteSnippets(tenantId, template.body, client);
+    // The caller's own subject stays when the template has none: its fields are the caller's to name.
+    mergedFields = mergeFieldLists(mergedTokenFields([templateSubject, templateBody], input.tokens ?? {}), templateSubject || !subject ? [] : mergedFields);
+    subject = templateSubject ? renderTemplate(templateSubject, input.tokens, template.tokenDefaults, channel === "EMAIL" ? "header" : "none") : subject;
     // Email goes out as text/plain, so merged values are not HTML-escaped.
-    body = renderTemplate(await substituteSnippets(tenantId, template.body, client), input.tokens, template.tokenDefaults, "none");
+    body = renderTemplate(templateBody, input.tokens, template.tokenDefaults, "none");
     body = await applyTemplateGovernance(tenantId, template, body, client);
   } else if (input.expandSnippets) {
     if (subject) subject = await substituteSnippets(tenantId, subject, client);
     body = await substituteSnippets(tenantId, body, client);
   }
   if (!body.trim()) throw new Error("COMMUNICATION_BODY_REQUIRED");
-  return { subject, body, newModelTemplateId: null as string | null };
+  return { subject, body, mergedFields, newModelTemplateId: null as string | null };
 }
 
 // P3 WP-3K hook: the legacy sources that count as marketing (fatigue caps, unsubscribe footer).
@@ -1294,7 +1307,7 @@ async function queueRoutedEmail(
     const content = await legacyMessageContent(tenantId, "EMAIL", input, client, true);
     const { sendLegacyEmailThroughCommunications } = await import("@/lib/server/comm-email-routing-send");
     result = await sendLegacyEmailThroughCommunications({
-      tenantId, user: user as TenantUser & Record<string, unknown>, recipient, subject: content.subject, body: content.body, templateId: content.newModelTemplateId,
+      tenantId, user: user as TenantUser & Record<string, unknown>, recipient, subject: content.subject, body: content.body, mergedFields: content.mergedFields, templateId: content.newModelTemplateId,
       sourceType: input.sourceType, sourceId: input.sourceId, entityType: input.entityType, entityId: input.entityId,
       hint: input.emailIntent ?? null, idempotencyKey: input.idempotencyKey ?? null, automationId: input.automationId ?? null, ...routedTiming(input),
     }, routing, decision);
@@ -1302,7 +1315,7 @@ async function queueRoutedEmail(
   if (result.status === "SUPPRESSED" && input.fallback && input.fallback.immediate !== false) {
     const fallback = input.fallback;
     await bestEffort(client, "communication_fallback", (c) => queueCommunicationForTenant(user, {
-      channel: fallback.channel, recipient: fallback.recipient, subject: fallback.subject ?? null, body: fallback.body,
+      channel: fallback.channel, recipient: fallback.recipient, subject: fallback.subject ?? null, body: fallback.body, mergedFields: fallback.mergedFields,
       sourceType: input.sourceType, sourceId: input.sourceId, entityType: input.entityType, entityId: input.entityId,
       payload: { fallbackReason: result.refusal ?? "SUPPRESSED" },
     }, c));
@@ -1320,7 +1333,8 @@ export async function listCommunicationOutboxForTenant(user: TenantUser, limit =
   const tenantId = requireTenantId(user);
   const rows = await query<any>(
     `select id, "tenantId", channel, recipient, subject, body, payload, status, attempts, "nextAttemptAt",
-            "lastAttemptAt", "sentAt", error, "sourceType", "sourceId", "entityType", "entityId", "createdAt", "updatedAt"
+            "lastAttemptAt", "sentAt", error, "sourceType", "sourceId", "entityType", "entityId", "createdAt", "updatedAt",
+            ${heldMessageColumn(user as any, '"CommunicationOutbox"')}
      from "CommunicationOutbox"
      where "tenantId" = $1
      order by "createdAt" desc
@@ -1330,9 +1344,21 @@ export async function listCommunicationOutboxForTenant(user: TenantUser, limit =
   return rows.map((row) => maskMessageForUser(user, row));
 }
 
-/** A sent message or its delivery event, without the address and typed contacts this person may not see (23 Dec 2026). */
-function maskMessageForUser(user: TenantUser, row: any) {
+/**
+ * A sent message or its delivery event, without the address and typed contacts this person may not see
+ * (23 Dec 2026), and without its words where they show a field hidden from them (`heldBack`, merged-fields.ts).
+ */
+function maskMessageForUser(user: TenantUser, { heldBack, ...row }: any) {
   const masked = { ...row, recipient: visibleAddress(user as any, row.recipient) };
+  if ("payload" in masked) masked.payload = readablePayload(user as any, masked.payload);
+  if (heldBack) {
+    masked.subject = null;
+    masked.body = TEXT_LEFT_OUT;
+    masked.textLeftOut = true;
+    // What a provider or a customer's reply sent back can quote the message.
+    if ("providerPayload" in masked) masked.providerPayload = masked.providerPayload?.reason ? { reason: masked.providerPayload.reason } : {};
+    if (masked.error) masked.error = String(masked.error).match(/^[A-Z][A-Z0-9_]{3,}/)?.[0] ?? "SEND_FAILED";
+  }
   for (const key of ["subject", "body", "payload", "error", "providerPayload"]) if (key in masked) masked[key] = hideContactsInValue(user as any, masked[key]);
   return masked;
 }
@@ -1345,7 +1371,7 @@ export async function listCommunicationEventsForTenant(user: TenantUser, input: 
   const rows = await query<any>(
     `select e.id, e."tenantId", e."outboxId", e.channel, e."eventType", e."providerMessageId", e."providerPayload",
             e."entityType", e."entityId", e."occurredAt", e."createdAt",
-            o.recipient, o.subject, o.body, o.status, o."sourceType", o."sourceId"
+            o.recipient, o.subject, o.body, o.status, o."sourceType", o."sourceId", ${heldMessageColumn(user as any)}
      from "CommunicationDeliveryEvent" e
      left join "CommunicationOutbox" o on o.id = e."outboxId" and o."tenantId" = e."tenantId"
      where e."tenantId" = $1 and upper(e."entityType") = $2 and e."entityId" = $3
@@ -1353,7 +1379,8 @@ export async function listCommunicationEventsForTenant(user: TenantUser, input: 
      limit $4`,
     [tenantId, entityType, entityId, Math.max(1, Math.min(200, Number(input.limit ?? 50)))],
   );
-  return rows.map((row) => maskMessageForUser(user, row));
+  // An event without a message of ours (heldBack is about the message) shows as it is.
+  return rows.map((row) => maskMessageForUser(user, { ...row, heldBack: row.heldBack && !!row.status }));
 }
 
 async function getProviderForMessage(message: any) {
@@ -1857,7 +1884,7 @@ export async function processCommunicationOutbox(limit = 50, now = new Date()) {
       if (fallback?.channel && fallback?.recipient && fallback?.body) {
         const delayMs = Math.max(0, Number(fallback.delayMinutes ?? 0)) * 60000;
         await queueCommunicationForTenant(systemActor(message.tenantId), {
-          channel: fallback.channel, recipient: fallback.recipient, subject: fallback.subject ?? null, body: fallback.body,
+          channel: fallback.channel, recipient: fallback.recipient, subject: fallback.subject ?? null, body: fallback.body, mergedFields: fallback.mergedFields,
           sourceType: message.sourceType, sourceId: message.sourceId, entityType: message.entityType, entityId: message.entityId,
           scheduledAt: new Date(now.getTime() + delayMs).toISOString(),
           payload: { fallbackFromOutboxId: message.id, fallbackReason: "SEND_FAILED" },

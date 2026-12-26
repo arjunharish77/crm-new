@@ -125,7 +125,7 @@ export async function applyCaseMacro(user: TenantUser & { roleId?: string | null
 
   const outcome = await queueCommunicationForTenant(user, {
     channel: macro.channel, recipient, subject: `Re: Case #${caseRow.caseNumber} ${caseRow.subject}`, body,
-    sourceType: "CASE_MACRO", sourceId: macroId, entityType: "CASE", entityId: caseId,
+    sourceType: "CASE_MACRO", sourceId: macroId, entityType: "CASE", entityId: caseId, mergedFields: [],
   });
   return { comment, sent: outcome };
 }
@@ -139,6 +139,6 @@ export async function executeCaseMacroExternalReply(
 ) {
   return queueCommunicationForTenant(actor, {
     channel: payload.channel, recipient: payload.recipient, subject: payload.subject ?? null, body: payload.body,
-    sourceType: "CASE_MACRO", sourceId: null, entityType: "CASE", entityId: payload.caseId,
+    sourceType: "CASE_MACRO", sourceId: null, entityType: "CASE", entityId: payload.caseId, mergedFields: [],
   });
 }

@@ -1,4 +1,5 @@
 import { query, queryOne } from "@/lib/db/query";
+import { mergedVariableFields } from "@/lib/server/merged-fields";
 import { withTransaction } from "@/lib/db/transaction";
 import { parseRichTextDocument, type RichTextDoc } from "@/lib/communication-templates/block-document";
 import { EMPTY_COMPOSER_DOC, fillDocVariables, plainTextToRichTextDoc, rewriteDocText } from "@/lib/communication-templates/composer-doc";
@@ -182,6 +183,21 @@ export async function fillComposerTemplate(
     body = plainTextToRichTextDoc(fill(row.textBody ?? row.body ?? ""));
   }
   return { subject, body, unfilled: [...unfilled].sort() };
+}
+
+/**
+ * Which record fields a simple template's text was filled from for this person (merged-fields.ts): its
+ * declared variables, without the ones they can't read (those are never filled in). Null when the
+ * template isn't this workspace's.
+ */
+export async function composerTemplateFields(user: SendIntentUser & { tenantId: string }, record: { entityType: "LEAD" | "OPPORTUNITY"; entityId: string }, templateId: string): Promise<string[] | null> {
+  const row = await queryOne<{ variableSchema: unknown }>(`select "variableSchema" from "CommunicationTemplate" where "tenantId" = $1 and id = $2 and channel = 'EMAIL'`, [user.tenantId, templateId]);
+  if (!row) return null;
+  const parsed = templateVariableListSchema.safeParse(row.variableSchema ?? []);
+  if (!parsed.success || !parsed.data.length) return [];
+  const values = await withTransaction({ id: user.id, tenantId: user.tenantId }, (tx) =>
+    templateVariableValuesForRecord(tx, user.tenantId, record, { kind: "USER", user }, parsed.data));
+  return mergedVariableFields(parsed.data, [parsed.data.map((variable) => `{{${variable.key}}}`).join(" ")], record.entityType, values);
 }
 
 /** A designed template's read-only preview for one record (fields the person can't read show as •••). */

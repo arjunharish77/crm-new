@@ -238,6 +238,6 @@ async function sendAutoAcknowledgement(tenantId: string, caseId: string, macroId
   const body = renderTemplate(macro.bodyTemplate, { caseNumber: caseRow.caseNumber, subject: caseRow.subject, requesterName: "" });
   await queueCommunicationForTenant(systemActor(tenantId), {
     channel: macro.channel, recipient: input.fromAddress, subject: `Re: ${caseRow.subject} [#${caseRow.caseNumber}]`, body,
-    sourceType: "CASE_AUTO_ACK", sourceId: caseId, entityType: "CASE", entityId: caseId,
+    sourceType: "CASE_AUTO_ACK", sourceId: caseId, entityType: "CASE", entityId: caseId, mergedFields: [],
   });
 }

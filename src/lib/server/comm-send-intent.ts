@@ -62,6 +62,7 @@ import { writeSentSnapshot } from "@/lib/server/comm-sent-snapshots";
 import { assertNoAttachments, SnapshotError, type SentSnapshotInput } from "@/lib/communication-snapshots/format";
 import { effectiveModuleLevels } from "@/lib/module-access";
 import { isFieldHidden } from "@/lib/server/record-privacy";
+import { mergedFieldsPayload, mergedVariableFields } from "@/lib/server/merged-fields";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { getTenantFeatureFlags } from "@/lib/server/admin";
 import { tenantProfileForCategory } from "@/lib/server/comm-rows";
@@ -274,8 +275,10 @@ export type SendIntentDeps = {
  * its structured editor document. Only for one person's INDIVIDUAL send; the fragment is sanitized
  * again here with the shared sanitizer and placed in the custom-HTML shell (WP-3C pipeline), with the
  * caller's `text` as the plain-text part. Without this option `html` is refused (HTML_NOT_SUPPORTED).
+ * mergedFields: which record fields a producer already merged into its own subject and text
+ * (merged-fields.ts; left out: not known, or typed by a person). A template's are worked out here.
  */
-export type SendIntentOptions = { composerHtml?: boolean };
+export type SendIntentOptions = { composerHtml?: boolean; mergedFields?: string[] | null };
 
 const defaultDeps: SendIntentDeps = {
   writeSnapshot: writeSentSnapshot,
@@ -651,6 +654,8 @@ type Prepared = {
   snapshot: SentSnapshotInput;
   /** What this email tracks (22 Dec 2026), recorded on the outbox row; its links' catalogue (scope MESSAGE). */
   tracking: { opens: boolean; clicks: boolean; catalogue: CatalogueEntry[] };
+  /** The fields its text was filled from (merged-fields.ts), so that a person who may not see one doesn't read it here. */
+  mergedFields: string[] | null;
 };
 
 class RollbackIntent extends Error {
@@ -804,7 +809,11 @@ export async function createSendIntent(
       } catch {
         throw new SendIntentError("LINKS_UNAVAILABLE");
       }
-      const rendered = render(content, variableValues(content.variables, facts, tenantName, actor), links, marketing, input.category, postalAddress, campaignLinks, campaignTracking, !!messageHook);
+      const values = variableValues(content.variables, facts, tenantName, actor);
+      const mergedFields = content.templateId || content.variables.length
+        ? mergedVariableFields(content.variables, [content.subject, content.text, content.html], record?.entityType, values)
+        : options.mergedFields ?? null;
+      const rendered = render(content, values, links, marketing, input.category, postalAddress, campaignLinks, campaignTracking, !!messageHook);
       let tracking: Prepared["tracking"] = { opens: false, clicks: false, catalogue: [] };
       if (messageHook && rendered.html) {
         const mode = trackingMode();
@@ -817,7 +826,7 @@ export async function createSendIntent(
         continue;
       }
       prepared.push({
-        index, messageRef, key: keyFor(entryPoint, input, index), hash: requestHash(entryPoint, input, index), to, record, basis: eligibility.basis, tracking,
+        index, messageRef, key: keyFor(entryPoint, input, index), hash: requestHash(entryPoint, input, index), to, record, basis: eligibility.basis, tracking, mergedFields,
         snapshot: {
           tenantId,
           messageRef,
@@ -933,9 +942,12 @@ export async function createSendIntent(
             // Review I-3: not before (database clock decides "now"; the expiry counts from the later of the two).
             notBeforeMs === null ? null : new Date(notBeforeMs).toISOString(),
             // 22 Dec 2026: what the email tracks, so the reports and the click redirect know.
-            JSON.stringify(item.tracking.opens || item.tracking.clicks
-              ? { openTracking: item.tracking.opens, clickTracking: item.tracking.clicks, ...(item.tracking.catalogue.length ? { linkCatalogue: "MESSAGE" } : {}) }
-              : {}),
+            JSON.stringify({
+              ...(item.tracking.opens || item.tracking.clicks
+                ? { openTracking: item.tracking.opens, clickTracking: item.tracking.clicks, ...(item.tracking.catalogue.length ? { linkCatalogue: "MESSAGE" } : {}) }
+                : {}),
+              ...mergedFieldsPayload(item.mergedFields),
+            }),
             // The subject as sent, so the lead's Activity tab can show it on the email's line (owner, 25 Dec
             // 2026). The body stays only in the sealed copy.
             item.snapshot.subject]);

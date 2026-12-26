@@ -5,11 +5,15 @@ import { findLeadsByWholeContact } from "@/lib/server/mcp/find-by-contact";
 import { getLeadForTenant, getOpportunityForTenant } from "@/lib/server/crm";
 import { getTaskForTenant } from "@/lib/server/tasks";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
+import { canUseApplications } from "@/lib/application-access";
 import { canUseModule } from "@/lib/module-access";
 import { withOpenLinks, withOpenTaskLinks } from "@/lib/server/mcp/open-links";
 import { messageTextHeldBack, withoutCustomerLinks } from "@/lib/server/mcp/messages";
 import { shorten } from "@/mcp/inputs";
 import { activityLink, recordLink, type LinkedRecord } from "@/mcp/links";
+import { openApplication } from "@/mcp/modules/applications";
+import { openCase } from "@/mcp/modules/cases";
 import { leadShape, opportunityShape, taskShape } from "@/mcp/shapes";
 import { defineTool, type McpModule } from "@/mcp/types";
 
@@ -24,7 +28,7 @@ export const searchModule: McpModule = {
     defineTool({
       name: "search",
       title: "Search the CRM",
-      description: "Finds leads, opportunities, activities, tasks, cases and applications by a name, a word, a record number, or a complete phone number or email address. Up to 8 of each. Open leads, opportunities and tasks with their own tool or with fetch; the rest open in the CRM by their link.",
+      description: "Finds leads, opportunities, activities, tasks, cases and applications by a name, a word, a record number, or a complete phone number or email address. Up to 8 of each. Open one with its own tool or with fetch; activities open in the CRM by their link.",
       version: 1,
       level: "read",
       callers: ["PERSON", "AGENT"],
@@ -32,7 +36,7 @@ export const searchModule: McpModule = {
       input: z.strictObject({ query: z.string().trim().min(2).max(200).describe("What to look for") }),
       async run({ caller, reader }, { query }) {
         const [found, byContact] = await Promise.all([
-          searchTenantData(reader as any, query, { onlyOpenLeads: true }),
+          searchTenantData(reader as any, query),
           caller.showContacts ? Promise.resolve([]) : findLeadsByWholeContact(caller.user, query),
         ]);
         const results: Result[] = [];
@@ -50,8 +54,10 @@ export const searchModule: McpModule = {
         // The text of sent messages is in the notes. Held back, it isn't searched either: a match would confirm a hidden value.
         if (!messageTextHeldBack(reader)) found.activities.forEach((row) => add("activity", row.id, "Activity", withoutCustomerLinks(row.notes ?? ""), activityLink(row)));
         found.tasks.forEach((row) => add("task", row.id, row.title));
-        found.cases.forEach((row) => add("case", row.id, `#${row.number} ${row.title}`, row.name));
-        found.applications.forEach((row) => add("application", row.id, row.number, [row.name, row.program].filter(Boolean).join(", ")));
+        // An agent finds only the kinds of record it was given a tool for (fetch asks the same).
+        const has = (...tools: string[]) => !caller.tools || tools.some((tool) => caller.tools!.includes(tool));
+        if (has("get_case", "list_cases")) found.cases.forEach((row) => add("case", row.id, `#${row.number} ${row.title}`, row.name));
+        if (has("get_application", "list_applications")) found.applications.forEach((row) => add("application", row.id, row.number, [row.name, row.program].filter(Boolean).join(", ")));
         return { data: { results }, recordType: "MIXED", recordIds: ids };
       },
     }),
@@ -59,15 +65,17 @@ export const searchModule: McpModule = {
     defineTool({
       name: "fetch",
       title: "Open a search result",
-      description: "Opens a lead, opportunity or task by the id that search gave (for example lead:…).",
+      description: "Opens a lead, opportunity, task, case or application by the id that search gave (for example lead:…).",
       version: 1,
       level: "read",
       callers: ["PERSON", "AGENT"],
       permission: { none: "Checked for the kind of record that is opened." },
-      input: z.strictObject({ id: z.string().regex(/^(?:lead|opportunity|task):[A-Za-z0-9_-]{1,64}$/).describe("An id from search") }),
+      input: z.strictObject({ id: z.string().regex(/^(?:lead|opportunity|task|case|application):[A-Za-z0-9_-]{1,64}$/).describe("An id from search") }),
       async run({ caller, reader }, { id }) {
-        const [type, recordId] = id.split(":") as ["lead" | "opportunity" | "task", string];
+        const [type, recordId] = id.split(":") as ["lead" | "opportunity" | "task" | "case" | "application", string];
         const user = reader as any;
+        // What the case and application tools ask before they open one: the module, and for an agent the ticked tool.
+        const mayOpen = async (tool: string, workspaceModule: string) => (caller.tools?.includes(tool) ?? true) && isModuleEnabledForTenant(reader.tenantId, workspaceModule);
         const opened = {
           lead: async () => {
             const row = canUseModule(user, "leads", "read") ? await getLeadForTenant(user, recordId) : null;
@@ -82,6 +90,8 @@ export const searchModule: McpModule = {
             const row = canUseModule(user, "tasks", "read") ? await getTaskForTenant(user, recordId) : null;
             return row && { title: row.title, record: taskShape(await withOpenTaskLinks(reader, row as any), true) };
           },
+          case: async () => ((await mayOpen("get_case", "SERVICE_DESK")) ? openCase(reader, recordId) : null),
+          application: async () => (canUseApplications(user, "read") && (await mayOpen("get_application", "PRODUCT_CATALOG")) ? openApplication(reader, recordId) : null),
         };
         const found = await opened[type]();
         if (!found) throw new Error("RECORD_NOT_FOUND");

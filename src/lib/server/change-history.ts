@@ -3,6 +3,7 @@ import { query } from "@/lib/db/query";
 import { describeChangeSource, normalizeStoredSource, type ChangeSource } from "@/lib/change-source";
 import { statusDisplay } from "@/lib/display/status";
 import { formatPhone, type CountryCode, type PhoneDisplayFormat } from "@/lib/phone";
+import { canUseModule } from "@/lib/module-access";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
@@ -149,7 +150,7 @@ function snapshotChanges(before: Record<string, any> | null, after: Record<strin
     .map((field) => ({ field, before: was[field] ?? null, after: now[field] ?? null }));
 }
 
-function rawChanges(row: AuditRowLike, action: string): RawChange[] | null {
+export function rawChanges(row: AuditRowLike, action: string): RawChange[] | null {
   const diff = asObject(row.diff);
   const before = asObject(row.before);
   const after = asObject(row.after);
@@ -435,6 +436,7 @@ export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[]
     const scope: string[] = [];
     const values: unknown[] = [tenantId, [...ids]];
     applyRecordScopeClause(scope, values, user as any, type, 1);
+    if (!canUseModule(user as any, type === "LEAD" ? "leads" : "opportunities", "read")) scope.push("false");
     return query<T>(
       `select id, ${nameColumn} as name, ${type === "OPPORTUNITY" ? '"opportunityTypeId"' : "null"} as "typeId", (${scope.length ? scope.join(" and ") : "true"}) as "canOpen" from "${table}" where "tenantId" = $1 and id = any($2::text[])`,
       values,
